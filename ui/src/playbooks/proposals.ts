@@ -14,10 +14,12 @@
 import {
     playbook_clear_place,
     playbook_joined,
+    playbook_loops,
     type PlaybookBody,
     type PlaybookJoined,
     type PlaybookStep,
 } from '@tldrack/schemas/playbooks';
+import { loop_arrows, loop_readout, type LoopReadout } from './board-model.ts';
 import { draft_view, type DraftView } from './draft-view.ts';
 import type { Book, BookDraft } from './playbooks-client.ts';
 
@@ -28,6 +30,8 @@ export interface Ghost {
     step: PlaybookStep;
     /** Its id in the draft. */
     of: string;
+    /** It repeats itself. */
+    loop?: LoopReadout;
 }
 export interface Proposal {
     key: string;
@@ -42,6 +46,8 @@ export interface Proposal {
     ghosts: Ghost[];
     /** From a ghost, to one, or between two. */
     edges: { id: string; source: string; target: string }[];
+    /** The arrow of each loop that starts or ends at a ghost, with every card of it. */
+    loops: { id: string; source: string; target: string; cards: string[]; readout: LoopReadout }[];
     /** How many things it says to check. */
     loud: number;
 }
@@ -51,7 +57,15 @@ function drawn(key: string, to: PlaybookBody, fresh: readonly { id: string; of: 
     const card = new Map(fresh.map(({ id }) => [id, card_id(id)]));
     const ghosts = fresh.flatMap(({ id, of }): Ghost[] => {
         const step = to.steps.find((one) => one.id === id);
-        return step ? [{ id: card_id(id), step: { ...step, position: playbook_clear_place(step.position, there) }, of }] : [];
+        const own = playbook_loops(to.steps).find((loop) => loop.step === id && loop.from === id);
+        const placed = step && { ...step, position: playbook_clear_place(step.position, there) };
+        return placed ? [{ id: card_id(id), step: placed, of, ...(own && { loop: loop_readout(own) }) }] : [];
+    });
+    const loops = loop_arrows(to.steps).flatMap(({ source, target, loop }) => {
+        if (!card.has(source) && !card.has(target)) return [];
+        const drawn_at = (id: string) => card.get(id) ?? id;
+        const ends = { source: drawn_at(source), target: drawn_at(target) };
+        return [{ id: `ghost/${key}/again/${source}`, ...ends, cards: loop.steps.map(drawn_at), readout: loop_readout(loop) }];
     });
     const edges = to.steps.flatMap(({ id, after }) =>
         after.flatMap((source) => {
@@ -60,7 +74,7 @@ function drawn(key: string, to: PlaybookBody, fresh: readonly { id: string; of: 
             return [{ id: `ghost/${key}/${source}/${id}`, ...ends }];
         })
     );
-    return { ghosts, edges };
+    return { ghosts, edges, loops };
 }
 
 /** The drafts of a change to `book` that were read, the oldest first. */
@@ -84,7 +98,7 @@ export function proposals(book: Book, drafts: readonly Book[]): Proposal[] {
             const news = new Set(joined?.added);
             const fresh = added.map((of) => ({ id: joined?.ids.get(of) ?? of, of })).filter(({ id }) => !joined || news.has(id));
             const shown = joined ? joined.body : open && !run ? editor.body : null;
-            const board = shown ? drawn(key, shown, fresh, there) : { ghosts: [], edges: [] };
+            const board = shown ? drawn(key, shown, fresh, there) : { ghosts: [], edges: [], loops: [] };
             return [{ key, draft, view, acting, problem, running, joined, loud, ...board }];
         });
 }

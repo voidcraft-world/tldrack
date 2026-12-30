@@ -6,9 +6,15 @@ import {
     playbook_written_schema,
     PLAYBOOK_STEPS_MAX,
     playbook_laid_out,
+    playbook_loops,
     playbook_waves,
+    type PlaybookAgain,
     type PlaybookBody,
+    type PlaybookLoop,
     type PlaybookPosition,
+    type PlaybookRoundStep,
+    type PlaybookRun,
+    type PlaybookRunLoop,
     type PlaybookRunStep,
     type PlaybookStep,
 } from '@tldrack/schemas/playbooks';
@@ -146,15 +152,50 @@ function copy_title(title: string, taken: Set<string>) {
     }
 }
 
-/** A selection carries only the lines between its own steps, even when pasted in a different playbook. */
+/** The step with this loop, or with none. The field is absent on a step that ends no loop, never undefined. */
+function with_again(step: PlaybookStep, again?: PlaybookAgain): PlaybookStep {
+    if (step.kind !== 'agent') return step;
+    const { again: _again, ...work } = step;
+    return again ? { ...work, again } : work;
+}
+
+/** A selection carries only the lines between its own steps, even when pasted in a different playbook. A loop comes along when
+ *  those lines still lead from its first step to its last. */
 function copies(steps: PlaybookStep[], taken?: Set<string>) {
     const ids = new Map(steps.map(({ id }) => [id, new_step_id()]));
-    return steps.map((step) => ({
-        ...step,
-        id: ids.get(step.id) ?? step.id,
-        title: taken ? copy_title(step.title, taken) : step.title,
-        after: step.after.flatMap((id) => ids.get(id) ?? []),
-    }));
+    const whole = new Map(playbook_loops(steps).flatMap((loop) => (loop.steps.length ? [[loop.step, loop] as const] : [])));
+    return steps.map((step) => {
+        const loop = whole.get(step.id);
+        const from = loop && ids.get(loop.from);
+        return {
+            ...with_again(step, loop && from ? { from, rounds: loop.rounds } : undefined),
+            id: ids.get(step.id) ?? step.id,
+            title: taken ? copy_title(step.title, taken) : step.title,
+            after: step.after.flatMap((id) => ids.get(id) ?? []),
+        };
+    });
+}
+
+type Issue = { path: PropertyKey[]; message: string };
+const LOOP_FIELDS: Partial<Record<PropertyKey, string>> = { again: 'Repeat from', after: 'Runs after' };
+
+/** What the contract says of a step's place in the order, with the step and the control it is about. */
+function in_words({ path: [, at, field], message }: Issue, { steps }: PlaybookBody): string {
+    const step = typeof at === 'number' ? steps[at] : undefined;
+    const label = field === undefined ? undefined : LOOP_FIELDS[field];
+    return step && label ? `Not applied. ${label}, in “${step.title}”: ${message}.` : message;
+}
+
+/** The loop rule that a body breaks, in the contract's words. Null: it breaks none. */
+function loop_problem(body: PlaybookBody): string | null {
+    const checked = playbook_written_schema.safeParse(body);
+    const broken = checked.error?.issues.find(({ path: [, , field] }) => field === 'again' || field === 'after');
+    return broken ? in_words(broken, body) : null;
+}
+
+/** An edit that can break a loop: it is refused in words, and never repaired in silence. */
+function edit_order(editor: Editor, body: PlaybookBody): Editor | string {
+    return loop_problem(body) ?? edit(editor, body);
 }
 
 export function duplicate(body: PlaybookBody, titles: string[]): Editor {
@@ -164,7 +205,7 @@ export function duplicate(body: PlaybookBody, titles: string[]): Editor {
 export function insert(editor: Editor, steps: PlaybookStep[], title = editor.body.title): Editor | string {
     const body = { ...editor.body, title, steps };
     const checked = playbook_written_schema.safeParse(body);
-    return checked.success ? edit(editor, body) : checked.error.issues[0].message;
+    return checked.success ? edit(editor, body) : in_words(checked.error.issues[0], body);
 }
 
 /** Run the same work alongside the original. A later step waiting for it must now wait for both. */
@@ -173,9 +214,12 @@ export function for_directory(editor: Editor, id: string, directory: string): Ed
     const step = steps.find((item) => item.id === id);
     if (step?.kind !== 'agent') return 'Choose an agent step to copy.';
     if (steps.length >= PLAYBOOK_STEPS_MAX) return full;
+    const copy = new_step_id();
     const added = {
         ...step,
-        id: new_step_id(),
+        // One that repeats only itself does so in its copy too.
+        ...(step.again?.from === id && { again: { ...step.again, from: copy } }),
+        id: copy,
         title: copy_title(step.title, new Set(steps.map((item) => item.title))),
         directory,
         position: undefined,
@@ -370,16 +414,140 @@ export function connect(editor: Editor, source: string, target: string): Editor 
     if (board.edges.some((edge) => edge.id === id)) return 'These steps are already connected.';
     board.edges.push({ id, source, target });
     const body = to_body(board);
-    return playbook_waves(body.steps) ? edit(editor, body) : 'That line would create a loop. A step cannot run after itself.';
+    return playbook_waves(body.steps)
+        ? edit_order(editor, body)
+        : 'That line would create a loop. To repeat steps, select the last one and use REPEAT FROM.';
 }
 
-/** A slash separates the ends of a line and cannot occur in a step id. */
-export function remove(editor: Editor, id: string | string[]): Editor {
+/** A slash separates the ends of a line, a colon marks a loop's arrow (`loop_id`), and neither can occur in a step id. */
+export function remove(editor: Editor, id: string | string[]): Editor | string {
     const board = to_board(editor.body);
     const ids = new Set(Array.isArray(id) ? id : [id]);
-    board.nodes = board.nodes.filter((node) => !ids.has(node.id));
+    board.nodes = board.nodes
+        .filter((node) => !ids.has(node.id))
+        .map((node) => (ids.has(loop_id(node.id)) ? { ...node, data: with_again(node.data) } : node));
     board.edges = board.edges.filter((edge) => !ids.has(edge.id) && !ids.has(edge.source) && !ids.has(edge.target));
-    return edit(editor, to_body(board));
+    return edit_order(editor, to_body(board));
+}
+
+/** The rounds of a new loop, until the operator picks another number. */
+export const ROUNDS_AT_FIRST = 4;
+
+/** The arrow of the loop that a step ends, as the board selects it. */
+export const loop_id = (step: string) => 'again:' + step;
+
+/** End a loop at a step, change it, or take it off (`again` left out). */
+export function repeat_from(editor: Editor, id: string, again?: PlaybookAgain): Editor | string {
+    const { steps } = editor.body;
+    if (steps.find((step) => step.id === id)?.kind !== 'agent') return 'Only an agent step can repeat steps.';
+    return edit_order(editor, { ...editor.body, steps: steps.map((step) => (step.id === id ? with_again(step, again) : step)) });
+}
+
+/** The steps that REPEAT FROM offers for one: itself and those that come before it, without the ones that break a rule. */
+export function repeat_choices(body: PlaybookBody, id: string): PlaybookStep[] {
+    return body.steps.filter(({ id: from }) => {
+        const again = { from, rounds: ROUNDS_AT_FIRST };
+        const steps = body.steps.map((step) => (step.id === id ? with_again(step, again) : step));
+        const loop = playbook_loops(steps).find(({ step }) => step === id);
+        return !!loop?.steps.length && loop_problem({ ...body, steps }) === null;
+    });
+}
+
+/** The loops that are drawn as an arrow. One of a single step has only the mark on its card. */
+export function loop_arrows(steps: PlaybookStep[]) {
+    return playbook_loops(steps)
+        .filter(({ step, from, steps: members }) => members.length && from !== step)
+        .map((loop) => ({ id: loop_id(loop.step), source: loop.step, target: loop.from, loop }));
+}
+
+export interface Box {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+}
+/** How far under the lowest card of a loop its arrow runs. Its mark there still fits between two rows of a wrapped board. */
+export const LOOP_DEPTH = 24;
+/** How far beside the cards it goes up, past the turns of the lines forward. */
+export const LOOP_ASIDE = 48;
+
+/** A way along these corners, each of them rounded. */
+function rounded(corners: PlaybookPosition[]): string {
+    const [start, ...rest] = corners;
+    const last = rest.pop();
+    if (!start || !last) return '';
+    let at = start;
+    const turns = rest.map((corner, n) => {
+        const next = rest[n + 1] ?? last;
+        const [before, after] = [Math.hypot(corner.x - at.x, corner.y - at.y), Math.hypot(next.x - corner.x, next.y - corner.y)];
+        const round = Math.min(14, before / 2, after / 2);
+        const toward = (to: PlaybookPosition, length: number) =>
+            length
+                ? `${corner.x + ((to.x - corner.x) * round) / length},${corner.y + ((to.y - corner.y) * round) / length}`
+                : `${corner.x},${corner.y}`;
+        const turn = `L${toward(at, before)} Q${corner.x},${corner.y} ${toward(next, after)}`;
+        at = corner;
+        return turn;
+    });
+    return [`M${start.x},${start.y}`, ...turns, `L${last.x},${last.y}`].join(' ');
+}
+
+/** Down from the last step, back under every card of the loop, and up to the first one. Where another card of it stands under the
+ *  first, the arrow goes up beside them all instead of behind that card. The dots are for the lines forward. */
+export function loop_curve(last: Box, first: Box, cards: Box[]) {
+    const all = [last, first, ...cards];
+    const bottom = ({ y, height }: Box) => y + height;
+    const [start, end] = [last.x + last.width * 0.6, first.x + first.width * 0.4];
+    const lane = Math.max(...all.map(bottom)) + LOOP_DEPTH;
+    const under = bottom(first);
+    const covered = all.some(({ x, y, width }) => y >= under && x <= end && x + width >= end);
+    const [left, right] = [Math.min(...all.map(({ x }) => x)), Math.max(...all.map(({ x, width }) => x + width))];
+    const side = end - left <= right - end ? left - LOOP_ASIDE : right + LOOP_ASIDE;
+    const turn = covered ? side : end;
+    const back = covered ? [side, end].map((x) => ({ x, y: under + 18 })) : [];
+    return {
+        path: rounded([{ x: start, y: bottom(last) }, { x: start, y: lane }, { x: turn, y: lane }, ...back, { x: end, y: under + 8 }]),
+        label: { x: (start + turn) / 2, y: lane },
+        tip: { x: end, y: under + 1 },
+    };
+}
+
+/** `planned`: no round of it has begun. The others are the round it is in, and how it ended. */
+export interface LoopReadout {
+    text: string;
+    tone: 'planned' | 'live' | 'green' | 'spent' | 'stopped';
+}
+
+/** What a loop says of itself on the board: the most rounds it may take, and in a run which one it is in or how it ended. */
+export function loop_readout(loop: PlaybookLoop, run?: Pick<PlaybookRun, 'steps' | 'loops'> | null): LoopReadout {
+    const now = run?.loops?.find(({ step }) => step === loop.step);
+    const begun = now && (now.round > 1 || run?.steps.some(({ step, state }) => loop.steps.includes(step) && state !== 'waiting'));
+    if (!begun) return { text: `up to ${loop.rounds}×`, tone: 'planned' };
+    if (now.ended === 'spent') return { text: `${now.rounds} rounds, not green`, tone: 'spent' };
+    const round = `ROUND ${now.round} / ${now.rounds}`;
+    if (now.ended === null) return { text: round, tone: 'live' };
+    return { text: `${now.ended.toUpperCase()} · ${round}`, tone: now.ended };
+}
+
+/** One step in each round of its loop, the newest first: this round's from the run, those before it from `past`. */
+export function step_rounds({ round, past }: PlaybookRunLoop, now: PlaybookRunStep) {
+    const before = past.flatMap(({ round: n, steps }) =>
+        steps.flatMap((stood) => (stood.step === now.step ? [{ round: n, now: false, stood }] : []))
+    );
+    const current: { round: number; now: boolean; stood: PlaybookRunStep | PlaybookRoundStep } = { round, now: true, stood: now };
+    return [current, ...before.reverse()];
+}
+
+/** The loop that a step of a run is in, with how it stands. */
+export function loop_of(step: string, run: PlaybookRun): PlaybookRunLoop | undefined {
+    const of_step = playbook_loops(run.body.steps).find(({ steps }) => steps.includes(step));
+    return run.loops?.find((loop) => loop.step === of_step?.step);
+}
+
+/** A loop in a sentence: which steps it repeats, and the most rounds it may take. */
+export function loop_text({ step, from, rounds }: PlaybookLoop, steps: readonly Pick<PlaybookStep, 'id' | 'title'>[]): string {
+    const title = (id: string) => `“${steps.find((one) => one.id === id)?.title ?? id}”`;
+    return `${from === step ? title(step) : `${title(from)} to ${title(step)}`} can repeat, up to ${rounds} rounds.`;
 }
 
 /** What a step of a run waits for, in words. A question and a hold have their own line, but a question can come without one. */

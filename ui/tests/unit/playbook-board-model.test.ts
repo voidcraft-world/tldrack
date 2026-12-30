@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PLAYBOOK_POSITION_MAX, PLAYBOOK_STEPS_MAX, PLAYBOOK_STEP_RE, playbook_body_schema } from '@tldrack/schemas/playbooks';
+import { PLAYBOOK_POSITION_MAX, PLAYBOOK_STEPS_MAX, PLAYBOOK_STEP_RE, playbook_body_schema, playbook_loops, type PlaybookBody } from '@tldrack/schemas/playbooks';
 import {
+    loop_arrows,
+    loop_curve,
+    loop_id,
+    loop_of,
+    loop_readout,
+    loop_text,
+    repeat_choices,
+    repeat_from,
+    step_rounds,
     add_step,
     board_axis,
     step_width,
@@ -27,7 +36,7 @@ import {
     undo,
     type Editor,
 } from '../../src/playbooks/board-model.ts';
-import { SYNC, UPDATE, directories } from '../playbooks-bridge.ts';
+import { LOOPED, LOOP_RUNS, SYNC, UPDATE, directories } from '../playbooks-bridge.ts';
 
 test('wider rows share horizontal space and map drops back to saved positions', () => {
     const steps = structuredClone(UPDATE.steps);
@@ -82,10 +91,10 @@ test('connections refuse duplicate, missing and cyclic lines in words without mo
 
 test('delete a line or a step with both incoming and outgoing lines, then undo once', () => {
     const editor = accepted(connect(open_book(UPDATE), 'fern', 'moss'));
-    const cut = remove(editor, 'fern/moss');
+    const cut = accepted(remove(editor, 'fern/moss'));
     assert.deepEqual(cut.body.steps[1].after, []);
     assert.equal(cut.body.steps.length, 3);
-    const deleted = remove(editor, 'moss');
+    const deleted = accepted(remove(editor, 'moss'));
     assert.deepEqual(
         to_board(deleted.body).edges.map((edge) => edge.id),
         ['fern/review']
@@ -122,10 +131,10 @@ test('a new step never gets an id that was there before, also not after a reload
     const added = accepted(add_step(open_book(UPDATE), null));
     const { id, title } = added.body.steps.at(-1)!;
     // Deleted and saved: a page that is opened after that knows nothing of the step.
-    const again = accepted(add_step(open_book(remove(added, id).body), null)).body.steps.at(-1)!;
+    const again = accepted(add_step(open_book(accepted(remove(added, id)).body), null)).body.steps.at(-1)!;
     assert.notEqual(again.id, id);
     assert.equal(again.title, title);
-    const twice = accepted(add_step(remove(added, 'fern'), null));
+    const twice = accepted(add_step(accepted(remove(added, 'fern')), null));
     assert.equal(new Set(twice.body.steps.map((step) => step.title)).size, twice.body.steps.length);
 });
 
@@ -181,7 +190,7 @@ test('paste remaps only internal lines, moves as one group at the boundary, and 
     const moved = accepted(move_steps(pasted, ids, { x: 1e7, y: -1e7 }));
     assert.deepEqual(moved.body.steps[3].position, { x: PLAYBOOK_POSITION_MAX - 360, y: -PLAYBOOK_POSITION_MAX });
     assert.deepEqual(moved.body.steps[4].position, { x: PLAYBOOK_POSITION_MAX, y: -PLAYBOOK_POSITION_MAX + 80 });
-    assert.deepEqual(remove(moved, ids).body, UPDATE);
+    assert.deepEqual(accepted(remove(moved, ids)).body, UPDATE);
     let almost = editor;
     while (almost.body.steps.length < PLAYBOOK_STEPS_MAX - 1) almost = accepted(add_step(almost, null));
     assert.match(String(paste(almost, UPDATE.steps)), /at most/);
@@ -265,7 +274,7 @@ test('tidy follows the longest chain and the whole edit can be undone and redone
     const repeated = accepted(for_directory(arranged, 'fern', directories[2]));
     const pasted = accepted(paste(repeated, repeated.body.steps));
     const typed = rename(rename(pasted, 'T'), 'Title');
-    const edits = [start, linked, arranged, repeated, pasted, typed, remove(typed, 'moss')];
+    const edits = [start, linked, arranged, repeated, pasted, typed, accepted(remove(typed, 'moss'))];
     let current = edits.at(-1)!;
     for (const before of edits.slice(0, -1).reverse()) {
         current = undo(current);
@@ -279,4 +288,124 @@ test('tidy follows the longest chain and the whole edit can be undone and redone
         assert.equal(JSON.stringify(current.body), JSON.stringify(after.body));
     }
     assert.equal(redo(current), current);
+});
+
+const again_of = (body: PlaybookBody, id: string) => {
+    const step = body.steps.find((one) => one.id === id)!;
+    return step.kind === 'agent' ? step.again : undefined;
+};
+const without_loop = () => accepted(repeat_from(open_book(LOOPED), 'taste')).body;
+
+test('a loop is drawn, changed, taken off and undone, and a step that ends none has no field for it', () => {
+    const plain = without_loop();
+    assert.ok(!('again' in plain.steps.find(({ id }) => id === 'taste')!));
+    assert.deepEqual(loop_arrows(plain.steps), []);
+    const start = open_book(plain);
+    const looped = accepted(repeat_from(start, 'taste', { from: 'fix', rounds: 4 }));
+    assert.deepEqual(looped.body, LOOPED);
+    const [arrow, ...more] = loop_arrows(looped.body.steps);
+    assert.deepEqual([arrow!.id, arrow!.source, arrow!.target, arrow!.loop.steps], [loop_id('taste'), 'taste', 'fix', ['fix', 'look', 'taste']]);
+    assert.equal(more.length, 0);
+    // The lines forward and the round trip through the board know nothing of it.
+    assert.deepEqual(to_board(looped.body).edges, to_board(plain).edges);
+    assert.deepEqual(to_body(to_board(looped.body)), LOOPED);
+    const longer = accepted(repeat_from(looped, 'taste', { from: 'fix', rounds: 7 }));
+    assert.equal(again_of(longer.body, 'taste')?.rounds, 7);
+    const off = accepted(remove(longer, loop_id('taste')));
+    assert.deepEqual(off.body, plain);
+    assert.equal(again_of(undo(off).body, 'taste')?.rounds, 7);
+    assert.deepEqual(undo(undo(undo(off))).body, plain);
+    assert.match(String(repeat_from(start, 'look', { from: 'look', rounds: 4 })), /agent step/);
+});
+
+test('REPEAT FROM offers a step itself and those before it, and never one that breaks a rule', () => {
+    const ids = (body: PlaybookBody, id: string) => repeat_choices(body, id).map((step) => step.id);
+    assert.deepEqual(ids(without_loop(), 'taste'), ['mix', 'fix', 'look', 'taste']);
+    assert.deepEqual(ids(LOOPED, 'taste'), ['mix', 'fix', 'look', 'taste'], 'its own loop is no reason against another start');
+    assert.deepEqual(ids(LOOPED, 'mix'), ['mix']);
+    assert.deepEqual(ids(LOOPED, 'fix'), [], 'inside a loop');
+    assert.deepEqual(ids(LOOPED, 'note'), ['note'], 'every other start would share a step');
+    assert.deepEqual(ids(LOOPED, 'look'), [], 'the operator’s own step ends no loop');
+    const branched = accepted(connect(open_book(without_loop()), 'look', 'note')).body;
+    assert.deepEqual(ids(branched, 'taste'), ['taste'], 'the note would follow a step inside each of the others');
+});
+
+test('a change that breaks a loop is refused in the words of the contract, and changes nothing', () => {
+    const editor = open_book(LOOPED);
+    const inside = 'names a step inside a loop: a step outside it follows the last one';
+    assert.equal(connect(editor, 'fix', 'note'), `Not applied. Runs after, in “Write down the recipe”: ${inside}.`);
+    assert.equal(remove(editor, 'fix'), 'Not applied. Repeat from, in “Taste it”: names a step of this playbook.');
+    for (const cut of ['fix/look', 'look']) assert.match(String(remove(editor, cut)), /names this step or one that comes before it/);
+    assert.match(String(repeat_from(editor, 'note', { from: 'fix', rounds: 4 })), /shares a step with another loop/);
+    assert.match(String(for_directory(editor, 'taste', '/srv/projects/garden-map')), /Not applied/);
+    assert.match(String(connect(editor, 'taste', 'fix')), /REPEAT FROM/);
+    assert.deepEqual(editor.body, LOOPED);
+    // The whole loop at once, or the step that ends it: nothing is left that a rule is about.
+    for (const gone of [['fix', 'look', 'taste'], ['taste']]) assert.deepEqual(playbook_loops(accepted(remove(editor, gone)).body.steps), []);
+});
+
+test('a copy has a loop of its own steps, and one of a part of it has none', () => {
+    const copied = accepted(duplicate(LOOPED, [])).body;
+    const [loop] = playbook_loops(copied.steps);
+    assert.deepEqual(loop!.steps, copied.steps.slice(1, 4).map(({ id }) => id));
+    assert.equal(loop!.rounds, 4);
+    const pasted = accepted(paste(open_book(LOOPED), LOOPED.steps.slice(1, 4))).body;
+    assert.equal(playbook_loops(pasted.steps).length, 2);
+    for (const part of [LOOPED.steps.slice(3, 4), [LOOPED.steps[1]!, LOOPED.steps[3]!]]) {
+        const { steps } = accepted(paste(open_book(LOOPED), part)).body;
+        assert.ok(!('again' in steps.at(-1)!));
+    }
+    const alone = accepted(repeat_from(open_book(UPDATE), 'fern', { from: 'fern', rounds: 3 }));
+    assert.deepEqual(loop_arrows(alone.body.steps), [], 'the mark on its card says it');
+    const beside = accepted(for_directory(alone, 'fern', directories[2])).body.steps.at(-1)!;
+    assert.deepEqual(beside.kind === 'agent' && beside.again, { from: beside.id, rounds: 3 });
+});
+
+test('the arrow of a loop runs under its lowest card, and beside the cards where one stands under the first', () => {
+    const card = (x: number, y: number, height = 90) => ({ x, y, width: 240, height });
+    const numbers = (path: string) => [...path.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map(([, x, y]) => [Number(x), Number(y)] as const);
+    const [first, tall, last] = [card(0, 0), card(320, 0, 200), card(640, 0)];
+    const row = loop_curve(last, first, [first, tall, last]);
+    assert.ok(row.label.y > 200);
+    assert.deepEqual(row.tip, { x: 96, y: 91 });
+    assert.deepEqual([numbers(row.path)[0], numbers(row.path).at(-1)], [[784, 90], [96, 98]]);
+    const xs = numbers(row.path).map(([x]) => x);
+    assert.ok(Math.min(...xs) === 96 && Math.max(...xs) === 784, 'it stays between its ends');
+    // One above the other: past the lines forward, which turn beside the cards.
+    const below = card(0, 160);
+    const stacked = loop_curve(below, first, [first, below]);
+    assert.ok(Math.min(...numbers(stacked.path).map(([x]) => x)) < -30);
+    assert.deepEqual([numbers(stacked.path)[0], numbers(stacked.path).at(-1)], [[144, 250], [96, 98]]);
+    // A wrapped board turns at its right edge: the nearer side is that one.
+    const wrapped = loop_curve(card(0, 130), card(296, 0), [card(296, 130)]);
+    assert.ok(Math.max(...numbers(wrapped.path).map(([x]) => x)) > 536 + 30);
+    assert.ok(stacked.path.includes('NaN') === false && wrapped.path.includes('NaN') === false);
+});
+
+test('a loop says its most rounds, then the round it is in, then how it ended', () => {
+    const [loop] = playbook_loops(LOOPED.steps);
+    const said = LOOP_RUNS.map((run) => loop_readout(loop!, run));
+    assert.deepEqual(said, [
+        { text: 'up to 4×', tone: 'planned' },
+        { text: 'ROUND 2 / 4', tone: 'live' },
+        { text: 'GREEN · ROUND 3 / 4', tone: 'green' },
+        { text: 'STOPPED · ROUND 2 / 4', tone: 'stopped' },
+        { text: '4 rounds, not green', tone: 'spent' },
+    ]);
+    assert.deepEqual(loop_readout(loop!), said[0]);
+    const first = structuredClone(LOOP_RUNS[0]!);
+    first.steps[1]!.state = 'running';
+    assert.equal(loop_readout(loop!, first).text, 'ROUND 1 / 4');
+    assert.equal(loop_text(loop!, LOOPED.steps), '“Fix what is wrong” to “Taste it” can repeat, up to 4 rounds.');
+    assert.equal(loop_text({ ...loop!, from: 'taste' }, LOOPED.steps), '“Taste it” can repeat, up to 4 rounds.');
+});
+
+test('a step of a loop has one row per round, the newest first', () => {
+    const run = LOOP_RUNS[2]!;
+    const rows = (id: string) => step_rounds(loop_of(id, run)!, run.steps.find(({ step }) => step === id)!);
+    assert.deepEqual(rows('fix').map(({ round, now, stood }) => [round, now, stood.result]), [
+        [3, true, 'Halved the salt.'], [2, false, 'Lowered the heat.'], [1, false, 'Baked it.'],
+    ]);
+    assert.deepEqual(rows('look').map(({ stood }) => stood.state), ['done', 'skipped', 'done']);
+    for (const outside of ['mix', 'note']) assert.equal(loop_of(outside, run), undefined);
 });

@@ -5,7 +5,8 @@ import { mdiRobotOutline, mdiAccountOutline } from '@mdi/js';
 import { computed } from 'vue';
 import type { PlaybookRunStep, PlaybookStep } from '@tldrack/schemas/playbooks';
 import { use_canvas_pointer_drag } from '../agent-rack/useCanvasPointerDrag.ts';
-import { going_for, needs_text, MAX_STEP_WIDTH, STEP_WIDTH, step_width } from './board-model.ts';
+import LoopMark from './LoopMark.vue';
+import { going_for, needs_text, MAX_STEP_WIDTH, STEP_WIDTH, step_width, type LoopReadout } from './board-model.ts';
 import type { StepView } from './draft-view.ts';
 import { needs_operator } from './run-view.ts';
 
@@ -28,6 +29,8 @@ const props = defineProps<{
     proposed?: 'changed' | 'removed';
     /** The operator added it while the run was open. */
     joined?: boolean;
+    /** It ends a loop: what the loop says of itself. Left out where the arrow says it. */
+    loop?: LoopReadout;
     /** The pane that sent the page here works in its directory. */
     marked?: boolean;
 }>();
@@ -90,6 +93,7 @@ const caveats = computed(() => props.progress?.caveats.length ?? 0);
                 <span v-if="caveats" class="caveats">⚠ {{ caveats }} {{ caveats === 1 ? 'caveat' : 'caveats' }}</span>
                 <span v-if="!room && subs.length">{{ subs.length }} sub-steps</span>
             </span>
+            <LoopMark v-if="loop" :readout="loop" />
             <span v-if="needs" class="question">{{ needs }}</span>
         </span>
         <span v-for="sub in shown" :key="sub.n" class="branch">

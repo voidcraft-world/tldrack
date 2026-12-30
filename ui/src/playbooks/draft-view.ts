@@ -65,8 +65,11 @@ function value(step: PlaybookStep, field: StepField, titles: ReadonlyMap<string,
     if (field === 'position') return `${step.position.x}, ${step.position.y}`;
     if (step.kind === 'you') return null;
     if (field === 'artifact') return step.artifact ?? null;
-    if (field === 'again')
-        return step.again ? `From ${titles.get(step.again.from) ?? step.again.from}, up to ${step.again.rounds} rounds` : null;
+    if (field === 'again') {
+        if (!step.again) return null;
+        const { from, rounds } = step.again;
+        return `From ${from === step.id ? 'this step' : (titles.get(from) ?? from)}, up to ${rounds} rounds`;
+    }
     if (field === 'ask_first') return step.ask_first ? 'On' : 'Off';
     if (field === 'skills') return listed(step.skills.map((skill) => `/${skill}`));
     return field === 'caveats' || field === 'usual' ? listed(step[field]) : step[field];

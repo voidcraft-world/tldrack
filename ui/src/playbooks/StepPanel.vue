@@ -5,10 +5,15 @@ import {
     PLAYBOOK_INSTRUCTION_MAX,
     PLAYBOOK_LINES_MAX,
     PLAYBOOK_LINE_MAX,
+    PLAYBOOK_ROUNDS_MAX,
+    PLAYBOOK_ROUNDS_MIN,
     playbook_agent_step_schema,
+    playbook_loops,
+    type PlaybookAgain,
     type PlaybookStep,
 } from '@tldrack/schemas/playbooks';
 import SkillPicker from './SkillPicker.vue';
+import { ROUNDS_AT_FIRST } from './board-model.ts';
 import type { Skills } from './playbooks-client.ts';
 
 const props = defineProps<{
@@ -17,6 +22,10 @@ const props = defineProps<{
     directories: readonly string[];
     /** The skills its directory has. Undefined: they were not read. */
     offered?: Skills;
+    /** The steps that REPEAT FROM offers: `repeat_choices`. */
+    choices: PlaybookStep[];
+    /** Why the last change of that control was not applied. */
+    refused?: { at: 'again' | 'after'; why: string };
 }>();
 /** `typing`: the field a keystroke is in. */
 const emit = defineEmits<{
@@ -24,9 +33,11 @@ const emit = defineEmits<{
     after: [source: string, checked: boolean];
     look_up: [directory: string];
     repeat: [directory: string];
+    again: [again?: PlaybookAgain];
 }>();
 const directory_id = useId();
 const copy_id = useId();
+const from_id = useId();
 
 /** A saved directory that was removed from the list is still this step's. */
 const places = computed(() => {
@@ -70,6 +81,19 @@ function type_lines(field: Field) {
 function repeat(select: HTMLSelectElement) {
     if (select.value) emit('repeat', select.value);
     select.value = '';
+}
+
+const again = computed(() => (props.step.kind === 'agent' ? props.step.again : undefined));
+const ROUNDS = Array.from({ length: PLAYBOOK_ROUNDS_MAX - PLAYBOOK_ROUNDS_MIN + 1 }, (_, n) => n + PLAYBOOK_ROUNDS_MIN);
+/** The last step of the loop this one is inside. It can end none of its own. */
+const inside = computed(() => {
+    const loop = playbook_loops(props.steps).find(({ step, steps }) => step !== props.step.id && steps.includes(props.step.id));
+    return loop && props.steps.find(({ id }) => id === loop.step);
+});
+function set_again(next: PlaybookAgain, select: HTMLSelectElement, shown: string | number) {
+    // As with the boxes of Runs after: the model can refuse it, and only its answer decides what the control shows.
+    select.value = String(shown);
+    emit('again', next);
 }
 
 function toggle_after(id: string, input: HTMLInputElement) {
@@ -179,6 +203,50 @@ function type_artifact() {
             </template>
         </template>
         <p v-else>You do this step yourself.</p>
+        <div v-if="step.kind === 'agent'" class="again" role="group" aria-label="Loop">
+            <p v-if="inside && !again">It repeats with the loop that ends at “{{ inside.title }}”.</p>
+            <template v-else>
+                <label :for="from_id">Repeat from</label>
+                <select
+                    :id="from_id"
+                    :value="again?.from ?? ''"
+                    @change="
+                        set_again(
+                            { from: ($event.target as HTMLSelectElement).value, rounds: again?.rounds ?? ROUNDS_AT_FIRST },
+                            $event.target as HTMLSelectElement,
+                            again?.from ?? ''
+                        )
+                    "
+                >
+                    <option v-if="!again" value="" disabled>It runs once</option>
+                    <option v-for="one in choices" :key="one.id" :value="one.id">
+                        {{ one.id === step.id ? 'This step' : one.title }}
+                    </option>
+                </select>
+                <template v-if="again">
+                    <div class="rounds">
+                        <label
+                            >Rounds, at most
+                            <select
+                                :value="again.rounds"
+                                @change="
+                                    set_again(
+                                        { from: again.from, rounds: Number(($event.target as HTMLSelectElement).value) },
+                                        $event.target as HTMLSelectElement,
+                                        again.rounds
+                                    )
+                                "
+                            >
+                                <option v-for="count in ROUNDS" :key="count" :value="count">{{ count }}</option>
+                            </select>
+                        </label>
+                        <button type="button" class="board-btn" @click="emit('again')">Take the loop off</button>
+                    </div>
+                    <small>The first pass counts. After each round this step’s agent says whether another one is needed.</small>
+                </template>
+            </template>
+            <p v-if="refused?.at === 'again'" role="alert">{{ refused.why }}</p>
+        </div>
         <fieldset v-if="steps.length > 1">
             <legend>Runs after</legend>
             <template v-for="other in steps" :key="other.id">
@@ -191,6 +259,7 @@ function type_artifact() {
                     {{ other.title }}
                 </label>
             </template>
+            <p v-if="refused?.at === 'after'" role="alert">{{ refused.why }}</p>
         </fieldset>
     </aside>
 </template>
@@ -245,6 +314,24 @@ input[type='checkbox'] {
     height: 16px;
     margin: 0;
     flex: none;
+}
+.rounds {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 8px;
+}
+aside .rounds label {
+    flex: 1 1 110px;
+    margin-top: 12px;
+}
+.rounds button {
+    padding: 10px;
+}
+.again small {
+    display: block;
+    margin-top: 8px;
+    line-height: 1.5;
 }
 p {
     line-height: 1.5;

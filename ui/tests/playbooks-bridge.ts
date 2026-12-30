@@ -3,11 +3,13 @@
  * (`bridge/tldrack/playbooks/routes.py`), and a test moves the steps. The page reads every answer through the zod schemas, so
  * one that the real routes could not give fails there. The names are invented.
  */
+import exchange from '../../schemas/tests/fixtures/playbooks-exchange.json' with { type: 'json' };
 import {
     PLAYBOOK_FORMAT,
     playbook_action_schema,
     playbook_freed,
     playbook_joined,
+    playbook_run_schema,
     playbook_written_schema,
     type Playbook,
     type PlaybookAction,
@@ -47,6 +49,22 @@ export const SYNC = body_of('Sync pull requests', [
     { id: 'fern', kind: 'agent', title: 'Sync the client', directory: FERN, instruction: 'Refresh open pull requests.' },
     { id: 'cedar', kind: 'agent', title: 'Sync the docs', directory: CEDAR, instruction: 'Flag conflicts.', after: ['fern'] },
 ]);
+
+/** The loop of the contract's own example, `mix → (fix → look → taste) → note`, and its runs: before the first round, in the second,
+ *  green in the third, stopped in the second, and one that no round of the four made green. */
+export const LOOPED = playbook_written_schema.parse(exchange.bodies.looped.written);
+export const LOOP_RUNS: PlaybookRun[] = exchange.looping.map(({ run }) => playbook_run_schema.parse({ ...run, body: LOOPED }));
+LOOP_RUNS.push(spent_run(LOOP_RUNS[2]!));
+function spent_run(green: PlaybookRun): PlaybookRun {
+    const run = structuredClone(green);
+    const [loop] = run.loops!;
+    const third = structuredClone(loop!.past[1]!);
+    third.steps.forEach((step, at) => Object.assign(step, { started_at: step.started_at && step.started_at + 100, ended_at: step.ended_at + 100 }, at === 2 && { result: 'Not green: it is dry.' }));
+    Object.assign(loop!, { round: 4, ended: 'spent', past: [...loop!.past, { ...third, round: 3 }] });
+    for (const step of run.steps.slice(1, 4)) Object.assign(step, { started_at: step.started_at && step.started_at + 100, ended_at: step.ended_at! + 100 });
+    run.steps[3]!.result = 'Not green: it is still dry.';
+    return playbook_run_schema.parse(run);
+}
 
 type Answer = { status: number; body: unknown };
 const refused = (status: number, code: string, more: object = {}): Answer => ({

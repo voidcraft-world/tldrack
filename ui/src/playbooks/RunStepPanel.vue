@@ -2,13 +2,29 @@
 import { mdiCheck, mdiSkipNext, mdiRefresh, mdiClose } from '@mdi/js';
 import ToolButton from './ToolButton.vue';
 import ArtifactCard from './ArtifactCard.vue';
+import RunRounds from './RunRounds.vue';
+import StepNotes from './StepNotes.vue';
 import { computed, ref, watch } from 'vue';
-import { PLAYBOOK_LINE_MAX, playbook_done_schema, type PlaybookRunStep, type PlaybookStep } from '@tldrack/schemas/playbooks';
+import {
+    PLAYBOOK_LINE_MAX,
+    playbook_done_schema,
+    type PlaybookRunLoop,
+    type PlaybookRunStep,
+    type PlaybookStep,
+} from '@tldrack/schemas/playbooks';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import { going_for, needs_text } from './board-model.ts';
 import { ARM_MS, controls, needs_operator, session_closed, type StepPress } from './run-view.ts';
 
-const props = defineProps<{ step: PlaybookStep; progress: PlaybookRunStep; now: number; open: boolean; busy: boolean }>();
+/** `loop`: the one it is a step of. */
+const props = defineProps<{
+    step: PlaybookStep;
+    progress: PlaybookRunStep;
+    loop?: PlaybookRunLoop;
+    now: number;
+    open: boolean;
+    busy: boolean;
+}>();
 const emit = defineEmits<{ act: [action: StepPress, text?: string]; visit: [] }>();
 const buttons = computed(() => (props.open ? controls(props.progress, props.step) : []));
 const icons = { done: mdiCheck, skip: mdiSkipNext, retry: mdiRefresh, close: mdiClose };
@@ -63,23 +79,13 @@ function act(action: StepPress) {
         </div>
         <p v-if="armed" class="warning">This ends {{ session }}. Any work still running there will stop.</p>
         <p v-else-if="buttons.includes('close')">Close this session before retrying.</p>
-        <template v-if="progress.result">
-            <h2>Result</h2>
-            <p>{{ progress.result }}</p>
-        </template>
-        <template v-if="progress.caveats.length">
-            <h2>Caveats · {{ progress.caveats.length }}</h2>
-            <ul>
-                <li v-for="(caveat, index) in progress.caveats" :key="index">{{ caveat.text }} <b v-if="caveat.again">next run too</b></li>
-            </ul>
-        </template>
-        <template v-if="progress.sub_steps.length">
-            <h2>Sub-steps · {{ progress.sub_steps.length }}</h2>
-            <ol>
-                <li v-for="sub in progress.sub_steps" :key="sub.n">
-                    <b>{{ sub.state }}</b> {{ sub.text }}
-                </li>
-            </ol>
+        <RunRounds v-if="loop" :step="step" :loop="loop" :progress="progress" :now="now" />
+        <template v-else>
+            <template v-if="progress.result">
+                <h2>Result</h2>
+                <p>{{ progress.result }}</p>
+            </template>
+            <StepNotes :caveats="progress.caveats" :sub_steps="progress.sub_steps" />
         </template>
         <template v-if="progress.note">
             <h2>Your note</h2>
@@ -105,21 +111,18 @@ h3 {
     margin: 8px 0;
     font-size: 18px;
 }
-aside h2:not(:first-child) {
+aside :deep(h2:not(:first-child)) {
     margin-top: 20px;
     border-top: 1px solid var(--line);
     padding-top: 16px;
 }
-p,
-ol,
-ul {
+p {
     margin: 8px 0;
 }
 .lines {
     white-space: pre-line;
 }
-.state,
-b {
+.state {
     text-transform: uppercase;
     font: 600 12px var(--fui-mono);
     color: var(--accent);
@@ -135,8 +138,7 @@ b {
     background: color-mix(in srgb, var(--warn) 10%, var(--paper));
 }
 .urgent strong,
-.warning,
-ul li::marker {
+.warning {
     color: var(--warn);
 }
 .controls {
@@ -172,16 +174,5 @@ button {
 }
 .visit {
     margin-top: 6px;
-}
-ol,
-ul {
-    padding-left: 22px;
-}
-ul b {
-    display: block;
-    margin-top: 4px;
-}
-li {
-    margin-bottom: 8px;
 }
 </style>

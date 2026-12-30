@@ -3,6 +3,7 @@
  *  there yet, and it says what an agent would be told: that is what the operator approves. Owned by `proposals.ts`. */
 import { mdiAccountOutline, mdiRobotOutline } from '@mdi/js';
 import { Handle, Position } from '@vue-flow/core';
+import LoopMark from './LoopMark.vue';
 import ProposalHands from './ProposalHands.vue';
 import type { Ghost, Proposal } from './proposals.ts';
 
@@ -25,6 +26,7 @@ defineEmits<{ look: []; accept: []; join: [save: boolean]; dismiss: [] }>();
                 <span class="path">{{ ghost.step.directory }}</span>
                 <span class="told">{{ ghost.step.instruction || 'It has no instruction yet.' }}</span>
             </template>
+            <LoopMark v-if="ghost.loop" :readout="ghost.loop" />
         </button>
         <ProposalHands small :proposal="proposal" @accept="$emit('accept')" @join="$emit('join', $event)" @dismiss="$emit('dismiss')" />
     </div>
