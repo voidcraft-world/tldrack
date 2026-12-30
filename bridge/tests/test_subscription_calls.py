@@ -14,8 +14,9 @@ from pathlib import Path
 
 import pytest
 
-from tldrack import headless, rack_stats
+from tldrack import headless, main, rack_stats
 from tldrack.claude_cli import PlanLedger
+from tldrack.decision_secret import SECRET_HEADER, DecisionSecret
 from tldrack.profiles import Profile, ProfileRegistry
 from tldrack.subscription_calls import SubscriptionCalls
 
@@ -370,3 +371,51 @@ def test_off_in_mid_batch_ends_the_client_and_saves_no_vote(calls, cli, laya):
     voter.press(False)
     assert until(lambda: gone(seen["pid"]) and gone(seen["child"]))
     assert modules["lab_files"].read_votes(base, "opus")[0] == []
+
+
+@pytest.fixture
+def mounted(calls, monkeypatch, tmp_path):
+    """The Laya plugin as the bridge mounts it, with the bridge's own proof of who presses."""
+    plugins = []
+
+    def mount(secret):
+        monkeypatch.setenv(main.PLUGINS_ENV, str(PLUGIN))
+        found, _dirs = main.load_rack_plugins(
+            7681, 7682, "test", str(tmp_path), None, decision_secret=secret, subscription_calls=calls
+        )
+        plugins.append(found["laya"])
+        return found["laya"]
+
+    yield mount
+    for plugin in plugins:
+        plugin.close()
+
+
+def press_opus(plugin, on: bool, **headers) -> tuple[int, dict]:
+    sent = {"host": "127.0.0.1:7682", "origin": "http://127.0.0.1:7682", "content-type": "application/json", **headers}
+    status, body = plugin.handle_request("POST", "/votes", {}, {"voter": "opus", "on": on}, sent)
+    return status, body
+
+
+def test_only_the_operators_secret_switches_opus_on_and_off_needs_none(mounted, cli):
+    laya = mounted(DecisionSecret("the invented secret"))
+    header = SECRET_HEADER.lower()
+    for proof in ({}, {header: "a wrong one"}, {header: ""}):
+        status, body = press_opus(laya, True, **proof)
+        assert (status, body["code"]) == (403, "not_operator")
+        told = json.dumps(body).lower()
+        assert not any(word in told for word in ("secret", "header", "x-vc", "/", "origin")), "it names nothing that lifts it"
+    assert press_opus(laya, False)[1]["voters"]["opus"]["state"] == "off" and not cli.starts()
+
+    status, body = press_opus(laya, True, **{header: "the invented secret"})
+    assert status == 200 and body["voters"]["opus"]["state"] == "waiting_for_batch"
+    assert press_opus(laya, True)[0] == 403, "also while it is on"
+    status, body = press_opus(laya, False)
+    assert status == 200 and body["voters"]["opus"]["state"] == "off"
+
+
+def test_a_bridge_that_handed_over_no_secret_never_switches_opus_on(mounted):
+    laya = mounted(None)
+    for proof in ({}, {SECRET_HEADER.lower(): "None"}):
+        assert press_opus(laya, True, **proof)[1]["code"] == "not_operator"
+    assert press_opus(laya, False)[0] == 200
