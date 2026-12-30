@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import vue from '@vitejs/plugin-vue';
 import { defineConfig } from 'vite';
 
+import { mermaid_metadata } from './scripts/mermaid-build.ts';
 import { font_file_name } from './src/engine/terminal/terminal-fonts.ts';
 import { bench_results } from './src/evals/results-plugin.ts';
 
@@ -18,7 +19,11 @@ const page = (name: string): string => fileURLToPath(new URL(name, import.meta.u
 export default defineConfig({
     base: './',
     // The standalone pages use only the Composition API. Hosts build the exported sources with their own Vue settings.
-    plugins: [vue({ features: { optionsAPI: false } }), bench_results()],
+    plugins: [
+        vue({ features: { optionsAPI: false } }),
+        bench_results(),
+        { name: 'tldrack-mermaid-metadata', apply: 'build', enforce: 'pre', transform: mermaid_metadata },
+    ],
     // `@tldrack/schemas` is a link to `../schemas` in a checkout, which has no node_modules of
     // its own here: its `zod` is this package's, and there is exactly one copy in the bundle.
     resolve: { dedupe: ['zod'] },
