@@ -445,6 +445,59 @@ def test_spawn_auto_launches_the_picked_profile_and_stamps_the_real_id(spawner, 
     assert argv[18:24] == [";", "set-option", "-t", "=vc-2:", "@vc_profile", "claude-a"]
 
 
+def _auto_listings(h, monkeypatch, live, *, after_pick=lambda: None):
+    """POST /spawn on AUTO as `vc-2`, with `live()` as tmux's answer: how often tmux was listed. `after_pick` runs between
+    the pick and the name check."""
+    calls, listings = _record_tmux(monkeypatch), []
+    monkeypatch.setattr(main_module, "list_tmux_clients", dict)
+    monkeypatch.setattr(
+        main_module,
+        "list_tmux_sessions",
+        lambda: listings.append(1) or {name: {"title": "t", "attached": False} for name in live()},
+    )
+    pick = ProfileRegistry.pick_launch
+
+    def picked(self, *asked, **kinds):
+        found = pick(self, *asked, **kinds)
+        after_pick()
+        return found
+
+    monkeypatch.setattr(ProfileRegistry, "pick_launch", picked)
+    _with_body(h, {"name": "vc-2", "profile": "auto"})._handle_spawn()
+    return len(listings), [argv for argv in calls if argv[:2] == ["tmux", "new-session"]]
+
+
+def test_spawn_auto_lists_tmux_once_for_the_pick_and_the_name_check(spawner, monkeypatch):
+    spawner.store.set("vc-2", "attention", "old question")
+    listings, spawned = _auto_listings(spawner, monkeypatch, lambda: ["vc-1"])
+    assert spawner.recorded.status == 201 and listings == 1 and len(spawned) == 1
+    assert spawner.store.get("vc-2")["state"] == "unknown"  # the earlier occupant is still forgotten
+
+
+def test_spawn_auto_on_a_taken_name_is_409_and_forgets_nothing(spawner, monkeypatch):
+    spawner.store.set("vc-2", "attention", "a live question")
+    listings, spawned = _auto_listings(spawner, monkeypatch, lambda: ["vc-2"])
+    assert spawner.recorded.status == 409 and listings == 1 and spawned == []
+    assert spawner.store.get("vc-2")["state"] == "attention"
+
+
+def test_spawn_auto_lists_again_when_the_picks_listing_got_old(spawner, monkeypatch):
+    live = ["vc-1"]
+    monkeypatch.setattr(main_module, "PICK_LISTING_SECONDS", -1)
+    listings, spawned = _auto_listings(spawner, monkeypatch, lambda: live, after_pick=lambda: live.append("vc-2"))
+    assert spawner.recorded.status == 409 and listings == 2 and spawned == []
+
+
+def test_a_picks_listing_never_answers_a_later_request_on_its_thread(spawner, monkeypatch):
+    _auto_listings(spawner, monkeypatch, lambda: ["vc-1"])
+    monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: {"vc-2": {}})
+    # A pick that read nothing, and a named account: each lists tmux itself, and finds the name taken.
+    monkeypatch.setattr(ProfileRegistry, "pick_launch", lambda self, *_asked, **_kinds: "claude-a")
+    for profile in ("auto", "claude-a"):
+        _with_body(spawner, {"name": "vc-2", "profile": profile})._handle_spawn()
+        assert spawner.recorded.status == 409, profile
+
+
 def test_spawn_auto_with_a_first_prompt_picks_among_the_clis_that_take_one(spawner, monkeypatch):
     _record_tmux(monkeypatch)
     asked = []
@@ -845,6 +898,7 @@ def restorer(tmp_path):
     h.headers = {"Origin": "http://127.0.0.1:5173"}
     h.path = "/"
     h.records, h.closed, h.names, h.stars, h.pauses, h.tmp = records, closed, names, stars, pauses, tmp_path
+    h.registry = registry
     h.store, h.model_store = store, model_store
     return h
 
@@ -856,6 +910,102 @@ def _record_live(h, monkeypatch, name, cwd):
     )
     monkeypatch.setattr(main_module, "list_tmux_clients", dict)
     h.snapshot_payload()
+
+
+def test_spawn_auto_lists_again_when_a_name_moved_after_the_pick(restorer, monkeypatch):
+    live = ["vc-1"]
+
+    def renamed():
+        with restorer.records.moving_names():
+            live[:] = ["vc-2"]
+
+    restorer.path = "/spawn"
+    listings, spawned = _auto_listings(restorer, monkeypatch, lambda: live, after_pick=renamed)
+    assert restorer.recorded.status == 409 and listings == 2 and spawned == []
+
+
+def _another(h, body):
+    """A second request to the same bridge, as another connection would make it: its handler, not yet run."""
+    other = object.__new__(type(h))
+    other.recorded = Recorder()
+
+    def _send_json(status, answer):
+        other.recorded.status, other.recorded.body = status, answer
+
+    other._send_json = _send_json
+    other.headers, other.path = {"Origin": h.headers["Origin"]}, "/spawn"
+    return _with_body(other, body)
+
+
+def _settle_in(h, name):
+    """What the stores learn of a session that has just begun."""
+    h.store.set(name, "busy", "the first prompt")
+    h.stars.set(name, True)
+    h.names.adopt(name, "first-title", named=True)
+    h.model_store.set(name, "claude-opus-4-8")
+    h.records.observe_live([{"session": name, "live": True, "cwd": str(h.tmp), "profile": "claude-a"}], lambda _p: "claude")
+
+
+def _known(h, name):
+    return (
+        h.store.get(name)["state"],
+        name in h.stars.get_all(),
+        h.names.get_all().get(name),
+        h.model_store.get_all().get(name) is not None,
+        h.records.get(name) is not None,
+    )
+
+
+SETTLED = ("busy", True, "first-title", True, True)
+
+
+@pytest.mark.parametrize("door", ["spawn", "plugin"])
+def test_a_launch_that_took_the_name_after_the_pick_is_kept_whole(restorer, monkeypatch, door):
+    live = ["vc-1"]
+
+    def first():
+        if door == "spawn":
+            other = _another(restorer, {"name": "vc-2", "profile": "claude-a"})
+            other._handle_spawn()
+            assert other.recorded.status == 201
+        else:  # a plugin runs tmux itself: the bridge sees only that it asked for the command
+            restorer.registry.spawn_argv("claude-a", "vc-2", str(restorer.tmp))
+        live.append("vc-2")
+        _settle_in(restorer, "vc-2")
+
+    _listings, spawned = _auto_listings(restorer, monkeypatch, lambda: live, after_pick=first)
+    assert restorer.recorded.status == 409
+    assert len(spawned) == (1 if door == "spawn" else 0), "only the first launch reached tmux"
+    assert _known(restorer, "vc-2") == SETTLED
+
+
+@pytest.mark.parametrize("profile", ["auto", "claude-a"])
+def test_a_launch_of_a_name_that_is_starting_is_409_and_forgets_nothing(restorer, monkeypatch, profile):
+    # tmux does not list the first session yet, so no listing could say that the name is taken.
+    second = _another(restorer, {"name": "vc-2", "profile": profile})
+    _record_tmux(monkeypatch)
+    monkeypatch.setattr(main_module, "list_tmux_clients", dict)
+    ran = []
+
+    def tmux(argv, **_kwargs):
+        ran.append(argv)
+        if len(ran) == 1:
+            _settle_in(restorer, "vc-2")
+            second._handle_spawn()
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", tmux)
+    _another(restorer, {"name": "vc-2", "profile": "claude-a"})._handle_spawn()
+    assert second.recorded.status == 409 and len(ran) == 1
+    assert _known(restorer, "vc-2") == SETTLED
+
+
+def test_a_start_of_another_name_leaves_the_picks_listing_good(restorer, monkeypatch):
+    def another():
+        restorer.registry.spawn_argv("claude-a", "vc-9", str(restorer.tmp))
+
+    listings, spawned = _auto_listings(restorer, monkeypatch, lambda: ["vc-1"], after_pick=another)
+    assert restorer.recorded.status == 201 and listings == 1 and len(spawned) == 1
 
 
 def test_a_hook_records_the_conversation_and_only_a_user_exit_clears_it(restorer, monkeypatch):

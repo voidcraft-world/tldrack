@@ -1011,3 +1011,31 @@ test('a stream the bridge refused (503: all its slots are taken) is asked for ag
     await p.timed_tick(STREAM_REOPEN_MS);
     assert.equal(opened, 2);
 });
+
+test('reaugment puts a pending row into the last answer and takes it back, with no request and no tracker step', async () => {
+    let pending: string | null = null;
+    const { ingestor, calls, snapshots } = harness({
+        routes: { '/snapshot': { body: { sessions: [status({ session: 'b' })] } } },
+        deps: { augment_sessions: (rows) => (pending ? [...rows, status({ session: pending, state: 'unknown' })] : rows) },
+    });
+    const shown = (): string[] => ingestor.last_snapshot()!.sessions.map((row) => row.session);
+    ingestor.reaugment(); // before the first answer: nothing to put a row into
+    assert.equal(ingestor.last_snapshot(), null);
+    await ingestor.tick();
+    const before = structuredClone(ingestor.trackers());
+    const answered = calls.length;
+
+    pending = 'a';
+    ingestor.reaugment();
+    ingestor.reaugment();
+    assert.deepEqual(shown(), ['a', 'b']);
+    assert.equal(ingestor.last_snapshot()!.sessions[0]!.display, 'unknown');
+    assert.deepEqual(ingestor.known_sessions().sort(), ['a', 'b'], 'the name is not handed out twice');
+
+    pending = null;
+    ingestor.reaugment();
+    assert.deepEqual(shown(), ['b']);
+    assert.deepEqual(ingestor.trackers(), before);
+    assert.equal(calls.length, answered);
+    assert.equal(snapshots.length, 1);
+});
