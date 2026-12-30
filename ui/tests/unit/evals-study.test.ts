@@ -52,6 +52,7 @@ test('inside and proven points stay above tied misses without changing the reado
     const block = fixture().panels[0].blocks[0];
     assert.ok(block.block === 'ensembles');
     const first = block.systems[0];
+    assert.equal(first.kind, undefined);
     for (const standing of ['inside', 'proven'] as const) {
         const marks: Mark[] = study_charts({
             ...block,

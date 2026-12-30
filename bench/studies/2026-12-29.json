@@ -1,0 +1,116 @@
+{
+  "v": 1,
+  "generated_at": "2026-12-30T05:24:07Z",
+  "commit": "92710971e12192b2c877ac60b72bc7bd259f513b",
+  "blocks": [
+    {
+      "block": "ensembles",
+      "protocol": {
+        "id": "study.drawn.q2.378bacdb8b93",
+        "study": "final-main",
+        "question_version": 2,
+        "question_set": "asked",
+        "asked": ["q", "outside.2", "read", "offer.2"],
+        "cut": "own",
+        "deals": 1,
+        "miss_limit": 5,
+        "description": "One operator graded a random sample blind. Each system used its frozen questions and cut. Only tuned Kev-0.8B was inside on the measured rate. None was proven."
+      },
+      "dataset": {"name": "drawn", "kind": "operator_graded", "turns": 189, "open": 66, "done": 123, "needs_you": 25, "conversations": 168, "provisional": null},
+      "interval": {"level": 0.95, "counts": "clopper_pearson", "scores": "conversation_bootstrap", "resamples": 2000, "seed": 20261222},
+      "left_out": 0,
+      "without_near": false,
+      "winner": "kev-0.8b-tuned",
+      "systems": [
+        {
+          "kind": "checks",
+          "name": "kev-0.8b-tuned",
+          "standing": "inside",
+          "misses": {"count": 3, "n": 66, "value": 4.55, "lo": 0.95, "hi": 12.71},
+          "checked": {"count": 35, "n": 123, "value": 28.46, "lo": 20.69, "hi": 37.29},
+          "misses_without_near": {"count": 3, "n": 41}
+        },
+        {
+          "kind": "checks",
+          "name": "floor",
+          "standing": "over",
+          "misses": {"count": 5, "n": 66, "value": 7.58, "lo": 2.51, "hi": 16.8},
+          "checked": {"count": 19, "n": 123, "value": 15.45, "lo": 9.56, "hi": 23.07}
+        },
+        {
+          "kind": "checks",
+          "name": "laya-kev-4b-cascade",
+          "standing": "over",
+          "misses": {"count": 6, "n": 66, "value": 9.09, "lo": 3.41, "hi": 18.74},
+          "checked": {"count": 41, "n": 123, "value": 33.33, "lo": 25.09, "hi": 42.4}
+        },
+        {
+          "kind": "checks",
+          "name": "laya-outside",
+          "standing": "over",
+          "misses": {"count": 8, "n": 66, "value": 12.12, "lo": 5.38, "hi": 22.49},
+          "checked": {"count": 49, "n": 123, "value": 39.84, "lo": 31.12, "hi": 49.05}
+        },
+        {
+          "kind": "checks",
+          "name": "laya-live",
+          "standing": "over",
+          "misses": {"count": 8, "n": 66, "value": 12.12, "lo": 5.38, "hi": 22.49},
+          "checked": {"count": 37, "n": 123, "value": 30.08, "lo": 22.14, "hi": 39.0},
+          "running": {"count": 0, "n": 41},
+          "auc": {"value": 0.739, "lo": 0.655, "hi": 0.82}
+        },
+        {
+          "kind": "checks",
+          "name": "laya-lower-cut",
+          "standing": "over",
+          "misses": {"count": 8, "n": 66, "value": 12.12, "lo": 5.38, "hi": 22.49},
+          "checked": {"count": 33, "n": 123, "value": 26.83, "lo": 19.24, "hi": 35.57}
+        },
+        {
+          "kind": "checks",
+          "name": "kev-4b-offer",
+          "standing": "over",
+          "misses": {"count": 9, "n": 66, "value": 13.64, "lo": 6.43, "hi": 24.31},
+          "checked": {"count": 37, "n": 123, "value": 30.08, "lo": 22.14, "hi": 39.0}
+        }
+      ]
+    },
+    {
+      "block": "gap",
+      "protocol": {
+        "id": "study.gap.q2.3bc94d204f58",
+        "study": "final-main",
+        "question_version": 2,
+        "question_set": "alone",
+        "asked": ["q"],
+        "cut": "own",
+        "deals": 1,
+        "miss_limit": 5,
+        "description": "The same open-work question on the public invented suite and one operator's blind grades. AUC measures ranking across cuts."
+      },
+      "datasets": {
+        "invented": {"name": "golden", "kind": "invented", "turns": 200, "open": 100, "done": 100, "needs_you": null, "conversations": 200, "provisional": null},
+        "operator_graded": {
+          "name": "drawn",
+          "kind": "operator_graded",
+          "turns": 189,
+          "open": 66,
+          "done": 123,
+          "needs_you": 25,
+          "conversations": 168,
+          "provisional": null
+        }
+      },
+      "interval": {"level": 0.95, "counts": "clopper_pearson", "scores": "conversation_bootstrap", "resamples": 2000, "seed": 20261222},
+      "systems": [
+        {
+          "kind": "auc",
+          "name": "kev-4b",
+          "invented": {"turns": 200, "auc": {"value": 0.966, "lo": 0.939, "hi": 0.987}},
+          "operator_graded": {"turns": 189, "auc": {"value": 0.694, "lo": 0.612, "hi": 0.77}}
+        }
+      ]
+    }
+  ]
+}

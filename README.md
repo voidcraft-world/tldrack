@@ -261,13 +261,55 @@ Choosing one opens its board with the matching directory marked **Your pane**. I
 Laya reviews finished turns locally. Your grades tune it on your machine; 40 labels, with at least
 10 of each kind, are enough for a first fine-tune. `tldrack laya status` shows your progress.
 
-The [November 26, 2026 comparison](bench/results/2026-11-26.json) in the chart above scores Laya,
-Claude Opus 5.5 and Claude Fable 5.2 on the same 183 held-out turns. The [December 6 ROC](docs/evals/figures/roc.light.png)
-covers 207 turns and focuses on Laya variants. Most labels came from models. The turns stay private.
-The reproducible public suite contains 200 invented cases.
-
 Your notes tune it too: a short markdown file where you say what you care about, which the teacher reads
 when it labels (`lab/README.md` § Operator notes).
+
+### How much work did a ✅ hide?
+
+On 189 real turns written for the operator, drawn at random and graded blind, Laya put a ✅ on
+**8 of the 66 turns that were still running or needed the operator** (12 per 100, 95% interval
+5 to 22) and on 37 of the 123 that were finished (30%, 22 to 39). All 8 of those misses were
+turns that needed the operator. None was a turn with an agent still running (0 of 41).
+
+One of seven systems, a Kev-0.8B fine-tuned on a Mac, stayed inside our limit of 5 misses per
+100 open turns. It missed 3 of 66 (4.5 per 100, 95% interval 0.9 to 12.7) and checked off
+35 of 123 finished turns (28%, 21 to 37). **That does not prove it safe.** On turns from
+conversations no model had trained near, it was over the limit, missing 3 of 41.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/evals/figures/missed-work.dark.png">
+    <img src="docs/evals/figures/missed-work.light.png" width="832" alt="Misses on open turns against checks on finished turns. Only tuned Kev-0.8B met the measured limit. No system proved it could stay inside.">
+  </picture>
+</p>
+
+*[Blind final test](bench/studies/2026-12-29.json) · 189 turns graded by one operator.
+Questions and thresholds were fixed before grading. Exact 95% intervals treat turns as
+independent, though some share a conversation.*
+
+### Do invented turns predict real ones?
+
+Kev-4B scores an AUC of **0.97 on our 200 invented turns** and **0.69** (0.61 to 0.77)
+on 189 real turns drawn at random and graded blind. AUC measures how well the model ranks
+open turns above finished ones across thresholds.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/evals/figures/gap.dark.png">
+    <img src="docs/evals/figures/gap.light.png" width="832" alt="Kev-4B with the usual open-work question. AUC fell from 0.966 on invented turns to 0.694 on blind operator grades.">
+  </picture>
+</p>
+
+*[Same open-work question](bench/studies/2026-12-29.json) · 200 invented turns and 189
+turns graded blind by one operator. The 95% intervals resample whole conversations.
+The Kev-4B “offer” variant in the first chart used a different question.*
+
+Fine-tuned Laya scored **0.74 AUC** (95% interval 0.66 to 0.82) on the blind sample.
+Its **0.822** in the [November 26, 2026 comparison](bench/results/2026-11-26.json) above comes
+from 183 held-out turns with mostly model-made labels. Claude Opus 5.5 and Claude Fable 5.2
+answered those same turns. The [December 6 ROC](docs/evals/figures/roc.light.png) covers
+207 turns and focuses on Laya variants. Most labels in that comparison also came from models.
+The real turns stay private. The [public suite](lab/golden/agent-open-work.jsonl) contains only invented cases.
 
 [Results and caveats](docs/VERIFIER.md) · [Reproduce](docs/REPRODUCE.md) ·
 [Model card](docs/MODEL_CARD.md) · [All evals](docs/evals/)

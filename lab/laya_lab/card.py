@@ -9,7 +9,8 @@ the bounds a preview must keep to be shown: owned by `plugins/laya/laya_bridge/c
 numbers were measured, so the digest binds the suite the numbers were read against. It is never written anywhere:
 the suite already lives in this checkout under `lab/golden/`.
 
-ONE PROTOCOL. Every model number the card prints comes from the newest `bench/results/<date>.json` in this checkout,
+ONE PROTOCOL. The separate blind study (with_study) is a dated note, outside the headline.
+Every headline number comes from the newest `bench/results/<date>.json` in this checkout,
 `bench.py`'s one protocol: the headline (`HEADLINE_KINDS`, held-out and golden) in `VERIFIER.md`, and the base model's
 golden row in `REPRODUCE.md` as what its command must print, since that command IS the bench's (`bench.REPRODUCE`) run
 on an empty store. A results file counts only while its golden set is the public suite as it stands (`bench_numbers`
@@ -547,6 +548,33 @@ def reproduce(found: dict[str, Any] | None = None) -> str:
     return "\n".join(lines)
 
 
+def with_study(name: str, text: str) -> str:
+    """Append the separately reviewed study to a rendered card without refreshing its live measurements."""
+    heading = "## Blind decision study"
+    notes = {
+        VERIFIER: (
+            "One operator graded a random sample blind. At the live cut, Laya missed 8 of 66 open turns "
+            "(12 per 100, exact 95% interval 5 to 22) and checked 37 of 123 finished turns (30%, 22 to 39). "
+            "All eight misses needed the operator. Only tuned Kev-0.8B was inside the measured limit, "
+            "and no system proved it could stay inside. This separate test leaves the bench headline unchanged."
+        ),
+        MODEL_CARD: (
+            "A ✅ can hide a decision even when the agent has stopped. In one operator’s blind sample, "
+            "all eight of live Laya’s misses needed the operator. AUC was 0.74 on 189 turns "
+            "(95% conversation bootstrap interval 0.66 to 0.82). The [November comparison]"
+            "(../bench/results/2026-11-26.json) measured 0.822 on 183 turns with mostly model-made labels."
+        ),
+        REPRODUCE: (
+            "The command above scores base Laya on invented turns. The separate Kev-4B comparison used "
+            "the usual open-work question on 200 invented turns and 189 real turns graded blind by one operator. "
+            "Only aggregates are public. Run `npm run export:evals` in `ui/` to redraw both study charts. "
+            "The real turns, grades and local fine-tunes are required to repeat the blind measurements."
+        ),
+    }
+    link = "[Study results](../bench/studies/2026-12-29.json) · [Models and methods](../lab/README.md#what-the-decision-studies-found)"
+    return f"{text.rstrip()}\n\n{heading}\n\n{notes[name]}\n\n{link}\n"
+
+
 def build(base: Path, *, at: str | None = None) -> tuple[dict[str, Any], list[str]]:
     """The preview (the four texts, their digest, and whether the card may be written), and what it waits on."""
     measured = metrics(base)
@@ -565,6 +593,8 @@ def build(base: Path, *, at: str | None = None) -> tuple[dict[str, Any], list[st
         REPRODUCE: reproduce(found),
         MODEL_CARD: model_card(base),
     }
+    for name in WRITTEN:
+        outgoing[name] = with_study(name, outgoing[name])
     digest = hashlib.sha256(json.dumps(outgoing, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     waiting = []
     if k["n"] < READY_PAIRS or k["kappa"] is None:

@@ -68,6 +68,7 @@ describe('the blind final test', () => {
     const [final, ...others] = [...boards].reverse();
     assert.equal(final!.dataset.kind, 'operator_graded');
     for (const system of final!.systems) {
+      assert.ok(system.kind === undefined);
       assert.ok(system.miss_upper! >= system.misses.value!, system.name);
       assert.ok(system.auc_by_grade!.needs_you && system.auc_by_grade!.running && system.auc === null);
       assert.equal(system.standing === 'proven', system.miss_upper! <= STUDY_MISS_LIMIT, system.name);
@@ -178,7 +179,9 @@ describe('the study contract', () => {
     const ungraded = copy();
     const inside = study_blocks(ungraded, 'ensembles').find((one) => one.dataset.kind === 'operator_graded')!;
     const place = inside.systems.findIndex((system) => system.standing === 'inside');
-    inside.systems[place]!.ungraded = 1;
+    const row = inside.systems[place]!;
+    assert.ok(row.kind === undefined);
+    row.ungraded = 1;
     refused(ungraded, `blocks.${at}.systems.${place}.standing`);
   });
 
@@ -211,5 +214,25 @@ describe('the study contract', () => {
     const board = block_at(nobody, 'ensembles');
     board.block.winner = 'nobody';
     refused(nobody, `blocks.${board.at}.winner`);
+  });
+});
+
+describe('the published comparison', () => {
+  const published = new URL('../../bench/studies/2026-12-29.json', import.meta.url);
+  const study = studyResultsSchema.parse(JSON.parse(readFileSync(published, 'utf8')));
+
+  it('keeps the checks separate from full rankings and the AUCs separate from operating points', () => {
+    const final = study_blocks(study, 'ensembles')[0]!;
+    assert.ok(final.systems.every((row) => row.kind === 'checks'));
+    const gap = study_blocks(study, 'gap')[0]!;
+    assert.ok(gap.systems.every((row) => row.kind === 'auc'));
+    for (const key of ['vs_served', 'auc_by_grade', 'latency']) {
+      const file = structuredClone(study);
+      (file.blocks[0]!.systems[0] as Loose)[key] = null;
+      refused(file, 'blocks.0.systems.0');
+    }
+    const copy = structuredClone(study);
+    study_blocks(copy, 'gap')[0]!.systems[0]!.invented.turns++;
+    refused(copy, 'blocks.1.systems.0');
   });
 });

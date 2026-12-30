@@ -324,7 +324,36 @@ by `laya_lab/stack.py` — see the note there.
 
 ## Hosted models, Kev and Laya on the same decisions
 
-Run from `lab/`. This opt-in study is separate from `bench`, the verifier card and promotion.
+### What the decision studies found
+
+[Published results](../bench/studies/2026-12-29.json) · [Charts](../docs/evals/) ·
+[How to read the marks](../README.md#local-review)
+
+Only the original invented suite and one operator’s blind grades appear in these results.
+Earlier grades helped choose questions, training runs and thresholds. Those comparisons
+were exploratory and cannot establish a winner.
+
+| Study | Outcome | Evidence |
+|---|---|---|
+| Questions, combinations and routing | No alternative proved it could keep misses within the limit. Asking Laya about outside delays and sending uncertain cases to Kev-4B both exceeded it. | Final test · `laya-outside`, `laya-kev-4b-cascade` |
+| Fine-tuning Kev | The smaller fine-tune qualified for the blind test. The larger fine-tune failed the selection rule. Only the smaller one met the measured limit in the final test, and it missed 3 of 41 open turns after excluding conversations close to training. | Final test · `kev-0.8b-tuned` and `misses_without_near` |
+| Blind final test | Live Laya missed 8 of 66 open turns and checked 37 of 123 finished turns. All its misses needed the operator. No system proved it could stay within the limit. | Final test · `laya-live` and the other frozen systems |
+| Invented versus real | The usual question ranked open turns much better on the invented suite. Kev-4B’s AUC was 0.97 there and 0.69 on the blind grades. | Gap · `kev-4b` |
+
+The final test used each system’s frozen cut. `floor` counts words. `laya-lower-cut`
+changes only the ✅ threshold. `kev-4b-offer` asks whether only an offer to do more remains.
+The [win rule](#the-win-rule) applies to checks at a particular threshold. AUC describes
+ranking across thresholds. Neither comparison establishes a replacement for live Laya.
+
+Local runs used [Kev-0.8B](https://huggingface.co/jaredpalmer/kev-0.8b/tree/bf75a6a8848ea6960ff2ed108d9ed44c2941174f)
+and [Kev-4B](https://huggingface.co/jaredpalmer/kev-4b/tree/6cfce5c2fa4b4bd64026336ab649c5ca78857d52).
+`laya_lab/kev_server.py` pins both adapters and their Qwen3.5 bases.
+The hosted comparison models (`hosted-1.13`, `hosted-1.14` and `hosted-1.16`) saw only invented turns.
+Their answers played no part in training.
+
+### Running a study
+
+Run from `lab/`. This opt-in study is separate from `bench` and promotion.
 
 ```bash
 uv run laya-lab study collect --run study1 --study roster --voter rules --private
