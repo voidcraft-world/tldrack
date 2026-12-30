@@ -8,7 +8,7 @@ import './rack-preview-dialog.css';
  * who holds each, its PR and its CI. The title opens the plan's own page; a chip opens it at that step.
  *
  * While the plan's body is on its way (`kind: 'unread'`) the card is its head: the title, the count, the page and the mark. The
- * chart comes in below it. Why it is asked for only now: owned by `plan-poller.ts` — see the note there.
+ * chart comes in below it. Which plans are here before their card is: owned by `plan-poller.ts` — see the note there.
  *
  * A LEAD whose document is not a tldrack plan (`kind: 'run'`) still gets a card: its run's steps,
  * and the one command that draws the chart.

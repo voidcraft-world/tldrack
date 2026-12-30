@@ -10,7 +10,7 @@
  * on each plan), and which plan step a run step delivers arrives on the run step (`plan_step`). This
  * file only joins what the bridge said, so the card cannot disagree with the plan's own page.
  *
- * Which plans the rack holds, and that one alone is held whole: owned by `plan-poller.ts` — see the note there. How they
+ * Which plans the rack holds, and which few of them whole: owned by `plan-poller.ts` — see the note there. How they
  * are asked for: `plan-reads.ts`.
  *
  * A poll, not a snapshot key, like `lead-client.ts`: `GET /plans` on an older bridge answers 404,
@@ -229,6 +229,18 @@ export function followed_key(plans: RackPlans | null | undefined, lead: LeadStat
     const lineage = row.lineage?.id;
     if (run) return rows.find(({ key }) => key === run.plan_key)?.key ?? null;
     return lineage ? (rows.find(({ followers }) => followers.includes(lineage))?.key ?? null) : null;
+}
+
+/** The keys of the plans that the live rows follow, each once, by the row that reported last. */
+export function followed_by_live(
+    plans: RackPlans,
+    lead: LeadState | null | undefined,
+    rows: readonly (PlanRow & { live?: boolean; age_seconds: number | null })[]
+): string[] {
+    const live = rows.filter((row) => row.live !== false);
+    const age = (row: { age_seconds: number | null }): number => row.age_seconds ?? Number.MAX_VALUE;
+    live.sort((a, b) => age(a) - age(b));
+    return [...new Set(live.map((row) => followed_key(plans, lead, row)))].filter((key) => key !== null);
 }
 
 /** What an opened row follows. Null for a row in no run that follows no plan. */

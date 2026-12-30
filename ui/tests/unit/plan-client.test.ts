@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import {
+    followed_by_live,
     followed_key,
     followed_plan,
     handle_plan_action,
@@ -158,6 +159,15 @@ describe('which plan a row follows', () => {
             assert.deepEqual(head, { kind: 'unread', failed, title, done, owed, run: of_run, reviewed, completed_at, offers_completed });
             assert.deepEqual(Object.keys(plan).sort(), ['has_page', 'key', 'path', 'synced_at']);
         }
+    });
+
+    test('what the live rows follow: each plan once, by the row that reported last, and none of a row that ended', () => {
+        const row = (more: object, age_seconds: number | null, live = true) => ({ ...more, age_seconds, live });
+        const other = { lineage: { id: 'other' } };
+        const plans = { ...in_part(null), plans: in_part(null).plans.map((plan) => (plan.key === OTHER ? { ...plan, followers: ['other'] } : plan)) };
+        assert.deepEqual(followed_by_live(plans, lead, [row(rows.lead, 90), row(other, 30), row(rows.worker, 5), row({}, 1)]), [KEY, OTHER]);
+        assert.deepEqual(followed_by_live(plans, lead, [row(rows.lead, null), row(other, 30)]), [OTHER, KEY]);
+        assert.deepEqual(followed_by_live(plans, lead, [row(rows.lead, 1, false), row(other, 30)]), [OTHER]);
     });
 
     test('a run that ended leaves its lead on the plan it last pushed, and a forgotten plan leaves a run on its own steps', () => {

@@ -1,6 +1,6 @@
 /**
- * The opened row's plan through the transport the page really runs (`rack-http-transport.ts`): what a press on a row asks the
- * bridge for, and that the payload it is drawn from never has another row's plan. The rules themselves: `plan-poller.test.ts`.
+ * The live rows' plans through the transport the page really runs (`rack-http-transport.ts`): what the page asks the bridge for,
+ * what a press on a row finds, and that the payload it is drawn from never has another row's plan. The rules themselves: `plan-poller.test.ts`.
  */
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,7 +19,7 @@ async function flush(): Promise<void> {
     for (let turn = 0; turn < 12; turn += 1) await new Promise((resolve) => setImmediate(resolve));
 }
 
-test('a press asks for that row\'s plan at once, a worker and its lead share one, and no closed plan is ever read', async () => {
+test('a live row opens with its plan, a worker and its lead share one, and a plan no live row follows is never read', async () => {
     const saved = { document: globalThis.document, window: globalThis.window, fetch: globalThis.fetch };
     const target = { addEventListener: () => {}, removeEventListener: () => {} };
     Object.assign(globalThis, { document: { ...target, hidden: false, visibilityState: 'visible' }, window: { ...target } });
@@ -27,6 +27,7 @@ test('a press asks for that row\'s plan at once, a worker and its lead share one
     const plans = new Map([RUN_PLAN, OWN_PLAN, CLOSED].map((key) => [key, { revision: `r-${key}`, completed_at: null as number | null }]));
     const names = { follower: 'solo' };
     const bodies: string[] = [];
+    const ever = new Set<string>();
     let held: (() => void)[] | null = null;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         const { pathname, searchParams } = new URL(String(input));
@@ -63,6 +64,7 @@ test('a press asks for that row\'s plan at once, a worker and its lead share one
             return Response.json({ ...answers.list, revision, plans: rows });
         }
         bodies.push(key);
+        ever.add(key);
         const { revision, completed_at } = plans.get(key)!;
         const body = { ...answers.detail, key, revision, plan: { ...answers.detail.plan, key, completed_at, plan: base } };
         if (held) await new Promise<void>((resolve) => held!.push(resolve));
@@ -84,27 +86,36 @@ test('a press asks for that row\'s plan at once, a worker and its lead share one
         await flush();
         return [at_once, card()];
     };
+    /** The page has a moment: without `requestIdleCallback` that is a timer, and only this moves the clock. */
+    const rest = async () => {
+        mock.timers.tick(1);
+        await flush();
+    };
     try {
         await flush();
-        await press('plain');
-        assert.deepEqual(bodies.splice(0).filter((key) => key !== RUN_PLAN), [], 'the page opens on the first row, the lead');
-        assert.deepEqual(await press('lead'), [['unread', RUN_PLAN], ['plan', RUN_PLAN]]);
-        assert.deepEqual(await press('worker'), [['plan', RUN_PLAN], ['plan', RUN_PLAN]]);
-        assert.deepEqual(await press('solo'), [['unread', OWN_PLAN], ['plan', OWN_PLAN]]);
-        assert.deepEqual(await press('plain'), [null, null]);
-        assert.deepEqual(bodies.splice(0), [RUN_PLAN, OWN_PLAN]);
+        assert.deepEqual([bodies.splice(0), card()], [[RUN_PLAN], ['plan', RUN_PLAN]], 'the page opens on the lead');
 
-        // Three presses before one body came.
+        // Presses before the page had a moment to read ahead, and before one body came.
+        plans.set(RUN_PLAN, { revision: 'r-moved', completed_at: null });
+        await press('plain');
         held = [];
-        for (const session of ['lead', 'solo', 'lead']) await press(session);
-        assert.deepEqual([bodies.splice(0), card()], [[RUN_PLAN, OWN_PLAN], ['unread', RUN_PLAN]]);
-        held[1]!();
-        await flush();
-        assert.deepEqual(card(), ['unread', RUN_PLAN]);
-        held[0]!();
+        for (const session of ['solo', 'plain', 'solo']) await press(session);
+        assert.deepEqual([bodies.splice(0), card()], [[OWN_PLAN], ['unread', OWN_PLAN]]);
+        await press('worker');
+        assert.deepEqual(card(), ['plan', RUN_PLAN]);
+        for (const go of held.splice(0)) go();
         held = null;
         await flush();
-        assert.deepEqual(card(), ['plan', RUN_PLAN]);
+        assert.deepEqual(card(), ['plan', RUN_PLAN], 'the slow body is of another row');
+
+        // From then on every live row opens with its plan, in the first frame, and nothing is asked for.
+        for (let turn = 0; turn < 4; turn += 1) await rest();
+        bodies.splice(0);
+        for (const [session, key] of [['lead', RUN_PLAN], ['solo', OWN_PLAN], ['worker', RUN_PLAN], ['solo', OWN_PLAN]] as const) {
+            assert.deepEqual(await press(session), [['plan', key], ['plan', key]]);
+        }
+        assert.deepEqual(await press('plain'), [null, null]);
+        assert.deepEqual(bodies, []);
 
         // The session is renamed: its lineage is the same, and so is its plan.
         await press('solo');
@@ -121,7 +132,7 @@ test('a press asks for that row\'s plan at once, a worker and its lead share one
         const { plans: drawn } = seen.at(-1)!;
         assert.equal(drawn && 'opened' in drawn && drawn.opened?.completed_at, 5);
         assert.deepEqual(bodies, [OWN_PLAN]);
-        for (const { plans: each } of seen) assert.equal(!!each && 'opened' in each && each.opened?.key === CLOSED, false);
+        assert.deepEqual([...ever].sort(), [RUN_PLAN, OWN_PLAN], `${CLOSED} is in the list and nobody follows it`);
     } finally {
         transport.dispose();
         mock.timers.reset();

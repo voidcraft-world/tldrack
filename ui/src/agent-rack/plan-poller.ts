@@ -1,17 +1,24 @@
 /**
- * What the rack holds of the bridge's plans: a light row for each, and one plan whole, the one the opened row follows.
+ * What the rack holds of the bridge's plans: a light row for each, and whole the few that its live rows follow.
  *
  * WHY. A rack with a library of plans was sent every body when any of them moved, and read, compared and kept them all to draw
- * one card. A row that is closed has no card, so nobody asks for its plan's body.
+ * one card. A plan that no live row follows has no card on this page, so nobody asks for its body until one is opened.
  *
- * TWO READS. The list is polled (`?list=1`). The body is asked for (`?key=`) as soon as another plan is the opened one, and again
- * when the list says that plan moved. A poll reads both before it says anything, so a plan that moved is one repaint. How
- * they are asked and what an older bridge answers: owned by `plan-reads.ts` — see the note there.
+ * READ AHEAD. The click that opens a row also starts its terminal's page on this page's own main thread, so a body asked for by
+ * the click is back in milliseconds and drawn long after. So the bodies are here before it: of the plans that live rows follow
+ * (`followed`), `HELD_MAX` at most, the opened one first and then the most recently active. They are read one at a time while the
+ * page is idle, each once for a revision that the list names. A body goes when no live row follows its plan, or more active ones
+ * need its place. When there are more plans than places, who gets one is settled at each poll and not at each repaint: rows trade
+ * places all the time.
  *
- * WHICH BODY IS SHOWN. One, and only while its plan is the opened one: another plan opened drops it, so no row ever shows the last
- * row's plan, and an answer that lands for a plan or a revision that is no longer wanted is thrown away. Until the body is there
- * the card has the plan's row (`RackPlans`), which says how much is done and never what. While a newer revision is on its way the
- * one before it stays; when that read fails it goes, because the list has said that it is old.
+ * THE OPENED ONE WAITS FOR NOTHING. Its body is asked for at once when it is not here (`look`), whatever else is being read, and
+ * a poll that finds it moved reads it before it says anything: the change is one repaint.
+ *
+ * WHICH BODY IS SHOWN. The opened plan's own, or none: until it is here the card has the plan's row (`RackPlans`), which says how
+ * much is done and never what. While a newer revision is on its way the one before it stays. When that read fails it goes, because
+ * the list has said that it is old, and so does the body of a plan that the bridge forgot. An answer about another revision than
+ * the list names now is thrown away. How the reads are asked and what an older bridge answers: owned by `plan-reads.ts` — see
+ * the note there.
  *
  * EVERY PLAN WHOLE is still a rack's plans: a host may send that in its payload, and an older bridge answers so. It is passed on
  * as it came, and nothing is asked for.
@@ -24,8 +31,12 @@ import { create_plugin_poller, poller_io, type PluginPoller } from './plugin-pol
 import type { BaseUrl, FetchImpl, PollerIoDeps } from './worktree-client.ts';
 
 const PLANS_POLL_MS = 4000;
+/** Bodies held at most, the opened one among them. */
+export const HELD_MAX = 8;
+/** A page that is never idle still reads ahead, this long after it wanted to. */
+const IDLE_WITHIN_MS = 1000;
 
-/** Every plan in part, and the opened one whole. A row is a summary: it has no step, and is never passed on as a plan. */
+/** Every plan in part, and the opened one whole. The others that are held whole are not in it: no row draws them. A plan's row is a summary: it has no step, and is never passed on as a plan. */
 export interface PlansInPart {
     plans: PlanListRow[];
     /** Null while no plan is opened, and until the opened one's body is here. */
@@ -47,6 +58,10 @@ export interface PlansPollerDeps extends PollerIoDeps {
     wanted: () => boolean;
     /** The key of the plan the opened row follows, or null (`plan-client.ts` `followed_key`). */
     opened: (plans: RackPlans) => string | null;
+    /** The keys of the plans that live rows follow, the most recently active first. Null when that is not known now. */
+    followed: (plans: RackPlans) => readonly string[] | null;
+    /** Run this when the page has nothing better to do. Default: the browser's own idea of that, where it has one. */
+    when_idle?: (run: () => void) => void;
     poll_interval_ms?: number;
 }
 
@@ -57,9 +72,13 @@ export interface PlansPoller extends PluginPoller<RackPlans> {
     look: () => void;
 }
 
+function browser_idle(run: () => void): void {
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: IDLE_WITHIN_MS });
+    else setTimeout(run, 0);
+}
+
 /** A body, and the row that it answers. Its own revision may be newer than that row's: the list then catches up with it. */
 interface Held {
-    key: string;
     row: string | null;
     revision: string | null;
     plan: SyncedPlan;
@@ -67,34 +86,42 @@ interface Held {
 
 export function create_plans_poller(deps: PlansPollerDeps): PlansPoller {
     const { do_fetch } = poller_io(deps);
+    const when_idle = deps.when_idle ?? browser_idle;
     /** The last list, kept while the bridge does not answer: it may say that nothing moved since. */
-    let list: { revision: string; rows: PlanListRow[] } | null = null;
+    let list: { revision: string; rows: Map<string, PlanListRow> } | null = null;
     let full: PlansState | null = null;
     let reachable = false;
     let opened_key: string | null = null;
-    let held: Held | null = null;
-    /** The row whose body did not come. Only the next poll asks again: a repaint does not. */
-    let failed: PlanListRow | null = null;
-    /** Reads on their way, by plan and revision, so a row opened twice is asked for once. */
+    /** The plans of live rows to hold, in the order to read them. */
+    let ahead: readonly string[] = [];
+    const held = new Map<string, Held>();
+    /** The revision whose body did not come, by plan. Only a poll asks again, and only for the opened one. */
+    const failed = new Map<string, string | null>();
+    /** Reads on their way, by plan and revision, so a body wanted twice is asked for once. */
     const reads = new Map<string, Promise<void>>();
+    let reading_ahead = false;
     /** Who follows which plan: the handoff rows, and which plan a row follows. Of an older bridge's answer, all of it. */
     let followed = '';
     /** `visible()` when the rack last drew. */
     let shown = '';
 
+    const shown_body = (): Held | undefined => (opened_key === null ? undefined : held.get(opened_key));
+
     function state(): RackPlans | null {
         if (!reachable) return null;
         if (full) return full;
-        return list && { plans: list.rows, opened: held?.plan ?? null, opened_failed: failed !== null };
+        if (!list) return null;
+        const opened_failed = opened_key !== null && failed.has(opened_key);
+        return { plans: [...list.rows.values()], opened: shown_body()?.plan ?? null, opened_failed };
     }
 
-    /** What the rack can SEE, as `signature` in `plugin-poller.ts`. A plan that nobody opened may move without a repaint: only
+    /** What the rack can SEE, as `signature` in `plugin-poller.ts`. A plan that is not opened may move without a repaint: only
      *  who follows it shows. The opened one is told by its body, and by its row until that is here. */
     function visible(): string {
         if (!reachable) return '';
-        const body = held && `body ${held.revision ?? held.plan.synced_at}`;
-        const row = full ? '' : (body ?? list?.rows.find(({ key }) => key === opened_key)?.revision ?? '');
-        return [followed, opened_key, row, failed !== null].join('\n');
+        const body = shown_body();
+        const row = body ? `body ${body.revision ?? body.plan.synced_at}` : row_of(opened_key)?.revision;
+        return [followed, opened_key, row, opened_key !== null && failed.has(opened_key)].join('\n');
     }
 
     function show(): void {
@@ -104,28 +131,66 @@ export function create_plans_poller(deps: PlansPollerDeps): PlansPoller {
         deps.on_change();
     }
 
-    /** Take what `opened` says now, and drop what is held of any other plan. */
+    function row_of(key: string | null): PlanListRow | undefined {
+        return full || !reachable || key === null ? undefined : list?.rows.get(key);
+    }
+
+    /** The row of the plan `key` when its body is not here, or is older than the row. */
+    function unread(key: string | null): PlanListRow | null {
+        const row = row_of(key);
+        const body = row && held.get(row.key);
+        return row && !(body && (body.row === row.revision || body.revision === row.revision)) ? row : null;
+    }
+
+    const has_failed = (row: PlanListRow): boolean => failed.has(row.key) && failed.get(row.key) === row.revision;
+    const is_wanted = (key: string): boolean => key === opened_key || ahead.includes(key);
+
+    /** Take what `opened` says now. */
     function turn_to_opened(): void {
         const plans = state();
         if (!plans) return; // the bridge is away: which plan is opened is not known, and what is held may still be the one
-        opened_key = deps.opened(plans);
-        if (held?.key !== opened_key) held = null;
-        if (failed?.key !== opened_key) failed = null;
+        const key = deps.opened(plans);
+        if (key === opened_key) return;
+        if (key !== null) failed.delete(key); // the read ahead of it may have failed: opened, it is asked for again
+        opened_key = key;
+        drop_unwanted();
     }
 
-    /** The row of the opened plan when its body is not here, or is older than the row. */
-    function unread(): PlanListRow | null {
-        const row = full || !reachable ? undefined : list?.rows.find(({ key }) => key === opened_key);
-        return row && !(held && (held.row === row.revision || held.revision === row.revision)) ? row : null;
+    /** Settle which bodies to hold. */
+    function turn_to_followed(): void {
+        const plans = state();
+        if (!plans) return;
+        const live = full ? [] : deps.followed(plans);
+        if (!live) return;
+        const opened = live.filter((key) => key === opened_key);
+        // An opened plan that no live row follows takes one of the places.
+        const places = HELD_MAX - (opened_key !== null && opened.length === 0 ? 1 : 0);
+        ahead = [...opened, ...live.filter((key) => key !== opened_key)].slice(0, places);
+        drop_unwanted();
     }
 
-    function take(row: PlanListRow, before: Held | null, read: PlanDetailRead | null): void {
-        if (read?.kind === 'plan') held = { key: row.key, row: row.revision, revision: read.revision, plan: read.plan };
-        else if (read?.kind === 'unchanged' && before) held = { ...before, row: row.revision };
-        else held = null;
-        failed = read === null ? row : null;
+    function drop_unwanted(): void {
+        for (const key of [...held.keys(), ...failed.keys()]) {
+            if (is_wanted(key) && row_of(key)) continue;
+            held.delete(key);
+            failed.delete(key);
+        }
+        // Opened since that was settled, a plan that no live row follows takes the place of the least active.
+        if (opened_key !== null && !ahead.includes(opened_key) && ahead.length === HELD_MAX) {
+            held.delete(ahead[HELD_MAX - 1]);
+            ahead = ahead.slice(0, HELD_MAX - 1);
+        }
+    }
+
+    function take(row: PlanListRow, before: Held | undefined, read: PlanDetailRead | null): void {
+        failed.delete(row.key);
+        if (read?.kind === 'plan') held.set(row.key, { row: row.revision, revision: read.revision, plan: read.plan });
+        else if (read?.kind === 'unchanged' && before) held.set(row.key, { ...before, row: row.revision });
+        else held.delete(row.key);
+        if (read === null) failed.set(row.key, row.revision);
         // The plan went after the list was read. The next list says so too: a plan that goes moves its revision.
-        if (read?.kind === 'gone' && list) list = { ...list, rows: list.rows.filter(({ key }) => key !== row.key) };
+        if (read?.kind === 'gone') list?.rows.delete(row.key);
+        drop_unwanted();
     }
 
     /** Ask for the body of `row`, unless it is on its way. Resolves once it was taken or thrown away. */
@@ -133,27 +198,42 @@ export function create_plans_poller(deps: PlansPollerDeps): PlansPoller {
         const id = `${row.key} ${row.revision}`;
         const on_its_way = reads.get(id);
         if (on_its_way) return on_its_way;
-        const before = held;
+        const before = held.get(row.key);
         const read = fetch_plan_detail(deps.base_url, row.key, before?.revision, fetch_impl)
             .then((answer) => {
-                const now = unread();
-                if (now?.key === row.key && now.revision === row.revision) take(row, before, answer);
+                if (is_wanted(row.key) && unread(row.key)?.revision === row.revision) take(row, before, answer);
             })
             .finally(() => reads.delete(id));
         reads.set(id, read);
         return read;
     }
 
+    /** Read the next body that is wanted and not here, once the page is idle, then the one after it. */
+    function read_ahead(): void {
+        const next = (): PlanListRow | undefined =>
+            deps.wanted() ? (ahead.map(unread).find((row) => row !== null && !has_failed(row)) ?? undefined) : undefined;
+        if (reading_ahead || !next()) return;
+        reading_ahead = true;
+        when_idle(() => {
+            const row = next(); // what was wanted when this was asked for may be read, or no longer followed
+            void Promise.resolve(row && read_body(row, do_fetch)).then(() => {
+                reading_ahead = false;
+                if (row) show();
+                read_ahead();
+            });
+        });
+    }
+
     async function read_list(fetch_impl: FetchImpl): Promise<void> {
         const read = await fetch_plan_list(deps.base_url, list?.revision, fetch_impl);
         reachable = read !== null;
         if (read?.kind === 'list') {
-            [list, full] = [{ revision: read.revision, rows: read.plans }, null];
+            [list, full] = [{ revision: read.revision, rows: new Map(read.plans.map((row) => [row.key, row])) }, null];
             // Sorted: the bridge lists the newest push first, and no row shows that order.
             followed = JSON.stringify(read.plans.map(({ key, followers }) => [key, ...[...followers].sort()].join()).sort());
         }
         if (read?.kind === 'full') {
-            [list, full, held, failed] = [null, read.state, null, null];
+            [list, full] = [null, read.state];
             followed = JSON.stringify(read.state);
         }
     }
@@ -164,9 +244,11 @@ export function create_plans_poller(deps: PlansPollerDeps): PlansPoller {
         fetch: async (fetch_impl) => {
             await read_list(fetch_impl);
             turn_to_opened();
-            const row = unread();
+            turn_to_followed();
+            const row = unread(opened_key);
             if (row) await read_body(row, fetch_impl);
             show();
+            read_ahead();
             return null;
         },
         signature: () => '',
@@ -179,8 +261,11 @@ export function create_plans_poller(deps: PlansPollerDeps): PlansPoller {
         look: () => {
             turn_to_opened();
             shown = visible();
-            const row = unread();
-            if (row && row !== failed && deps.wanted()) void read_body(row, do_fetch).then(show);
+            const row = unread(opened_key);
+            if (row && !has_failed(row) && deps.wanted()) void read_body(row, do_fetch).then(show);
+            // While there is a place for each, a row that starts or stops following is taken at once.
+            if (ahead.length < HELD_MAX - 1) turn_to_followed();
+            read_ahead();
         },
     };
 }

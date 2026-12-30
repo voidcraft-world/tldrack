@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 
-import { in_part, create_plans_poller, type RackPlans } from '../../src/agent-rack/plan-poller.ts';
+import { HELD_MAX, in_part, create_plans_poller, type RackPlans } from '../../src/agent-rack/plan-poller.ts';
 import { create_plugin_poller } from '../../src/agent-rack/plugin-poller.ts';
 import type { SyncedPlan } from '@tldrack/schemas/plan.ts';
 
@@ -15,13 +15,13 @@ const [A, B] = ['aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb'];
 
 /** Every request in flight answers: `setImmediate` runs after them. */
 async function settle(): Promise<void> {
-    for (let turn = 0; turn < 8; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    for (let turn = 0; turn < 60; turn += 1) await new Promise((resolve) => setImmediate(resolve));
 }
 
-/** A bridge that mirrors A and B, and a rack on it that opens one of them. */
-function rack() {
-    const mirror = new Map([A, B].map((key) => [key, { title: `${key[0]}1`, followers: [] as string[], rev: 1 }]));
-    const now = { opened: null as string | null, hidden: false, down: false, old: false, bodies_down: false, life: 1 };
+/** A bridge that mirrors `keys`, and a rack on it that opens one of them. Its live rows follow `now.live`. */
+function rack(keys: readonly string[] = [A, B]) {
+    const mirror = new Map(keys.map((key) => [key, { title: `${key[0]}1`, followers: [] as string[], rev: 1 }]));
+    const now = { opened: null as string | null, live: [] as string[] | null, idle: true, hidden: false, down: false, old: false, bodies_down: false, life: 1 };
     const asked: string[] = [];
     /** While this is a list, an answer for one plan waits in it, made as it was when it was asked for. */
     let waiting: (() => void)[] | null = null;
@@ -39,7 +39,7 @@ function rack() {
             const told = { format: answers.detail.format, key, revision: revision(key) };
             return known === told.revision ? { ...told, unchanged: true } : { ...told, plan: whole(key) };
         }
-        const told = { format: answers.list.format, revision: `${now.life};${keys.map(revision).join()}` };
+        const told = { format: answers.list.format, revision: `${now.life};${[...mirror].map(([each, { rev }]) => each[0]! + rev).join('')}` };
         if (known === told.revision) return { ...told, unchanged: true };
         const row = answers.list.plans[0];
         return { ...told, plans: keys.map((each) => ({ ...row, key: each, revision: revision(each), ...mirror.get(each)! })) };
@@ -54,12 +54,15 @@ function rack() {
         return Response.json(body);
     };
     let painted = 0;
+    const idle: (() => void)[] = [];
     const poller = create_plans_poller({
         base_url: (path) => `http://bridge${path}`,
         fetch_impl,
         on_change: () => (painted += 1),
         wanted: () => !now.hidden,
         opened: ({ plans }) => plans.find(({ key }) => key === now.opened)?.key ?? null,
+        followed: ({ plans }) => now.live?.filter((each) => plans.some(({ key }) => key === each)) ?? null,
+        when_idle: (run) => (now.idle ? setImmediate(run) : idle.push(run)),
     });
     const said = (plans: RackPlans | null): string | null => {
         if (!plans) return null;
@@ -89,6 +92,11 @@ function rack() {
             await settle();
             return painted - before;
         },
+        /** The page has time for one thing. */
+        rest: async () => {
+            idle.shift()?.();
+            await settle();
+        },
         hold: () => (waiting = []),
         /** Let the held answer number `at` go, or every one from now on. */
         release: async (at?: number) => {
@@ -102,7 +110,7 @@ function rack() {
     };
 }
 
-describe('the opened plan, and no other', () => {
+describe('plans that no live row follows', () => {
     test('a closed plan is never asked for, and the opened one once', async () => {
         const { poller, open, card, asked, paints, push } = rack();
         assert.equal(await paints(() => poller.tick()), 1);
@@ -133,7 +141,7 @@ describe('the opened plan, and no other', () => {
         assert.equal(card(), 'a1');
     });
 
-    test('one body is kept: back on A it is read again, and until then the card has no steps of B', async () => {
+    test('none is kept once another is opened: back on A it is read again, and until then the card has no steps of B', async () => {
         const { poller, open, card, asked } = rack();
         await poller.tick();
         for (const key of [A, B]) {
@@ -149,6 +157,161 @@ describe('the opened plan, and no other', () => {
         assert.equal(card(), 'unread');
         await settle();
         assert.deepEqual(asked(), []);
+    });
+});
+
+describe('read ahead for the live rows', () => {
+    const MANY = Array.from({ length: HELD_MAX + 3 }, (_, at) => at.toString(16).repeat(16));
+    const names = (keys: readonly string[]): string[] => keys.map((key) => key[0]!);
+
+    test('the bodies are here before a row is opened, so it opens with its plan, and back again', async () => {
+        const { now, poller, open, card, asked, paints } = rack();
+        now.live = [B, A];
+        assert.equal(await paints(() => poller.tick()), 1, 'a body that is not shown is no repaint');
+        assert.deepEqual(asked(), ['list', 'b', 'a']);
+        for (const key of [A, B, A]) {
+            open(key);
+            assert.equal(card(), `${key[0]}1`, 'in the first frame');
+        }
+        await poller.tick();
+        assert.deepEqual(asked(), ['list']);
+    });
+
+    test('a plan that moves is one read, and one that no live row follows is none', async () => {
+        const { now, poller, open, card, asked, paints, push } = rack(MANY);
+        now.live = MANY.slice(0, 3);
+        await poller.tick();
+        await paints(() => open(MANY[0]!));
+        asked();
+        push(MANY[1]!, { title: 'moved' });
+        push(MANY[7]!);
+        assert.equal(await paints(() => poller.tick()), 0);
+        assert.deepEqual(asked(), ['list', '1?']);
+        push(MANY[0]!, { title: 'opened moved' });
+        assert.equal(await paints(() => poller.tick()), 1);
+        assert.equal(await paints(() => poller.tick()), 0);
+        assert.deepEqual(asked(), ['list', '0?', 'list']);
+        open(MANY[1]!);
+        assert.equal(card(), 'moved');
+    });
+
+    test('one at a time and only while the page is idle; the opened one goes first', async () => {
+        const { now, poller, open, card, asked, rest, hold, release } = rack(MANY);
+        now.live = MANY.slice(0, 4);
+        now.idle = false;
+        await poller.tick();
+        await settle();
+        assert.deepEqual(asked(), ['list']);
+        await rest();
+        assert.deepEqual(asked(), ['0']);
+        hold();
+        await rest();
+        await rest();
+        assert.deepEqual(asked(), ['1'], 'the next waits for this one');
+        open(MANY[3]!);
+        await settle();
+        assert.deepEqual(asked(), ['3']);
+        await release();
+        assert.equal(card(), '31');
+        await rest();
+        await rest();
+        assert.deepEqual(asked(), ['2']);
+    });
+
+    test('eight at most: the opened one, then the most recently active', async () => {
+        const { now, poller, open, card, asked } = rack(MANY);
+        const [last, unfollowed] = [MANY[HELD_MAX]!, MANY[HELD_MAX + 2]!];
+        now.live = MANY.slice(0, HELD_MAX + 1);
+        await poller.tick();
+        await settle();
+        assert.deepEqual(asked(), ['list', ...names(MANY.slice(0, HELD_MAX))]);
+        // Rows trade places between two polls: nothing is read for it.
+        now.live = [last, ...MANY.slice(0, HELD_MAX)];
+        poller.look();
+        await settle();
+        assert.deepEqual(asked(), []);
+        await poller.tick();
+        await settle();
+        assert.deepEqual(asked(), ['list', last[0]]);
+        open(MANY[HELD_MAX - 1]!);
+        assert.equal(card(), 'unread', 'the least active gave its place');
+        await settle();
+        open(unfollowed);
+        await settle();
+        await poller.tick();
+        await settle();
+        const reads = asked();
+        assert.deepEqual(reads.filter((each) => each === unfollowed[0]), [unfollowed[0]]);
+        open(MANY[0]!);
+        assert.equal(card(), '01');
+    });
+
+    test('a row that starts following is read for at once, and one that stops lets its body go', async () => {
+        const { now, poller, open, card, asked } = rack();
+        await poller.tick();
+        now.live = [A];
+        poller.look();
+        await settle();
+        assert.deepEqual(asked(), ['list', 'a']);
+        now.live = null; // the rows are not known: nobody is known to have stopped
+        poller.look();
+        now.live = [];
+        poller.look();
+        now.live = [A];
+        poller.look();
+        await settle();
+        assert.deepEqual(asked(), ['a']);
+        open(A);
+        now.live = [];
+        await poller.tick();
+        assert.equal(card(), 'a1', 'the opened one stays, whoever follows it');
+    });
+
+    test('forgotten: its body goes. Failed: it is not asked for again until it moves or is opened', async () => {
+        const { now, mirror, poller, open, card, asked, push } = rack();
+        now.live = [A, B];
+        await poller.tick();
+        await settle();
+        mirror.delete(A);
+        await poller.tick();
+        open(A);
+        assert.equal(card(), 'unread');
+        now.bodies_down = true;
+        push(B);
+        for (let poll = 0; poll < 3; poll += 1) {
+            await poller.tick();
+            await settle();
+        }
+        assert.deepEqual(asked(), ['list', 'a', 'b', 'list', 'list', 'b?', 'list', 'list']);
+        now.bodies_down = false;
+        open(B);
+        assert.equal(card(), 'unread');
+        await settle();
+        assert.equal(card(), 'b1');
+    });
+
+    test('a hidden page reads nothing, not even what it had queued, and an older bridge is asked for no body', async () => {
+        const { now, poller, asked, rest } = rack();
+        now.live = [A, B];
+        now.idle = false;
+        await poller.tick();
+        now.hidden = true;
+        await rest();
+        poller.look();
+        await rest();
+        assert.deepEqual(asked(), ['list']);
+        now.hidden = false;
+        poller.look();
+        await rest();
+        assert.deepEqual(asked(), ['a']);
+        now.old = true;
+        now.idle = true;
+        await poller.tick();
+        await rest();
+        await rest();
+        poller.look();
+        await settle();
+        assert.deepEqual(asked(), ['list']);
     });
 });
 

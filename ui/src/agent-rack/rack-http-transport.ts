@@ -70,7 +70,7 @@ import { create_chat_search } from './chat-search.ts';
 import { create_repo_owner } from './repo-owner.ts';
 import { follow_focus, take_addressed_session } from './rack-focus.ts';
 import { create_lead_poller, handle_lead_action, type LeadActionDeps } from './lead-client.ts';
-import { followed_key, handle_plan_action } from './plan-client.ts';
+import { followed_by_live, followed_key, handle_plan_action } from './plan-client.ts';
 import { create_plans_poller } from './plan-poller.ts';
 import { mounted_plugin_fetch } from './plugin-poller.ts';
 import { is_service_session } from '../engine/terminal/service-sessions.ts';
@@ -257,14 +257,19 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
         on_change: () => emit(),
         wanted: () => !document.hidden,
     });
-    /** The plans the bridge mirrors, and the opened row's whole (`plan-poller.ts`). */
+    /** The plans the bridge mirrors, and whole those that the live rows follow (`plan-poller.ts`). */
     const plans = create_plans_poller({
         base_url: url,
         on_change: () => emit(),
-        wanted: () => !document.hidden,
+        wanted: () => !disposed && !document.hidden,
         opened: (held) => {
             const row = ingestor.last_snapshot()?.sessions.find(({ session }) => session === focused);
             return row ? followed_key(held, lead.state(), row) : null;
+        },
+        followed: (held) => {
+            const snapshot = ingestor.last_snapshot();
+            // Without the bridge's word on the rows nobody is known to have stopped following.
+            return snapshot?.reachable ? followed_by_live(held, lead.state(), snapshot.sessions) : null;
         },
     });
     /** The search box's chat half: asked here, debounced, carried back on the payload (`chat-search.ts`). */
