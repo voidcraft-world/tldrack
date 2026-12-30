@@ -6,7 +6,12 @@
  *
  * WHAT IS READ. While the page is on screen: the list, the one playbook that is shown when the bridge has a newer version of
  * it, its run while that is open, and the drafts of a change to it. Every POLL_MS, and while its run is open or a session that
- * was asked about it is there also on the bridge's own events, at most once in EVENT_GAP_MS. An event says that something changed and nothing of what, so it is a reason to read and is never drawn.
+ * was asked about it is there also when the bridge says that one of these answers changed (its `playbooks` hint:
+ * `bridge/tldrack/playbooks/engine.py` THE BOARD IS TOLD). A hint says nothing of what changed, so it is a reason to read and is
+ * never drawn. The first is read at once and those that follow within EVENT_GAP_MS by one more read. The poll goes on: not all
+ * is hinted at, and a bridge that predates the hint sends none.
+ *
+ * A READ THAT WAS OUT WHEN A HINT CAME may have left the bridge before the change, so one more follows it (`owed`).
  *
  * SAVING. Every change is saved SAVE_AFTER_MS after the last one, one save at a time. What was typed goes only when the
  * operator says so:
@@ -239,7 +244,8 @@ interface Held {
 }
 
 export interface PlaybooksDeskDeps extends SectionBrowserDeps {
-    /** The bridge's events, until the returned function is called. Null: there is no stream, and the poll carries it. */
+    /** Told of each `playbooks` hint, and once when the stream opens, until the returned function is called. Null: there is no
+     *  stream, and the poll carries it. */
     events: (on_event: () => void) => (() => void) | null;
     set_timeout?: (fn: () => void, ms: number) => unknown;
     clear_timeout?: (handle: unknown) => void;
@@ -338,7 +344,10 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
     let save_timer: unknown = null;
     let event_timer: unknown = null;
     let stop_events: (() => void) | null = null;
-    let read_at = -Infinity;
+    /** When a hint was last read for. A poll does not count: a step that is done right after one is still shown at once. */
+    let heard_at = -Infinity;
+    /** A hint came while a read was out. */
+    let owed = false;
 
     const reads = create_section_reads({
         ...deps,
@@ -459,7 +468,6 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
     }
 
     async function poll(): Promise<void> {
-        read_at = now();
         const get = () => reads.read(PLAYBOOKS_ROUTE, '', playbook_list_reply_schema);
         await reads.ask_quiet('list', get, (result) => {
             const closed = reads.closed([result]);
@@ -479,6 +487,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             }
         });
         watch_events();
+        catch_up();
     }
 
     /** A draft never changes, so it is read once. So is what it changes, which comes with the rev that is there now. */
@@ -521,7 +530,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         const { id, row } = one;
         if (id === null || row === null) return;
         if (one.editor === null || (row.rev > one.rev && !is_dirty(one) && one.out === null)) {
-            void reads.ask_quiet(
+            const asked = reads.ask_quiet(
                 'playbook',
                 () => read_playbook(id),
                 (result) => {
@@ -534,6 +543,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
                     }
                 }
             );
+            void asked.then(catch_up);
         }
         const rev = one.rev;
         // A sibling run starting or finishing must never redirect STOP or a step action.
@@ -546,7 +556,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         // The action answers with a newer run. A fresh read follows even when the answer was lost.
         if (one.acting) return;
         const get = () => reads.read(PLAYBOOKS_ROUTE, playbooks_query({ run }), playbook_run_reply_schema);
-        void reads.ask_quiet('run', get, (result) => {
+        const asked = reads.ask_quiet('run', get, (result) => {
             if (one.acting || failed(result) || result.kind !== 'ok' || result.reply.run?.id !== run) return;
             // A RUN whose answer was lost did start.
             if (is_open(result.reply.run) && (recovered || (!one.pending_start && one.problem === MAY_HAVE_STARTED))) {
@@ -558,6 +568,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             if (rev !== one.rev) read_shown(one);
             watch_events();
         });
+        void asked.then(catch_up);
     }
 
     function failed(result: Read<unknown>): boolean {
@@ -584,10 +595,23 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         event_timer = later(
             () => {
                 event_timer = null;
+                if (is_reading()) {
+                    owed = true;
+                    return;
+                }
+                heard_at = now();
                 void poll();
             },
-            Math.max(0, read_at + EVENT_GAP_MS - now())
+            Math.max(0, heard_at + EVENT_GAP_MS - now())
         );
+    }
+
+    const is_reading = (): boolean => ['list', 'run', 'playbook'].some(reads.is_out);
+
+    function catch_up(): void {
+        if (!owed || is_reading() || !reads.may_ask()) return;
+        owed = false;
+        heard();
     }
 
     // ── saving ───────────────────────────────────────────────────────────────
@@ -656,7 +680,8 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
                 one.save = { status: 'saving' };
                 one.out = send_save(one, one.editor.body).finally(() => {
                     one.out = null;
-                    // A list that was asked for before this save says less than what is known now.
+                    // A list that was asked for before this save says less than what is known now. A hint may have asked for it.
+                    owed ||= is_reading();
                     reads.drop();
                     changed();
                 });

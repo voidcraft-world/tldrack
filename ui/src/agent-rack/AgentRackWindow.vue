@@ -1335,6 +1335,7 @@ onBeforeUnmount(() => {
                 :style="{ left: 'var(--rail)', top: 'var(--tools)' }"
                 :target="board"
                 :sessions="stale || frozen ? undefined : payload?.sessions"
+                :heard="stale || frozen ? undefined : (payload?.playbooks_heard ?? 0)"
                 @select="show_terminal"
                 @close="board = null"
             />

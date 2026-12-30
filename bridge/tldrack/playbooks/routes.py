@@ -9,6 +9,8 @@ WHAT IS ADDED TO A STORED RUN. What a step waits for, why it is held and what it
 and from one look at tmux for each reply, whatever it holds, a refusal's run included. When tmux cannot be read, a step that
 has a session says nothing of it: `gone` would be a guess.
 
+EVERY CHANGE IS TOLD TO THE BOARD once it is stored, so another page that shows it reads again (engine.py, THE BOARD IS TOLD).
+
 A CHANGE OF A RUN IS TOLD AT ONCE. RUN, STOP, DONE, SKIP and RETRY send the snapshot event, with none of a run's text in it,
 and wake the engine: it starts the first steps, those that a settled step freed, the one that is tried again, or those that
 waited for a directory which a stopped run let go of. A session that is closed tells of itself, as every close does.
@@ -201,27 +203,27 @@ class PlaybookRoutes:
         action, store = check_action(body), self.engine.store
         said = action["action"]
         if said == "save":
-            return {"playbook": store.save(cast(SaveAction, action))}
+            return self._edited({"playbook": store.save(cast(SaveAction, action))})
         if said == "archive":
-            return {"playbook": store.archive(cast(ArchiveAction, action))}
+            return self._edited({"playbook": store.archive(cast(ArchiveAction, action))})
         if said == "delete":
             if not self.engine.delete(cast(ArchiveAction, action)):
                 raise _NoTmux
-            self.engine.rack.changed()
+            self.engine.rack.tell()
             return {}
         if said == "undo":
-            return {"playbook": store.undo(cast(UndoAction, action))}
+            return self._edited({"playbook": store.undo(cast(UndoAction, action))})
         if said == "keep":
-            return {"playbook": store.keep(cast(KeepAction, action))}
+            return self._edited({"playbook": store.keep(cast(KeepAction, action))})
         if said == "accept":
-            return {"playbook": store.accept(cast(AcceptAction, action))}
+            return self._edited({"playbook": store.accept(cast(AcceptAction, action))})
         if said == "join":
             grown = store.join(cast(JoinAction, action), self.saved_directories())
             self._moved()
             return {"run": self._run(grown, live)}
         if said == "discard":
             store.discard(cast(DiscardAction, action))
-            return {}
+            return self._edited({})
         if said == "run":
             run, replayed = store.start_run(cast(RunAction, action), self.saved_directories())
             self._moved()
@@ -267,7 +269,12 @@ class PlaybookRoutes:
 
     def _moved(self) -> None:
         self.engine.wake()
-        self.engine.rack.changed()
+        self.engine.rack.tell()
+
+    def _edited(self, said: dict[str, Any]) -> dict[str, Any]:
+        """A playbook or a draft was changed, which is `said` and no run's business."""
+        self.engine.rack.board()
+        return said
 
     # ── A run, as the wire has it ──
 

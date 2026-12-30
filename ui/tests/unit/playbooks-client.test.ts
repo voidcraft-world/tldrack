@@ -294,6 +294,92 @@ describe('a run', () => {
         assert.equal(d.shown().run!.steps[0]!.needs, 'stopped');
     });
 
+    /** The desk on an open run, with what a hint does: `after` is how long each read for one waits. */
+    async function hinted(typed?: string) {
+        const d = await desk_on();
+        if (typed) d.type(typed); // before the run: its board is not edited
+        const run = d.bridge.start(d.shown().id!);
+        await d.poll();
+        const waits = () => [...d.timers.entries()].filter(([, { ms }]) => ms <= EVENT_GAP_MS && ms !== SAVE_AFTER_MS);
+        const due = async (): Promise<number[]> => {
+            const now = waits();
+            for (const [handle, { fn }] of now) {
+                d.timers.delete(handle);
+                fn();
+            }
+            await settle();
+            return now.map(([, { ms }]) => ms);
+        };
+        const fern = () => d.shown().run!.steps[0]!.state;
+        const reads = () => d.bridge.log.filter(({ path }) => path === '/playbooks').length;
+        return { ...d, run, due, fern, reads };
+    }
+
+    test('a hint is read at once, also right after a poll, and those that follow wait for one more read', async () => {
+        const d = await hinted();
+        d.bridge.move(d.run, 'fern', { state: 'running' });
+        d.page.event();
+        assert.deepEqual([await d.due(), d.fern()], [[0], 'running']);
+        d.bridge.move(d.run, 'fern', { state: 'done' });
+        d.page.clock += 300;
+        for (let i = 0; i < 20; i++) d.page.event();
+        assert.deepEqual([await d.due(), d.fern()], [[EVENT_GAP_MS - 300], 'done']);
+    });
+
+    test('a step that is done while a read is out is shown by the read after it', async () => {
+        const d = await hinted();
+        let release = () => {};
+        d.bridge.state.hold_run = new Promise((resolve) => (release = resolve));
+        await d.poll(); // the bridge answered this one before the change
+        d.bridge.move(d.run, 'fern', { state: 'done' });
+        d.page.event();
+        const before = d.reads();
+        await d.due();
+        assert.equal(d.reads(), before, 'no second read beside the one that is out');
+        d.bridge.state.hold_run = null;
+        release();
+        await settle();
+        assert.notEqual(d.fern(), 'done');
+        await d.due();
+        assert.equal(d.fern(), 'done');
+        assert.deepEqual(await d.due(), [], 'and it is over');
+    });
+
+    test('a hint whose read is dropped by a save is read again after it, and what is typed stays', async () => {
+        const d = await hinted('Typed meanwhile');
+        assert.ok(d.desk.unsaved());
+        let release = () => {};
+        d.bridge.state.hold_run = new Promise((resolve) => (release = resolve));
+        d.bridge.move(d.run, 'fern', { state: 'done' });
+        d.page.event();
+        await d.due();
+        await d.rest(); // the save lands, and what was asked before it is too late
+        assert.deepEqual([d.saves().length, d.shown().save.status], [1, 'saved']);
+        d.bridge.state.hold_run = null;
+        release();
+        await settle();
+        assert.notEqual(d.fern(), 'done');
+        await d.due();
+        assert.deepEqual([d.fern(), d.shown().editor!.body.title], ['done', 'Typed meanwhile']);
+    });
+
+    test('a hidden page lets the stream go, and reads what it missed when it is looked at', async () => {
+        const d = await hinted();
+        d.page.visible = false;
+        d.desk.refresh();
+        await settle();
+        assert.equal(d.page.streams, 0);
+        d.bridge.move(d.run, 'fern', { state: 'done' });
+        d.page.event();
+        const before = d.reads();
+        await d.due();
+        assert.equal(d.reads(), before);
+        d.page.visible = true;
+        d.desk.refresh();
+        await settle();
+        assert.deepEqual([d.page.streams, d.fern()], [1, 'done']);
+    });
+
     test('a run that ends stays until it is put away, and then the playbook can be edited', async () => {
         const d = await desk_on([SYNC]);
         const run = d.bridge.start(d.shown().id!);

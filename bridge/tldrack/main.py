@@ -3313,6 +3313,7 @@ def build_status_handler(
                 closes=lambda: switches.on(PLAYBOOK_CLOSE),
                 holds=holds_work,
                 changed=notify_snapshot,
+                board=partial(change_hints.changed, "playbooks"),
                 log=lambda message: click.echo(message, err=True),
             ),
         )

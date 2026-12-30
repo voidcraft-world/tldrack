@@ -50,6 +50,12 @@ memory. After a start that was refused all the same, the step waits RETRY_SECOND
 `needs` IS READ, NEVER STORED, and moves no step: a turn that ended is not a step that is done. What a step asks is in memory
 (`questions.py`), and each look at tmux tells it which sessions hold a step.
 
+THE BOARD IS TOLD WHEN ITS ANSWER CHANGED, and of nothing else (`Rack.board`, the `playbooks` hint of events.py). Three things
+change what `GET /playbooks` says: a write to the store, which each action and verb tells of once it is committed; what this
+engine holds in memory, told by `advance`; and what the sessions of a run or of a chat do, which the rows of each snapshot
+show (`on_rows`). The hooks of every other session tell the board nothing. What moves by the clock alone (FIRST_TURN_SECONDS)
+and the saved directories are told by nobody, so the domain is not advertised and the board's own poll never rests.
+
 TEXT STAYS ON ITS ROUTE. A log line here has the type of an error and nothing else.
 """
 
@@ -62,9 +68,11 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, NamedTuple
 
+from tldrack.asks import turn_state
 from tldrack.playbooks.questions import StepQuestions
 from tldrack.playbooks.store import Claimed, PlaybookStore, StoredRun, StoredStep
 from tldrack.playbooks.wire import PLAYBOOK_SESSIONS_MAX, ArchiveAction, OpenRunAction, any_line
+from tldrack.playbooks.writers import PURPOSE as DESCRIBE_PURPOSE
 from tldrack.profiles import PROMPT_KINDS
 from tldrack.session_engine import Close, Done, DoneSessions, LiveSession, SessionEngine, Sessions, close_while
 
@@ -116,6 +124,7 @@ class Rack:
     - `spawn`: a status and a body, as `POST /spawn` has them. Below 500, and 503, nothing was started.
     - `closes`: may the session of a step that is done be closed? `holds`: has the
       session of this name an open pull request, or a line in its input that was not sent?
+    - `changed`: the rack's rows are not what they were. `board`: `GET /playbooks` answers something else now.
     """
 
     sessions: Sessions
@@ -127,7 +136,13 @@ class Rack:
     closes: Callable[[], bool] = lambda: True
     holds: Callable[[str], bool] = lambda _session: False
     changed: Callable[[], None] = lambda: None
+    board: Callable[[], None] = lambda: None
     log: Callable[[str], None] = lambda _line: None
+
+    def tell(self) -> None:
+        """A run moved: the board first, whose hint waits for no snapshot to be built."""
+        self.board()
+        self.changed()
 
 
 class _View(NamedTuple):
@@ -180,6 +195,8 @@ class PlaybookEngine(SessionEngine):
     #: When this engine began: see A STEP THAT IS DONE GIVES ITS SESSION BACK.
     _since: int = field(default=0, init=False, repr=False)
     _done: DoneSessions = field(init=False, repr=False)
+    #: What the board shows of the sessions there are, as the last snapshot had it: see THE BOARD IS TOLD.
+    _sessions_seen: frozenset[tuple[object, ...]] = field(default=frozenset(), init=False, repr=False)
 
     def __post_init__(self) -> None:
         self._since = int(self.store.clock())
@@ -210,7 +227,7 @@ class PlaybookEngine(SessionEngine):
             started = self._start_ready(holds)
             self._holds = holds
         if moved or started or holds != before:
-            self.rack.changed()
+            self.rack.tell()
 
     def _settle_starting(self, runs: list[StoredRun]) -> bool:
         """What became of each step that is `starting`: see A STEP IS STARTED ONCE."""
@@ -409,6 +426,7 @@ class PlaybookEngine(SessionEngine):
         if not self.rack.on():
             return {}
         live = [row for row in rows if row.get("live") and row.get("lineage")]
+        self._tell_of_sessions(live)
         stamped = {row["lineage"]["id"]: row for row in live if row["lineage"].get("purpose") == "playbook"}
         about = [(row, row["lineage"]["playbook"]) for row in live if row["lineage"].get("playbook")]
         if not stamped and not about:
@@ -428,6 +446,28 @@ class PlaybookEngine(SessionEngine):
             if playbook in groups:
                 row["playbook_group"] = groups[playbook]
         return {stamped[lineage]["session"]: said.done_at for lineage, said in held.items() if said.done_at is not None}
+
+    def _tell_of_sessions(self, live: Iterable[Mapping[str, Any]]) -> None:
+        """Tell the board when a session it shows came, went, was renamed or does something else: what `needs` and `writers.py`
+        read of one. Two snapshots built side by side can tell once too often, which costs a read."""
+        seen = frozenset(
+            (
+                stamp["id"],
+                stamp.get("purpose"),
+                row["session"],
+                row.get("state"),
+                turn_state(row),
+                bool(row.get("prompted")),
+                bool(row.get("exited")),
+                row.get("auto_name"),
+                self.questions.of(stamp["id"]),
+            )
+            for row in live
+            if (stamp := row["lineage"]).get("purpose") in ("playbook", DESCRIBE_PURPOSE) or stamp.get("playbook")
+        )
+        if seen != self._sessions_seen:
+            self._sessions_seen = seen
+            self.rack.board()
 
     # ── What a step waits for ──
 

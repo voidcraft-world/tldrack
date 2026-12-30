@@ -108,6 +108,23 @@ test('a hint reads its own route at once, and one that nobody reads for starts n
     assert.deepEqual(took(), []);
 });
 
+test('a hint about the playbooks is handed to the board at once, and nothing is read for it here', async () => {
+    const heard: unknown[] = [];
+    transport.subscribe((payload) => heard.push(payload.playbooks_heard));
+    await flush();
+    took();
+    heard.length = 0;
+    FakeStream.last.frame('changed', { domain: 'playbooks', epoch: ONE, rev: 1 });
+    assert.deepEqual(heard, [1]);
+    FakeStream.last.frame('changed', { domain: 'plans', epoch: ONE, rev: 1 });
+    await flush();
+    assert.ok(heard.every((count) => count === 1), 'another domain is no news to the board');
+    FakeStream.last.onerror?.();
+    FakeStream.last.frame('snapshot', snapshot());
+    assert.equal(heard.at(-1), 2, 'what a broken stream did not bring is found when it is back');
+    await flush();
+});
+
 test('fifty hints are two reads of a domain, one after the other', async () => {
     for (let rev = 1; rev <= 50; rev += 1) FakeStream.last.frame('changed', { domain: 'lead', epoch: ONE, rev });
     await flush();

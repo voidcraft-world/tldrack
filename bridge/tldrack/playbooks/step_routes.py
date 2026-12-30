@@ -54,7 +54,7 @@ def answer_draft(
     def propose() -> tuple[int, dict[str, Any]]:
         said = check_propose(body)
         draft = engine.store.propose(said, author(), saved())
-        engine.rack.changed()
+        engine.rack.tell()
         return 200, {"ok": True, "draft": draft}
 
     return _answer(engine, propose)
@@ -99,7 +99,7 @@ def answer_verb(
         if said["verb"] == "ask" and session is not None and lineage is not None:
             engine.questions.said(session, lineage, cast(LineVerb, said)["text"])
         if not answer.get("replayed"):
-            engine.rack.changed()
+            engine.rack.tell()
             if said["verb"] == "done":
                 engine.wake()
         return 200, {"ok": True, **answer}
