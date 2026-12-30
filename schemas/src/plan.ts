@@ -176,12 +176,10 @@ export const plan_ask_response_schema = z.object({
 });
 export type PlanAskResponse = z.infer<typeof plan_ask_response_schema>;
 
-/** The most plans the bridge's mirror keeps, so the most a page reads: owned by `bridge/tldrack/plans.py` (`MAX_PLANS`)
- *  — see the note there. Both sides are tested against `mirror_max` in `tests/fixtures/plan-vectors.json`. */
-export const PLANS_MAX = 200;
-/** `GET /plans`. Absent on an older bridge (404): the surfaces grow nothing. */
+/** `GET /plans`. Absent on an older bridge (404): the surfaces grow nothing. The list has no limit, here or on the bridge: a plan
+ *  leaves it only when the operator forgets it. Owned by `bridge/tldrack/plans.py` — see the note there. */
 export const plans_state_schema = z.object({
-    plans: z.array(synced_plan_schema).max(PLANS_MAX),
+    plans: z.array(synced_plan_schema),
 });
 export type PlansState = z.infer<typeof plans_state_schema>;
 
@@ -216,7 +214,7 @@ export const plan_list_schema = z.object({
     format: z.literal(PLAN_LIST_FORMAT),
     /** Of the whole list: it moves when any row does, and when one comes or goes. */
     revision: plan_revision_schema,
-    plans: z.array(plan_summary_schema).max(PLANS_MAX),
+    plans: z.array(plan_summary_schema),
 });
 export type PlanList = z.infer<typeof plan_list_schema>;
 
