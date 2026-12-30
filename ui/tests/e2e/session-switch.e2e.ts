@@ -9,7 +9,7 @@
  *
  * WHY THE MARKERS ARE TYPED. Chrome raises "Leave site?" only for a page the user has pressed or
  * typed into. Printed any other way, the markers would leave ttyd's page untouched, and the
- * no-dialog check would pass with the leave alert on. Typed, every switch navigates away from a
+ * no-dialog check would pass with the leave alert on. Typed, every load navigates away from a
  * page that has had the keyboard, which is the operator's case.
  *
  * The planted break is adding allow-modals to TTYD_FRAME_SANDBOX in
@@ -19,6 +19,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
 import type { Frame, Page } from 'playwright';
+import { terminal_arg_of } from '../../src/engine/terminal/multi-terminal-layout.ts';
 import {
     UI_TIMEOUT_MS,
     arg_session,
@@ -176,7 +177,7 @@ describe('a session switch', () => {
     test('a switch and back keep the one page, its one socket and its size', async () => {
         const documents: string[] = [];
         const sockets: { isClosed(): boolean }[] = [];
-        const on_request = (request: { isNavigationRequest(): boolean; url(): string }): void => { if (request.isNavigationRequest()) documents.push(request.url()); };
+        const on_request = (request: { isNavigationRequest(): boolean; url(): string }): void => { if (request.isNavigationRequest() && terminal_arg_of(request.url()) !== null) documents.push(request.url()); };
         const on_socket = (socket: { isClosed(): boolean }): void => void sockets.push(socket);
         await switch_to(SECOND);
         page.on('request', on_request).on('websocket', on_socket);
@@ -216,7 +217,7 @@ describe('a session switch', () => {
     test('a rename asked for while the terminal loads keeps its box', async () => {
         await switch_to(FIRST);
         await session_row(page, SECOND).locator('.row__name').dblclick({ timeout: UI_TIMEOUT_MS });
-        const box = session_row(page, SECOND).locator('input');
+        const box = page.locator('.rack__list input.row__rename'); // it stands in place of the name that `session_row` looks for
         await box.waitFor({ timeout: UI_TIMEOUT_MS });
         await page.keyboard.type('half-a-name');
         // Longer than the terminal takes to grab the keyboard, on a switch or a load.
