@@ -40,6 +40,7 @@ import {
   type FixWait,
   fix_action_schema,
   fix_can_start,
+  fix_commit,
   fix_job_holds,
   fix_lesson_standing,
   fix_next_state,
@@ -181,12 +182,16 @@ export class ReferenceFixes {
       job.reason = verb.reason;
       return ok({ ok: true, job: job.id, replayed: false });
     }
-    const pr = fix_pull_request(verb.pr);
-    if (pr === null) return refuse('not_a_pull_request');
+    const proof = 'proof' in verb ? verb.proof : undefined;
+    const pr = 'commit' in verb ? fix_commit(verb.commit) : fix_pull_request(verb.pr);
+    if (pr === null) return refuse(proof === undefined ? 'not_a_pull_request' : 'not_a_commit');
+    if (proof !== undefined && fix_subject_kind(job.subject) === 'lesson') return refuse('bad_state', { state: job.state });
     if (job.pr === pr && job.finish && job.finish.merged_at === null) job.finish = { ...job.finish, waits: null };
     if (job.state === 'ready') return job.pr === pr ? ok({ ok: true, job: job.id, pr, replayed: true }) : refuse('other_pull_request', { pr: job.pr });
     this.move(job, 'ready', at);
     job.pr = pr;
+    // GitHub is not in the exchange: every commit it names has landed, so nothing else has to be asked for.
+    if (proof !== undefined) Object.assign(job, { proof, finish: job.finish ?? asked(job.at) });
     if (fix_subject_kind(job.subject) === 'lesson') this.lessons.claim(job.subject, pr, session, at);
     else {
       const observer = { kind: 'agent', ...session } as const;

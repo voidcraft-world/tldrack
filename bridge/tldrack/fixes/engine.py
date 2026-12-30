@@ -87,6 +87,8 @@ def session_now(session: LiveSession | None) -> str:
 def wire_job(job: StoredJob, live: Mapping[str, LiveSession] | None) -> dict[str, Any]:
     """A job as a reply has it, by the sessions that are there now. None: they could not be read."""
     said = {name: value for name, value in job.items() if name not in ("lineage", "session")}
+    if job["proof"] is None:
+        del said["proof"]  # absent for a pull request, as from a bridge that takes nothing else
     lineage = job["lineage"]
     if lineage is None:
         return {**said, "session": None}

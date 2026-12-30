@@ -196,15 +196,20 @@ idle sessions whose pull request has landed. Their worktrees stay for the rack's
 at work go on, the others keep their place, and none is started twice.
 
 The agent reads the reports with `tldrack fix brief`. They reach it as quoted data, with the rules after them. It ends with one of
-two commands:
+these commands:
 
 - `tldrack fix ready --pr <url>` names its pull request. That can be one that somebody else opened and that fixes it already.
+- `tldrack fix ready --commit <url> --proof "<what shows it>"` names a commit that had fixed the problem with no pull request.
 - `tldrack fix cannot "<why>"` leaves the problem as it was, with the reason.
 
 **Already fixed.** If GitHub shows the pull request was merged when the agent first says `ready`, the bridge verifies the
 commit on the repository’s default branch, resolves the finding and closes the idle session. This works with **Then merge
 and resolve** off, even for a different branch of the same repository. The turn and finding checks below still apply.
 An open pull request remains subject to your merge choice.
+
+The same goes for a fix that was pushed straight to the default branch. The bridge takes the commit only when GitHub shows it on
+that branch of the job’s own repository. It cannot tell whether the commit fixes this problem, so the row keeps the agent’s
+proof. If the proof is wrong, reopen the finding.
 
 The agent works with your own `git` and `gh`. The brief tells it never to merge or deploy, and to keep the words of a report out
 of a public repository. That is an instruction, not a lock, so read the pull request before you merge it.

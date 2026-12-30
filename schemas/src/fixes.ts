@@ -13,7 +13,7 @@
  * - **A job moves as FIX_CHANGES says and in no other way.** An idle session that has said nothing is still `working`. A
  *   queued job that cannot start yet stays queued, says why (`held`) and is tried again.
  * - **At most `limit` jobs are at work**, `starting` and `working` together. Lowering it stops nothing.
- * - **A job names its pull request.** `ready` adds a claim to the problem or the lesson, in the same
+ * - **A job names its pull request**, or the commit that fixed its problem with none (`fix_ready_schema`). `ready` adds a claim to the problem or the lesson, in the same
  *   transaction, with the job's id as a finding claim's `submission_id`. So it is there once, also when the reply was lost.
  *   If the pull request was already merged at the first `ready`, the bridge can verify it and resolve the problem even
  *   with automatic merging off. Applying a lesson after a verified merge is covered in `bridge/tldrack/fixes/finish.py`.
@@ -144,10 +144,18 @@ export function fix_pull_request(link: string): string | null {
   return number === undefined ? null : `https://github.com/${owner}/${name}/pull/${number}`;
 }
 
+/** The characters of a commit's whole hash. */
+export const FIX_WHOLE_HASH = 40;
+/** The commit a link is about, written the one way. Null: it is not one on GitHub, or not its whole hash. */
+export function fix_commit(link: string): string | null {
+  const [, owner, name, hash] = FIX_COMMIT_RE.exec(link) ?? [];
+  return hash?.length === FIX_WHOLE_HASH ? `https://github.com/${owner}/${name}/commit/${hash}` : null;
+}
+
 // ── A job ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * `ready`: it named its pull request. `cannot`: it said why not. `ended`: its session is gone and it named nothing.
+ * `ready`: it named its pull request, or the commit that had fixed it. `cannot`: it said why not. `ended`: its session is gone and it named nothing.
  * `stopped`: by the operator.
  */
 export const FIX_STATES = ['queued', 'starting', 'working', 'ready', 'cannot', 'ended', 'stopped'] as const;
@@ -269,8 +277,10 @@ export const fix_job_schema = z
      * `now` is null when they could not be read. Of a session that is gone the name is the one it was started with.
      */
     session: memory_author_schema.extend({ now: z.enum(FIX_SESSION_STATES).nullable() }).nullable(),
-    /** `ready`'s pull request, as `fix_pull_request` writes it. One that was set aside keeps it. */
-    pr: finding_link_schema.refine((link) => fix_pull_request(link) === link, 'a pull request, written the one way').nullable(),
+    /** `ready`'s pull request, as `fix_pull_request` writes it. With `proof` its commit, as `fix_commit` does. One that was set aside keeps it. */
+    pr: finding_link_schema.refine((link) => fix_pull_request(link) === link || fix_commit(link) === link, 'a pull request or a commit, written the one way').nullable(),
+    /** The agent's own words for why the commit fixes the problem. Absent: `pr` is a pull request, or null. */
+    proof: fix_reason_schema.optional(),
     /** The agent's own words with `cannot`. */
     reason: fix_reason_schema.nullable(),
     /** When it was queued, when its session was claimed, and when it was settled. */
@@ -287,6 +297,8 @@ export const fix_job_schema = z
     if ((job.session === null) !== (job.started_at === null)) issue('started_at', 'a job starts with its session');
     if (is_one_of(FIX_UNSETTLED, state) !== (job.settled_at === null)) issue('settled_at', 'a settled job says when');
     if (state === 'ready' ? job.pr === null : job.pr !== null && state !== 'stopped') issue('pr', 'a ready job, or one that was, has a pull request');
+    if ((job.proof !== undefined) !== (job.pr !== null && fix_commit(job.pr) !== null)) issue('proof', 'a commit, and no pull request, comes with its proof');
+    if (job.proof !== undefined && fix_subject_kind(job.subject) === 'lesson') issue('proof', 'only a problem is fixed by a commit');
     if ((state === 'cannot') !== (job.reason !== null)) issue('reason', 'an agent that cannot says why');
     if (job.held !== null && state !== 'queued') issue('held', 'only a queued job is held');
     if (job.finish && fix_subject_kind(job.subject) === 'lesson') issue('finish', 'only the fix of a problem finishes by itself');
@@ -384,12 +396,18 @@ export type FixFinishOffReply = z.infer<typeof fix_finish_off_reply_schema>;
 /** Read the whole job. It can be read again, also once it is `ready`. */
 export const fix_brief_schema = z.strictObject({ verb: z.literal('brief') });
 /** The pull request is open and its checks are what they should be. The same one again is no second claim. */
-export const fix_ready_schema = z.strictObject({ verb: z.literal('ready'), pr: finding_link_schema });
+const fix_ready_pull_schema = z.strictObject({ verb: z.literal('ready'), pr: finding_link_schema });
+/**
+ * The problem is fixed already, by a commit that went to the default branch with no pull request. It is taken only once GitHub
+ * shows it there (`not_landed`), so the job is an already merged one from then on. `proof` is what the agent saw.
+ */
+const fix_ready_commit_schema = z.strictObject({ verb: z.literal('ready'), commit: finding_link_schema, proof: fix_reason_schema });
+export const fix_ready_schema = z.union([fix_ready_pull_schema, fix_ready_commit_schema]);
 /** It ends with no pull request, and `reason` says why. The same words again are the same end. */
 export const fix_cannot_schema = z.strictObject({ verb: z.literal('cannot'), reason: fix_reason_schema });
 
 export const FIX_VERBS = ['brief', 'ready', 'cannot'] as const;
-export const fix_verb_schema = z.discriminatedUnion('verb', [fix_brief_schema, fix_ready_schema, fix_cannot_schema]);
+export const fix_verb_schema = z.union([fix_brief_schema, fix_ready_pull_schema, fix_ready_commit_schema, fix_cannot_schema]);
 export type FixVerb = z.infer<typeof fix_verb_schema>;
 
 /** One report of a problem: a finding of it, or a repeat of one. It says nothing of who wrote it or in which run. */
@@ -433,7 +451,7 @@ export const fix_brief_reply_schema = z
   })
   .refine(({ problem, lesson }) => (problem === null) !== (lesson === null), { path: ['problem'], message: 'a job is about a problem or a lesson' });
 export type FixBriefReply = z.infer<typeof fix_brief_reply_schema>;
-/** 200 for `ready`: the pull request as it is kept. */
+/** 200 for `ready`: the pull request or the commit as it is kept. */
 export const fix_ready_reply_schema = z.object({ ok: z.literal(true), job: fix_job_id_schema, pr: finding_link_schema, replayed: z.boolean() });
 export type FixReadyReply = z.infer<typeof fix_ready_reply_schema>;
 /** 200 for `cannot`. */
@@ -575,10 +593,11 @@ export type FixCounts = z.infer<typeof fix_counts_reply_schema>;
  * - `press_conflict`: this press was used for other subjects. `unknown_job`: no such job.
  * - `job_over`: a verb of a session whose job `cannot`, `ended` or was `stopped`. It should do no more. `state` says which.
  * - `bad_state`: a `stop` of a job that `cannot` or `ended`, a `cannot` after `ready`, or a `finish` that is new to a job that has
- *   merged, is over, or is a lesson's.
+ *   merged, is over, or is a lesson's. A `ready` with a commit of a lesson's job.
  * - `merging`: a `finish` taken away while the merge is on its way, and nobody can say what came of it.
  * - `not_a_pull_request`: `ready` with a link that is not one on GitHub. `other_pull_request`: the job is ready with another
- *   one, which `pr` names.
+ *   one, which `pr` names. `not_a_commit`: `ready` with a commit's link that is not one on GitHub, or not its whole hash.
+ * - `not_landed`: that commit is in another repository than the job's, is not on the default branch, or GitHub does not say.
  * - `full`: the finding or the lesson took the last claim it may while the session worked.
  */
 export const FIX_REFUSALS = {
@@ -592,6 +611,8 @@ export const FIX_REFUSALS = {
   job_over: 422,
   bad_state: 422,
   not_a_pull_request: 422,
+  not_a_commit: 422,
+  not_landed: 422,
   off: 503,
   full: 507,
 } as const;

@@ -50,6 +50,8 @@ from tldrack.snapshot import PaneSessionCache
 TIDE = "tide-table-4567cdef"
 #: In every text of a report that a test writes, and in nothing else.
 MARK = "quagga"
+#: What the double's GitHub says that pull request 12 landed as.
+COMMIT = f"https://github.com/sample-org/recipe-box/commit/{12:040x}"
 READS = ("/fixes", "/fixes/counts", f"/fixes?checks={BOX}", "/fixes?subjects=f-000000000001", "/fixes?suggest=f-000000000001")
 SOURCES = {"rs-dev-a": "recipe-box", "rs-dev-b": "tide-table", "rs-dev-c": "garden-map"}
 
@@ -219,6 +221,8 @@ class OverHttp(Replay):
         self.panes = {key: f"%{50 + number}" for number, key in enumerate(EXCHANGE["sessions"])}
         monkeypatch.setattr(LessonService, "_start", lambda _service, _job: None)  # no run is read: `settle` ends it
         fixes.rack.switches.save({"set": {LEAD_LESSONS: True}})
+        on_github = {"slug": lambda _key: "sample-org/recipe-box", "landed": lambda _link: "landed"}
+        fixes.finisher.rack = replace(fixes.finisher.rack, **on_github)  # every commit of the exchange has landed
         super().__init__(path)
 
     def open(self) -> None:
@@ -498,9 +502,10 @@ def described(root: Path, job: str, **changes) -> None:
     (root / "review-double" / "pulls.json").write_text(json.dumps({PULL: said}), encoding="utf-8")
 
 
-@pytest.mark.parametrize("already_fixed", [False, True])
+@pytest.mark.parametrize("already_fixed", [None, "by a pull request", "by a commit"])
 def test_one_press_ends_in_a_resolved_problem(doubled, tmp_path, monkeypatch, already_fixed):
     """START, ready, ✅, green checks, merged, resolved, session closed: no press in between."""
+    by_commit = ("--commit", COMMIT, "--proof", "-") if already_fixed == "by a commit" else None
     fixes, finding = doubled, doubled.reported()
     (tmp_path / "checkmark").touch()
     asked = {"action": "start", "press": "press-000001", "subjects": [{"id": finding, "if_rev": 1, "repository": BOX}]}
@@ -508,7 +513,7 @@ def test_one_press_ends_in_a_resolved_problem(doubled, tmp_path, monkeypatch, al
         asked["finish"] = True
     status, reply = fixes.act(**asked)
     assert status == 200, reply
-    assert (reply["subjects"][0]["job"]["finish"] is None) == already_fixed
+    assert (reply["subjects"][0]["job"]["finish"] is None) == bool(already_fixed)
     job = reply["subjects"][0]["job"]["id"]
     fixes.engine.advance()
     session = session_name(job)
@@ -527,8 +532,9 @@ def test_one_press_ends_in_a_resolved_problem(doubled, tmp_path, monkeypatch, al
         return fixes.read(f"subjects={finding}")["jobs"][0]["job"]
 
     hook("UserPromptSubmit")
-    said = fixes.says(session, "ready", "--pr", PULL)
+    said = fixes.says(session, "ready", *(by_commit or ("--pr", PULL)), stdin="Its label stays, `twice`\n")
     assert said.exit_code == 0 and "merge" not in said.output.lower(), said.output
+    assert now().get("proof") == ("Its label stays, `twice`" if by_commit else None)
     fixes.finisher.advance()
     assert now()["finish"]["waits"] == "turn"
     closed: list[str] = []
@@ -542,6 +548,31 @@ def test_one_press_ends_in_a_resolved_problem(doubled, tmp_path, monkeypatch, al
     assert kept["finding"]["state"] == "resolved"
     assert kept["history"][0]["by_itself"] == {"job": job, "asked_at": done["asked_at"]}
     assert closed == [session]
+
+
+def test_a_commit_that_has_not_landed_is_told_to_its_agent_and_stored_nowhere(doubled, monkeypatch):
+    fixes, finding = doubled, doubled.reported()
+    _job, session = fixes.working(finding)
+    monkeypatch.setitem(PANES, "%77", session)
+    fixes.panes.invalidate()
+    before = fixes.finding(finding)
+    refused = fixes.says(
+        session, "ready", "--commit", COMMIT, "--proof", "It is gone"
+    )  # the double's GitHub knows no such commit
+    assert refused.exit_code == 1 and "run the same command again" in refused.stderr
+    elsewhere = fixes.says(session, "ready", "--commit", COMMIT.replace("recipe-box", "tide-table"), "--proof", "It is gone")
+    assert elsewhere.exit_code == 1 and "not in the repository of this job" in elsewhere.stderr
+    assert fixes.read()["jobs"][0]["state"] == "working" and fixes.finding(finding) == before
+
+
+@pytest.mark.parametrize(
+    "args", [(), ("--pr", PULL, "--commit", "x", "--proof", "y"), ("--commit", "x"), ("--pr", PULL, "--proof", "y")]
+)
+def test_a_ready_names_one_fix_and_a_commit_has_a_proof(fixes, args):
+    _job, session = fixes.working(fixes.reported())
+    assert fixes.says(session, "ready", *args).exit_code == 2
+    assert fixes.says(session, "ready", "--commit", "x", "--proof", " ").exit_code == 2
+    assert fixes.read()["jobs"][0]["pr"] is None
 
 
 def test_without_a_checkmark_the_same_job_waits_for_the_operator(doubled, tmp_path, monkeypatch):

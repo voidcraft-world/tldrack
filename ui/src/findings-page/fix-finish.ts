@@ -69,6 +69,9 @@ function working_step(waits: WaitsItself | null, repairs: number): FinishStep {
     return { stage, note: 'checking whether this PR can merge automatically' };
 }
 
+/** Its problem was fixed already, by a commit with no pull request: nothing of it is merged, and GitHub showed that it landed. */
+export const is_by_commit = ({ proof }: FixJob): boolean => proof !== undefined;
+
 /** How far a job that finishes by itself is. Null: it is an ordinary one, or it was stopped or ended short. */
 export function finish_step(job: FixJob): FinishStep | null {
     const { finish } = job;
@@ -76,9 +79,13 @@ export function finish_step(job: FixJob): FinishStep | null {
     if (is_unsettled(job)) return { stage: 'working', note: 'auto-merge requested' };
     if (job.state !== 'ready') return null;
     const { waits, merged_at, resolved_at } = finish;
-    if (resolved_at !== null) return { stage: 'done', note: 'merged, and resolved by itself' };
+    const by_commit = is_by_commit(job);
+    if (resolved_at !== null) return { stage: 'done', note: `${by_commit ? 'fixed by a commit' : 'merged'}, and resolved by itself` };
+    if (by_commit && (waits === null || waits_itself(waits))) return { stage: 'working', note: 'a commit fixed it: resolves once the turn ends' };
     if (waits === null || waits_itself(waits)) return working_step(waits, finish.repairs);
-    return { stage: 'ready', note: `${merged_at === null ? 'Waits' : 'Merged, and waits'} for you: ${WHY[waits]}.` };
+    const so_far = by_commit ? 'A commit fixed it, and it waits' : merged_at === null ? 'Waits' : 'Merged, and waits';
+    const why = by_commit && waits === 'github' ? 'GitHub no longer says that the commit landed' : WHY[waits];
+    return { stage: 'ready', note: `${so_far} for you: ${why}.` };
 }
 
 /** Its pull request is there, and the bridge sees to the rest: no operator is needed. */
@@ -93,8 +100,8 @@ export function can_take_back(job: FixJob): boolean {
     return merged_at === null && waits !== 'merging' && (waits === null || !OVER.includes(waits));
 }
 
-/** MERGE WHEN GREEN: a problem's job that is not over, with a bridge that can. */
-export const can_ask_finish = (job: FixJob): boolean => job.finish === null && is_open(job) && fix_subject_kind(job.subject) === 'problem';
+/** MERGE WHEN GREEN: a problem's job that is not over and has something to merge, with a bridge that can. */
+export const can_ask_finish = (job: FixJob): boolean => job.finish === null && !is_by_commit(job) && is_open(job) && fix_subject_kind(job.subject) === 'problem';
 
 // ── what was done since the operator last looked ─────────────────────────────
 

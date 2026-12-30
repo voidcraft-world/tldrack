@@ -113,6 +113,11 @@ def fix_verb(body: object) -> dict[str, Any]:
     if verb == "brief":
         return _fields("brief", body, "verb")
     if verb == "ready":
+        if isinstance(body, dict) and "commit" in body:
+            fields, most = _fields("ready with a commit", body, "verb", "commit", "proof"), wire.FIX_REASON_MAX_BYTES
+            _must(is_link(fields["commit"]), "commit is the https link of a commit")
+            _must(is_text(fields["proof"], most), f"proof is text of 1 to {most} bytes, and not blank")
+            return fields
         fields = _fields("ready", body, "verb", "pr")
         _must(is_link(fields["pr"]), "pr is the https link of a pull request")
         return fields
