@@ -23,7 +23,7 @@ def test_a_query_is_these_terms(case):
 def test_a_text_says_every_term_or_not(case):
     lowered = case["text"].lower()
     # The bytes lie between others that would complete the match, which must not count.
-    before, inside, after = "merge ".encode(), lowered.encode(), " plan".encode()
+    before, inside, after = b"merge ", lowered.encode(), b" plan"
     block, start, end = before + inside + after, len(before), len(before) + len(inside)
     says = []
     for term in query_terms(case["query"]):
