@@ -68,6 +68,24 @@ def job(store, clock=None):
     return runner.GroupRunner(store, list, Path("/unused"), "main", print, clock=clock or (lambda: 0.0))
 
 
+def test_a_worker_whose_pull_request_or_stage_moved_is_told_of_once_it_is_stored(store):
+    """What a LEAD's page joins from here. A read that says the same, a note and a failed change are not news."""
+    heard = []
+    group = run_group(store, [{"branch": "lead/s1"}])
+    told = TaskGroups(store.path, led=lambda: heard.append(worker(store.get(group["id"]), "lead/s1").get("ci")))
+    put = lambda **values: told.worker_result(group["id"], "lead/s1", **values)  # noqa: E731
+    ready(told, group["id"], "lead/s1")
+    put(pr_url=URL, pr_status="open", pr_state="open", pr_head=SHA)
+    assert heard == [None, None]
+    put(ci="passing", ci_head=SHA)
+    assert heard[2:] == ["passing"], "stored before it is told"
+    put(ci="passing", ci_head=SHA)
+    put(error="gh is down")
+    with pytest.raises(ValueError):
+        told.report(group["id"], {"branch": "lead/s1", "stage": "nonsense"})
+    assert len(heard) == 3
+
+
 # ── modes and membership ────────────────────────────────────────────────────
 
 

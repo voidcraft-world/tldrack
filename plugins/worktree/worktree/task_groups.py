@@ -247,10 +247,22 @@ def _lane_names(workers: list[dict]) -> set[str]:
     return {name for w in workers for name in (w["branch"], w.get("approved_publication_branch", w["branch"]))}
 
 
+#: What the page of a LEAD draws of a worker's record, or works out from it: the bridge joins these onto `/lead/state`
+#: (its `lead/runs.py` overlays, `lead/service.py` `state_view`).
+LED_FIELDS = ("branch", "stage", "head", "pr_url", "pr_state", "pr_head", "ci", "ci_head")
+
+
+def led_view(group: dict) -> list[tuple]:
+    return [tuple(worker.get(field) for field in LED_FIELDS) for worker in group["workers"]]
+
+
 class TaskGroups:
-    def __init__(self, path: Path):
+    """`led`: called after the commit of a change that moved a `LED_FIELDS` value, with no lock of the database held."""
+
+    def __init__(self, path: Path, led: Callable[[], None] = lambda: None):
         self.path = path
         self.lock = threading.RLock()
+        self._led = led
 
     def _connect(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -469,11 +481,14 @@ class TaskGroups:
             db.execute("BEGIN IMMEDIATE")
             group = self._read(db, group_id)
             before = json.dumps(group) if only_if_changed else None
+            led = led_view(group)
             mutate(group)
             if only_if_changed and json.dumps(group) == before:
                 return summary(group)
             group["updated_at"] = time.time()
             db.execute("UPDATE groups SET body = ? WHERE id = ?", (json.dumps(group), group_id))
+        if led_view(group) != led:
+            self._led()
         return summary(group)
 
     def report(self, group_id: str, body: dict) -> dict:

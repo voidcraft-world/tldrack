@@ -27,6 +27,8 @@ WHY NOTHING IS KEPT BETWEEN ANSWERS. That needs a revision that moves with every
 
 No `ETag` either (revalidate.py). This answer is `no-store`: it holds the operator's decisions, and a browser that may not
 keep an answer never asks whether it changed.
+
+Which of these changes the bridge tells the pages of at once: owned by lead/shown.py — see the note there.
 """
 
 from __future__ import annotations

@@ -144,6 +144,8 @@ UNJUDGED = {"landed": None, "landing": None}
 
 #: What this plugin's `changed` hints are about: the bridge's `events.py` `CHANGE_DOMAINS`.
 CHANGE_DOMAIN = "worktree"
+#: The same, for what `/lead/state` joins from the task groups (`task_groups.py` `LED_FIELDS`).
+LEAD_DOMAIN = "lead"
 
 #: What the task-group routes take beyond their first shape, on `/state` and `/groups`.
 GROUP_CAPABILITIES = {"task_group_modes": True}
@@ -285,7 +287,7 @@ class WorktreePlugin:
             start_thread=self._start_background,
         )
 
-        self._groups = TaskGroups(store_path.with_name(TASK_GROUPS_FILE_NAME))
+        self._groups = TaskGroups(store_path.with_name(TASK_GROUPS_FILE_NAME), led=lambda: self._say_changed(LEAD_DOMAIN))
         self._group_runner = GroupRunner(
             self._groups, self._managed, self._repo_root, self._base, context.log, self._sync_group_prs
         )
@@ -2468,14 +2470,14 @@ class WorktreePlugin:
         else:
             self._context.log(f"  worktree: could not fetch PR heads — {scrub_home((err or '').strip()[:200])}")
 
-    def _say_changed(self) -> None:
-        """Tell the pages that `/state` answers something new: after the commit, and never as proof of what
-        (`plugin_context.py` `changed`). A host without it leaves them to their polls."""
+    def _say_changed(self, domain: str = CHANGE_DOMAIN) -> None:
+        """Tell the pages that `/state`, or the answer `domain` names, is new: after the commit, and never as proof of
+        what (`plugin_context.py` `changed`). A host without it leaves them to their polls."""
         say = getattr(self._context, "changed", None)
         if not callable(say):
             return
         try:
-            say(CHANGE_DOMAIN)
+            say(domain)
         except Exception as exc:  # noqa: BLE001 — a hint that failed must not read as a failed refresh
             self._context.log(f"  worktree: could not hint a change — {type(exc).__name__}: {exc}")
 

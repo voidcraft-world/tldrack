@@ -377,6 +377,8 @@ class Bridge:
     #: The name a phone push may print for a session, or None for its tmux name: owned by `main.py` `push_labels`.
     push_name: Callable[[str], str | None] = lambda session: None
     on_change: Callable[[], None] = lambda: None
+    #: `/lead/state` answers something new that no write of rack.sqlite says: owned by lead/shown.py — see the note there.
+    on_shown: Callable[[], None] = lambda: None
     log: Callable[[str], None] = print
     # profiles.ProfileRegistry.model_refusal: why a profile cannot launch on a model pair, or None.
     model_refusal: Callable[..., str | None] = lambda profile, model=None, subagent_model=None: None
@@ -477,6 +479,7 @@ class LeadService:
         self.stall_seconds = stall_seconds
         self.stalls = stall.StallBook(run_root / "stalls.json", log=bridge.log)
         self._stalled: dict[str, dict] = {}
+        self._seen_live: frozenset[tuple[str, str | None]] | None = None  # `note_live`; None before the first snapshot
         # Each held run's `hold_view`, refreshed on every tick and at `lead hold` / `lead resume`: `/snapshot` reads it on
         # every build without touching the store (runs.py § A HELD RUN).
         self._held: dict[str, dict] = {}
@@ -895,6 +898,7 @@ class LeadService:
             pair = self.models.set(payload)
         except ValueError as err:
             raise LeadError(str(err)) from err
+        self.bridge.on_shown()
         return 200, {"ok": True, **pair}
 
     def verb_launch(self, payload: Mapping[str, Any], _caller: Caller) -> tuple[int, dict]:
@@ -3603,6 +3607,16 @@ class LeadService:
         run = self.runs.run_for_lead(identity)
         return run.get("plan_path") if run is not None else None
 
+    def note_live(self, rows: Iterable[Mapping]) -> None:
+        """A snapshot's rows. A session that appeared, went or was renamed may be a run's lead or worker, so it is told of
+        (lead/shown.py) while a run is open. A row's state is not looked at: no worker's hook is a change here."""
+        now = frozenset((row["session"], self._identity(row)) for row in rows if row.get("live"))
+        with self._lock:
+            before, self._seen_live = self._seen_live, now
+            open_run = bool(self._progress)
+        if open_run and before is not None and before != now:
+            self.bridge.on_shown()
+
     def row_fields(self, row: Mapping, *, wait_shell: bool = False) -> dict:
         """Additive /snapshot fields: `lead` on a lead row, `worker` on a worker row. Absent otherwise."""
         role = self.role_of(row.get("session") or "")
@@ -3786,16 +3800,19 @@ class LeadService:
         now, mono = self._clock(), self._monotonic()
         last, self._last_tick = self._last_tick, (now, mono)
         after_gap = last is not None and stall.slept(now - last[0], mono - last[1])
+        stalls = False
         for run in open_runs:
             changed |= self._settle_wakes(run["id"])
             try:
-                changed |= self._watch_stall(run, live, after_gap=after_gap)
+                stalls |= self._watch_stall(run, live, after_gap=after_gap)
             except Exception as err:  # one run's stall may never cost another run its tick
                 self.bridge.log(f"lead watcher: {run['id']}'s stall record dropped ({type(err).__name__}: {err})")
                 self.stalls.put(run["id"], None)
             changed |= self._watch_hold(run)
         changed |= self._forget_stalls(r["id"] for r in open_runs)
-        if changed or typed:
+        if stalls:
+            self.bridge.on_shown()
+        if changed or stalls or typed:
             self.bridge.on_change()
 
     def _observe_run(self, run: Mapping, live: Mapping[str, dict], groups: Mapping[str, dict], trees: Mapping[str, dict]) -> bool:

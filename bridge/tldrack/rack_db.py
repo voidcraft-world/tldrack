@@ -23,6 +23,10 @@ opening was two thirds of its cost. An operation still sees what it saw when eac
 - a file that was replaced is opened again (`_file_id`);
 - the main file is whole after every write (`wal_autocheckpoint`), so a copy of it alone misses nothing.
   Closing the last connection used to do that.
+
+WATCHED WRITES. `watch` has a callback called after each commit that moved a value somebody shows. SQLite itself says so,
+through triggers that only this process's connections have (`TEMP`), so the file holds none of it and no writer has to
+remember to tell. Which columns those are: owned by lead/shown.py — see the note there.
 """
 
 from __future__ import annotations
@@ -32,7 +36,7 @@ import sqlite3
 import threading
 import time
 import weakref
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -1350,12 +1354,33 @@ def where(*wanted: tuple[str, Any]) -> tuple[str, tuple[Any, ...]]:
     return text, tuple(value for _, value in held)
 
 
+#: The SQL function that a watching trigger calls.
+_MOVED = "rack_moved"
+
+
 class _Kept(sqlite3.Connection):
     """A connection the next operation can have (module note, § KEPT CONNECTIONS)."""
 
     def __init__(self, *args: Any, **options: Any) -> None:
         super().__init__(*args, **options)
         self._cursors: weakref.WeakSet[sqlite3.Cursor] = weakref.WeakSet()
+        self.watched = False
+        self._moved = False
+
+    def watch(self, triggers: Callable[[str], Iterable[str]]) -> None:
+        """Have this connection's own triggers (module note, § WATCHED WRITES), once. Outside a transaction."""
+        self.watched = True
+        self.create_function(_MOVED, 0, self._note_moved)
+        for statement in triggers(_MOVED):
+            self.execute(statement)
+
+    def _note_moved(self) -> None:
+        self._moved = True
+
+    def take_moved(self) -> bool:
+        """Did a watched value move since the last look?"""
+        moved, self._moved = self._moved, False
+        return moved
 
     def cursor(self, factory: Callable[[sqlite3.Connection], Any] | None = None) -> Any:
         cursor = super().cursor(factory or sqlite3.Cursor)
@@ -1393,6 +1418,7 @@ class RackDb:
         self._ready = False
         self._kept: list[tuple[_FileId, sqlite3.Connection]] = []
         self._kept_lock = threading.Lock()
+        self._watch: tuple[Callable[[str], Iterable[str]], Callable[[], None]] | None = None
         weakref.finalize(self, _close_all, self._kept)
 
     def _open(self) -> sqlite3.Connection:
@@ -1460,10 +1486,21 @@ class RackDb:
         with self._connection() as conn:
             yield conn
 
+    def watch(self, triggers: Callable[[str], Iterable[str]], changed: Callable[[], None]) -> None:
+        """Call `changed` after each commit that ran one of `triggers` (module note, § WATCHED WRITES), with no lock of this
+        class held. The writer may hold its own, so `changed` only tells: it never reads what was written. One watcher: a
+        second takes the first one's place, so call it before the first write."""
+        self._watch = (triggers, changed)
+
     @contextmanager
     def write(self) -> Iterator[sqlite3.Connection]:
         """One transaction: committed when the block returns, rolled back when it raises."""
+        watch, moved = self._watch, False
         with self._lock, self._connection() as conn:
+            if watch is not None and isinstance(conn, _Kept):
+                if not conn.watched:
+                    conn.watch(watch[0])
+                conn.take_moved()  # what a transaction that was rolled back left
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 yield conn
@@ -1471,3 +1508,6 @@ class RackDb:
             except BaseException:
                 conn.execute("ROLLBACK")
                 raise
+            moved = isinstance(conn, _Kept) and conn.take_moved()
+        if watch is not None and moved:
+            watch[1]()
