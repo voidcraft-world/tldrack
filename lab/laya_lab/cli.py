@@ -42,7 +42,7 @@
     laya-lab study final judge --sha256 <digest>   # then read the blind grades and print the test, once
     laya-lab claude-vote               # a Claude model's p per bench state, on the subscription (claude_voter.py)
     laya-lab kev                       # Kev-0.8B from its pinned checkout: start, one invented case, stop (kev_server.py)
-    laya-lab kev live                  # the plugin's: the frozen Kev answers each turn as it finishes, beside Laya (kev_live.py)
+    laya-lab kev live                  # the plugin's: the frozen Kev answers finished turns in batches, beside Laya (kev_live.py)
     laya-lab kev-train --size 0.8b --arm same-rows   # Kev fine-tuned here on rows the label budget allows (kev_train.py)
 
 AGENT RACK › LAYA's lab buttons start `sweep`, `review-open-work`, `promote`, `golden` and `compare`
