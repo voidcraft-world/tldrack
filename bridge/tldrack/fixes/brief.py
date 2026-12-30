@@ -9,7 +9,7 @@ THE RULES ARE WORDS, NOT A LOCK. The agent has the operator's `gh` and git. What
 and that a job's session has three verbs and no other.
 
 NOT A BUG ANY MORE IS A GOOD END. A report can be weeks old. So the first thing is to see the bug on the default branch as it is
-now, and a pull request that fixed it already is as good an answer as a new one.
+now, and a pull request that fixed it already is as good an answer as a new one. So is a commit that landed with none.
 
 NOTHING OF THE RACK GOES INTO A PUBLIC REPOSITORY. A report was written for the operator, and may quote a private repository, a
 run or a path of this machine. The pull request says what was wrong in the code, in the agent's own words.
@@ -52,7 +52,11 @@ EOF"""
 STEPS = f"""\
 # What to do
 1. Fetch, and see the bug on the default branch as it is now. If it is not there, find the pull request that fixed it and run \
-`ready` with its link. If you find none, run `cannot` with the proof.
+`ready` with its link. If a commit fixed it with no pull request, run this:
+tldrack fix ready --commit '<its link, with the whole hash>' --proof - <<'EOF'
+<what you saw that shows it is fixed>
+EOF
+If you find neither, run `cannot` with the proof.
 2. Find the cause.
 3. Look for an open pull request that already fixes it. If there is one, open no other and leave its branch alone: run `ready` \
 with its link.

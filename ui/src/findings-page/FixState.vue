@@ -10,13 +10,13 @@
  * what is said of one that finishes by itself: owned by `fix-finish.ts`. When it waits for the operator, the row has what an ordinary
  * pull request has where it is open: its link and SET ASIDE.
  *
- * A job's reason is an agent's text: interpolated, never bound as HTML.
+ * A job's reason and its proof are an agent's text: interpolated, never bound as HTML.
  */
 import type { FixJob } from '@tldrack/schemas/fixes.ts';
 
 import type { SessionLabel } from '../agent-rack/findings-view.ts';
 import { useArmedAction } from '../composables/useArmedAction.ts';
-import { FINISH_NOTICE, can_ask_finish, can_take_back, finish_step } from './fix-finish.ts';
+import { FINISH_NOTICE, can_ask_finish, can_take_back, finish_step, is_by_commit } from './fix-finish.ts';
 import { finishing } from './fix-jobs.ts';
 import { ARM_MS, is_unsettled, job_text, short_text, type SubjectFix } from './fix-rows.ts';
 import type { FixWords } from './fix-words.ts';
@@ -70,7 +70,7 @@ function finish_press(job: FixJob): { on: boolean; key: string; text: string } |
     const on = can_ask_finish(job) && word_of(job) !== LANDED_WORD && word_of(job) !== CLOSED_WORD;
     if (!on && !can_take_back(job)) return null;
     const key = finishing(job.id);
-    const verb = on ? 'MERGE WHEN GREEN' : 'DON’T MERGE';
+    const verb = on ? 'MERGE WHEN GREEN' : is_by_commit(job) ? 'DON’T RESOLVE' : 'DON’T MERGE';
     return { on, key, text: props.acting === key ? `${verb}…` : armed.value === key ? `${verb}? PRESS AGAIN` : verb };
 }
 function press_finish(job: FixJob): void {
@@ -109,7 +109,7 @@ const short_line = (job: FixJob): string => (props.full ? short_text(job, props.
                 :title="
                     is_unsettled(job)
                         ? 'The job is over. Its session stays open.'
-                        : `Its pull request stays as it is on GitHub, and ${words.go} can be pressed again.`
+                        : `Its ${is_by_commit(job) ? 'commit' : 'pull request'} stays as it is on GitHub, and ${words.go} can be pressed again.`
                 "
                 :aria-label="`${stop_text(job)}: ${line}`"
                 :disabled="acting !== null"
@@ -130,6 +130,7 @@ const short_line = (job: FixJob): string => (props.full ? short_text(job, props.
             </button>
             <span v-if="armed === finishing(job.id)" role="status">{{ FINISH_NOTICE }}</span>
         </div>
+        <p v-if="fix.proof" class="fix__proof">Its agent’s proof: {{ full ? fix.proof : one_line(fix.proof, 200) }}</p>
         <p v-if="fix.short" class="fix__short">{{ short_line(fix.short) }}</p>
         <button
             v-if="fix.can_fix"
@@ -161,6 +162,13 @@ const short_line = (job: FixJob): string => (props.full ? short_text(job, props.
 .fix--full {
     margin: 10px 0;
     font-size: 1em;
+}
+.fix__proof {
+    flex: 1 1 100%;
+    margin: 0;
+}
+.fix--full .fix__proof {
+    white-space: pre-wrap;
 }
 .fix__short {
     margin: 0;

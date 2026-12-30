@@ -237,6 +237,7 @@ describe('what is said', () => {
         assert.equal(fix_text(`${PULL}/files`), 'example/shop#12');
         assert.equal(fix_text('https://example.test/pull/12'), 'https://example.test/pull/12');
         assert.equal(fix_text('a'.repeat(40)), 'a'.repeat(12));
+        assert.equal(fix_text(`https://github.com/example/shop/commit/${'a'.repeat(40)}`), 'example/shop@aaaaaaa');
     });
 
     test('a link that opens something else is never named after the pull request it starts with', () => {

@@ -52,6 +52,22 @@ describe('where a job that finishes by itself is', () => {
         assert.equal(finish_step(ready({ waits: 'new_report', merged_at: 9 }))!.note, 'Merged, and waits for you: the problem has a new report since.');
     });
 
+    test('one that a commit had fixed says so, asks for no merge, and keeps its proof in the row', () => {
+        const pr = `https://github.com/example/shop/commit/${'a'.repeat(40)}`;
+        const fixed = (finish: Partial<FixFinish> | null): FixJob => ({ ...ready(finish), pr, proof: 'The label stays' });
+        for (const waits of [null, ...FIX_WAITS_ITSELF]) assert.equal(finish_step(fixed({ waits }))!.note, 'a commit fixed it: resolves once the turn ends');
+        assert.equal(finish_step(fixed({ merged_at: RESOLVED, resolved_at: RESOLVED }))!.note, 'fixed by a commit, and resolved by itself');
+        assert.equal(finish_step(fixed({ waits: 'github' }))!.note, 'A commit fixed it, and it waits for you: GitHub no longer says that the commit landed.');
+        for (const waits of FIX_WAITS_OPERATOR) assert.doesNotMatch(finish_step(fixed({ waits, merged_at: 9 }))!.note, /^Merged/);
+        assert.deepEqual([can_ask_finish(fixed(null)), can_take_back(fixed({ waits: 'turn' }))], [false, true]);
+
+        const solved = { standing: 'resolved', rest: 'done', settled: true, settled_at: RESOLVED } as const;
+        const { proof, by_itself } = row(fixed({ merged_at: RESOLVED, resolved_at: RESOLVED }), { ...solved, fix: { ref: pr, at: 1 } });
+        assert.deepEqual([proof, by_itself], ['The label stays', true]);
+        assert.equal(row(fixed(null), { fix: { ref: PULL, at: 1 } }).proof, null);
+        assert.equal(row(done()).proof, null);
+    });
+
     test('an ordinary job, one of an older bridge and one that is over say nothing of it', () => {
         for (const job of [ready(null), ready(), make_job(1, PROBLEM, over(1, { state: 'stopped', finish: finish_of() }))]) assert.equal(finish_step(job), null);
         assert.deepEqual([said(ready(null)), said(ready())], Array(2).fill(['ready', 'Ready for you', false]));

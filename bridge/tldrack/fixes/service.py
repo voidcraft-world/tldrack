@@ -143,7 +143,10 @@ class FixService:
             }
             return {"ok": True, "job": job["id"], "repository": job["repository"], **about}
         if verb["verb"] == "ready":
-            said = self.finisher.ready(lineage, session or "", verb["pr"])
+            if "commit" in verb:
+                said = self.finisher.ready_with_commit(lineage, session or "", verb["commit"], verb["proof"])
+            else:
+                said = self.finisher.ready(lineage, session or "", verb["pr"])
             more = {"pr": said.job["pr"]}
         else:
             said, more = store.cannot(lineage, verb["reason"]), {}

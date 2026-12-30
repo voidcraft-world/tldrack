@@ -231,7 +231,7 @@ export type FindingSubmissionReply = z.infer<typeof finding_submission_reply_sch
 export const finding_fix_claim_schema = z.strictObject({
   submission_id: finding_submission_id_schema,
   id: finding_id_schema,
-  /** The pull request. A commit is no claim: the operator could not open it. */
+  /** The pull request, or the page of a commit that landed with none. A bare hash is no claim: the operator could not open it. */
   ref: finding_link_schema,
 });
 export type FindingFixClaim = z.infer<typeof finding_fix_claim_schema>;

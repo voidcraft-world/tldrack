@@ -73,6 +73,8 @@ def test_the_rules_are_in_every_brief():
     for said in (
         "on the default branch as it is now",
         "find the pull request that fixed it",
+        "If a commit fixed it with no pull request",
+        "If you find neither, run `cannot`",
         "run `cannot` with the proof",
         "Find the cause",
         "an open pull request that already fixes it",
@@ -90,6 +92,8 @@ def test_the_rules_are_in_every_brief():
 
 def test_a_brief_names_every_command_as_it_is_run():
     assert f"tldrack fix ready {fix.commands['ready'].params[0].opts[0]} '" in STEPS
+    assert f"tldrack fix ready {fix.commands['ready'].params[1].opts[0]} '" in STEPS
+    assert f"' {fix.commands['ready'].params[2].opts[0]} - <<'EOF'\n" in STEPS
     assert "tldrack fix cannot - <<'EOF'\n" in STEPS  # quoted: no shell looks into the reason
     assert set(fix.commands) == set(wire.FIX_VERBS)
     assert len(RULES) == 5

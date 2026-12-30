@@ -7,6 +7,11 @@ ALREADY FIXED. When GitHub shows a merged pull request at the first `ready`, STA
 It can be from another branch of the repository. This path can only prove a merge, never send one or ask for a repair.
 It keeps the same checks on the problem, turn, repository, base, head and landing as a merge by hand.
 
+FIXED WITH NO PULL REQUEST. A commit that went straight to the default branch is named with `ready_with_commit`. It is stored only
+once GitHub shows it there, in the job's own repository, so an agent whose fix has not landed is told at once and goes on. From
+then on it is an already merged one: it resolves by the same rows, and nothing is sent. That the commit fixes this problem is
+the agent's word, as it is of a pull request, so its proof is kept with the job for the operator to read.
+
 WHAT MUST HOLD, asked at the moment it merges (`_look`). The first that does not hold is why it waits, one word of
 `FIX_WAITS_ITSELF` or `FIX_WAITS_OPERATOR` (schemas/src/fixes.ts):
 
@@ -68,8 +73,8 @@ from tldrack.fixes.engine import session_now
 from tldrack.fixes.finishes import Finish, FixFinishes, LessonClaim, Tell
 from tldrack.fixes.landed import PAUSE_SECONDS, GitHub
 from tldrack.fixes.own_checks import Changed, decides
-from tldrack.fixes.store import Said
-from tldrack.fixes.wire import FIX_REPAIRS_MAX, fix_is_lesson, fix_pull_request
+from tldrack.fixes.store import FixRefused, Said, StoredJob
+from tldrack.fixes.wire import FIX_REPAIRS_MAX, fix_commit, fix_is_lesson, fix_pull_request
 from tldrack.lead.merge import (
     GH_TIMEOUT,
     MergedHistory,
@@ -141,7 +146,7 @@ class Rack:
     - `sessions`: the live sessions by the lineage each wears. None: tmux could not be read.
     - `turn`: the latest turn of the session of this name.
     - `slug`: `owner/name` on GitHub of a served repository, or None. `root`: its main checkout.
-    - `landed`: whether a pull request is on its default branch, in the wire's words (`landed.py`).
+    - `landed`: whether a pull request or a commit is on its default branch, in the wire's words (`landed.py`).
     - `tell`: have a line typed into a session, as part of a transaction.
     - `close`: `FixEngine.close_sessions`.
     """
@@ -207,6 +212,29 @@ class FixFinisher(SessionEngine):
         head = (pull["head_sha"] or None) if pull else None
         merged = pull is not None and pull["state"] == "MERGED"
         return store.ready(lineage, session, link, head, already_merged=merged)
+
+    def ready_with_commit(self, lineage: str | None, session: str, link: str, proof: str) -> Said:
+        """The problem is fixed by a commit that has no pull request. Refused, with nothing stored, unless GitHub shows that it landed."""
+        store = self.finishes.store
+        job, commit = store.of_session(lineage), fix_commit(link)
+        if commit is not None and job["pr"] is None and not fix_is_lesson(job["subject"]):
+            self._must_have_landed(job, commit)
+        head = commit.rpartition("/")[2] if commit is not None else None
+        return store.ready(lineage, session, link, head, already_merged=True, proof=proof)
+
+    def _must_have_landed(self, job: StoredJob, commit: str) -> None:
+        slug = self.rack.slug(job["repository"])
+        if slug is None:
+            raise FixRefused("not_landed", "the rack cannot tell which repository on GitHub this job works in")
+        if not commit.lower().startswith(f"https://github.com/{slug.lower()}/commit/"):
+            raise FixRefused("not_landed", "that commit is not in the repository of this job")
+        state = self.rack.landed(commit)
+        if state == "open":
+            raise FixRefused("not_landed", "that commit is not on the default branch, so it fixes nothing there yet")
+        if state != "landed":
+            raise FixRefused(
+                "not_landed", "GitHub does not say that this commit is on the default branch: run the same command again"
+            )
 
     def checks(self, repositories: Collection[str]) -> list[dict[str, Any]]:
         """Do the pull requests of each of these repositories get checks? None: nobody can say."""
@@ -325,6 +353,8 @@ class FixFinisher(SessionEngine):
         return "flagged" if turn.open_work else None
 
     def _ask_github(self, one: Finish, session: LiveSession | None, about: tuple[object, ...]) -> bool:
+        if one.job["proof"] is not None:  # a commit, which `ready_with_commit` saw in the job's own repository
+            return self._prove(one, about, unproven="github")
         where, slug = repo_of(one.job["pr"] or ""), self.rack.slug(one.job["repository"])
         if slug is None or where is None:
             return self._said(one, about, "github")
@@ -474,10 +504,10 @@ class FixFinisher(SessionEngine):
         self._look(one._replace(flight=None), live)
         return True
 
-    def _prove(self, one: Finish, about: tuple[object, ...]) -> bool:
+    def _prove(self, one: Finish, about: tuple[object, ...], *, unproven: str = "merging") -> bool:
         """It is merged at the commit that was sent, or by hand at that of the last `ready`. On the default branch too?"""
         if self.rack.landed(one.job["pr"] or "") != "landed":
-            return self._said(one, about, "merging")
+            return self._said(one, about, unproven)
         return self.finishes.merged(one) and self._after(one)
 
     def _after(self, one: Finish) -> bool:

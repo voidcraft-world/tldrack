@@ -161,7 +161,7 @@ class LandedFixes:
         return found if isinstance(found, str) else None
 
     def state(self, link: str) -> str:
-        """What became of one pull request, in the wire's words (`finish.py`)."""
+        """What became of one pull request or commit, in the wire's words (`finish.py`)."""
         return str(self.read({"fixes": [{"ref": link}]})["fixes"][0]["state"])
 
     def _slug(self, repository: str | None) -> str | Answer:
