@@ -292,16 +292,6 @@ def recent(
     )
 
 
-def kev_ungraded(base: Path | None, *, loaded: Mapping[str, str] | None = None) -> int | None:
-    """`kevStatusResultSchema.ungraded`: the differing turns in the list with no answer, None when the pairs do not read."""
-    if base is None or not params_ready(base):
-        return 0
-    if lab_files.read_kev_live(base) == ([], files.MISSING):  # the common case, asked by every open page: no deck is built
-        return 0
-    side = review_data.kev_side(review_data.snapshot(base, blind_study.RACK_SURFACE, loaded=loaded), base)
-    return side.ungraded if side.readable else None
-
-
 def kev(
     base: Path | None, query: Mapping[str, Any] | None, *, loaded: Mapping[str, str] | None = None, now: datetime | None = None
 ) -> Response:

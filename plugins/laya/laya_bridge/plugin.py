@@ -42,7 +42,7 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from laya_bridge import card_files, files, guard, lab_jobs, review, review_data, study
+from laya_bridge import card_files, files, guard, kev_count, lab_jobs, review, review_data, study
 from laya_bridge.landing import LandingError, LandingLog, clean_landing
 from laya_bridge.kev_live import KevLive
 from laya_bridge.envelope import Refusal, error_response, ok_body, refusal_response
@@ -584,9 +584,10 @@ class LayaPlugin:
         return review.undo(base, body, loaded=loaded, on_labels=self._labels_changed)
 
     def _kev_reply(self) -> tuple:
-        """`kevStatusResultSchema`, for the read and the switch. It starts neither Kev nor laya-serve."""
+        """`kevStatusResultSchema`, for the read and the switch. It starts neither Kev nor laya-serve,
+        and builds no deck: every open page asks it (`kev_count.py`)."""
         status = self._kev.status()
-        ungraded = review.kev_ungraded(self._params_dir(), loaded=self._runtime.loaded())
+        ungraded = kev_count.ungraded(self._params_dir())
         return 200, ok_body(f"Kev: {status['state'].replace('_', ' ')}", status=status, ungraded=ungraded)
 
     def _restart(self, body: Any) -> tuple:

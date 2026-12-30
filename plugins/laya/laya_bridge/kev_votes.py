@@ -107,20 +107,23 @@ class Compared:
     agreed: tuple[Pair, ...]
 
 
-def _order(pair: Pair) -> tuple[str, str]:
+def order_of(pair: Pair) -> tuple[str, str]:
+    """Where a pair stands in time; of two at one place the later line of the file is the newer."""
     return pair["at"], pair["decision_id"]
 
 
 def compared(pairs: Iterable[Pair], left_out: Collection[str]) -> Compared:
     """WHAT COUNTS and THE AGREED SAMPLE of the module note. `pairs` as `lab_files.read_kev_live` gives them."""
-    ordered = sorted(pairs, key=_order)  # stable: of two rows for one decision, the later line wins below
+    ordered = sorted(pairs, key=order_of)  # stable: of two rows for one decision, the later line wins below
     newest = {pair["key"]: pair for pair in ordered if pair["fingerprint"] == ordered[-1]["fingerprint"]}
     kept = [pair for pair in newest.values() if pair["key"] not in left_out]
     differ = [pair for pair in kept if differs(pair)]
     agreed = {pair["key"]: pair for pair in kept if not differs(pair)}
     size = -(-len(differ) // DIFFER_PER_AGREED)  # rounded up, so the first difference already brings one
     sample = [agreed[key] for key in study.ordered(agreed, SAMPLE_SEED)[:size]]
-    return Compared(len(kept), tuple(sorted(differ, key=_order, reverse=True)), tuple(sorted(sample, key=_order, reverse=True)))
+    return Compared(
+        len(kept), tuple(sorted(differ, key=order_of, reverse=True)), tuple(sorted(sample, key=order_of, reverse=True))
+    )
 
 
 # ── the score ─────────────────────────────────────────────────────────────────

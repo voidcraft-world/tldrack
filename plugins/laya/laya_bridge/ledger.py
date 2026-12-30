@@ -709,6 +709,19 @@ def iter_folder_rows(
     segment cache keys on it) keeps a segment's readable rows, `row_ok` the active file's."""
     if not files.is_real_dir(folder):
         return
+    for segment in _chosen_segments(folder, surface, since, max_bytes):
+        code, parsed = _SEGMENTS.get(segment, max_bytes, parse_rows)
+        for row in parsed if code == files.OK else ():
+            if since is None or row["at"] >= since:
+                yield row
+    _code, parsed, _bad = files.shared_tail(folder / f"{surface}.jsonl", max_bytes).read()
+    for row in parsed:
+        if row_ok(row) and (since is None or row["at"] >= since):
+            yield row
+
+
+def _chosen_segments(folder: Path, surface: str, since: str | None, max_bytes: int) -> list[Path]:
+    """The rotated segments a read takes, oldest first (`iter_rows`)."""
     active = folder / f"{surface}.jsonl"
     stamp = files.stamp_of(active)
     budget = max_bytes - (stamp[2] if stamp else 0)
@@ -721,15 +734,33 @@ def iter_folder_rows(
             break
         budget -= segment_stamp[2]
         chosen.append(segment)
-    for segment in reversed(chosen):
-        code, parsed = _SEGMENTS.get(segment, max_bytes, parse_rows)
-        for row in parsed if code == files.OK else ():
-            if since is None or row["at"] >= since:
-                yield row
-    _code, parsed, _bad = files.shared_tail(active, max_bytes).read()
-    for row in parsed:
-        if row_ok(row) and (since is None or row["at"] >= since):
-            yield row
+    return chosen[::-1]
+
+
+class Follower:
+    """The rows `iter_rows` gives, each given to this caller once, for one that keeps what it read. `read` → (anew, rows).
+
+    `anew`: a segment was rotated in or dropped, or the active file is another one, so the caller drops what it kept and
+    `rows` is every row there is. A row written during such a whole read can come once more in the next: keep by id or key.
+    One caller at a time.
+    """
+
+    def __init__(self, base: Path, surface: str) -> None:
+        self._folder, self._surface = base / LEDGER_DIRNAME, surface
+        self._segments: list[tuple[Path, files.Stamp | None]] | None = None
+        self._active = files.Follower(files.shared_tail(self._folder / f"{surface}.jsonl", READ_MAX_BYTES))
+
+    def read(self) -> tuple[bool, list[dict]]:
+        if not files.is_real_dir(self._folder):
+            self._segments = None
+            return True, []
+        chosen = _chosen_segments(self._folder, self._surface, None, READ_MAX_BYTES)
+        segments = [(segment, files.stamp_of(segment)) for segment in chosen]
+        _code, anew, fresh = self._active.read()
+        if not anew and segments == self._segments:
+            return False, [row for row in fresh if _row_ok(row)]
+        self._segments = segments
+        return True, list(iter_rows(self._folder.parent, self._surface))
 
 
 def fold(rows_in: Iterable[Mapping[str, Any]]) -> dict[str, dict]:

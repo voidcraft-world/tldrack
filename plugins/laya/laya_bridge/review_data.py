@@ -749,6 +749,11 @@ def _ledger_laya(decision: Mapping[str, Any], spec: ReviewSurface) -> dict | Non
     }
 
 
+def has_verdict(decision: Mapping[str, Any], spec: ReviewSurface) -> bool:
+    """Whether a ledger decision answered: one that abstained is a verdict on nothing."""
+    return _ledger_laya(decision, spec) is not None
+
+
 def _scores_laya(row: Mapping[str, Any]) -> dict:
     checkpoint = row["checkpoint"]
     return {

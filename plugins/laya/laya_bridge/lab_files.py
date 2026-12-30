@@ -1504,7 +1504,8 @@ def kev_live_row(*, ms: int, **pair: Any) -> dict:
     return {**decision_shadow_row(**pair), "ms": ms}
 
 
-def _kev_live_ok(row: dict) -> bool:
+def kev_live_ok(row: dict) -> bool:
+    """Whether a line of the file is a `kev_live_row`."""
     return _decision_shadow_ok(row) and is_count(row.get("ms"))
 
 
@@ -1512,7 +1513,12 @@ def read_kev_live(base: Path) -> tuple[list[dict], str]:
     """(valid rows in file order, source code: ok | missing | too_large | refused). It grows a line at a time while it is
     read, so only what was appended is parsed; a file rewritten to drop its oldest rows is read again whole."""
     code, found, _bad = files.shared_tail(kev_live_path(base), KEV_LIVE_CAP_BYTES).read()
-    return [row for row in found if _kev_live_ok(row)], code
+    return [row for row in found if kev_live_ok(row)], code
+
+
+def kev_live_follower(base: Path) -> files.Follower:
+    """The same rows for a caller that keeps them, each given once and not yet checked (`kev_live_ok`)."""
+    return files.Follower(files.shared_tail(kev_live_path(base), KEV_LIVE_CAP_BYTES))
 
 
 def kev_live_status(*, state: str, why: str | None, memory_bytes: int | None, pid: int, at: str) -> dict:
