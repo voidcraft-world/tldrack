@@ -312,7 +312,11 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
         },
     });
     /** Who reads each domain of the bridge's `changed` hints (`change-hints.ts`). */
-    const hinted: Partial<Record<ChangeDomain, { refresh: () => Promise<void> }>> = { lead, plans, worktree: { refresh: refresh_worktrees } };
+    const hinted: Partial<Record<ChangeDomain, { refresh: () => Promise<void> }>> = {
+        lead,
+        plans,
+        worktree: { refresh: refresh_worktrees },
+    };
     /** The search box's chat half: asked here, debounced, carried back on the payload (`chat-search.ts`). */
     const chat_search = create_chat_search({ base_url: url, on_change: () => emit() });
     /** The ↺ list: closes and reboot restores. Read only when opened or when a snapshot count moves (`closed-client.ts`). */
