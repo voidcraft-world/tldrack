@@ -102,6 +102,9 @@ DECISIONS_DIRNAME = "decisions"
 #: Kev beside Laya (`kev_votes.py`): its pair rows, `shadow/kev-live.jsonl`, and its reader's status beside them. A
 #: surface's name has no dash (`SURFACE_NAME`), so neither can be a surface's shadow file.
 KEV_LIVE_STEM = "kev-live"
+#: Opus beside Laya (`votes.py`): its vote rows, `shadow/opus-votes.jsonl`, and what it is doing. Never the bench's votes file
+#: (`data/<stem>-votes.jsonl`, laya-lab `claude_voter.py`).
+OPUS_VOTES_STEM = "opus-votes"
 #: Every version of the golden suites and the operator label set a report was scored on (`golden/versions.jsonl`).
 DATASET_VERSIONS_FILENAME = "versions.jsonl"
 
@@ -240,6 +243,14 @@ def kev_live_path(base: Path) -> Path:
 
 def kev_live_status_path(base: Path) -> Path:
     return base / SHADOW_DIRNAME / f"{KEV_LIVE_STEM}-status.json"
+
+
+def opus_votes_path(base: Path) -> Path:
+    return shadow_path(base, OPUS_VOTES_STEM)
+
+
+def opus_votes_status_path(base: Path) -> Path:
+    return base / SHADOW_DIRNAME / f"{OPUS_VOTES_STEM}-status.json"
 
 
 def kev_live_log_path(base: Path) -> Path:

@@ -25,9 +25,9 @@ writers and reads it back with `ops.ops_state` / `review_data`).
 - `shadow/decisions.jsonl`: each frozen finalist's p(open) on the same live states (`decision_shadow_row`, laya-lab
   `decision_shadow.py`). Apart from the challenger's file on purpose: no reader of this plugin opens it, so it reaches no
   card, no notification and no promotion.
-- `shadow/kev-live.jsonl`: Kev's answer on each turn that finished while it was switched on, beside what was served
-  (`kev_live_row`), and `shadow/kev-live-status.json`: what its reader is doing now (`kev_live_status`). Both are laya-lab
-  `kev live`'s; what they are for is owned by `kev_votes.py`.
+- `shadow/kev-live.jsonl` and `shadow/opus-votes.jsonl`: what Kev and Opus said of each turn that finished while they were
+  switched on, beside what was served (`kev_live_row`, `opus_vote_row`), and `shadow/kev-live-status.json` and
+  `shadow/opus-votes-status.json`: what each is doing now (`voter_status`). What they are for: owned by `votes.py`.
 - `golden/versions.jsonl`: the dataset versions every report is stamped with (`dataset_row`, `dataset_version_id`).
 - `evals/latency-<suite>-<stamp>.json`: the ledger's `ms` by state length, Mac load and cold start, and the token
   overflow of the states Laya is asked (laya-lab `latency.py`), read as OPS's LATENCY line (`latency_view`).
@@ -67,6 +67,8 @@ from laya_bridge.paths import (
     fine_tune_name,
     kev_live_path,
     kev_live_status_path,
+    opus_votes_path,
+    opus_votes_status_path,
     served_name,
     shadow_path,
     surface_of_name,
@@ -105,7 +107,7 @@ _SCORES = files.StampedCache()
 _SUITES = files.StampedCache()
 _SHADOW = files.StampedCache()
 _DECISION_SHADOW = files.StampedCache()
-_KEV_STATUS = files.StampedCache()
+_VOTER_STATUS = files.StampedCache()
 _DATASETS = files.StampedCache()
 _STABILITY = files.StampedCache()
 _STOP_SETS = files.StampedCache()
@@ -1409,7 +1411,7 @@ def decision_shadow_path(base: Path) -> Path:
     return shadow_path(base, DECISION_SHADOW_STEM)
 
 
-def decision_shadow_row(
+def _served(
     *,
     decision_id: str,
     key: str,
@@ -1419,17 +1421,9 @@ def decision_shadow_row(
     served_checkpoint: str | None,
     served_p: float,
     served_done_threshold: float | None,
-    finalist: str,
-    fingerprint: str,
-    p: float,
-    cut: float,
-    scored_at: str,
 ) -> dict:
-    """One line of `shadow/decisions.jsonl`: what a finalist says of one live decision, beside what was served. `p` is
-    not rounded: `p < cut` is its ✅, and served Laya's is `served_p < served_done_threshold` (None: it had no ✅ cut).
-    Keyed by (decision_id, fingerprint). Keys, names and numbers only; the text stays in the ledger."""
+    """What every row that puts a second answer beside Laya's says of the live decision, as it was served."""
     return {
-        "v": DECISION_SHADOW_VERSION,
         "decision_id": decision_id,
         "key": key,
         "at": at,
@@ -1438,6 +1432,17 @@ def decision_shadow_row(
         "served_checkpoint": served_checkpoint,
         "served_p": served_p,
         "served_done_threshold": served_done_threshold,
+    }
+
+
+def decision_shadow_row(*, finalist: str, fingerprint: str, p: float, cut: float, scored_at: str, **served: Any) -> dict:
+    """One line of `shadow/decisions.jsonl`: what a finalist says of one live decision, beside what was served. `p` is
+    not rounded: `p < cut` is its ✅, and served Laya's is `served_p < served_done_threshold` (None: it had no ✅ cut).
+    Keyed by (decision_id, fingerprint). `served`: `_served`'s arguments. Keys, names and numbers only; the text stays in
+    the ledger."""
+    return {
+        "v": DECISION_SHADOW_VERSION,
+        **_served(**served),
         "finalist": finalist,
         "fingerprint": fingerprint,
         "p": p,
@@ -1454,10 +1459,9 @@ def _matches(value: object, shape: re.Pattern[str]) -> bool:
     return isinstance(value, str) and shape.fullmatch(value) is not None
 
 
-def _decision_shadow_ok(row: dict) -> bool:
+def _served_ok(row: dict) -> bool:
     return (
-        row.get("v") == DECISION_SHADOW_VERSION
-        and _matches(row.get("decision_id"), DECISION_ID)
+        _matches(row.get("decision_id"), DECISION_ID)
         and _matches(row.get("key"), KEY)
         and is_iso(row.get("at"))
         and is_count(row.get("question_version"))
@@ -1465,6 +1469,13 @@ def _decision_shadow_ok(row: dict) -> bool:
         and (row.get("served_checkpoint") is None or is_basename(row.get("served_checkpoint")))
         and is_p(row.get("served_p"))
         and (row.get("served_done_threshold") is None or is_p(row.get("served_done_threshold")))
+    )
+
+
+def _decision_shadow_ok(row: dict) -> bool:
+    return (
+        row.get("v") == DECISION_SHADOW_VERSION
+        and _served_ok(row)
         and _matches(row.get("finalist"), FINALIST_NAME)
         and _matches(row.get("fingerprint"), FINGERPRINT)
         and is_p(row.get("p"))
@@ -1484,18 +1495,19 @@ def read_decision_shadow(base: Path) -> tuple[list[dict], str]:
     return (found if code == files.OK else []), code
 
 
-# ── Kev beside Laya ───────────────────────────────────────────────────────────
-# What the pair is for, and every rule over it: owned by kev_votes.py — see the note there.
+# ── the votes beside Laya ─────────────────────────────────────────────────────
+# What they are for, and every rule over them: owned by votes.py — see the note there.
 
-#: One finalist and some 450 bytes a turn: about 18,000 turns. A writer keeps to three quarters of it, oldest rows first
-#: out, as for the other shadow files (laya-lab `shadow.write_newest`).
+VOTERS = ("kev", "opus")
+#: One row a turn, some 450 bytes: about 18,000 turns a voter. `add_votes` keeps to three quarters of it, oldest rows first
+#: out.
 KEV_LIVE_CAP_BYTES = 8 * 1024 * 1024
-KEV_STATUS_VERSION = 1
-KEV_STATUS_CAP_BYTES = 64 * 1024
-#: What the reader says of itself. Two more states are the plugin's to say, since no reader runs then (`kev_votes.STATES`).
-KEV_READER_STATES = ("starting", "on", "asleep", "paused", "short_of_memory", "failed")
-#: A status reason, in UTF-16 units: one plain sentence, with no text of a turn in it.
-KEV_WHY_MAX = 200
+OPUS_VOTES_CAP_BYTES = 8 * 1024 * 1024
+OPUS_VOTE_VERSION = 1
+#: The model that answered, by the full id its reply names, never an alias.
+CLAUDE_MODEL = re.compile(r"claude-[a-z0-9][a-z0-9.-]{0,79}")
+#: The SHA-256 head of the prompt that was sent round the turns (laya-lab `claude_voter.prompt_digest`).
+PROMPT_DIGEST = re.compile(r"[0-9a-f]{12}")
 
 
 def kev_live_row(*, ms: int, **pair: Any) -> dict:
@@ -1509,22 +1521,219 @@ def kev_live_ok(row: dict) -> bool:
     return _decision_shadow_ok(row) and is_count(row.get("ms"))
 
 
-def read_kev_live(base: Path) -> tuple[list[dict], str]:
+def opus_vote_row(*, model: str, prompt: str, p: float, scored_at: str, ms: int, **served: Any) -> dict:
+    """One line of `shadow/opus-votes.jsonl`: what Opus says of one live decision, beside what was served (`_served`'s
+    arguments). It carries no cut: owned by votes.py (OPUS_CUT). `ms` is the turn's share of its call, in whole
+    milliseconds. Keys, names and numbers only; the text stays in the ledger."""
+    return {
+        "v": OPUS_VOTE_VERSION,
+        **_served(**served),
+        "model": model,
+        "prompt": prompt,
+        "p": p,
+        "scored_at": scored_at,
+        "ms": ms,
+    }
+
+
+def opus_vote_ok(row: dict) -> bool:
+    """Whether a line of the file is an `opus_vote_row`."""
+    return (
+        row.get("v") == OPUS_VOTE_VERSION
+        and _served_ok(row)
+        and _matches(row.get("model"), CLAUDE_MODEL)
+        and _matches(row.get("prompt"), PROMPT_DIGEST)
+        and is_p(row.get("p"))
+        and is_iso(row.get("scored_at"))
+        and is_count(row.get("ms"))
+    )
+
+
+def vote_ok(voter: str, row: dict) -> bool:
+    return kev_live_ok(row) if voter == "kev" else opus_vote_ok(row)
+
+
+def _votes_file(base: Path, voter: str) -> tuple[Path, int]:
+    """Where a voter's rows are, and the most bytes a reader takes of them."""
+    if voter not in VOTERS:
+        raise ValueError(f"not a voter: {voter!r}")
+    return (kev_live_path(base), KEV_LIVE_CAP_BYTES) if voter == "kev" else (opus_votes_path(base), OPUS_VOTES_CAP_BYTES)
+
+
+def read_votes(base: Path, voter: str) -> tuple[list[dict], str]:
     """(valid rows in file order, source code: ok | missing | too_large | refused). It grows a line at a time while it is
     read, so only what was appended is parsed; a file rewritten to drop its oldest rows is read again whole."""
-    code, found, _bad = files.shared_tail(kev_live_path(base), KEV_LIVE_CAP_BYTES).read()
-    return [row for row in found if kev_live_ok(row)], code
+    code, found, _bad = files.shared_tail(*_votes_file(base, voter)).read()
+    return [row for row in found if vote_ok(voter, row)], code
+
+
+def votes_follower(base: Path, voter: str) -> files.Follower:
+    """The same rows for a caller that keeps them, each given once and not yet checked (`vote_ok`)."""
+    return files.Follower(files.shared_tail(*_votes_file(base, voter)))
+
+
+def read_kev_live(base: Path) -> tuple[list[dict], str]:
+    return read_votes(base, "kev")
 
 
 def kev_live_follower(base: Path) -> files.Follower:
-    """The same rows for a caller that keeps them, each given once and not yet checked (`kev_live_ok`)."""
-    return files.Follower(files.shared_tail(kev_live_path(base), KEV_LIVE_CAP_BYTES))
+    return votes_follower(base, "kev")
+
+
+def vote_order(row: Mapping[str, Any]) -> tuple[str, str]:
+    """Where a row stands in time; of two at one place the later line of the file is the newer."""
+    return row["at"], row["decision_id"]
+
+
+def add_votes(base: Path, voter: str, new: list[dict]) -> None:
+    """Append rows, for the voter's one writer; `shadow/` must be there. A file they would take past three quarters of its
+    cap is first cut to its newest half, so it is not rewritten at every turn. ValueError for a row that is no vote and for
+    a file its reader refuses, which is left as it is."""
+    path, cap = _votes_file(base, voter)
+    if not all(vote_ok(voter, row) for row in new):
+        raise ValueError(f"not a row of {path.name}")
+    lines = b"".join(map(files.jsonl_line, new))
+    stamp = files.stamp_of(path)
+    if (0 if stamp is None else stamp[2]) + len(lines) <= cap * 3 // 4:
+        if lines:
+            files.append_line(path, lines)
+        return
+    held, code = read_votes(base, voter)
+    if code not in (files.OK, files.MISSING):
+        raise ValueError(f"{path.name} is {code}")
+    files.replace_whole(path, files.newest_that_fit([*held, *new], cap // 2, vote_order)[1])
+
+
+# ── what a voter says of itself ──
+
+#: `unavailable` (it cannot run on this machine) and `off` are the plugin's to say, since no voter runs then. The others are
+#: the voter's: saving turns up until a batch is worth it, ready for one and waiting for room on the Mac or in the Claude
+#: plan, answering one (loading Kev for it too), and stopped with a reason until the switch is pressed again.
+VOTER_STATES = ("unavailable", "off", "waiting_for_batch", "waiting_for_mac", "waiting_for_plan", "voting", "failed")
+#: Which of them each voter can say: Kev costs no plan, and Opus no memory.
+KEV_SAYS = ("waiting_for_batch", "waiting_for_mac", "voting", "failed")
+OPUS_SAYS = ("waiting_for_batch", "waiting_for_plan", "voting", "failed")
+VOTER_STATUS_VERSION = 2
+VOTER_STATUS_CAP_BYTES = 64 * 1024
+#: A status reason, in UTF-16 units: one plain sentence, with no text of a turn in it.
+KEV_WHY_MAX = 200
+DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _said_ok(found: Mapping[str, Any]) -> bool:
+    """What every status file holds, whatever its version."""
+    why = found.get("why")
+    return (
+        (why is None or (isinstance(why, str) and utf16_len(why) <= KEV_WHY_MAX))
+        and is_count(found.get("pid"))
+        and is_iso(found.get("at"))
+    )
+
+
+def _voter_status_ok(voter: str, found: Mapping[str, Any]) -> bool:
+    if (
+        found.get("v") != VOTER_STATUS_VERSION
+        or not _said_ok(found)
+        or not is_count(found.get("waiting"))
+        or not is_count(found.get("dropped"))
+        or not (found.get("last_vote_at") is None or is_iso(found["last_vote_at"]))
+    ):
+        return False
+    if voter == "kev":
+        return found.get("state") in KEV_SAYS and (found.get("memory_bytes") is None or is_count(found["memory_bytes"]))
+    return (
+        found.get("state") in OPUS_SAYS
+        and _matches(found.get("day"), DAY)
+        and is_count(found.get("calls_today"))
+        and is_count(found.get("votes_today"))
+    )
+
+
+def voter_status(
+    voter: str,
+    *,
+    state: str,
+    why: str | None,
+    waiting: int,
+    dropped: int,
+    last_vote_at: str | None,
+    pid: int,
+    at: str,
+    **own: Any,
+) -> dict:
+    """`shadow/kev-live-status.json` or `shadow/opus-votes-status.json`, replaced whole at every change. ValueError for one
+    its reader would not take.
+
+    `waiting`: the finished turns it has not answered. `dropped`: those it gave up since the switch went on, because their
+    text had aged out. `last_vote_at`: when it last answered one. `pid`: the voter's own process. What it is doing now is
+    believed only while that is the process the plugin runs, so one that died, or an earlier bridge's, says nothing. `why`
+    is cut to KEV_WHY_MAX.
+    `own`, Kev: `memory_bytes`, what it holds now, None while not known. Opus: `calls_today` and `votes_today`, and the
+    `day` they are of in this machine's local time; those outlive the process."""
+    said = {
+        "v": VOTER_STATUS_VERSION,
+        "state": state,
+        "why": None if why is None else files.clip(why, KEV_WHY_MAX),
+        "waiting": waiting,
+        "dropped": dropped,
+        "last_vote_at": last_vote_at,
+        **own,
+        "pid": pid,
+        "at": at,
+    }
+    if voter not in VOTERS or not _voter_status_ok(voter, said):
+        raise ValueError(f"not a status of {voter}")
+    return said
+
+
+def _parse_kev_status(data: bytes) -> dict | None:
+    found = _parse_object(data)
+    return found if found is not None and (_voter_status_ok("kev", found) or _kev_live_status_ok(found)) else None
+
+
+def _parse_opus_status(data: bytes) -> dict | None:
+    found = _parse_object(data)
+    return found if found is not None and _voter_status_ok("opus", found) else None
+
+
+def _voter_status_file(base: Path, voter: str) -> dict | None:
+    """The whole file, of either version, None when there is nothing to believe."""
+    path, parse = (
+        (kev_live_status_path(base), _parse_kev_status) if voter == "kev" else (opus_votes_status_path(base), _parse_opus_status)
+    )
+    code, found = _VOTER_STATUS.get(path, VOTER_STATUS_CAP_BYTES, parse)
+    return found if code == files.OK else None
+
+
+def read_voter_status(base: Path, voter: str) -> dict | None:
+    """What a voter last said of itself, `voter_status` without its version, None when there is nothing to believe. Of a
+    reader from before the batches, `waiting` and `dropped` are None: it saved no turn up."""
+    found = _voter_status_file(base, voter)
+    if found is not None and found["v"] == KEV_STATUS_VERSION:
+        nothing = dict.fromkeys(("waiting", "dropped", "last_vote_at"))
+        found = {**found, **nothing, "state": _FROM_LIVE[found["state"]]}
+    return None if found is None else {key: value for key, value in found.items() if key != "v"}
+
+
+# ── the same, for a page from before the batches (`GET /kev`) ──
+
+KEV_STATUS_VERSION = 1
+#: What the reader said of itself while it answered each turn as it ended. Two more states are the plugin's (`kev_votes.STATES`).
+KEV_READER_STATES = ("starting", "on", "asleep", "paused", "short_of_memory", "failed")
+_FROM_LIVE = {
+    "starting": "voting",
+    "on": "voting",
+    "asleep": "waiting_for_batch",
+    "paused": "waiting_for_mac",
+    "short_of_memory": "waiting_for_mac",
+    "failed": "failed",
+}
+#: The other way. Such a page draws `paused` and then the reason, which says what the Mac is busy with.
+_TO_LIVE = {"voting": "on", "waiting_for_batch": "asleep", "waiting_for_mac": "paused", "failed": "failed"}
 
 
 def kev_live_status(*, state: str, why: str | None, memory_bytes: int | None, pid: int, at: str) -> dict:
-    """`shadow/kev-live-status.json`, replaced whole at every change. `pid` is the reader's own: the plugin believes the
-    file only while that is the process it started, so one that died, or an earlier bridge's, says nothing.
-    `memory_bytes` is what Kev holds now, None while it is not known; `why` is cut to KEV_WHY_MAX."""
+    """`shadow/kev-live-status.json` as a reader that saves no turn up writes it (`voter_status` owns its fields)."""
     if state not in KEV_READER_STATES:
         raise ValueError(f"not a reader's state: {state!r}")
     return {
@@ -1537,25 +1746,23 @@ def kev_live_status(*, state: str, why: str | None, memory_bytes: int | None, pi
     }
 
 
-def _parse_kev_status(data: bytes) -> dict | None:
-    found = _parse_object(data)
-    if (
-        found is None
-        or found.get("v") != KEV_STATUS_VERSION
-        or found.get("state") not in KEV_READER_STATES
-        or not (found.get("why") is None or (isinstance(found["why"], str) and utf16_len(found["why"]) <= KEV_WHY_MAX))
-        or not (found.get("memory_bytes") is None or is_count(found["memory_bytes"]))
-        or not is_count(found.get("pid"))
-        or not is_iso(found.get("at"))
-    ):
-        return None
-    return {key: found.get(key) for key in ("state", "why", "memory_bytes", "pid", "at")}
+def _kev_live_status_ok(found: Mapping[str, Any]) -> bool:
+    return (
+        found.get("v") == KEV_STATUS_VERSION
+        and found.get("state") in KEV_READER_STATES
+        and _said_ok(found)
+        and (found.get("memory_bytes") is None or is_count(found["memory_bytes"]))
+    )
 
 
 def read_kev_status(base: Path) -> dict | None:
-    """What the reader last said of itself: `{state, why, memory_bytes, pid, at}`, None when there is nothing to believe."""
-    code, found = _KEV_STATUS.get(kev_live_status_path(base), KEV_STATUS_CAP_BYTES, _parse_kev_status)
-    return found if code == files.OK else None
+    """Kev's status in the words of `KEV_READER_STATES`, whichever version its reader writes: `{state, why, memory_bytes,
+    pid, at}`, None when there is nothing to believe."""
+    found = _voter_status_file(base, "kev")
+    if found is None:
+        return None
+    state = found["state"] if found["v"] == KEV_STATUS_VERSION else _TO_LIVE[found["state"]]
+    return {"state": state, **{key: found.get(key) for key in ("why", "memory_bytes", "pid", "at")}}
 
 
 # ── the stability meter ───────────────────────────────────────────────────────

@@ -210,8 +210,7 @@ def test_it_says_so_when_the_rack_asks_another_question(lab, opened):
 
 def test_the_oldest_pairs_go_when_the_file_is_full(lab, opened, monkeypatch):
     reader = opened()
-    monkeypatch.setattr(kev_live, "WRITE_BYTES", 1500)
-    monkeypatch.setattr(kev_live, "KEEP_BYTES", 1000)
+    monkeypatch.setattr(lab_files, "KEV_LIVE_CAP_BYTES", 2000)  # three quarters are written, and a half is kept
     ids: list[str] = []
     # A second each: turns of one second have no order.
     start = datetime.now(timezone.utc)

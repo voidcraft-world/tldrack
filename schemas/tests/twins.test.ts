@@ -12,6 +12,7 @@ import {
 } from '../src/decide.ts';
 import { CLOUD_ERROR_MAX, CLOUD_LABEL_MAX, CLOUD_MACHINES_MAX, CLOUD_ROUTES, CLOUD_STATES, CLOUD_VERBS, CloudMachineSchema } from '../src/cloud-host.ts';
 import * as findings from '../src/findings.ts';
+import * as laya from '../src/laya-review.ts';
 import { DEFAULT_CARD_REPO, GITHUB_REPO, KEV_FINALIST_NAME, KEV_FINGERPRINT, KEV_LIVE_STATES, KEV_WHY_MAX } from '../src/laya-review.ts';
 import * as lead from '../src/lead.ts';
 import * as fixes from '../src/fixes.ts';
@@ -146,6 +147,21 @@ describe('the Python twins', () => {
     assert.equal(integer(lab, 'KEV_WHY_MAX'), KEV_WHY_MAX);
     assert.equal(pattern(lab, 'FINALIST_NAME'), KEV_FINALIST_NAME.source.replace('\\/', '/'));
     assert.equal(pattern(lab, 'FINGERPRINT'), KEV_FINGERPRINT.source);
+  });
+
+  it('the votes beside Laya: plugins/laya/laya_bridge/lab_files.py, votes.py and review_log.py', () => {
+    const lab = python('plugins/laya/laya_bridge/lab_files.py');
+    const votes = python('plugins/laya/laya_bridge/votes.py');
+    assert.deepEqual(tuple(lab, 'VOTERS'), [...laya.VOTERS]);
+    assert.deepEqual(tuple(lab, 'VOTER_STATES'), [...laya.VOTER_STATES]);
+    assert.deepEqual(tuple(lab, 'KEV_SAYS'), [...laya.KEV_SAYS]);
+    assert.deepEqual(tuple(lab, 'OPUS_SAYS'), [...laya.OPUS_SAYS]);
+    assert.equal(pattern(lab, 'CLAUDE_MODEL'), laya.CLAUDE_MODEL.source);
+    assert.equal(pattern(lab, 'PROMPT_DIGEST'), laya.PROMPT_DIGEST.source);
+    assert.deepEqual(tuple(votes, 'GROUPS'), [...laya.VOTE_GROUPS]);
+    assert.equal(string(votes, 'OPUS_MODEL'), laya.OPUS_MODEL);
+    assert.match(votes, new RegExp(`^OPUS_CUT = ${laya.OPUS_CUT}$`, 'm'));
+    assert.deepEqual(tuple(python('plugins/laya/laya_bridge/review_log.py'), 'VIAS'), [...laya.REVIEW_VIAS]);
   });
 
   it('a scheduler\'s names: plugins/laya/laya_bridge/env_names.py and lab/laya_lab/lease.py', () => {
