@@ -402,14 +402,15 @@ class Routed(Voter):
 class Kev(Routed):
     """Kev, started from its pinned checkout for as long as this voter is open, holding the gpu slot
     (`kev_server.serve`): a released size, or a checkpoint folder of the laya store. A size's revision is its Hub
-    commit; a folder's is its files' digest, because its path says nothing of what is in it."""
+    commit; a folder's is its files' digest, because its path says nothing of what is in it. `how`: `kev_server.serve`'s
+    own options, for the one caller that is no lab job (`kev_live.py`)."""
 
-    def __init__(self, entry: Mapping[str, str], base: Path) -> None:
+    def __init__(self, entry: Mapping[str, str], base: Path, **how: Any) -> None:
         folder = base / entry["folder"] if "folder" in entry else None
         revision = folder_digest(folder) if folder else None
         self.held = contextlib.ExitStack()
         try:
-            server = self.held.enter_context(kev_server.serve(base, str(folder) if folder else entry["size"]))
+            server = self.held.enter_context(kev_server.serve(base, str(folder) if folder else entry["size"], **how))
             self.server, self.router = server, server.router()
             card = self._card(server)
         except BaseException:

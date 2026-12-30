@@ -145,7 +145,7 @@ def fake(tmp_path, monkeypatch):
         (folder / "scripts" / "calibrate_checkpoint.py").write_text(FAKE_CALIBRATE, encoding="utf-8")
         (folder / "FAKE").write_text(mode, encoding="utf-8")
         (folder / ".venv" / "bin" / "python").symlink_to(sys.executable)
-        monkeypatch.setattr(kev_server, "ensure_checkout", lambda _base, _say=print: folder)
+        monkeypatch.setattr(kev_server, "ensure_checkout", lambda _base, _say=print, **_how: folder)
         return folder
 
     return install

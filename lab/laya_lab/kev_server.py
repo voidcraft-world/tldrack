@@ -16,6 +16,8 @@
   offline once its weights are on disk.
 - **Its port is never anyone else's.** This process binds the port, the child serves on that very socket (`BOOTSTRAP`),
   and this process keeps it until `stop`: no other program can answer there, before the server is up or after a crash.
+- **Or it runs beside Laya**, for `kev_live.py` alone: `serve(offline=True, slot=…)` fetches nothing, refuses when a part is
+  missing, and holds what that module gives it in place of the gpu slot.
 - **It takes its turn.** The checkout is made first, then the gpu slot is held for as long as the server lives
   (`infer.hold_device`), and a caller's rows pause for the live rack like any lab job's. A command that already
   holds the slot keeps it when Kev stops.
@@ -45,6 +47,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -134,6 +137,14 @@ class KevRefused(KevError):
     """Kev was not started: the machine, the target or the checkout says no."""
 
     code = REFUSED
+
+
+class ShortOfMemory(KevRefused):
+    """Not now: another try may find the memory free."""
+
+
+class ShortOfDisk(KevRefused):
+    """Not now: another try may find the disk free."""
 
 
 @dataclass(frozen=True)
@@ -267,7 +278,7 @@ def require_disk(base: Path, target: Target) -> None:
     for what, (path, _gb) in needs.items():
         free = free_disk_gb(path)
         if free < need:
-            raise KevRefused(
+            raise ShortOfDisk(
                 f"{target.name} needs {need:.1f} GB of free disk where {what} go ({MIN_FREE_GB:.0f} stay free), and {free:.1f} "
                 f"is free: {need - free:.1f} GB short"
             )
@@ -276,9 +287,9 @@ def require_disk(base: Path, target: Target) -> None:
 def require_memory(name: str, need: float) -> None:
     free = available_memory_gb()
     if free is None:
-        raise KevRefused("this machine's available memory cannot be read")
+        raise ShortOfMemory("this machine's available memory cannot be read")
     if free < need:
-        raise KevRefused(f"{name} needs {need:.1f} GB of memory and {free:.1f} is available: {need - free:.1f} GB short")
+        raise ShortOfMemory(f"{name} needs {need:.1f} GB of memory and {free:.1f} is available: {need - free:.1f} GB short")
 
 
 # ── the checkout ──────────────────────────────────────────────────────────────
@@ -321,13 +332,22 @@ def _check_out_pin(folder: Path) -> None:
     _git(folder, "checkout", "--quiet", "--detach", KEV_COMMIT)
 
 
-def ensure_checkout(base: Path, say: Callable[[str], None] = print) -> Path:
-    """Kev at the pin with its environment built, made or moved there as needed. One process at a time does this."""
+def require_installed(base: Path, target: Target) -> None:
+    """KevRefused unless a start would download nothing: the checkout with its environment, and the weights."""
+    if not (checkout_dir(base) / ".venv" / "bin" / "python").exists() or not weights_cached(target):
+        raise KevRefused(f"{target.name} is not on this machine whole: `laya-lab kev` fetches what is missing")
+
+
+def ensure_checkout(base: Path, say: Callable[[str], None] = print, *, offline: bool = False) -> Path:
+    """Kev at the pin with its environment built, made or moved there as needed. One process at a time does this.
+    `offline`: what would need the network is refused."""
     folder = checkout_dir(base)
     make_private_dirs(folder.parent)
     lock = infer.FileLock.take(folder.parent / f"{CHECKOUT_NAME}.lock", "laya-lab kev")
     try:
         if not os.path.lexists(folder):
+            if offline:
+                raise KevRefused("there is no checkout of Kev: `laya-lab kev` makes it")
             say(f"[laya-lab] kev: checking out {KEV_COMMIT[:12]}")
             fresh = folder.parent / f".{CHECKOUT_NAME}-{os.getpid()}"
             fresh.mkdir(mode=0o700)
@@ -343,12 +363,15 @@ def ensure_checkout(base: Path, say: Callable[[str], None] = print) -> Path:
         if _git(folder, "status", "--porcelain", "--untracked-files=no"):
             raise KevRefused(f"{VOTERS_DIRNAME}/{CHECKOUT_NAME} has local edits: a pinned checkout runs as published")
         if _git(folder, "rev-parse", "HEAD") != KEV_COMMIT:
+            if offline:
+                raise KevRefused(f"the checkout of Kev is not at {KEV_COMMIT[:12]}: `laya-lab kev` moves it there")
             say(f"[laya-lab] kev: moving the checkout to {KEV_COMMIT[:12]}")
             _check_out_pin(folder)
         uv = install.find_uv()
         if uv is None:
             raise KevRefused("uv was not found: Kev's environment is built with it")
-        _run([uv, "sync", "--quiet", "--frozen", "--no-dev", "--extra", "serve"], folder, SYNC_TIMEOUT_S, "uv sync")
+        sync = [uv, "sync", "--quiet", "--frozen", "--no-dev", "--extra", "serve", *(["--offline"] if offline else [])]
+        _run(sync, folder, SYNC_TIMEOUT_S, "uv sync")
     finally:
         lock.release()
     return folder
@@ -425,10 +448,12 @@ class KevServer:
         cards = cards if isinstance(cards, list) else []
         return [str(card["run"]) for card in cards if isinstance(card, dict) and "run" in card]
 
-    def wait_ready(self, timeout: float) -> None:
-        """Until `/v1/models` names `run`; KevError when the server ends, names another run, or takes too long."""
+    def wait_ready(self, timeout: float, waiting: Callable[[], None] = lambda: None) -> None:
+        """Until `/v1/models` names `run`; KevError when the server ends, names another run, or takes too long. `waiting` is
+        called at every look, and gives up by raising."""
         deadline = time.monotonic() + timeout
         while True:
+            waiting()
             if (code := self.proc.poll()) is not None:
                 raise KevError(f"{self.name} ended with {code} before it was ready: {last_words(self.log)}")
             named = self.named_runs()
@@ -477,18 +502,29 @@ def start(base: Path, checkout: Path, target: Target) -> KevServer:
 
 
 @contextlib.contextmanager
-def serve(base: Path, which: str, say: Callable[[str], None] = print) -> Iterator[KevServer]:
-    """A ready Kev for the length of the block, holding the gpu slot. KevError (KevRefused) when it cannot be had."""
+def serve(
+    base: Path,
+    which: str,
+    say: Callable[[str], None] = print,
+    *,
+    slot: Callable[[float, str], AbstractContextManager[None]] = gpu_slot,
+    offline: bool = False,
+    waiting: Callable[[], None] = lambda: None,
+) -> Iterator[KevServer]:
+    """A ready Kev for the length of the block, holding the gpu slot, or what `slot` takes. KevError (KevRefused) when it
+    cannot be had. `offline` downloads nothing (`require_installed`); `waiting`: `KevServer.wait_ready`."""
     target = resolve_target(which)
+    if offline:
+        require_installed(base, target)
     require_disk(base, target)
-    checkout = ensure_checkout(base, say)
-    with gpu_slot(target.size.memory_gb, target.name):
+    checkout = ensure_checkout(base, say, offline=offline)
+    with slot(target.size.memory_gb, target.name):
         require_disk(base, target)  # again: the checkout took some, and the wait for the slot may have been long
         require_memory(target.name, target.size.memory_gb)
         timeout = START_TIMEOUT_S if weights_cached(target) else DOWNLOAD_TIMEOUT_S
         server = start(base, checkout, target)
         try:
-            server.wait_ready(timeout)
+            server.wait_ready(timeout, waiting)
             yield server
         finally:
             server.stop()
