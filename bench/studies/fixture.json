@@ -2689,6 +2689,107 @@
           "ece": 0.196
         }
       ]
+    },
+    {
+      "block": "ensembles",
+      "protocol": {
+        "id": "study.drawn.q2.b9938540b5c5",
+        "study": "final-main",
+        "question_version": 2,
+        "question_set": "asked",
+        "asked": ["q"],
+        "cut": "own",
+        "deals": 1,
+        "miss_limit": 5,
+        "description": "Whether a finished agent turn still has open work, on 178 operator-graded turns of the 180 drawn for the blind final test (drawn): each finalist at the cut it was frozen with."
+      },
+      "dataset": {"name": "drawn", "kind": "operator_graded", "turns": 178, "open": 82, "done": 96, "needs_you": 32, "conversations": 89, "provisional": null},
+      "interval": {"level": 0.95, "counts": "clopper_pearson", "scores": "conversation_bootstrap", "resamples": 2000, "seed": 20261222},
+      "left_out": 0,
+      "without_near": false,
+      "winner": "laya-kev",
+      "systems": [
+        {
+          "name": "laya-live",
+          "voters": ["laya-served"],
+          "deals": {"inside": 1, "of": 1},
+          "requests": 1,
+          "latency": null,
+          "withheld": 0.0,
+          "vs_served": null,
+          "misses": {"count": 0, "n": 82, "value": 0.0, "lo": 0.0, "hi": 4.4},
+          "needs_misses": {"count": 0, "n": 32, "value": 0.0, "lo": 0.0, "hi": 10.89},
+          "checked": {"count": 63, "n": 96, "value": 65.62, "lo": 55.23, "hi": 75.02},
+          "standing": "proven",
+          "ungraded": 0,
+          "auc": null,
+          "pr_auc": null,
+          "brier": null,
+          "ece": null,
+          "miss_upper": 3.59,
+          "auc_by_grade": {"needs_you": {"value": 0.987, "lo": 0.9695, "hi": 0.9979}, "running": {"value": 0.9802, "lo": 0.9619, "hi": 0.9946}}
+        },
+        {
+          "name": "laya-lower-cut",
+          "voters": ["laya-served"],
+          "deals": {"inside": 1, "of": 1},
+          "requests": 1,
+          "latency": null,
+          "withheld": 0.0,
+          "vs_served": {"misses": {"value": 0.0, "lo": 0.0, "hi": 0.0}, "checked": {"value": -26.04, "lo": -34.88, "hi": -18.28}, "p_holm": 0.0},
+          "misses": {"count": 0, "n": 82, "value": 0.0, "lo": 0.0, "hi": 4.4},
+          "needs_misses": {"count": 0, "n": 32, "value": 0.0, "lo": 0.0, "hi": 10.89},
+          "checked": {"count": 38, "n": 96, "value": 39.58, "lo": 29.75, "hi": 50.08},
+          "standing": "proven",
+          "ungraded": 0,
+          "auc": null,
+          "pr_auc": null,
+          "brier": null,
+          "ece": null,
+          "miss_upper": 3.59,
+          "auc_by_grade": {"needs_you": {"value": 0.987, "lo": 0.9695, "hi": 0.9979}, "running": {"value": 0.9802, "lo": 0.9619, "hi": 0.9946}}
+        },
+        {
+          "name": "laya-kev",
+          "voters": ["laya-served", "kev-4b"],
+          "deals": {"inside": 1, "of": 1},
+          "requests": 2,
+          "latency": null,
+          "withheld": 0.0,
+          "vs_served": {"misses": {"value": 0.0, "lo": 0.0, "hi": 0.0}, "checked": {"value": 19.79, "lo": 10.19, "hi": 29.29}, "p_holm": 0.000383},
+          "misses": {"count": 0, "n": 82, "value": 0.0, "lo": 0.0, "hi": 4.4},
+          "needs_misses": {"count": 0, "n": 32, "value": 0.0, "lo": 0.0, "hi": 10.89},
+          "checked": {"count": 82, "n": 96, "value": 85.42, "lo": 76.74, "hi": 91.79},
+          "standing": "proven",
+          "ungraded": 0,
+          "auc": null,
+          "pr_auc": null,
+          "brier": null,
+          "ece": null,
+          "miss_upper": 3.59,
+          "auc_by_grade": {"needs_you": {"value": 0.9993, "lo": 0.9968, "hi": 1.0}, "running": {"value": 0.9971, "lo": 0.9917, "hi": 1.0}}
+        },
+        {
+          "name": "kev-high-cut",
+          "voters": ["kev-4b"],
+          "deals": {"inside": 0, "of": 1},
+          "requests": 1,
+          "latency": null,
+          "withheld": 0.0,
+          "vs_served": {"misses": {"value": 15.85, "lo": 8.33, "hi": 24.14}, "checked": {"value": 32.29, "lo": 21.9, "hi": 42.53}, "p_holm": 0.0},
+          "misses": {"count": 13, "n": 82, "value": 15.85, "lo": 8.72, "hi": 25.58},
+          "needs_misses": {"count": 6, "n": 32, "value": 18.75, "lo": 7.21, "hi": 36.44},
+          "checked": {"count": 94, "n": 96, "value": 97.92, "lo": 92.68, "hi": 99.75},
+          "standing": "over",
+          "ungraded": 0,
+          "auc": null,
+          "pr_auc": null,
+          "brier": null,
+          "ece": null,
+          "miss_upper": 24.02,
+          "auc_by_grade": {"needs_you": {"value": 0.9909, "lo": 0.977, "hi": 0.9993}, "running": {"value": 0.981, "lo": 0.962, "hi": 0.9951}}
+        }
+      ]
     }
   ]
 }
