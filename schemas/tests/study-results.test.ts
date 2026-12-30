@@ -218,7 +218,8 @@ describe('the study contract', () => {
 });
 
 describe('the published comparison', () => {
-  const study = studyResultsSchema.parse(JSON.parse(readFileSync(new URL('2026-12-29.json', FIXTURE), 'utf8')));
+  const published = new URL('../../bench/studies/2026-12-29.json', import.meta.url);
+  const study = studyResultsSchema.parse(JSON.parse(readFileSync(published, 'utf8')));
 
   it('keeps the checks separate from full rankings and the AUCs separate from operating points', () => {
     const final = study_blocks(study, 'ensembles')[0]!;
