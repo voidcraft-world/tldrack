@@ -191,6 +191,22 @@ def worktree_path_for(branch: object, root: Path) -> Path:
     return root / slugify(branch)
 
 
+def resolved_path(path: object) -> str | None:
+    """`path` with `~`, `..` and every symlink resolved, or None for what is no path. The two checks below compare
+    these; a reader that asks about every tree of a listing resolves the other side once, not once per tree."""
+    if not isinstance(path, (str, Path)) or not str(path):
+        return None
+    try:
+        return os.path.realpath(os.path.expanduser(path))
+    except OSError:
+        return None
+
+
+def is_inside(resolved: str | None, root: str | None) -> bool:
+    """Is `resolved` below `root`, and not `root` itself? Both are `resolved_path`'s; None is never inside."""
+    return resolved is not None and root is not None and resolved != root and resolved.startswith(root.rstrip(os.sep) + os.sep)
+
+
 def is_managed_path(path: object, root: Path) -> bool:
     """Is this worktree one of OURS, under this repository's `root`?
 
@@ -199,15 +215,7 @@ def is_managed_path(path: object, root: Path) -> bool:
     importantly, must never be reachable by `POST /remove`. Containment is
     checked on RESOLVED paths so a `..` cannot walk out.
     """
-    if not isinstance(path, (str, Path)) or not str(path):
-        return False
-    base = Path(root).expanduser()
-    try:
-        candidate = Path(path).expanduser().resolve()
-        base_resolved = base.resolve()
-    except OSError:
-        return False
-    return candidate != base_resolved and base_resolved in candidate.parents
+    return is_inside(resolved_path(path), resolved_path(root))
 
 
 def display_path(path: str | os.PathLike[str] | None) -> str | None:
@@ -262,11 +270,5 @@ def is_primary_checkout(path: object, main_path: object) -> bool:
     `start_dir` and the path git stores for the same directory agree. Total:
     anything unresolvable is not the main checkout.
     """
-    if not isinstance(path, (str, Path)) or not str(path):
-        return False
-    if not isinstance(main_path, (str, Path)) or not str(main_path):
-        return False
-    try:
-        return Path(path).expanduser().resolve() == Path(main_path).expanduser().resolve()
-    except OSError:
-        return False
+    resolved = resolved_path(path)
+    return resolved is not None and resolved == resolved_path(main_path)

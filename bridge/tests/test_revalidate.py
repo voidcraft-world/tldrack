@@ -63,6 +63,20 @@ def test_a_changed_answer_is_sent_whole_under_a_new_tag(rack, trees):
     assert response.getheader("ETag") != etag
 
 
+def test_an_answer_built_on_reused_rows_is_judged_by_what_it_says_now(rack, trees):
+    """The plugin keeps one git listing for some seconds and lays what moves over it (its `GitSnapshot`): the tag is of
+    the bytes, so a row that moved is sent though the rest is the same object, and one that moved back is a 304."""
+    kept = [{"branch": f"feat/{n}"} for n in range(3)]
+    trees.answer = (200, {"worktrees": [{**row, "dirty": None} for row in kept]})
+    etag = rack.call("GET", STATE)[0].getheader("ETag")
+    trees.answer[1]["worktrees"][1]["dirty"] = True
+    moved, body = rack.call("GET", STATE, headers={"If-None-Match": etag})
+    assert moved.status == 200 and [row["dirty"] for row in json.loads(body)["worktrees"]] == [None, True, None]
+    trees.answer = (200, {"worktrees": [{**row, "dirty": None} for row in kept]})
+    back, nothing = rack.call("GET", STATE, headers={"If-None-Match": etag})
+    assert (back.status, nothing) == (304, b"")
+
+
 def test_both_answers_say_what_a_browser_needs_to_ask_again(rack):
     """Chromium ignores an ETag on HTTP/1.0, and uses a kept answer without asking unless it says `no-cache`."""
     etag = rack.call("GET", STATE)[0].getheader("ETag")

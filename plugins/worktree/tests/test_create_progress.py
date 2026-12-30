@@ -616,8 +616,8 @@ class TestACreateIsHinted:
         monkeypatch.setattr("worktree.plugin.list_worktrees", slow_listing)
         monkeypatch.setattr(plugin, "_managed", lambda records=None: list(records or []))
         monkeypatch.setattr("worktree.pr.ahead_behind", lambda *_a: (0, 0))
-        assert plugin._git_snapshot()[1] == []
-        assert [row["branch"] for row in plugin._git_snapshot()[1]] == ["feature"]
+        assert plugin._git_snapshot().rows == []
+        assert [row["branch"] for row in plugin._git_snapshot().rows] == ["feature"]
         plugin._git_snapshot()
         assert len(listings) == 2, "a listing that nothing overtook is still kept"
 
