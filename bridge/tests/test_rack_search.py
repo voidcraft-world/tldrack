@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import io
 import json
+import mmap
 import os
+import threading
 import time
 
 import pytest
@@ -12,6 +14,8 @@ import pytest
 from tldrack.ledger import reader
 from tldrack.ledger.ingest import Root
 from tldrack.ledger.rack_search import (
+    IDLE_SECONDS,
+    MAPPED_MIN_BYTES,
     SESSIONS_MAX,
     LiveTails,
     RowBinding,
@@ -169,9 +173,12 @@ def test_queries_are_bounded():
         {"q": ["a"], "s": ["bad name"]},
         {"q": ["a"], "s": [f"vc-{i}" for i in range(SESSIONS_MAX + 1)]},
         {"q": [" ".join(f"t{i}" for i in range(9))]},
+        {"q": [" ".join(f'"t {i}"' for i in range(9))]},
     ):
         with pytest.raises(ValueError):
             parse_query(query)
+    # A phrase is one term, however many words it has.
+    assert parse_query({"q": ['"' + " ".join(f"t{i}" for i in range(20)) + '"']})[0] == [" ".join(f"t{i}" for i in range(20))]
     assert rack_search(None, {"q": ["a"], "s": ["bad name"]}, binder(), LiveTails(), list)[0] == 400
     assert rack_search(None, {"q": [" "], "s": ["vc-1"]}, binder(), LiveTails(), list)[1]["matches"] == {}
 
@@ -280,3 +287,148 @@ def test_a_line_holding_every_term_is_the_snippet_over_a_newer_single_word(ledge
     rows = {"vc-1": RowBinding("vc-1", "vc-1 ", conversation=CONV, transcript=str(path))}
     _, body = run(None, "moat drawbridge", ["vc-1"], rows)
     assert body["matches"]["vc-1"]["snippet"] == "fix the moat and the drawbridge"
+
+
+# ── A quoted phrase ──
+
+
+def said(ledger, *messages: str, start: int = 1) -> None:
+    conn = connect(ledger)
+    for n, text in enumerate(messages, start):
+        add_message(conn, 3, n, 520 + n, "human", text)
+    conn.commit()
+    conn.close()
+
+
+def live_row(tmp_path, *messages: str, title: str = "vc-1 ") -> dict[str, RowBinding]:
+    path = tmp_path / f"{CONV}.jsonl"
+    path.write_bytes(b"".join(claude_line("user", text) for text in messages))
+    return {"vc-1": RowBinding("vc-1", title, conversation=CONV, transcript=str(path))}
+
+
+def test_a_phrase_is_found_in_one_indexed_message(ledger):
+    said(ledger, "please Merge\n   the Plan now", "merge it, and the plan can wait")
+    _, body = run(ledger, '"merge the plan"', ["vc-1", "vc-2"], ROWS)
+    # The newer message holds every word and not the phrase, so it is not the snippet.
+    assert {name: hit["snippet"] for name, hit in body["matches"].items()} == {"vc-2": "please Merge\n   the Plan now"}
+    # Beside a word that another message says, and beside one that nobody does.
+    assert set(run(ledger, '"merge the plan" lamps', ["vc-2"], ROWS)[1]["matches"]) == {"vc-2"}
+    assert run(ledger, '"merge the plan" zeppelin', ["vc-2"], ROWS)[1]["matches"] == {}
+
+
+def test_a_phrase_over_two_messages_is_no_match(ledger, tmp_path):
+    said(ledger, "now merge the", "plan is ready")
+    assert run(ledger, '"merge the plan"', ["vc-2"], ROWS)[1]["matches"] == {}
+    rows = live_row(tmp_path, "now merge the", "plan is ready")
+    assert run(None, '"merge the plan"', ["vc-1"], rows)[1]["matches"] == {}
+    assert set(run(None, "merge the plan", ["vc-1"], rows)[1]["matches"]) == {"vc-1"}
+
+
+def test_a_phrase_is_found_in_the_live_tail(tmp_path):
+    rows = live_row(tmp_path, "\u2014 \U0001f680 please Merge\nthe Plan", "merge it, and the plan can wait")
+    for query in ('"merge the plan"', '"merge the pl', "\u201cmerge the plan\u201d please"):
+        _, body = run(None, query, ["vc-1"], rows)
+        assert body["matches"]["vc-1"]["snippet"] == "\u2014 \U0001f680 please Merge\nthe Plan"
+
+
+def test_a_phrase_in_the_title_is_the_racks_own_to_show(ledger, tmp_path):
+    assert run(ledger, '"harbor atoll"', ["vc-1"], ROWS)[1]["matches"] == {}
+    # The words are in this title too, so only the chat can hold the phrase.
+    rows = live_row(tmp_path, "the atoll harbor is dredged", title="vc-1 Harbor atoll fix")
+    assert set(run(None, '"atoll harbor"', ["vc-1"], rows)[1]["matches"]) == {"vc-1"}
+
+
+def test_a_phrase_of_other_letters_is_found_whatever_its_case(ledger, tmp_path):
+    said(ledger, "ask \u00c9MILE Zola about it")
+    assert set(run(ledger, '"\u00e9mile zola"', ["vc-2"], ROWS)[1]["matches"]) == {"vc-2"}
+
+
+# ── Giving the memory back ──
+
+LONG = ["the moat " + "x" * 8192 + str(n) for n in range(12)]
+
+
+def later(tails: LiveTails) -> bool:
+    return tails.release_idle(time.monotonic() + IDLE_SECONDS + 1)
+
+
+def test_the_tails_go_after_the_pause_and_the_hits_stay_the_same(tmp_path):
+    rows = live_row(tmp_path, *LONG, "merge the PLAN \u2014 now")
+    path = rows["vc-1"].transcript
+    tails = LiveTails()
+    assert later(tails) is False  # nothing to drop yet
+    before = [run(None, query, ["vc-1"], rows, tails)[1] for query in ("moat", '"the plan"', "nobody")]
+    # A search soon after reads the same text again, never the file.
+    block = tails.messages(path, "claude", 0)[0].block
+    assert isinstance(block, mmap.mmap) and len(block) > MAPPED_MIN_BYTES
+    assert tails.release_idle() is False and tails.release_idle(time.monotonic() + IDLE_SECONDS - 5) is False
+    assert tails.messages(path, "claude", 0)[0].block is block
+    assert later(tails) is True and later(tails) is False
+    after = [run(None, query, ["vc-1"], rows, tails)[1] for query in ("moat", '"the plan"', "nobody")]
+    assert after == before and set(before[0]["matches"]) == {"vc-1"}
+    assert tails.messages(path, "claude", 0)[0].block is not block
+
+
+def test_the_tails_never_go_while_a_search_runs(tmp_path):
+    rows = live_row(tmp_path, *LONG)
+    tails = LiveTails()
+    run(None, "moat", ["vc-1"], rows, tails)
+    with tails.searching():
+        with tails.searching():
+            assert later(tails) is False
+        assert later(tails) is False
+    # The pause counts from the end of the search, not from its last read.
+    assert tails.release_idle() is False and later(tails) is True
+
+
+def test_what_a_reader_holds_outlives_the_release(tmp_path):
+    rows = live_row(tmp_path, *LONG, "merge the PLAN")
+    tails = LiveTails()
+    held = tails.messages(rows["vc-1"].transcript, "claude", 0)
+    assert later(tails) is True
+    assert [m.text for m in held] == [*LONG, "merge the PLAN"]
+    assert held[-1].says("the plan") and held[-1].lowered == "merge the plan"
+
+
+def test_searches_that_race_the_release_are_whole(tmp_path, monkeypatch):
+    """A release at every moment it is allowed: the pause is none."""
+    monkeypatch.setattr("tldrack.ledger.rack_search.IDLE_SECONDS", 0.0)
+    rows = live_row(tmp_path, *LONG, "merge the PLAN")
+    tails = LiveTails()
+    want = run(None, 'moat "the plan"', ["vc-1"], rows)[1]
+    stop = threading.Event()
+    dropped = []
+
+    def release() -> None:
+        while not stop.is_set():
+            dropped.append(tails.release_idle())
+
+    answers: list[dict] = []
+
+    def search() -> None:
+        for _ in range(25):
+            answers.append(run(None, 'moat "the plan"', ["vc-1"], rows, tails)[1])
+
+    releaser = threading.Thread(target=release)
+    searchers = [threading.Thread(target=search) for _ in range(3)]
+    releaser.start()
+    for thread in searchers:
+        thread.start()
+    for thread in searchers:
+        thread.join()
+    # Whatever the searches left behind goes now, so the race was a race.
+    deadline = time.monotonic() + 5
+    while not any(dropped) and time.monotonic() < deadline:
+        time.sleep(0.001)
+    stop.set()
+    releaser.join()
+    assert any(dropped) and len(answers) == 75 and all(answer == want for answer in answers)
+
+
+def test_the_bridge_releases_on_the_arbiters_tick(tmp_path, monkeypatch):
+    released = []
+    monkeypatch.setattr(LiveTails, "release_idle", lambda self, now=None: released.append(self) or False)
+    monkeypatch.setattr("tldrack.agent_index.AgentIndexReader.read", lambda self: {})
+    h, _ = handler(tmp_path, None)
+    type(h).arbiter.tick()
+    assert len(released) == 1

@@ -98,7 +98,7 @@ def tail_cost(paths: list[str], discard: bool) -> dict[str, list[float]]:
     def read() -> int:
         hits = 0
         for path in paths:
-            hits += sum("audit" in m.lowered for m in tails.messages(path, "claude", 0))
+            hits += sum(m.says("audit") for m in tails.messages(path, "claude", 0))
             if discard:
                 tails.retain(())
         return hits
