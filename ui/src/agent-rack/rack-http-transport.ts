@@ -56,6 +56,7 @@ import {
     create_devices_history_poller,
     create_devices_poller,
     create_devices_vitals_poller,
+    handle_cloud_action,
     read_devices_open,
     write_devices_open,
 } from './devices-client.ts';
@@ -662,6 +663,9 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
                 void (devices_open ? devices : devices_vitals).tick();
                 return;
             }
+            // START and STOP of a rented machine, session-less: `devices-client.ts`.
+            const refresh_devices = (): void => void devices.refresh();
+            if (handle_cloud_action(action, value, { base_url: url, launch_notice, refresh_devices, fetch_impl: plugin_fetch })) return;
             if (action === 'reviews') {
                 reviews?.act(value);
                 return;

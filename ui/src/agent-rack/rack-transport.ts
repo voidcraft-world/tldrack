@@ -82,6 +82,9 @@ export type RackAction =
     /** Open or close the DEVICES section. Session-less, and it crosses the transport
      *  because the document that owns the poller is the one that must stop polling. */
     | 'devices'
+    /** START or STOP a rented machine, already confirmed by a second press. Session-less; `value` is the verb,
+     *  `'start'` or `'stop'`; the payload owner adds the decision secret (`devices-client.ts::handle_cloud_action`). */
+    | 'cloud'
     /** CANCEL on a review's line, under its row or in Inspect. Whatever is only read opens on the findings page
      *  (`findings-window.ts` `press_review`). Session-less: `value` is a JSON `ReviewsCommand`, never a toggle, and the
      *  host's owner reads it itself (`review-client.ts` `parse_reviews_command`). It crosses the transport because the

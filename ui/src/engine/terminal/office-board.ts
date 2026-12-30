@@ -143,9 +143,11 @@ function history_part(
 
 /**
  * The machines: the DEVICES rows while the section has drawn some, each joined by name with its history;
- * else the history's own devices, so a section closed since the page loaded still stocks the bench.
+ * else the history's own devices, so a section closed since the page loaded still stocks the bench. A rented machine
+ * joins them while it is sampled: one that is off has nothing to draw.
  */
-export function office_machines(rows: readonly DeviceRow[], history?: DevicesHistory): OfficeMachine[] {
+export function office_machines(device_rows: readonly DeviceRow[], history?: DevicesHistory): OfficeMachine[] {
+    const rows = device_rows.filter((row) => !row.unsampled);
     const span_s = history?.span_s ?? 0;
     const by_label = new Map((history?.devices ?? []).map((device) => [host_label(device.name), device]));
     if (!rows.length) {

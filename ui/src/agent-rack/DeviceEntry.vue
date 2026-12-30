@@ -5,13 +5,17 @@
  *
  * What a folded line still says (the busiest job, a readout that needs a look), and every other string here: owned by
  * `device-readout.ts` — see the note there. Which devices are open is the rack's to remember.
+ *
+ * A rented machine's row adds one line (`DeviceCloudLine.vue`), open or folded. While it is off that line is the row.
  */
 import { computed } from 'vue';
 import type { DeviceRow } from '../engine/terminal/device-readout.ts';
+import type { CloudVerb } from '@tldrack/schemas/cloud-host.ts';
 import DeviceCauses from './DeviceCauses.vue';
+import DeviceCloudLine from './DeviceCloudLine.vue';
 
-const props = defineProps<{ device: DeviceRow; open: boolean; expanded_jobs: ReadonlySet<string> }>();
-const emit = defineEmits<{ toggle: []; toggle_job: [key: string] }>();
+const props = defineProps<{ device: DeviceRow; open: boolean; expanded_jobs: ReadonlySet<string>; disabled?: boolean }>();
+const emit = defineEmits<{ toggle: []; toggle_job: [key: string]; cloud: [verb: CloudVerb] }>();
 
 /** A device that reports nothing past its meters has nothing to open, whatever was remembered for it. */
 const opened = computed(() => props.open && props.device.folded !== null);
@@ -38,6 +42,7 @@ const lines = computed(() =>
 <template>
     <li :class="['device', `device--${device.tone}`]" :title="device.title" :aria-label="device.title">
         <component
+            v-if="device.cloud?.state !== 'off'"
             :is="device.folded ? 'button' : 'div'"
             class="device__name"
             v-bind="device.folded ? { type: 'button', 'aria-expanded': opened, 'aria-label': spoken } : {}"
@@ -50,6 +55,13 @@ const lines = computed(() =>
             <span v-if="folded?.busiest" class="device__busiest" :title="folded.busiest.title">{{ folded.busiest.text }}</span>
             <span v-for="mark in folded?.marks" :key="mark.label" class="device__mark" :title="mark.title">! {{ mark.label }}</span>
         </component>
+        <DeviceCloudLine
+            v-if="device.cloud"
+            :label="device.cloud.state === 'off' ? device.label : null"
+            :cloud="device.cloud"
+            :disabled="disabled"
+            @press="(verb) => emit('cloud', verb)"
+        />
         <template v-for="meter in device.meters" :key="meter.label">
             <span class="device__kind">{{ meter.label }}</span>
             <span class="device__value">{{ meter.text }}</span>
