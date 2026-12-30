@@ -307,7 +307,7 @@ def test_the_oldest_rows_go_when_the_file_is_full(lab, fakes, monkeypatch):
 
 def test_the_setting_is_off_until_it_is_turned_on_and_status_shows_it(lab, monkeypatch, capsys):
     monkeypatch.setattr(cli, "base_dir", lambda *a, **k: lab.base)
-    (lab.base / decision_shadow.SETTINGS_FILE).write_text('{"another": 1}')
+    paths.lab_settings_path(lab.base).write_text('{"another": 1}')
     assert decision_shadow.setting(lab.base) == (None, None)
     assert "nightly shadow off" in decision_shadow.status_line(lab.base)
     assert cli.main(["study", "shadow", "on"]) == decision_shadow.REFUSED, "nothing is frozen yet"
@@ -317,18 +317,18 @@ def test_the_setting_is_off_until_it_is_turned_on_and_status_shows_it(lab, monke
     assert cli.main(["status"]) == 0
     assert "nightly shadow ON · 3 finalists of finalists-main.json" in capsys.readouterr().out
     assert cli.main(["study", "shadow", "off"]) == 0
-    settings = json.loads((lab.base / decision_shadow.SETTINGS_FILE).read_text())
+    settings = json.loads(paths.lab_settings_path(lab.base).read_text())
     assert settings == {"another": 1, "decision_shadow": None}
 
 
 def test_a_setting_that_does_not_read_is_off_and_is_not_written_over(lab):
-    (lab.base / decision_shadow.SETTINGS_FILE).write_text("{")
+    paths.lab_settings_path(lab.base).write_text("{")
     chosen, why = decision_shadow.setting(lab.base)
     assert chosen is None and "does not read" in why and "does not read" in decision_shadow.status_line(lab.base)
     freeze(lab)
     with pytest.raises(ValueError):
         decision_shadow.turn_on(lab.base, "main")
-    assert (lab.base / decision_shadow.SETTINGS_FILE).read_text() == "{"
+    assert paths.lab_settings_path(lab.base).read_text() == "{"
 
 
 # ── the pack ──

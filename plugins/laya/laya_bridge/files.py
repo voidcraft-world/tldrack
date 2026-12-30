@@ -372,6 +372,24 @@ def append_line(path: Path, line: bytes, *, fsync: bool = False) -> bool:
     return created
 
 
+def replace_whole(path: Path, body: bytes) -> None:
+    """Replace `path` whole: a 0600 temp file in the same folder, then one rename, so a reader sees the old file or the new
+    one, and a link at the path is replaced, never followed. OSError propagates and leaves no temp file."""
+    temp = path.parent / f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        try:
+            view = memoryview(body)
+            while view:
+                view = view[os.write(fd, view) :]
+        finally:
+            os.close(fd)
+        os.replace(temp, path)
+    except OSError:
+        temp.unlink(missing_ok=True)
+        raise
+
+
 def is_real_dir(path: Path | None) -> bool:
     """An existing directory that is not itself a link."""
     if path is None:

@@ -8,7 +8,7 @@
  */
 
 import { z } from 'zod';
-import { LAYA_DATA_RELATIVE_PATH, LAYA_DECISION_ID, LAYA_LEDGER_CONVERSATION, decideSurfaceSchema } from './decide.ts';
+import { LAYA_DATA_RELATIVE_PATH, LAYA_DECISION_ID, LAYA_LEDGER_CONVERSATION, LAYA_MODEL_NAME, decideSurfaceSchema } from './decide.ts';
 
 export const LAYA_REVIEW_VERSION = 1;
 export const REVIEW_KEY = /^(?:[0-9a-f]{16}|golden:[a-z0-9][a-z0-9-]{0,63})$/;
@@ -586,6 +586,74 @@ export const reviewRecentSchema = z.object({
   generated_at: iso,
 });
 
+// ── Kev beside Laya ──────────────────────────────────────────────────────────
+// What it is and every rule over it: owned by plugins/laya/laya_bridge/kev_votes.py — see the note there.
+
+/** What Kev is doing now (`kev_votes.py` STATES). `unavailable`: it cannot run on this machine, and a page shows nothing
+ *  of it at all. `asleep`: unloaded after no turns, back on the next one. `paused`: a lab job has the gpu. */
+export const KEV_LIVE_STATES = ['unavailable', 'off', 'starting', 'on', 'asleep', 'paused', 'short_of_memory', 'failed'] as const;
+/** A finalist's name and its fingerprint (`lab_files.py` FINALIST_NAME, FINGERPRINT), and the longest status reason. */
+export const KEV_FINALIST_NAME = /^[a-z0-9][a-z0-9_.:+/-]{0,119}$/;
+export const KEV_FINGERPRINT = /^[0-9a-f]{16}$/;
+export const KEV_WHY_MAX = 200;
+/** The list's default and largest `?limit=`. */
+export const KEV_DIFFERENCES_DEFAULT = 100;
+export const KEV_DIFFERENCES_MAX = 200;
+/** One line of `<data>/laya/shadow/kev-live.jsonl`: both answers on one finished turn. Never sent over HTTP. `served_*` is
+ *  Laya's, as served that moment; under its cut an answer is a ✅ (`served_done_threshold` null: served with no ✅ cut, so
+ *  no ✅). Python: `lab_files.py` `kev_live_row`. */
+export const kevPairRowSchema = z.object({
+  v: z.literal(1),
+  decision_id: z.string().regex(LAYA_DECISION_ID),
+  key: textKey,
+  at: iso.min(1), // when the turn ended
+  question_version: n,
+  served_model: z.string().regex(LAYA_MODEL_NAME),
+  served_checkpoint: basename.min(1).nullable(),
+  served_p: p01,
+  served_done_threshold: p01.nullable(),
+  finalist: z.string().regex(KEV_FINALIST_NAME),
+  fingerprint: z.string().regex(KEV_FINGERPRINT),
+  p: p01,
+  cut: p01,
+  scored_at: iso.min(1),
+  ms: n, // how long Kev took
+});
+/** `why`: one plain sentence, null when the state says it all. `memory_bytes`: what Kev holds now, null while not known. */
+export const kevLiveStatusSchema = z.object({
+  state: z.enum(KEV_LIVE_STATES),
+  why: z.string().max(KEV_WHY_MAX).nullable(),
+  memory_bytes: n.nullable(),
+});
+/** `GET /kev`, and what `POST /kev` answers. `ungraded`: the differing turns the list holds with no answer of the operator
+ *  (a skip is one), null when the pairs cannot be read. A refusal carries both as null. */
+export const kevStatusResultSchema = z.object({ ...envelope, status: kevLiveStatusSchema.nullable(), ungraded: n.nullable() });
+/** `POST /kev`: the switch. */
+export const kevSwitchRequestSchema = z.strictObject({ on: z.boolean() });
+/** The running score (`kev_votes.py` `score`), over graded turns. `turns` counts the turns, graded or not: every pair, the
+ *  differing ones, and the sample of agreed ones. */
+export const kevScoreSchema = z.object({
+  turns: n,
+  differ: z.object({ turns: n, laya_right: n, kev_right: n }),
+  agreed: z.object({ turns: n, both_right: n, both_wrong: n }),
+});
+/** One listed turn: a RECENT row, answered like one (`/review/answer` with its `key` and `reference_open`), and whether each
+ *  model gave it a ✅. The two differ, or the turn is one of the agreed sample. Its decision, `p` and cuts are the ones the
+ *  pair recorded, also when the same text was judged again since. */
+export const kevDifferenceRowSchema = reviewRecentRowSchema.extend({
+  laya_checked: z.boolean(),
+  kev: z.object({ finalist: z.string().regex(KEV_FINALIST_NAME), p: p01, cut: p01, checked: z.boolean(), ms: n }),
+});
+/** `GET /review/kev`: turns with no answer first, newest first, the agreed sample among them; then the answered ones. */
+export const kevDifferencesSchema = z.object({
+  ...envelope,
+  rows: z.array(kevDifferenceRowSchema).max(KEV_DIFFERENCES_MAX),
+  total: n, // how many the list holds before `limit`
+  score: kevScoreSchema.nullable(), // null when the pairs cannot be read
+  sources: z.record(z.string(), z.string().max(16)), // as the deck's, and `kev_live`
+  generated_at: iso,
+});
+
 // ── the operator's answer log ─────────────────────────────────────────────────
 
 /** What every row of the operator log carries, whatever its op. `answer_id` is the row's own id on an answer and a
@@ -1071,6 +1139,14 @@ export type ReviewSignoffRequest = z.infer<typeof reviewSignoffRequestSchema>;
 export type ReviewStudyResult = z.infer<typeof reviewStudyResultSchema>;
 export type ReviewSignoffResult = z.infer<typeof reviewSignoffResultSchema>;
 export type ReviewHeldRow = z.infer<typeof reviewHeldRowSchema>;
+export type KevLiveState = (typeof KEV_LIVE_STATES)[number];
+export type KevPairRow = z.infer<typeof kevPairRowSchema>;
+export type KevLiveStatus = z.infer<typeof kevLiveStatusSchema>;
+export type KevStatusResult = z.infer<typeof kevStatusResultSchema>;
+export type KevSwitchRequest = z.infer<typeof kevSwitchRequestSchema>;
+export type KevScore = z.infer<typeof kevScoreSchema>;
+export type KevDifferenceRow = z.infer<typeof kevDifferenceRowSchema>;
+export type KevDifferences = z.infer<typeof kevDifferencesSchema>;
 export type OperatorAnswerRow = z.infer<typeof operatorAnswerRowSchema>;
 export type LayaLabRequest = z.infer<typeof layaLabRequestSchema>;
 export type LayaLabResult = z.infer<typeof layaLabResultSchema>;

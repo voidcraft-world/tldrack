@@ -9,8 +9,8 @@ nothing promotes it: the answers are evidence for a person to read. They go to a
 `<laya store>/shadow/decisions.jsonl` (`lab_files.decision_shadow_row`), which no reader of the bridge opens. So they
 reach no live request, no card and no notification.
 
-THE SETTING is one key of `<laya store>/lab-settings.json`: `{"decision_shadow": "<id>"}` names the finalists to ask, and
-null, no key or no file is off. A file that does not read is off too, and `laya-lab status` says so.
+THE SETTING is one key of `<laya store>/lab-settings.json` (owned by `laya_bridge/lab_settings.py`):
+`{"decision_shadow": "<id>"}` names the finalists to ask, and null, no key or no file is off. A file that does not read is off too, and `laya-lab status` says so.
 
 THE FINALISTS are `<laya store>/evals/decisions/finalists-<id>.json`, written once by `write_finalists` and never edited:
 
@@ -60,10 +60,9 @@ from laya_lab import siblings  # noqa: F401  (puts laya_bridge on sys.path)
 from laya_lab import data, decision_ensembles, decision_report, decision_stats, decisions, golden, infer, metrics, shadow
 from laya_lab import decision_voters as voters
 from laya_lab import open_work_data as source
-from laya_bridge import files, lab_files, rows, study
+from laya_bridge import files, lab_files, lab_settings, paths, rows, study
 
 REFUSED = 3
-SETTINGS_FILE = "lab-settings.json"
 SETTING = "decision_shadow"
 DEFAULT_ID = "main"
 FILE_CAP = 1024 * 1024
@@ -80,28 +79,20 @@ SURFACE = decisions.WORK.surface
 # ── the setting ───────────────────────────────────────────────────────────────
 
 
-def _settings(base: Path) -> dict[str, Any]:
-    raw = files.read_capped(base / SETTINGS_FILE, FILE_CAP)
-    found = files.loads(raw) if raw is not None else {}
-    if not isinstance(found, dict):
-        raise ValueError("it is not an object")
-    return found
-
-
 def setting(base: Path) -> tuple[str | None, str | None]:
     """`(the finalists to ask each night, or None for off; why the setting could not be read)`."""
     try:
-        chosen = _settings(base).get(SETTING)
+        chosen = lab_settings.read(base).get(SETTING)
         if chosen is not None and not (isinstance(chosen, str) and study.DRAW_ID.fullmatch(chosen)):
             raise ValueError(f"its {SETTING} names no finalists")
     except (OSError, ValueError, RecursionError, files.SourceError) as error:
-        return None, f"{SETTINGS_FILE} does not read: {infer.why_line(error)}"
+        return None, f"{paths.LAB_SETTINGS_FILENAME} does not read: {infer.why_line(error)}"
     return chosen, None
 
 
 def set_setting(base: Path, chosen: str | None) -> None:
     """Keeps every other key. Raises for a file that does not read: rewriting it would lose them."""
-    data.atomic_write_text(base / SETTINGS_FILE, json.dumps({**_settings(base), SETTING: chosen}, indent=2) + "\n")
+    lab_settings.write(base, SETTING, chosen)
 
 
 # ── the finalists ─────────────────────────────────────────────────────────────
@@ -178,7 +169,7 @@ def fingerprint(finalist: Mapping[str, Any], frozen_voters: Sequence[FrozenVoter
 def finalists_path(base: Path, chosen: str) -> Path:
     if not study.DRAW_ID.fullmatch(chosen):
         raise ValueError("the finalists' id is lower-case letters, digits and dashes, 32 at most")
-    return base / "evals" / "decisions" / f"finalists-{chosen}.json"
+    return paths.decision_finalists_path(base, chosen)
 
 
 def _need(ok: object, what: str) -> None:

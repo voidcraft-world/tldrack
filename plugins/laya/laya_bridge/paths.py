@@ -95,6 +95,13 @@ STUDY_DIRNAME = "study"
 #: laya-serve stops itself after this long with no request (`runtime.py`), so the first decision after a longer
 #: silence was answered by a fresh start: how laya-lab's latency read tells cold on a row that recorded none.
 IDLE_STOP_SECONDS = 15 * 60
+#: What the operator switched on in the lab, a JSON object with one key per switch (`lab_settings.py` reads and writes it).
+LAB_SETTINGS_FILENAME = "lab-settings.json"
+#: The decision study's frozen finalists, `evals/decisions/finalists-<id>.json` (laya-lab `decision_shadow.py`).
+DECISIONS_DIRNAME = "decisions"
+#: Kev beside Laya (`kev_votes.py`): its pair rows, `shadow/kev-live.jsonl`, and its reader's status beside them. A
+#: surface's name has no dash (`SURFACE_NAME`), so neither can be a surface's shadow file.
+KEV_LIVE_STEM = "kev-live"
 #: Every version of the golden suites and the operator label set a report was scored on (`golden/versions.jsonl`).
 DATASET_VERSIONS_FILENAME = "versions.jsonl"
 
@@ -216,6 +223,23 @@ def operator_notes_path(base: Path) -> Path:
 
 def shadow_path(base: Path, surface: str) -> Path:
     return base / SHADOW_DIRNAME / f"{surface}.jsonl"
+
+
+def lab_settings_path(base: Path) -> Path:
+    return base / LAB_SETTINGS_FILENAME
+
+
+def decision_finalists_path(base: Path, chosen: str) -> Path:
+    """`chosen` is a checked id (laya-lab `decision_shadow.finalists_path`) or a constant, never a caller's string."""
+    return base / EVALS_DIRNAME / DECISIONS_DIRNAME / f"finalists-{chosen}.json"
+
+
+def kev_live_path(base: Path) -> Path:
+    return shadow_path(base, KEV_LIVE_STEM)
+
+
+def kev_live_status_path(base: Path) -> Path:
+    return base / SHADOW_DIRNAME / f"{KEV_LIVE_STEM}-status.json"
 
 
 def stop_set_path(base: Path, surface: str) -> Path:

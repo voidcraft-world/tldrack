@@ -25,6 +25,9 @@ writers and reads it back with `ops.ops_state` / `review_data`).
 - `shadow/decisions.jsonl`: each frozen finalist's p(open) on the same live states (`decision_shadow_row`, laya-lab
   `decision_shadow.py`). Apart from the challenger's file on purpose: no reader of this plugin opens it, so it reaches no
   card, no notification and no promotion.
+- `shadow/kev-live.jsonl`: Kev's answer on each turn that finished while it was switched on, beside what was served
+  (`kev_live_row`), and `shadow/kev-live-status.json`: what its reader is doing now (`kev_live_status`). Both are laya-lab
+  `kev live`'s; what they are for is owned by `kev_votes.py`.
 - `golden/versions.jsonl`: the dataset versions every report is stamped with (`dataset_row`, `dataset_version_id`).
 - `evals/latency-<suite>-<stamp>.json`: the ledger's `ms` by state length, Mac load and cold start, and the token
   overflow of the states Laya is asked (laya-lab `latency.py`), read as OPS's LATENCY line (`latency_view`).
@@ -62,6 +65,8 @@ from laya_bridge.paths import (
     data_file,
     dataset_versions_path,
     fine_tune_name,
+    kev_live_path,
+    kev_live_status_path,
     served_name,
     shadow_path,
     surface_of_name,
@@ -100,6 +105,7 @@ _SCORES = files.StampedCache()
 _SUITES = files.StampedCache()
 _SHADOW = files.StampedCache()
 _DECISION_SHADOW = files.StampedCache()
+_KEV_STATUS = files.StampedCache()
 _DATASETS = files.StampedCache()
 _STABILITY = files.StampedCache()
 _STOP_SETS = files.StampedCache()
@@ -1476,6 +1482,74 @@ def read_decision_shadow(base: Path) -> tuple[list[dict], str]:
     """(valid rows in file order, source code: ok | missing | too_large | refused). laya-lab reads it; no view does."""
     code, found = _DECISION_SHADOW.get(decision_shadow_path(base), DECISION_SHADOW_CAP_BYTES, _parse_decision_shadow)
     return (found if code == files.OK else []), code
+
+
+# ── Kev beside Laya ───────────────────────────────────────────────────────────
+# What the pair is for, and every rule over it: owned by kev_votes.py — see the note there.
+
+#: One finalist and some 450 bytes a turn: about 18,000 turns. A writer keeps to three quarters of it, oldest rows first
+#: out, as for the other shadow files (laya-lab `shadow.write_newest`).
+KEV_LIVE_CAP_BYTES = 8 * 1024 * 1024
+KEV_STATUS_VERSION = 1
+KEV_STATUS_CAP_BYTES = 64 * 1024
+#: What the reader says of itself. Two more states are the plugin's to say, since no reader runs then (`kev_votes.STATES`).
+KEV_READER_STATES = ("starting", "on", "asleep", "paused", "short_of_memory", "failed")
+#: A status reason, in UTF-16 units: one plain sentence, with no text of a turn in it.
+KEV_WHY_MAX = 200
+
+
+def kev_live_row(*, ms: int, **pair: Any) -> dict:
+    """One line of `shadow/kev-live.jsonl`: a `decision_shadow_row` (its arguments, and what `p < cut` means) and how long
+    Kev took to answer, in whole milliseconds. A file of its own: the nightly shadow's stays as it is."""
+    return {**decision_shadow_row(**pair), "ms": ms}
+
+
+def _kev_live_ok(row: dict) -> bool:
+    return _decision_shadow_ok(row) and is_count(row.get("ms"))
+
+
+def read_kev_live(base: Path) -> tuple[list[dict], str]:
+    """(valid rows in file order, source code: ok | missing | too_large | refused). It grows a line at a time while it is
+    read, so only what was appended is parsed; a file rewritten to drop its oldest rows is read again whole."""
+    code, found, _bad = files.shared_tail(kev_live_path(base), KEV_LIVE_CAP_BYTES).read()
+    return [row for row in found if _kev_live_ok(row)], code
+
+
+def kev_live_status(*, state: str, why: str | None, memory_bytes: int | None, pid: int, at: str) -> dict:
+    """`shadow/kev-live-status.json`, replaced whole at every change. `pid` is the reader's own: the plugin believes the
+    file only while that is the process it started, so one that died, or an earlier bridge's, says nothing.
+    `memory_bytes` is what Kev holds now, None while it is not known; `why` is cut to KEV_WHY_MAX."""
+    if state not in KEV_READER_STATES:
+        raise ValueError(f"not a reader's state: {state!r}")
+    return {
+        "v": KEV_STATUS_VERSION,
+        "state": state,
+        "why": None if why is None else files.clip(why, KEV_WHY_MAX),
+        "memory_bytes": memory_bytes,
+        "pid": pid,
+        "at": at,
+    }
+
+
+def _parse_kev_status(data: bytes) -> dict | None:
+    found = _parse_object(data)
+    if (
+        found is None
+        or found.get("v") != KEV_STATUS_VERSION
+        or found.get("state") not in KEV_READER_STATES
+        or not (found.get("why") is None or (isinstance(found["why"], str) and utf16_len(found["why"]) <= KEV_WHY_MAX))
+        or not (found.get("memory_bytes") is None or is_count(found["memory_bytes"]))
+        or not is_count(found.get("pid"))
+        or not is_iso(found.get("at"))
+    ):
+        return None
+    return {key: found.get(key) for key in ("state", "why", "memory_bytes", "pid", "at")}
+
+
+def read_kev_status(base: Path) -> dict | None:
+    """What the reader last said of itself: `{state, why, memory_bytes, pid, at}`, None when there is nothing to believe."""
+    code, found = _KEV_STATUS.get(kev_live_status_path(base), KEV_STATUS_CAP_BYTES, _parse_kev_status)
+    return found if code == files.OK else None
 
 
 # ── the stability meter ───────────────────────────────────────────────────────
