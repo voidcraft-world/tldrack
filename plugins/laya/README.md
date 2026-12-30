@@ -170,7 +170,8 @@ day, counted across restarts. A turn that waited 7 days is dropped.
 - **What leaves this Mac**: the closing message of each turn as Laya read it, Codex turns included, and Laya's question. It
   goes to Anthropic only. The rack's own pass for credentials goes over it first, and where a long message was cut, a long
   word at the cut is left out, since it can be half of one. Never the request, a note, a grade, an id,
-  a path or a session name, and never a turn that a blind study holds.
+  a path or a session name, and never a turn that a blind study holds. A turn written for another agent, such as a LEAD's
+  worker answering its lead, is not sent either, since the deck has no card for it. It counts neither as `waiting` nor as `dropped`.
 - **What pays**: a Claude login that bills the subscription, and nothing else. It waits while the account is at 70% of its 5
   hours or 80% of its week, so your own work comes first. When nobody has read the plan in the last hour, it makes one call
   an hour. At a limit it waits for the reset.

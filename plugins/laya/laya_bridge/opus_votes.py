@@ -13,6 +13,11 @@ WHICH TURNS. Those that finished since the switch went on (`votes.asks`), have n
 blind study. A study that does not read holds every turn. One text is asked once, however often it was judged. The queue is the
 ledger itself, so it outlives a restart and nothing is written twice.
 
+A TURN WRITTEN FOR ANOTHER AGENT is never sent: the deck deals no card for it, so its vote would be in no list and no score. It
+is counted neither as waiting nor as dropped. Who a turn was for is asked at every look and right before a send, of the text's
+newest verdict, and one nobody can place is sent, as the deck keeps it: owned by review_data.py (`for_agent`) — see the note
+there.
+
 WHEN. A batch is BATCH turns, the oldest first. It is sent when BATCH wait or the oldest has waited BATCH_WAIT_S, one call at a
 time, and at most CALLS_A_DAY in a local day. A turn that waited longer than TURN_AGE_S, or whose text left the ledger, is
 dropped and counted. A turn Opus was asked about and gave no answer for waits for the next batch once more, then it is dropped.
@@ -48,11 +53,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
-from laya_bridge import claude_votes, files, lab_files, ledger, rows, study, voters, votes
+from laya_bridge import claude_votes, files, lab_files, ledger, review_data, rows, study, voters, votes
 from laya_bridge.envelope import Refusal
 from laya_bridge.live_turns import LiveState, live_state
 from laya_bridge.paths import LAB_SETTINGS_FILENAME, opus_votes_path, opus_votes_status_path
 from laya_bridge.review_surfaces import REVIEW_SURFACES
+from laya_bridge.turns import decision_key
 
 SURFACE = REVIEW_SURFACES[study.RACK_SURFACE]
 BATCH = 25
@@ -116,6 +122,8 @@ class _Waiting:
     live: LiveState
     #: When the first turn with this text finished: how long it has waited.
     since: datetime
+    #: The newest ledger decision on this text, which says who it was for.
+    newest: Mapping[str, Any]
 
 
 @dataclass
@@ -359,12 +367,17 @@ class OpusVotes:
 
     # -- one look -------------------------------------------------------------------
     def _askable(self, run: _Run) -> list[_Waiting]:
-        """The turns that wait, oldest first, without the ones a blind study holds."""
+        """The turns that wait, oldest first, without the ones a blind study holds or that were written for another agent."""
         held = study.read(run.base, SURFACE.name)
         if held.code not in (files.OK, files.MISSING):
             return []
+        addressees = review_data.addressees_now()
         return sorted(
-            (each for key, each in run.waiting.items() if key not in held.held),
+            (
+                each
+                for key, each in run.waiting.items()
+                if key not in held.held and not review_data.for_agent(addressees, each.newest)
+            ),
             key=lambda each: (each.since, each.live.decision_id),
         )
 
@@ -376,7 +389,12 @@ class OpusVotes:
         anew, found = run.follower.read()
         had, run.waiting = (run.waiting, {}) if anew else ({}, run.waiting)
         for row in found:
-            if row["kind"] != "decision" or not votes.asks(switch, row["at"]):
+            if row["kind"] != "decision":
+                continue
+            again = run.waiting.get(decision_key(row, SURFACE.name) or "")
+            if again is not None:  # also when this one cannot be asked about
+                again.newest = row
+            if not votes.asks(switch, row["at"]):
                 continue
             live, ended = live_state(row, self._question), votes.moment(row["at"])
             if isinstance(live, str) or ended is None or (before is not None and ended < before):
@@ -386,12 +404,15 @@ class OpusVotes:
             if live.key in run.voted or run.unanswered.get(live.key, 0) >= ASKED_MOST:
                 continue
             known = run.waiting.get(live.key)
-            run.waiting[live.key] = _Waiting(live, min(known.since, ended) if known is not None else ended)
-        gone = [key for key in had if key not in run.waiting]
-        aged = [key for key, each in run.waiting.items() if each.since < oldest]
-        for key in aged:
-            del run.waiting[key]
-        run.dropped += sum(key not in study_held for key in (*gone, *aged))
+            run.waiting[live.key] = _Waiting(live, min(known.since, ended) if known is not None else ended, row)
+        left = {key: each for key, each in had.items() if key not in run.waiting}
+        left |= {key: each for key, each in run.waiting.items() if each.since < oldest}
+        for key in left:
+            run.waiting.pop(key, None)
+        addressees = review_data.addressees_now()
+        run.dropped += sum(
+            key not in study_held and not review_data.for_agent(addressees, each.newest) for key, each in left.items()
+        )
         if before is None or oldest > before:
             run.dropped_before = oldest
 
@@ -543,8 +564,8 @@ class OpusVotes:
                 continue
             asked = run.unanswered.pop(live.key, 0) + 1
             run.unanswered[live.key] = asked
-            if asked >= ASKED_MOST and run.waiting.pop(live.key, None) is not None:
-                run.dropped += 1
+            if asked >= ASKED_MOST and (gone := run.waiting.pop(live.key, None)) is not None:
+                run.dropped += not review_data.for_agent(review_data.addressees_now(), gone.newest)
         try:
             lab_files.add_votes(run.base, "opus", new)
         except (OSError, ValueError, files.SourceError) as error:

@@ -10,13 +10,27 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from laya_bridge import claude_votes, files, lab_files, lab_settings, ledger, live_turns, opus_votes, paths, rows, study, votes
+from laya_bridge import (
+    claude_votes,
+    files,
+    lab_files,
+    lab_settings,
+    ledger,
+    live_turns,
+    opus_votes,
+    paths,
+    review_data,
+    rows,
+    study,
+    votes,
+)
 from laya_bridge.envelope import Refusal
 from laya_bridge.ledger import Ledger
 from laya_bridge.opus_votes import BATCH, CALLS_A_DAY, OpusVotes
 from laya_bridge.plugin import LayaPlugin
 from laya_bridge.wire import clean_request
 
+from test_review_data import FakeAddressees
 from test_review_routes import DECK, get, post
 
 NAME = opus_votes.SURFACE.name
@@ -406,6 +420,83 @@ def test_a_study_that_does_not_read_holds_every_turn(on, monkeypatch):
     hold(monkeypatch)
     on.look()
     assert len(on.voted) == BATCH
+
+
+# ── turns written for another agent ───────────────────────────────────────────
+
+
+def sent(rig) -> list[str]:
+    return [item["message"] for call in range(len(rig.door.asked)) for item in rig.door.items(call)]
+
+
+def test_a_turn_written_for_another_agent_is_never_sent_nor_waiting(on):
+    review_data.use_addressees(lambda: FakeAddressees(workers={"wt-step"}))
+    on.turns(BATCH - 1, subject="vc-1")
+    on.turn("The worker's report to its lead.", subject="wt-step")
+    on.look()
+    assert not on.door.asked and (on.said["waiting"], on.said["dropped"]) == (BATCH - 1, 0), "it fills no batch either"
+    on.turn("One more for the operator.", subject="vc-1")
+    on.look()
+    assert len(on.voted) == BATCH and "The worker's report to its lead." not in sent(on)
+    assert (on.said["waiting"], on.said["dropped"]) == (0, 0)
+
+
+def test_a_turn_written_for_another_agent_is_never_counted_as_dropped(on):
+    review_data.use_addressees(lambda: FakeAddressees(workers={"wt-step"}))
+    on.turn("The worker's report to its lead.", subject="wt-step")
+    on.look()
+    on.now += 8 * 24 * HOUR
+    on.look()
+    assert not on.run.waiting and (on.said["waiting"], on.said["dropped"]) == (0, 0) and not on.door.asked
+
+
+def test_who_a_turn_was_for_is_asked_again_right_before_the_send(on):
+    """The ledger links a verdict to its turn a while after it was judged, so the answer can change between a look and a send."""
+    on.turns(BATCH, subject="vc-1")
+    workers: set[str] = set()
+    review_data.use_addressees(lambda: FakeAddressees(workers=workers))
+    room = on.door.room
+
+    def linked_meanwhile(*asked):
+        workers.add("vc-1")
+        return room(*asked)
+
+    on.door.room = linked_meanwhile
+    on.look()
+    assert on.door.looked and not on.door.asked
+
+
+@pytest.mark.parametrize("cannot_say", [None, lambda: None, lambda: 1 / 0])
+def test_when_nobody_can_say_who_a_turn_was_for_it_is_sent_as_the_deck_keeps_it(on, cannot_say):
+    review_data.use_addressees(cannot_say)
+    on.turns(BATCH, subject="wt-step")
+    on.look()
+    assert len(on.voted) == BATCH
+
+
+def test_a_text_judged_again_is_for_whom_its_newest_verdict_was(on):
+    review_data.use_addressees(lambda: FakeAddressees(workers={"wt-step"}))
+    on.turn("First mine, then the lead's.", ago=30, subject="vc-1")
+    on.turn("First the lead's, then mine.", ago=30, subject="wt-step")
+    on.look()
+    on.turn("First mine, then the lead's.", subject="wt-step", threshold=None)  # one that cannot be asked about counts too
+    on.turn("First the lead's, then mine.", subject="vc-1")
+    on.now += 2 * HOUR
+    on.look()
+    assert sent(on) == ["First the lead's, then mine."]
+
+
+def test_a_turn_found_to_be_an_agents_after_a_second_miss_is_not_counted_as_dropped(on):
+    workers: set[str] = set()
+    review_data.use_addressees(lambda: FakeAddressees(workers=workers))
+    on.turns(BATCH, subject="vc-1")
+    on.door.reply = lambda ids: {name: 0.6 for name in ids if name != "4"}
+    on.look()
+    on.door.reply = lambda ids: {}
+    on.door.during = lambda _call: workers.add("vc-1")
+    on.now += 2 * HOUR
+    on.look()
+    assert len(on.door.asked) == 2 and not on.run.waiting and on.run.dropped == 0
 
 
 # ── failures ──────────────────────────────────────────────────────────────────
