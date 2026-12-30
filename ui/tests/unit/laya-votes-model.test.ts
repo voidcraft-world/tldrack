@@ -150,6 +150,8 @@ describe('the score', () => {
         assert.equal(votes_empty(nothing, null).head, 'NOTHING TO SHOW YET');
         assert.match(votes_empty(nothing, voters('off', 'off')).why, /Kev and Opus are off: turn one on with the Votes button/);
         assert.match(votes_empty(nothing, voters('unavailable', 'off')).why, / Opus is off: turn it on with the Votes button/);
+        assert.match(votes_empty(nothing, BOTH_ON).why, /^Kev and Opus answer/);
+        assert.doesNotMatch(votes_empty(nothing, voters('unavailable', 'off')).why, /Kev/, 'no word of a voter that cannot run here');
         for (const now of [null, BOTH_ON, voters('off', 'voting'), voters('unavailable', 'voting')])
             assert.doesNotMatch(votes_empty(nothing, now).why, /Votes button/);
         assert.match(votes_empty(score(NONE, [9, 0, 0, 0, 0, 0, 0]), null).why, /same answer on every turn/);

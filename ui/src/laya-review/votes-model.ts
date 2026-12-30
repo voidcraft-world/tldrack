@@ -155,9 +155,14 @@ export function no_score_text(score: VotesScore | null): string {
 
 // ── an empty list ────────────────────────────────────────────────────────────
 
+/** The voters that can run here; none while the bridge has not said. */
+function here_of(voters: Voters): Voter[] {
+    return voters ? VOTERS.filter((voter) => voters[voter].state !== 'unavailable') : [];
+}
+
 /** ` Kev is off: …` while no voter that can run here is on. `voters` null: the bridge did not say. */
 function off_hint(voters: Voters): string {
-    const here = voters ? VOTERS.filter((voter) => voters[voter].state !== 'unavailable') : [];
+    const here = here_of(voters);
     if (!here.length || here.some((voter) => voters?.[voter].state !== 'off')) return '';
     const names = here.map((voter) => NAMES[voter]).join(' and ');
     const [are, one] = here.length === 1 ? ['is', 'it'] : ['are', 'one'];
@@ -175,7 +180,9 @@ export function votes_empty(score: VotesScore | null, voters: Voters): { head: s
         return { head: 'NOTHING LEFT TO SHOW', why: `The text of every turn where the models differed has aged out.${off}` };
     if (lines.some((line) => line.turns > 0))
         return { head: 'NO DISAGREEMENT YET', why: `The models gave the same answer on every turn compared so far.${off}` };
-    const why = 'Kev and Opus answer finished agent turns in batches while they are on, and a turn where the models differ is listed here.';
+    const here = here_of(voters);
+    const who = here.length === 1 ? `${NAMES[here[0]]} answers` : 'Kev and Opus answer';
+    const why = `${who} finished agent turns in batches while switched on, and a turn where the models differ is listed here.`;
     return { head: 'NOTHING TO SHOW YET', why: `${why}${off}` };
 }
 
