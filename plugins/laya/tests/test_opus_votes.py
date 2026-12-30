@@ -1,5 +1,5 @@
 """Opus's voter over a fake door to Claude: what it sends, when, and above all when it does not. Every turn is invented, and no
-process starts. The real door, over a fake CLI: `bridge/tests/test_subscription_calls.py`."""
+process starts. The bridge's own door, over a fake CLI: `test_opus_on_the_bridge.py`."""
 
 from __future__ import annotations
 
