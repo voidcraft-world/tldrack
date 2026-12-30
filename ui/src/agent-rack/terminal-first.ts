@@ -11,7 +11,7 @@
  * A press on the view itself never waits: owned by `AgentCanvasPane.vue` `scene_on` — see the note there.
  */
 import { when_idle as browser_idle } from '../utils/when-idle.ts';
-import type { SettleTimers } from './pane-settle.ts';
+import { DEFAULT_TIMERS, type SettleTimers } from './pane-settle.ts';
 
 export const ATTACHED_BEAT_MS = 150;
 export const CAP_MS = 4000;
@@ -31,11 +31,6 @@ export interface TerminalFirst {
     no_terminal: () => void;
     dispose: () => void;
 }
-
-const DEFAULT_TIMERS: SettleTimers = {
-    set: (fn, ms) => setTimeout(fn, ms),
-    clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
-};
 
 export function create_terminal_first({ on_due, timers = DEFAULT_TIMERS, when_idle = browser_idle }: TerminalFirstOptions): TerminalFirst {
     let over = false;
