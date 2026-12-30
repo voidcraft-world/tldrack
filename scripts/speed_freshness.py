@@ -62,7 +62,7 @@ change, the next frame is never far. On a quiet rack the page asks for itself ha
 next poll. So the turns that end alone are a metric of their own, `agent_quiet_total`.
 
 ONE ANSWER IS ONE OBSERVATION. Two changes that came in one body were drawn by one frame: that is one `render`. Two that the
-bridge also learned at one moment, as it does all the merges of a minute, have one `delivery` too. Each change has its own
+bridge also learned at one moment, as it does all the merges between two looks, have one `delivery` too. Each change has its own
 discovery and its own total.
 
 A PULL REQUEST HAS TWO WAYS IN, and both are taken (`worktree/plugin.py` `_maybe_refresh_prs`): the open list, while a row's own
@@ -85,6 +85,9 @@ WHOSE FAILURE. A change ends in exactly one verdict (`judge`), and one without i
   older was drawn over it; `misdirected`, another row showed it. The last two are counted and reported, and do not fail the
   trial: they are what a later step has to bring to zero;
 - of the PROBE: `broken`, the marks contradict each other or a clock is off. It fails the trial, because its numbers mean nothing.
+
+Two more failures are of a source and not of one change: a way in that is not used, the product's, and changes made at lucky
+moments, the probe's (§ THE PHASE).
 
 THE HINTS, `changed` on `/events`, are counted as each page got them, faults included (`bridge/tldrack/events.py` `ChangeHints`):
 `hints`; `hints_repeated`, those whose count was not above one the page had already in that life of the bridge; and
@@ -177,7 +180,8 @@ PR_NEVER_S = PR_WATCH_S + 20.0
 #: An answer is held for less than the page's own time limit on a read, 2.5 seconds.
 HOLD_S = 2.0
 BURST = 8
-#: Turns that end while nothing else happens, and the seconds between two: painted by the second poll at the latest.
+#: Turns that end while nothing else happens, and the seconds between two: more than a poll of the rack, for an older page that
+#: needed its next one to believe the first.
 QUIET = 6
 QUIET_PACE_S = 4.1
 
