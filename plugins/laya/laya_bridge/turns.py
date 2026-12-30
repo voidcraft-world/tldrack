@@ -398,33 +398,40 @@ def decision_key(decision: Mapping[str, Any] | None, surface: str) -> str | None
 @dataclass
 class Store:
     """Every text of one surface as a turn, read once each: a ledger only grows, so the next read takes what is new.
-    `seen` is what was read, by decision id and by export key."""
+    `seen` is what was read, by decision id and by export key, `placed` the keys judged in a known conversation."""
 
     base: Path
     surface: str
     seen: set[str] = field(default_factory=set)
+    placed: set[str] = field(default_factory=set)
+    #: None before the first pass, and after one that was not finished: the next then reads every row again.
+    rows: ledger.Follower | None = None
 
     def fresh(self) -> Iterator[Said]:
         """The turns of the texts no earlier call gave, every ledger decision's and then the export's.
 
         An exported text knows no conversation. One whose key the ledger judged in a known conversation is that
         decision's text and adds nothing: read as "any conversation", a graded "Done." would be every "Done."."""
-        placed: set[str] = set()
-        for row in ledger.iter_rows(self.base, self.surface):
+        follower, self.rows = self.rows or ledger.Follower(self.base, self.surface), None
+        anew, found = follower.read()
+        if anew:
+            self.placed = set()
+        for row in found:
             key = decision_key(row, self.surface) if row["kind"] == "decision" else None
             if key is None:
                 continue
             if isinstance(row.get("state"), str) and _named(row.get("conversation"), ledger.CONVERSATION):
-                placed.add(key)
+                self.placed.add(key)
             if row["decision_id"] not in self.seen:
                 self.seen.add(row["decision_id"])
                 said = said_decision(key, row)
                 if said is not None:
                     yield said
         for key, text in unlabelled_texts(self.base, REVIEW_SURFACES[self.surface])[1].items():
-            if key not in self.seen and key not in placed:
+            if key not in self.seen and key not in self.placed:
                 self.seen.add(key)
                 yield said_text(key, text)
+        self.rows = follower
 
 
 def stamps(base: Path, surface: str) -> tuple:

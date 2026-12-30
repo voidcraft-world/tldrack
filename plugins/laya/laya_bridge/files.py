@@ -331,6 +331,27 @@ def shared_tail(path: Path, cap: int) -> JsonlTail:
         return reader
 
 
+class Follower:
+    """The rows of one `JsonlTail`, each given to this caller once. `read` → (code, anew, rows).
+
+    `anew`: what came before no longer stands (a first read, a file replaced, shrunk or unreadable), so the caller drops
+    what it kept and `rows` is every row there is. The tail keeps a row's object for as long as the row stands, so the
+    last one given tells whether it still does. One caller at a time.
+    """
+
+    def __init__(self, tail: JsonlTail) -> None:
+        self._tail = tail
+        self._given = 0
+        self._last: dict | None = None
+
+    def read(self) -> tuple[str, bool, list[dict]]:
+        code, rows, _bad = self._tail.read()
+        given = self._given
+        stands = given > 0 and len(rows) >= given and rows[given - 1] is self._last
+        self._given, self._last = len(rows), rows[-1] if rows else None
+        return code, not stands, rows[given:] if stands else rows
+
+
 def append_line(path: Path, line: bytes, *, fsync: bool = False) -> bool:
     """Append one whole line to a 0600 regular file, never through a link. Returns True when it created it.
 
