@@ -25,6 +25,8 @@ plugins/README.md § What the context carries — see the note there.
 - `operator_refusal(headers)`: why a request is not the operator's own press, or None when it is. A plugin asks it before
   an action that is the operator's alone, one that spends their money for instance. It refuses everybody on a bridge
   that was given no secret. What proves a press: owned by decision_secret.py — see the note there.
+- `changed(domain)`: what the plugin's answers say is not what it was, so the pages read it again now and not at their
+  next poll. After the commit, and only for a real change. Owned by events.py `ChangeHints` — see the note there.
 """
 
 from __future__ import annotations
@@ -49,6 +51,7 @@ class RackPluginContext(PluginContext):
     feature_on: Callable[[str], bool] = field(default=lambda _key: False, repr=False)
     tree_use: TreeUse | None = field(default=None, repr=False)
     operator_refusal: Callable[[Mapping[str, str]], str | None] = field(default=lambda _headers: NO_OPERATOR_PROOF, repr=False)
+    changed: Callable[[str], None] = field(default=lambda _domain: None, repr=False)
     #: The gated plugins switched on from the Settings page, read once when the context is built:
     #: a yes saved after this start waits for the next one, as the plugin's own setting does.
     page_enabled: frozenset[str] = field(default_factory=features.page_enabled, repr=False)

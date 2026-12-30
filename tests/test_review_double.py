@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import pty
+import re
 import select
 import shutil
 import subprocess
@@ -331,6 +332,11 @@ def test_its_github_lists_what_a_test_wrote_and_says_when_it_was_asked(workers, 
     assert gh(workers, "auth", "status")[0] == 0
     assert json.loads(gh(workers, *listing, "open")[1]) == [{"number": 401, "headRefName": "a"}]
     assert [row["number"] for row in json.loads(gh(workers, *listing, "all")[1])] == [401, 402]
+    look = ["api", "-i", "repos/{owner}/{repo}/pulls?state=open"]
+    said = gh(workers, *look)[1]
+    assert said.startswith("HTTP/2.0 200") and json.loads(said.partition("\n\n")[2]) == [[401, "a", None]]
+    tag = re.search('Etag: ("[0-9a-f]+")', said)[1]
+    assert gh(workers, *look, "-H", f"If-None-Match: {tag}")[1].startswith("HTTP/2.0 304")
     query = "query=query { repository { p401: pullRequest(number:401) { state } p9: pullRequest(number:9) { state } } }"
     status, said = gh(workers, "api", "graphql", "-f", query)
     repository = json.loads(said)["data"]["repository"]
@@ -340,6 +346,7 @@ def test_its_github_lists_what_a_test_wrote_and_says_when_it_was_asked(workers, 
     assert [(line["asked"], line["states"]) for line in told] == [
         ("open", {"401": "OPEN"}),
         ("all", {"401": "OPEN", "402": "MERGED"}),
+        ("open", {"401": "OPEN"}),  # and no line for the 304
     ]
     assert before < told[0]["monotonic_ns"] < told[1]["monotonic_ns"] < time.monotonic_ns()
     assert gh(workers, *merge())[0] != 0  # what else it is asked is `pulls.json`'s, which this test did not write

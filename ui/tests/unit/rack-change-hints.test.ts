@@ -10,7 +10,8 @@ import { create_http_transport } from '../../src/agent-rack/rack-http-transport.
 const BRIDGE = 'http://rack.test:7682';
 const ONE = '0123456789abcdef';
 const TWO = 'fedcba9876543210';
-const READ = ['/lead/state', '/plans'];
+const STATE = '/plugin/worktree/state';
+const READ = ['/lead/state', '/plans', STATE];
 
 class FakeStream {
     static last: FakeStream;
@@ -44,7 +45,7 @@ async function flush(): Promise<void> {
 
 /** Which of the hinted routes were read since the last look. */
 const took = (): string[] => sent.splice(0).filter((path) => READ.includes(path)).sort();
-const snapshot = (changes: unknown = bridge.changes) => ({ sessions: [], ...(changes ? { changes } : {}) });
+const snapshot = (changes: unknown = bridge.changes) => ({ sessions: [], plugins: { worktree: {} }, ...(changes ? { changes } : {}) });
 
 beforeEach(async () => {
     page = Object.assign(new EventTarget(), { hidden: false, visibilityState: 'visible' });
@@ -63,7 +64,8 @@ beforeEach(async () => {
             }
             await new Promise((resolve) => setImmediate(resolve));
             if (READ.includes(path)) open.set(path, open.get(path)! - 1);
-            const body = { '/snapshot': snapshot(), '/plans': { plans: [] }, '/lead/state': { runs: [] } }[path];
+            const body = { '/snapshot': snapshot(), '/plans': { plans: [] }, '/lead/state': { runs: [] },
+                [STATE]: { worktrees: [], root: '/w', base: 'main' } }[path];
             return new Response(JSON.stringify(body ?? {}), { status: body ? 200 : 404 });
         },
     });
@@ -87,7 +89,11 @@ test('a hint reads its own route at once, and one that nobody reads for starts n
     await flush();
     assert.deepEqual(took(), ['/plans']);
     FakeStream.last.frame('changed', { domain: 'worktree', epoch: ONE, rev: 1 });
+    await flush();
+    assert.deepEqual(took(), [STATE]);
+    FakeStream.last.frame('changed', { domain: 'playbooks', epoch: ONE, rev: 1 });
     FakeStream.last.frame('changed', { domain: 'plans', epoch: ONE, rev: 1 });
+    FakeStream.last.frame('changed', { domain: 'worktree', epoch: ONE, rev: 1 });
     await flush();
     assert.deepEqual(took(), []);
 });
@@ -136,6 +142,9 @@ test('without one hint each route is polled at the pace it had', async () => {
         await flush();
     }
     const reads = took();
-    for (const path of READ) assert.equal(reads.filter((one) => one === path).length, 10, `${path} each 4 s`);
+    for (const path of READ) {
+        const each = path === STATE ? 5 : 4;
+        assert.equal(reads.filter((one) => one === path).length, 40 / each, `${path} each ${each} s`);
+    }
     assert.equal(most, 1);
 });

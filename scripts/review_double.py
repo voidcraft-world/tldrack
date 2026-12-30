@@ -53,7 +53,7 @@ WHAT A TEST CONTROLS, in `<root>/review-double/`:
   the `files` it changes, where a test wants another than green, true and one source file, and the `title` and `body` a review
   of it reads. Its merge makes it `landed`;
 - `index.json` is GitHub's own list of the repository's pull requests, as rows of `gh pr list --json`: while it is there `gh` is
-  logged in and answers that list, open or all, and the merge words of those in it. `index-answers.jsonl` gets a line for each
+  logged in and answers that list, open or all, the open one with an ETag too, and the merge words of those in it. `index-answers.jsonl` gets a line for each
   list it gave, with the states in it and when, on the clock of `time.monotonic_ns`. Absent, both fail, as they always did here;
 - `checkmark`, while it exists, stands in for Laya: every turn that ends draws the ✅ on its row. Absent, none is judged;
 - `unavailable`, while it exists, takes the login away: the capability is `no_login`, as on a normal bridge.
@@ -245,7 +245,7 @@ while True:
 #: of a pull request that a test described, at the commit named there, open and with green checks. Everything else fails.
 GH = """\
 #!{python}
-import json, os, re, sys, time
+import hashlib, json, os, re, sys, time
 
 HOST, STATES = "https://github.com/", dict(landed="MERGED", open="OPEN", closed="CLOSED")
 CHECKS = dict(green=("COMPLETED", "SUCCESS"), red=("COMPLETED", "FAILURE"), running=("IN_PROGRESS", ""))
@@ -274,6 +274,14 @@ def listed():  # the repository's own list, as the worktree plugin asks for it. 
         fields = option("--json").split(",")
         return json.dumps([{{name: row.get(name) for name in fields}} for row in rows]), dict(
             asked=option("--state"), states={{str(row["number"]): row["state"] for row in rows}})
+    if asked[:2] == ["api", "-i"] and asked[2].partition("?")[0].endswith("/pulls"):  # `open_look.py`: only a new list has a line
+        rows = [row for row in rows if row["state"] == "OPEN"]
+        body = json.dumps([[row["number"], row["headRefName"], row.get("headRefOid")] for row in rows])
+        tag = '"%s"' % hashlib.sha256(body.encode()).hexdigest()
+        if option("-H") == "If-None-Match: " + tag:
+            return "HTTP/2.0 304 Not Modified\\nEtag: " + tag + "\\n", None
+        return "HTTP/2.0 200 OK\\nEtag: " + tag + "\\n\\n" + body, dict(
+            asked="open", states={{str(row["number"]): row["state"] for row in rows}})
     if asked[:2] == ["api", "graphql"]:
         wanted = set(map(int, re.findall("pullRequest\\(number:([0-9]+)\\)", " ".join(asked))))
         ready = dict(isDraft=False, mergeable="MERGEABLE", mergeStateStatus="CLEAN", reviewDecision=None, commits=dict(nodes=[]))

@@ -263,9 +263,8 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
         on_change: () => emit(),
         wanted: () => !document.hidden,
     });
-    /** Who reads each domain of the bridge's `changed` hints (`change-hints.ts`). The worktree poller is not one yet: it has no
-     *  one-read-at-a-time of its own. */
-    const hinted: Partial<Record<ChangeDomain, { refresh: () => Promise<void> }>> = { lead, plans };
+    /** Who reads each domain of the bridge's `changed` hints (`change-hints.ts`). */
+    const hinted: Partial<Record<ChangeDomain, { refresh: () => Promise<void> }>> = { lead, plans, worktree: worktrees };
     /** The search box's chat half: asked here, debounced, carried back on the payload (`chat-search.ts`). */
     const chat_search = create_chat_search({ base_url: url, on_change: () => emit() });
     /** The ↺ list: closes and reboot restores. Read only when opened or when a snapshot count moves (`closed-client.ts`). */
@@ -803,7 +802,6 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
     const stop_return = watch_page_return((how) => {
         if (how !== 'visible' || disposed) return;
         void ingestor.tick();
-        void worktrees.tick();
         for (const reader of Object.values(hinted)) void reader.refresh();
     });
 
