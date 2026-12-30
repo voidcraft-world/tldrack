@@ -11,7 +11,7 @@
             >
             <!-- One line, to keep the top short: EXPLAIN has the others. -->
             <span v-if="scored[0]" class="lr-fig kl-score" :title="scored[0].title">{{ scored[0].text }}</span>
-            <span v-else-if="loaded" class="kl-none">{{ no_score_text(score) }}</span>
+            <span v-else-if="loaded" class="kl-none" title="It counts the disagreements you grade">{{ no_score_text(score) }}</span>
             <span class="lr-grow"></span>
             <button type="button" class="board-btn" :disabled="loading || in_flight" title="Ask for the newest turns" @click="void load()">
                 <span class="fui-corner tl"></span><span class="fui-corner br"></span>RELOAD
@@ -387,6 +387,10 @@ async function keep_place(header: HTMLElement | null, change: () => void): Promi
         if (scroller) scroller.scrollTop += header.getBoundingClientRect().top - was;
         return Math.ceil(header.getBoundingClientRect().top - was);
     };
+    // The browser's own scroll anchoring would move the page a second time.
+    const list = list_el.value;
+    if (list) list.style.overflowAnchor = 'none';
+    requestAnimationFrame(() => list?.style.removeProperty('overflow-anchor'));
     change();
     room.value = 0;
     await nextTick();
@@ -491,10 +495,6 @@ onBeforeUnmount(() => {
     margin: 0;
     padding: 0;
     list-style: none;
-}
-/* `keep_place` moves the page itself. */
-.kl-parts {
-    overflow-anchor: none;
 }
 /* The header is the same box in both states: only the chevron, the ground and the lower corners change. */
 .kl-row {
@@ -603,6 +603,10 @@ onBeforeUnmount(() => {
 }
 /* The state takes a line of its own, graded or not, so the text keeps its width and nothing moves when a grade lands. */
 @container (max-width: 559px) {
+    .kl-score,
+    .kl-none {
+        flex-basis: 100%;
+    }
     .kl-row {
         grid-template-columns: 14px minmax(0, 1fr);
     }

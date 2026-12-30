@@ -167,7 +167,7 @@ describe('the score', () => {
     test('has none before a disagreement is graded', () => {
         assert.deepEqual(texts(score([14, 4, 0, 0, 5, 0, 0], NONE)), []);
         assert.deepEqual(texts(score([14, 4, 0, 0, 5, 1, 0], NONE)), [], 'an agreed one alone says nothing of who was right');
-        assert.equal(no_score_text(score(NONE, NONE)), 'No score yet: it counts the disagreements you grade');
+        assert.equal(no_score_text(score(NONE, NONE)), 'No score yet');
         assert.match(no_score_text(null), /cannot be read/);
     });
 

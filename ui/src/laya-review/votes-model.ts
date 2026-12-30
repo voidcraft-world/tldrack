@@ -166,9 +166,9 @@ export function score_lines({ kev, opus, all }: VotesScore): ScoreLine[] {
     return [...score_line(['laya', 'kev', 'opus'], { ...all, agreed }), ...pairs.sort((a, b) => b.graded - a.graded)];
 }
 
-/** What stands in the score's place while it has no line. */
+/** What stands in the score's place while it has no line: as short as one, so the page keeps its height when the first lands. */
 export function no_score_text(score: VotesScore | null): string {
-    return score === null ? 'The score cannot be read now' : 'No score yet: it counts the disagreements you grade';
+    return score === null ? 'The score cannot be read now' : 'No score yet';
 }
 
 // ── an empty list ────────────────────────────────────────────────────────────
