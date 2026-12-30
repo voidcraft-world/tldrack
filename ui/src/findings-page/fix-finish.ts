@@ -81,7 +81,8 @@ export function finish_step(job: FixJob): FinishStep | null {
     const { waits, merged_at, resolved_at } = finish;
     const by_commit = is_by_commit(job);
     if (resolved_at !== null) return { stage: 'done', note: `${by_commit ? 'fixed by a commit' : 'merged'}, and resolved by itself` };
-    if (by_commit && (waits === null || waits_itself(waits))) return { stage: 'working', note: 'a commit fixed it: resolves once the turn ends' };
+    if (by_commit && (waits === null || waits_itself(waits)))
+        return { stage: 'working', note: 'a commit fixed it: resolves once the turn ends' };
     if (waits === null || waits_itself(waits)) return working_step(waits, finish.repairs);
     const so_far = by_commit ? 'A commit fixed it, and it waits' : merged_at === null ? 'Waits' : 'Merged, and waits';
     const why = by_commit && waits === 'github' ? 'GitHub no longer says that the commit landed' : WHY[waits];
@@ -101,7 +102,8 @@ export function can_take_back(job: FixJob): boolean {
 }
 
 /** MERGE WHEN GREEN: a problem's job that is not over and has something to merge, with a bridge that can. */
-export const can_ask_finish = (job: FixJob): boolean => job.finish === null && !is_by_commit(job) && is_open(job) && fix_subject_kind(job.subject) === 'problem';
+export const can_ask_finish = (job: FixJob): boolean =>
+    job.finish === null && !is_by_commit(job) && is_open(job) && fix_subject_kind(job.subject) === 'problem';
 
 // ── what was done since the operator last looked ─────────────────────────────
 

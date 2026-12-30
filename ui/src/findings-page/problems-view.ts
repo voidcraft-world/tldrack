@@ -298,7 +298,7 @@ export function fix_text(ref: string): string {
     const path = url?.origin === 'https://github.com' ? url.pathname : '';
     const [pull, commit] = [PULL_PATH.exec(path), COMMIT_PATH.exec(path)];
     if (pull) return `${pull[1]}#${pull[2]}`;
-    if (commit) return `${commit[1]}@${commit[2]!.slice(0, 7)}`;
+    if (commit) return `${commit[1]}@${commit[2].slice(0, 7)}`;
     return /^[0-9a-f]{40}$/.test(ref) ? ref.slice(0, 12) : ref;
 }
 
