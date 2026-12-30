@@ -898,6 +898,7 @@ def restorer(tmp_path):
     h.headers = {"Origin": "http://127.0.0.1:5173"}
     h.path = "/"
     h.records, h.closed, h.names, h.stars, h.pauses, h.tmp = records, closed, names, stars, pauses, tmp_path
+    h.registry = registry
     h.store, h.model_store = store, model_store
     return h
 
@@ -921,6 +922,90 @@ def test_spawn_auto_lists_again_when_a_name_moved_after_the_pick(restorer, monke
     restorer.path = "/spawn"
     listings, spawned = _auto_listings(restorer, monkeypatch, lambda: live, after_pick=renamed)
     assert restorer.recorded.status == 409 and listings == 2 and spawned == []
+
+
+def _another(h, body):
+    """A second request to the same bridge, as another connection would make it: its handler, not yet run."""
+    other = object.__new__(type(h))
+    other.recorded = Recorder()
+
+    def _send_json(status, answer):
+        other.recorded.status, other.recorded.body = status, answer
+
+    other._send_json = _send_json
+    other.headers, other.path = {"Origin": h.headers["Origin"]}, "/spawn"
+    return _with_body(other, body)
+
+
+def _settle_in(h, name):
+    """What the stores learn of a session that has just begun."""
+    h.store.set(name, "busy", "the first prompt")
+    h.stars.set(name, True)
+    h.names.adopt(name, "first-title", named=True)
+    h.model_store.set(name, "claude-opus-4-8")
+    h.records.observe_live([{"session": name, "live": True, "cwd": str(h.tmp), "profile": "claude-a"}], lambda _p: "claude")
+
+
+def _known(h, name):
+    return (
+        h.store.get(name)["state"],
+        name in h.stars.get_all(),
+        h.names.get_all().get(name),
+        h.model_store.get_all().get(name) is not None,
+        h.records.get(name) is not None,
+    )
+
+
+SETTLED = ("busy", True, "first-title", True, True)
+
+
+@pytest.mark.parametrize("door", ["spawn", "plugin"])
+def test_a_launch_that_took_the_name_after_the_pick_is_kept_whole(restorer, monkeypatch, door):
+    live = ["vc-1"]
+
+    def first():
+        if door == "spawn":
+            other = _another(restorer, {"name": "vc-2", "profile": "claude-a"})
+            other._handle_spawn()
+            assert other.recorded.status == 201
+        else:  # a plugin runs tmux itself: the bridge sees only that it asked for the command
+            restorer.registry.spawn_argv("claude-a", "vc-2", str(restorer.tmp))
+        live.append("vc-2")
+        _settle_in(restorer, "vc-2")
+
+    _listings, spawned = _auto_listings(restorer, monkeypatch, lambda: live, after_pick=first)
+    assert restorer.recorded.status == 409
+    assert len(spawned) == (1 if door == "spawn" else 0), "only the first launch reached tmux"
+    assert _known(restorer, "vc-2") == SETTLED
+
+
+@pytest.mark.parametrize("profile", ["auto", "claude-a"])
+def test_a_launch_of_a_name_that_is_starting_is_409_and_forgets_nothing(restorer, monkeypatch, profile):
+    # tmux does not list the first session yet, so no listing could say that the name is taken.
+    second = _another(restorer, {"name": "vc-2", "profile": profile})
+    _record_tmux(monkeypatch)
+    monkeypatch.setattr(main_module, "list_tmux_clients", dict)
+    ran = []
+
+    def tmux(argv, **_kwargs):
+        ran.append(argv)
+        if len(ran) == 1:
+            _settle_in(restorer, "vc-2")
+            second._handle_spawn()
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", tmux)
+    _another(restorer, {"name": "vc-2", "profile": "claude-a"})._handle_spawn()
+    assert second.recorded.status == 409 and len(ran) == 1
+    assert _known(restorer, "vc-2") == SETTLED
+
+
+def test_a_start_of_another_name_leaves_the_picks_listing_good(restorer, monkeypatch):
+    def another():
+        restorer.registry.spawn_argv("claude-a", "vc-9", str(restorer.tmp))
+
+    listings, spawned = _auto_listings(restorer, monkeypatch, lambda: ["vc-1"], after_pick=another)
+    assert restorer.recorded.status == 201 and listings == 1 and len(spawned) == 1
 
 
 def test_a_hook_records_the_conversation_and_only_a_user_exit_clears_it(restorer, monkeypatch):

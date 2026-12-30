@@ -1170,6 +1170,7 @@ class ProfileRegistry:
         self._auth_cache: dict[str, tuple[float, dict]] = {}
         self._codex_usage = CodexUsageReader()
         self._launch_picker: Callable[[], dict | None] | None = None
+        self._start_listener: Callable[[str], None] | None = None
 
     # -- lookup ---------------------------------------------------------------
     def ids(self) -> list[str]:
@@ -1227,6 +1228,10 @@ class ProfileRegistry:
         rows `/snapshot` serves). Injected because the registry knows the
         accounts but not the sessions."""
         self._launch_picker = picker
+
+    def set_start_listener(self, listener: Callable[[str], None]) -> None:
+        """Told the session name of every start command handed out below, the plugins' too (session_starts.py)."""
+        self._start_listener = listener
 
     def pick_launch(
         self,
@@ -1416,6 +1421,8 @@ class ProfileRegistry:
         if profile.kind != "shell" and "purpose" not in stamp and is_fixer(session):
             stamp = {**stamp, "purpose": "fix"}
         argv += lineage_args(session, stamp)
+        if self._start_listener is not None:
+            self._start_listener(session)
         return argv + (runner_trial_args(session, stamp["id"]) if runner_trial else [])
 
     def permission_modes(self) -> list[str]:
