@@ -6,6 +6,8 @@ It is the rack's CLI for the profiled half of the `bridge` case: `review_double.
 this file too. It holds no switch in the product. An uninstrumented bridge never loads it, and it runs only where
 `review_double.sealed_root` lets the double run.
 
+With `--launches` in front of the double it hears the children alone and patches nothing else, which costs a request nothing.
+
 WHAT IT NOTES, for each request that carries `READ_HEADER`, and for each other thread by its name:
 
 - a SPAN for each call of a `TARGETS` function: how often, its time, its time without the spans inside it, and the CPU of its
@@ -52,6 +54,7 @@ READS, TOTALS = "reads.jsonl", "totals.json"
 READ_HEADER = "X-Speed-Read"
 FLUSH_SECONDS = 0.5
 PIECES = ("build", "encode", "send")
+LAUNCHES_ONLY = "--launches"
 
 #: `(module, attribute, label, group)`. A module is patched where the name is looked up, which for `from x import y` is the importer.
 TARGETS: tuple[tuple[str, str, str, str], ...] = (
@@ -411,13 +414,19 @@ def patch_sql(probe: Probe) -> None:
     sqlite3.connect = telling_connect  # type: ignore[assignment]
 
 
-def patch_children(probe: Probe) -> None:
-    """Count each launch at its audit event, and make a span of the time the bridge gives to starting and awaiting a child."""
+def hear_children(probe: Probe) -> None:
+    """Count each launch at its audit event."""
 
     def heard(event: str, args: tuple[Any, ...]) -> None:
         if event == "subprocess.Popen":
             with contextlib.suppress(Exception):  # an audit hook that raises stops the launch
                 probe.launched(args[1])
+
+    sys.addaudithook(heard)
+
+
+def patch_children(probe: Probe) -> None:
+    """Count each launch, and make a span of the time the bridge gives to starting and awaiting a child."""
 
     def timed(name: str) -> None:
         method = getattr(subprocess.Popen, name)
@@ -432,7 +441,7 @@ def patch_children(probe: Probe) -> None:
 
     for name in ("__init__", "communicate", "wait"):
         timed(name)
-    sys.addaudithook(heard)
+    hear_children(probe)
 
 
 class TimedWriter:
@@ -479,12 +488,17 @@ def patch_handler(probe: Probe, handler: Any) -> Any:
     return handler
 
 
-def install(bridge: Any, folder: Path) -> Probe:
+def install(bridge: Any, folder: Path, *, launches_only: bool = False) -> Probe:
     """Patch the bridge of this process, before it starts, and write what it does into `folder` every `FLUSH_SECONDS`."""
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     for name in (READS, TOTALS):
         (folder / name).unlink(missing_ok=True)
     probe = Probe(folder)
+    writer = threading.Thread(target=probe.write_forever, name="speed-probe", daemon=True)
+    if launches_only:
+        hear_children(probe)
+        writer.start()
+        return probe
     for target in TARGETS:
         patch(probe, *target)
     patch_stores(probe)
@@ -512,7 +526,7 @@ def install(bridge: Any, folder: Path) -> Probe:
 
     bridge.build_status_handler, bridge.load_rack_plugins = built, loaded
     threading.Thread.run = ran  # type: ignore[method-assign]
-    threading.Thread(target=probe.write_forever, name="speed-probe", daemon=True).start()
+    writer.start()
     return probe
 
 
@@ -522,6 +536,8 @@ def runs_the_bridge(arguments: Sequence[str]) -> bool:
 
 
 def main() -> None:
+    options = [LAUNCHES_ONLY] if sys.argv[1:2] == [LAUNCHES_ONLY] else []
+    del sys.argv[1 : 1 + len(options)]
     if len(sys.argv) < 2:
         sys.exit("speed-probe: name scripts/review_double.py, then a tldrack command")
     here, double_path = Path(__file__).resolve(), Path(sys.argv[1]).resolve()
@@ -544,11 +560,11 @@ def main() -> None:
         def bridge_argv(python: str, *rest: Any) -> list[str]:
             """The double's own line, with this file in front of it."""
             argv = doubled(python, *rest)
-            return [argv[0], str(here), *argv[1:]]
+            return [argv[0], str(here), *options, *argv[1:]]
 
         ensure.bridge_argv = bridge_argv
         if runs_the_bridge(sys.argv[1:]):
-            install(bridge, root / FOLDER)
+            install(bridge, root / FOLDER, launches_only=bool(options))
         serve()
 
     bridge.main = probed  # type: ignore[assignment]

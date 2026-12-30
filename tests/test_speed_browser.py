@@ -76,7 +76,11 @@ def test_the_driver_and_the_case_name_the_same_metrics_and_parts():
         == speed_browser.WORKLOADS
     )
     sampled = set(re.findall(r"this\.sample\('(\w+)'", DRIVER))
-    declared = {*speed_browser.MEASURES, *speed_browser.BOARD_MEASURES}
+    declared = {
+        name
+        for measures in ("MEASURES", "BOARD_MEASURES", "SCENE_MEASURES", "OPENED_MEASURES")
+        for name in getattr(speed_browser, measures)
+    }
     assert sampled <= declared
     # The rest go by a variable: a load's two names, the two scrolls, and the watched tabs.
     for name in declared - sampled:
@@ -246,5 +250,6 @@ def test_the_rack_is_told_what_each_journey_looks_for(monkeypatch):
     assert (told["plan_title"], told["page_title"], told["expected"]) == ("Plan 0", "Plan 2", {"rows": 50, "plans": 3})
     config = one(r"interface Config \{(.*?)\n\}", DRIVER)
     named = set(re.findall(r"^    (\w+)\??:", config, re.MULTILINE))
-    assert {*told, "maps", "keep", "browser", "counts", "traced"} == named
+    shorter = {"layouts", "traced_layouts", "parts"}  # what `speed_compare.py` leaves out, and this case never names
+    assert {*told, "maps", "keep", "browser", "counts", "traced", *shorter} == named
     json.dumps(told)

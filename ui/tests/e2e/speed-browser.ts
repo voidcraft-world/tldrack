@@ -86,6 +86,8 @@ interface Recorder {
     timed: (id: string) => Promise<Timed>;
     mark: (id: string, pressed: number, painted: number) => void;
     loaded: () => number | null;
+    /** When the 3D view's canvas was there. */
+    scene: () => number | null;
     terminal: (of?: string) => number | null;
     type: (ids: string[], text: string) => void;
     typed: () => (Timed | null)[];
@@ -105,9 +107,20 @@ declare global {
 }
 
 /** Runs in every document before its own scripts, so it can use nothing of this file. */
-function recorder({ rows, plans, press_mark, painted_mark }: Expected & { press_mark: string; painted_mark: string }): void {
+function recorder({ rows, plans, press_mark, painted_mark, prefs_key }: Expected & { press_mark: string; painted_mark: string; prefs_key: string }): void {
     // By document, not by window: `record_opened` owns why.
     if (window.__speed?.document === document) return;
+    if (location.href === 'about:blank' && window.opener) {
+        // A tab that a page opened. Its window outlives this blank document, and Chrome runs no start script for the next one. So the
+        // page's own first request, which nothing it draws can come before, puts this there.
+        const own = window.fetch;
+        window.fetch = (...asked) => {
+            window.fetch = own;
+            recorder({ rows, plans, press_mark, painted_mark, prefs_key });
+            return own.apply(window, asked);
+        };
+        return;
+    }
     interface Terminal {
         onRender: (heard: () => void) => { dispose: () => void };
         buffer: { active: { baseY: number; cursorY: number; viewportY: number; length: number; getLine: (row: number) => { translateToString: (trim: boolean) => string } | undefined } };
@@ -156,6 +169,7 @@ function recorder({ rows, plans, press_mark, painted_mark }: Expected & { press_
     // Whole pages, and a terminal's first right content. Each watches from its document's start.
     let loaded: number | null = null;
     let shown: number | null = null;
+    let scene: number | null = null;
     const path = location.pathname;
     const whole: Record<string, () => boolean> = {
         '/': () => document.querySelectorAll('.rack__list li.row--session').length >= rows,
@@ -184,6 +198,11 @@ function recorder({ rows, plans, press_mark, painted_mark }: Expected & { press_
             watch_terminal(session);
         });
     } else if (whole[path]) once(whole[path], (at) => (loaded = at));
+    if (path === '/') {
+        // Never looked for with the view off: a look in every frame would be in the numbers of a page that has none.
+        const prefs = JSON.parse(localStorage.getItem(prefs_key) ?? '{}') as { office?: boolean };
+        if (prefs.office) once(() => (document.querySelector('.office__stage canvas')?.getBoundingClientRect().height ?? 0) > 0, (at) => (scene = at));
+    }
 
     let stop_echo: (() => void) | null = null;
     /** After each time the terminal drew: which of the typed characters are on the cursor's line now. */
@@ -279,6 +298,7 @@ function recorder({ rows, plans, press_mark, painted_mark }: Expected & { press_
             if (to) mark(painted_mark + id, to - performance.timeOrigin);
         },
         loaded: () => (loaded === null ? null : epoch(loaded)),
+        scene: () => (scene === null ? null : epoch(scene)),
         terminal: (of = session) => (shown === null || of !== session ? null : epoch(shown)),
         type(ids, text) {
             stop_echo?.();
@@ -350,7 +370,7 @@ function recorder({ rows, plans, press_mark, painted_mark }: Expected & { press_
     };
 }
 
-const recorder_argument = (expected: Expected) => ({ ...expected, press_mark: PRESS_MARK, painted_mark: PAINTED_MARK });
+const recorder_argument = (expected: Expected) => ({ ...expected, press_mark: PRESS_MARK, painted_mark: PAINTED_MARK, prefs_key: RACK_PREFS_KEY });
 
 /** Put the recorder in every page `context` opens from now on. */
 export async function record_pages(context: BrowserContext, expected: Expected): Promise<void> {
@@ -457,9 +477,9 @@ export async function record_trace(browser: Browser, work: () => Promise<void>, 
     return read_trace((JSON.parse(body.toString()) as { traceEvents: Parameters<typeof read_trace>[0] }).traceEvents, locate);
 }
 
-/** Put the recorder in `page`, a tab that another page opened at `path`. Such a tab keeps its window from the blank document to
- *  its first real one, and Chrome runs no start script for that one. So it is put there as soon as the document is, and a page
- *  that was whole already is refused: its number would say when this looked. */
+/** Wait until the recorder is in `page`, a tab that another page opened at `path`. The tab's own first request puts it there
+ *  (`recorder`), and this does for a page that made none yet. One that was whole before it is refused: its number would say when this
+ *  looked. */
 export async function record_opened(page: Page, path: string, expected: Expected): Promise<void> {
     await until(`${path} opened`, async () => {
         if (new URL(page.url()).pathname !== `/${path}`) return false;
@@ -545,6 +565,10 @@ interface Config {
     counts: Counts;
     /** The same, for the passes that are traced. */
     traced: Counts;
+    /** What a shorter case leaves out: the layouts it goes through, those with a trace, and the parts of each. All of them unless named. */
+    layouts?: readonly (readonly [Tabs, Scene])[];
+    traced_layouts?: readonly (readonly [Tabs, Scene])[];
+    parts?: readonly string[];
 }
 
 /** How often each journey is made in one layout. `presses` is a plain row and then the LEAD's, `turns` the wheel's each way. */
@@ -557,6 +581,10 @@ interface Counts {
     turns: number;
     moves: number;
     watch_ms: number;
+    /** How often PLANS is refreshed while it is open. 0 leaves out that and its scroll. */
+    refreshes: number;
+    /** How often PLAYBOOKS is opened. The last one stays. */
+    boards: number;
 }
 
 /** One line of stdout. */
@@ -669,6 +697,7 @@ class Layout {
         const frame = await this.terminal(page);
         const shown = await until('the terminal shows its session', () => frame.evaluate(() => window.__speed?.terminal()));
         if (metric === 'load_cold') this.sample('load_terminal', shown - began);
+        if (metric === 'load_cold' && this.scene === '3d') this.sample('load_scene', (await until('the 3D view is there', () => page.evaluate(() => window.__speed!.scene()))) - began);
         await pause(SETTLE_MS);
         this.sample('load_blocked', (await page.evaluate((since) => window.__speed!.blocked(since), began)).ms);
     }
@@ -799,7 +828,7 @@ class Layout {
                     await page.evaluate(([one, from, to]) => window.__speed!.mark(one, from, to), [id, press!.pressed, painted] as const);
                     this.sample('plans_list', painted - press!.pressed);
                     await this.plan_body(page);
-                    if (last) await this.plans_at_work(page);
+                    if (last && this.counts.refreshes) await this.plans_at_work(page);
                 } finally {
                     this.cdp.delete(page);
                     await page.close();
@@ -825,7 +854,7 @@ class Layout {
     /** The open list: what each refresh costs, then how it scrolls. */
     private async plans_at_work(page: Page): Promise<void> {
         const since = await page.evaluate(() => window.__speed!.now());
-        for (const { began, painted, script, requests } of await next_refreshes(page, this.id('plans_update'), 2)) {
+        for (const { began, painted, script, requests } of await next_refreshes(page, this.id('plans_update'), this.counts.refreshes)) {
             this.sample('plans_update', painted - began);
             this.sample('plans_script', script);
             this.sample('plans_payloads', requests.length);
@@ -970,7 +999,8 @@ class Layout {
             await check_scene(this.rack, this.scene);
             if (this.tabs === 'pair') await this.open_board();
             await this.rack.bringToFront();
-            const parts: [string, () => Promise<void>][] = [
+            const wanted = this.config.parts;
+            const parts = ([
                 ['load', () => this.loads()],
                 ['cards', () => this.cards()],
                 // No trace of it: it waits for polls, and its number is told by the page.
@@ -979,7 +1009,7 @@ class Layout {
                 ['typing', () => this.typing()],
                 ['scroll', () => this.scrolling()],
                 ['tabs', () => this.watch_tabs()],
-            ];
+            ] as [string, () => Promise<void>][]).filter(([name]) => !wanted || wanted.includes(name));
             for (const [name, part] of parts) {
                 await this.whole_page(this.rack);
                 if (this.trace) await this.traced(name, part);
@@ -998,13 +1028,25 @@ class Layout {
 
     private async open_board(): Promise<void> {
         const button = this.rack.getByRole('group', { name: 'View controls' }).getByRole('button', { name: 'PLAYBOOKS' });
-        const [board] = await Promise.all([this.rack.waitForEvent('popup', { timeout: WAIT_MS }), button.click({ timeout: WAIT_MS })]);
-        await record_opened(board, PLAYBOOKS_PAGE, this.config.expected).catch((error: Error) => {
-            if (!error.message.includes('before it was watched')) throw error; // when the board came is nobody's number
-        });
-        await this.adopt(board);
-        this.board = board;
-        await check_background(this.rack, board);
+        for (let left = this.counts.boards; left > 0; left -= 1) {
+            const opened = this.rack.waitForEvent('popup', { timeout: WAIT_MS });
+            opened.catch(() => undefined);
+            const [press] = await press_to_paint(this.rack, [[this.id('board_open'), null, '']], () => button.click({ timeout: WAIT_MS }));
+            const board = await opened;
+            const watched = await record_opened(board, PLAYBOOKS_PAGE, this.config.expected).then(() => true, (error: Error) => {
+                if (!error.message.includes('before it was watched')) throw error; // when this board came is nobody's number
+                return false;
+            });
+            if (watched) this.sample('board_open', (await this.whole_page(board)) - press!.pressed);
+            if (left > 1) {
+                await board.close();
+                await this.rack.bringToFront();
+                continue;
+            }
+            await this.adopt(board);
+            this.board = board;
+            await check_background(this.rack, board);
+        }
     }
 
     private async watch_tabs(): Promise<void> {
@@ -1063,12 +1105,13 @@ async function run_case(config: Config): Promise<void> {
         });
         await page.close();
         say({ kind: 'up', browser: browser.version(), renderer, viewport: `${VIEWPORT.width}x${VIEWPORT.height}` });
-        for (const tabs of ['alone', 'pair'] as const) {
-            for (const scene of ['3d', 'flat'] as const) await new Layout(browser, config, tabs, scene).run();
-            say({ kind: 'count', counter: `runs_${tabs}`, n: 1 });
+        const layouts = config.layouts ?? ([['alone', '3d'], ['alone', 'flat'], ['pair', '3d'], ['pair', 'flat']] as const);
+        for (const [index, [tabs, scene]] of layouts.entries()) {
+            await new Layout(browser, config, tabs, scene).run();
+            if (layouts[index + 1]?.[0] !== tabs) say({ kind: 'count', counter: `runs_${tabs}`, n: 1 });
         }
         const locate = locator_of(config.maps);
-        for (const [tabs, scene] of [['alone', '3d'], ['alone', 'flat'], ['pair', '3d']] as const) await new Layout(browser, config, tabs, scene, locate).run();
+        for (const [tabs, scene] of config.traced_layouts ?? ([['alone', '3d'], ['alone', 'flat'], ['pair', '3d']] as const)) await new Layout(browser, config, tabs, scene, locate).run();
         say({ kind: 'done' });
     } finally {
         await browser.close();

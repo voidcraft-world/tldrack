@@ -769,8 +769,8 @@ def paced(count: int, every: float, make: Callable[[int], Change]) -> list[Chang
     return made
 
 
-def time_changes(field_: Field) -> None:
-    """`CHANGES` changes of every source at once, the merges spread over one whole interval of the watch on them. The open
+def time_changes(field_: Field, count: int = CHANGES, merges_s: float = PR_WATCH_S) -> None:
+    """`count` changes of every source at once, the merges spread over one whole interval of the watch on them. The open
     pages made the bridge ask for the first time a moment ago (`Field.prepare` reads no worktree state), so it starts here."""
     until(
         "the bridge asked GitHub for the open pull requests",
@@ -796,13 +796,13 @@ def time_changes(field_: Field) -> None:
 
     makers: list[tuple[float, Callable[[int], Change]]] = [
         (PACE_S["agent"], lambda _n: field_.finish("foreground")),
-        (PR_WATCH_S / CHANGES, lambda _n: field_.merge("foreground")),
+        (merges_s / count, lambda _n: field_.merge("foreground")),
         (PACE_S["plan"], lambda n: field_.edit_step(n, "foreground")),
         (PACE_S["decision"], escalate),
         (PACE_S["playbook"], lambda _n: field_.step_done("foreground")),
     ]
     with ThreadPoolExecutor(len(makers)) as pool:
-        running = [pool.submit(paced, CHANGES, every, make) for every, make in makers]
+        running = [pool.submit(paced, count, every, make) for every, make in makers]
         made = [change for each in running for change in each.result()]
     rest = [change for change in made if change.watched_until is None]
     field_.let_settle(rest, PR_NEVER_S)
@@ -911,9 +911,9 @@ def restarted(field_: Field) -> None:
     field_.let_settle([change, asked])
 
 
-def quiet_turns(field_: Field) -> None:
+def quiet_turns(field_: Field, count: int = QUIET) -> None:
     """Turns that end one at a time on a rack where nothing else happens (module docstring § WHAT ELSE IS GOING ON)."""
-    field_.let_settle(paced(QUIET, QUIET_PACE_S, lambda _n: field_.finish("quiet")))
+    field_.let_settle(paced(count, QUIET_PACE_S, lambda _n: field_.finish("quiet")))
 
 
 def merges_by_index(field_: Field) -> list[Change]:

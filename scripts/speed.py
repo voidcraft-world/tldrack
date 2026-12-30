@@ -36,6 +36,11 @@ stored in a private file and paired with the run before it. It never touches the
 `--tighten` and `--record`. It also refuses the CLI on PATH: a case times this checkout or nothing. What a case is, its result and its
 store: owned by `scripts/speed_cases.py`. What the rack is filled with, and its seal: owned by `scripts/speed_fixture.py`.
 
+    python3 scripts/speed.py --machine <label> --tldrack "…" --runs 5 --case waits --base <an older checkout>
+    python3 scripts/speed.py --machine <label> --case compare
+
+`--base` runs `waits` on two products in turn, and `compare` prints the table: owned by `scripts/speed_compare.py`.
+
 Stdlib only, like `dev_rack.py`: it runs before any project is installed.
 """
 
@@ -600,11 +605,18 @@ def run_cases(args: argparse.Namespace, label: str, options: RackOptions, say: S
     store = speed_cases.Store(speed_cases.store_dir(args.store))
     names = list(speed_cases.REGISTRY) if args.case in speed_cases.MODES else [args.case]
     if args.case == "compare":
-        lines, code = speed_cases.compare_store(store, names)
+        import speed_compare
+
+        newest = speed_compare.newest(store)
+        lines, code = speed_compare.table(*newest, runs=args.runs) if newest else speed_cases.compare_store(store, names)
         print("\n".join(lines))
         return code
     dev_rack.refuse_live_ports(options.port, options.status_port)
     cases = {name: speed_cases.load_case(name) for name in names}
+    if args.base is not None:
+        import speed_compare
+
+        return speed_compare.run_comparison(args, label, options, store, say)
     code = 0
     found: list[Block] = []
     if any(cases.values()):
@@ -672,7 +684,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--runs", type=int, help="with --case: how many runs, each on a fresh rack (default 5)")
     parser.add_argument("--store", type=Path, help="with --case: where raw results are kept, outside the checkout")
+    parser.add_argument(
+        "--base", type=Path, help="with --case waits: an older checkout, whose product is timed in turn with this one's"
+    )
     args = parser.parse_args(argv)
+    if args.base is not None and args.case != "waits":
+        parser.error("--base belongs to --case waits")
     if args.case is None and (args.runs is not None or args.store is not None):
         parser.error("--runs and --store belong to --case")
     if args.case is not None and (args.check or args.tighten or args.record):

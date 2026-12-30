@@ -151,7 +151,8 @@ def test_git_and_the_rack_get_no_login_no_token_and_no_agent(monkeypatch, tmp_pa
     env = fixture.git_env(tmp_path)
     assert "the-operators" not in env.values()
     assert dev_rack.is_inside(Path(env["HOME"]), tmp_path) and env["GIT_CONFIG_GLOBAL"] == os.devnull
-    seal = fixture.seal_for(tmp_path)
+    seal = fixture.seal_for(tmp_path, fixture.Product("/venv/python", tmp_path / "page", "c", "d", {}, tmp_path / "older"))
+    assert seal.plugins_dir == tmp_path / "older" / "plugins"
     assert seal.isolated and seal.start_dir == tmp_path / fixture.REPO
     assert [profile["id"] for profile in seal.profiles] == ["shell", fixture.AGENT_PROFILE]
     assert dev_rack.is_inside(Path(seal.profiles[1]["config_dir"]), tmp_path)
@@ -441,3 +442,22 @@ def test_a_file_that_a_process_under_the_rack_holds_open_for_writing_is_found(tm
         parent.wait()
         parent.stdout.close()
     assert fixture.open_for_writing([]) == []
+
+
+def test_a_rack_that_mounts_another_checkouts_plugins_is_never_timed(tmp_path):
+    older = tmp_path / "older"
+    config = tmp_path / fixture.dev_rack.SEALED_DIRS["TLDRACK_CONFIG_DIR"]
+    config.mkdir()
+    product = fixture.Product("/venv/python", tmp_path / "page", "c", "d", {}, older)
+
+    def mount(*names: Path, exact: bool = True) -> None:
+        (config / "plugins.json").write_text(json.dumps({"exact": exact, "plugins": [str(name) for name in names]}))
+
+    mount(older / "plugins" / "worktree")
+    fixture.check_plugins(tmp_path, product)
+    mount(older / "plugins" / "worktree", fixture.ROOT / "plugins" / "worktree")
+    with pytest.raises(fixture.speed.SpeedError, match="not the product's"):
+        fixture.check_plugins(tmp_path, product)
+    mount(exact=False)
+    with pytest.raises(fixture.speed.SpeedError, match="not the product's: any"):
+        fixture.check_plugins(tmp_path, product)
