@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { PLAYBOOK_CHANGED_FIELDS, PLAYBOOK_CHANGED_STEP_FIELDS, type PlaybookAgentStep, type PlaybookBody } from '@tldrack/schemas/playbooks';
-import { draft_view, removed_steps } from '../../src/playbooks/draft-view.ts';
+import { draft_view, removed_steps, type DraftView } from '../../src/playbooks/draft-view.ts';
 import { CEDAR, SYNC, UPDATE } from '../playbooks-bridge.ts';
 
 function edited(change: (body: PlaybookBody) => void, from = UPDATE): PlaybookBody {
@@ -75,6 +75,9 @@ describe('what a draft changes', () => {
         assert.deepEqual(all_loud(UPDATE, on), []);
         const looped = edited((body) => (fern(body).again = { from: 'fern', rounds: 4 }));
         assert.deepEqual(all_loud(UPDATE, looped), []);
+        const repeats = ({ steps: [own] }: DraftView) => own!.fields.find(({ label }) => label === 'Repeats')?.now;
+        assert.equal(repeats(draft_view(UPDATE, looped)), 'From this step, up to 4 rounds');
+        assert.equal(repeats(draft_view(looped, UPDATE)), '—');
         assert.deepEqual(all_loud(edited((body) => (fern(body).again!.rounds = 2), looped), looped), []);
         assert.deepEqual(all_loud(edited((body) => (fern(body).again!.rounds = 6), looped), looped), ['It can repeat, up to 6 rounds.']);
         assert.deepEqual(all_loud(edited((body) => ((body.steps[1] as PlaybookAgentStep).ask_first = true))), []);

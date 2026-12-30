@@ -30,7 +30,13 @@ import {
 import ToolButton from './ToolButton.vue';
 import { VueFlow, useVueFlow, MarkerType, Position, type NodeChange, type NodeDragEvent } from '@vue-flow/core';
 import '@vue-flow/core/dist/style.css';
-import { PLAYBOOK_TITLE_MAX, type PlaybookPosition, type PlaybookStep as Step } from '@tldrack/schemas/playbooks';
+import {
+    PLAYBOOK_TITLE_MAX,
+    playbook_loops,
+    type PlaybookAgain,
+    type PlaybookPosition,
+    type PlaybookStep as Step,
+} from '@tldrack/schemas/playbooks';
 import { focus_text, show_on_rack } from '../agent-rack/rack-focus-ask.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { watch_domain } from '../engine/terminal/change-hints.ts';
@@ -39,6 +45,7 @@ import DescribePlaybook from './DescribePlaybook.vue';
 import DraftBar from './DraftBar.vue';
 import DraftPanel from './DraftPanel.vue';
 import GhostStep from './GhostStep.vue';
+import LoopArrow from './LoopArrow.vue';
 import PlaybookChat from './PlaybookChat.vue';
 import ProposalHands from './ProposalHands.vue';
 import ProposalLine from './ProposalLine.vue';
@@ -74,8 +81,15 @@ import {
     for_directory,
     going_for,
     insert,
+    LOOP_DEPTH,
+    loop_arrows,
+    loop_of,
+    loop_readout,
+    loop_text,
     move_steps,
     paste,
+    repeat_choices,
+    repeat_from,
     tidy,
     wrap_board,
     type Editor,
@@ -156,6 +170,9 @@ const run_step = computed(() => {
     return { ...item, session: { ...item.session, name: live_steps.value.get(item.step) ?? null } };
 });
 const error = ref('');
+/** The control of the step's panel that `error` is about. It is said there: on a phone the board is out of sight. */
+const refused_at = ref<'again' | 'after'>();
+const refused = computed(() => (error.value && refused_at.value ? { at: refused_at.value, why: error.value } : undefined));
 const graph = computed(() => (body.value ? to_board(body.value) : { nodes: [], edges: [] }));
 /** By step, what the draft does to it. */
 const marks = computed(() => new Map(draft_marks.value?.steps.map((one) => [one.step.id, one])));
@@ -226,14 +243,27 @@ function measure_cards(changes: NodeChange[]) {
         if (change.type === 'dimensions' && change.dimensions) heights.value.set(change.id, change.dimensions.height);
     }
 }
+const loops = computed(() => playbook_loops(steps.value));
+const loop_lines = computed(() => loop_arrows(steps.value));
+/** By its last step, what a loop says on a card: in a run each one, else the one that has no arrow to say it. */
+const loop_marks = computed(
+    () =>
+        new Map(
+            loops.value.filter(({ step, from }) => run.value || step === from).map((loop) => [loop.step, loop_readout(loop, run.value)])
+        )
+);
+const run_loop = computed(() => (run.value && picked.value ? loop_of(picked.value, run.value) : undefined));
+const choices = computed(() => (!locked.value && picked.value && body.value ? repeat_choices(body.value, picked.value) : []));
 const { fitView, zoomIn, zoomOut, zoomTo, viewport, project, dimensions } = useVueFlow();
 const padding = 32;
+/** What a loop's arrow takes under the lowest card, its mark included. */
+const lane = computed(() => (loop_lines.value.length || proposed.value.some(({ loops: some }) => some.length) ? LOOP_DEPTH + 12 : 0));
 const layout = computed(() => {
     if (!wrapped.value) return null;
     const { width, height } = dimensions.value;
     return wrap_board(steps.value, widths.value, heights.value, {
         width: Math.max(1, width - padding * 2),
-        height: Math.max(1, height - padding * 2),
+        height: Math.max(1, height - padding * 2 - lane.value),
     });
 });
 const nodes = computed(() => [
@@ -258,6 +288,7 @@ const nodes = computed(() => [
     ),
 ]);
 const line = computed(() => graph.value.edges.find((edge) => edge.id === picked.value));
+const loop_line = computed(() => loop_lines.value.find(({ id }) => id === picked.value));
 const by_id = computed(() => new Map(steps.value.map((step) => [step.id, step])));
 const title = (id: string) => by_id.value.get(id)?.title ?? id;
 const left = (id: string) => by_id.value.get(id)?.position.x ?? 0;
@@ -271,19 +302,36 @@ const edges = computed(() => [
         // The SVG group needs lowercase tabindex. Vue Flow's tabIndex alone leaves it out of the tab order.
         domAttributes: { 'data-line': edge.id, tabindex: 0, 'aria-keyshortcuts': 'Delete' },
     })),
-    ...proposed.value.flatMap(({ edges: lines }) =>
-        lines.map((edge) => ({ ...edge, markerEnd: MarkerType.ArrowClosed, class: 'ghost-line', focusable: false }))
-    ),
+    ...loop_lines.value.map(({ loop, ...arrow }) => {
+        const readout = loop_readout(loop, run.value);
+        return {
+            ...arrow,
+            type: 'loop',
+            data: { cards: loop.steps, readout, ghost: false },
+            ariaLabel: `${title(arrow.source)} back to ${title(arrow.target)}, ${readout.text}`,
+            domAttributes: { 'data-line': arrow.id, tabindex: 0, 'aria-keyshortcuts': 'Delete' },
+        };
+    }),
+    ...proposed.value.flatMap(({ edges: lines, loops: arrows }) => [
+        ...lines.map((edge) => ({ ...edge, markerEnd: MarkerType.ArrowClosed, class: 'ghost-line', focusable: false })),
+        ...arrows.map(({ cards, readout, ...arrow }) => ({
+            ...arrow,
+            type: 'loop',
+            data: { cards, readout, ghost: true },
+            focusable: false,
+        })),
+    ]),
 ]);
-/** A press on a line. One of a ghost is not there yet. */
+/** A press on a line. One of a ghost is not there yet, and where nothing can be edited a loop's arrow leads to its last step. */
 function select_line(id: string) {
-    if (!id.startsWith('ghost/')) select(id);
+    const loop = locked.value ? loop_lines.value.find((arrow) => arrow.id === id) : undefined;
+    if (!id.startsWith('ghost/')) select(loop?.source ?? id);
 }
 const dots = computed(() => ({
     backgroundPosition: `${viewport.value.x}px ${viewport.value.y}px`,
     backgroundSize: `${18 * viewport.value.zoom}px ${18 * viewport.value.zoom}px`,
 }));
-const fit = () => fitView({ padding: `${padding}px`, maxZoom: 1 });
+const fit = () => fitView({ padding: { x: `${padding}px`, top: `${padding}px`, bottom: `${padding + lane.value}px` }, maxZoom: 1 });
 watch(
     [wrapped, dimensions, widths, heights, () => steps.value.length, showing_list],
     ([on], [was]) => {
@@ -464,7 +512,8 @@ async function go_to_address() {
 const change = (next: Editor) => {
     if (current.value) desk.edit(current.value.key, next);
 };
-function apply(result: Editor | string) {
+function apply(result: Editor | string, at?: 'again' | 'after') {
+    refused_at.value = at;
     if (typeof result === 'string') {
         error.value = result;
         return false;
@@ -550,20 +599,29 @@ function move({ node }: NodeDragEvent) {
     );
 }
 
+function run_after(source: string, checked: boolean) {
+    const target = picked.value;
+    if (locked.value || !editor.value || !target) return;
+    apply(checked ? connect(editor.value, source, target) : remove(editor.value, source + '/' + target), 'after');
+}
+
+function set_loop(id: string, again?: PlaybookAgain) {
+    if (!locked.value && editor.value) apply(repeat_from(editor.value, id, again), 'again');
+}
+
 function link(source: string, target: string) {
     if (!locked.value && editor.value && apply(connect(editor.value, source, target))) select(target);
 }
 
 function erase() {
     if (!selection.value.length || locked.value || !editor.value) return;
-    apply(remove(editor.value, selection.value));
-    select('');
+    if (apply(remove(editor.value, selection.value))) select('');
 }
 
 function restore(forward: boolean) {
     if (locked.value || !editor.value) return;
     apply(forward ? redo(editor.value) : undo(editor.value));
-    if (!line.value) selection.value = selected.value.map((item) => item.id);
+    if (!line.value && !loop_line.value) selection.value = selected.value.map((item) => item.id);
 }
 
 function copy() {
@@ -870,6 +928,9 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                             </template>
                             <template v-else> · {{ item.kind === 'agent' ? item.directory : 'You' }}</template>
                             <span v-if="!run && item.after.length">After {{ item.after.map(title).join(', ') }}</span>
+                            <span v-for="loop in loops.filter((one) => one.step === item.id)" :key="loop.step"
+                                >↻ {{ run ? loop_readout(loop, run).text : loop_text(loop, steps) }}</span
+                            >
                         </button>
                     </li>
                 </ol>
@@ -909,6 +970,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                                 :room="room.get(id) ?? 0"
                                 :busy="!!current?.acting"
                                 :draft="draft?.of ? marks.get(id) : undefined"
+                                :loop="loop_marks.get(id)"
                                 :marked="data.kind === 'agent' && data.directory === marked"
                                 :proposed="proposed_marks.get(id)"
                                 :joined="joined.has(id)"
@@ -916,6 +978,17 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                                 @done="current && desk.act(current.key, id, 'done')"
                             />
                         </div>
+                    </template>
+                    <template #edge-loop="arrow">
+                        <LoopArrow
+                            :source="arrow.source"
+                            :target="arrow.target"
+                            :cards="arrow.data.cards"
+                            :readout="arrow.data.readout"
+                            :ghost="arrow.data.ghost"
+                            :picked="picked === arrow.id"
+                            @select="select_line(arrow.id)"
+                        />
                     </template>
                     <template #node-ghost="{ data }">
                         <GhostStep
@@ -945,7 +1018,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                     }}
                 </StarterOffer>
                 <p v-if="target && !body && !said && !trouble" class="error" role="status">Loading playbook…</p>
-                <p v-if="error" class="error" role="alert">{{ error }}</p>
+                <p v-if="error && !refused" class="error" role="alert">{{ error }}</p>
                 <p v-else-if="said" class="error" role="status">{{ said }}</p>
             </div>
             <div class="bar foot">
@@ -1027,6 +1100,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                 :key="step.id"
                 :step="step"
                 :progress="run_step"
+                :loop="run_loop"
                 :now="run.ended_at ?? now"
                 :open="run.state === 'open'"
                 :busy="!!current.acting"
@@ -1049,7 +1123,10 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
             @look_up="desk.look_up"
             @repeat="repeat(step.id, $event)"
             @change="(next, typing) => editor && apply(change_step(editor, next, typing))"
-            @after="(source, checked) => (checked ? link(source, picked!) : editor && apply(remove(editor, source + '/' + picked)))"
+            :choices="choices"
+            :refused="refused"
+            @after="run_after"
+            @again="set_loop(step.id, $event)"
         />
         <aside v-else-if="target && step" class="details">
             <h2>{{ step.kind }} step</h2>
@@ -1071,8 +1148,15 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                 </button>
             </template>
             <template v-else>
-                <h2>{{ picked ? 'Connection' : 'Step details' }}</h2>
+                <h2>{{ loop_line ? 'Loop' : picked ? 'Connection' : 'Step details' }}</h2>
                 <p v-if="line">{{ title(line.source) }} → {{ title(line.target) }}</p>
+                <template v-else-if="loop_line">
+                    <p>{{ loop_text(loop_line.loop, steps) }}</p>
+                    <div class="presses">
+                        <button class="board-btn" @click="select(loop_line.source)">Change it</button>
+                        <button class="board-btn" @click="erase">Take the loop off</button>
+                    </div>
+                </template>
                 <p v-else>Pick a step on the board to see its details.</p>
             </template>
         </aside>
@@ -1102,6 +1186,14 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
 .details {
     padding: 20px;
     border-left: 1px solid var(--line);
+}
+.presses {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.presses button {
+    padding: 8px 10px;
 }
 section {
     min-width: 0;

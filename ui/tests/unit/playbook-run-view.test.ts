@@ -26,6 +26,7 @@ test('a planned file leaves skip available and reserves space for its card', () 
     assert.deepEqual(controls(first, output), ['skip']);
     const below = { ...work, position: { ...work.position, y: work.position.y + 184 } };
     assert.equal(room_below(output, [below]), room_below(work, [below]) - 1);
+    assert.equal(room_below({ ...work, again: { from: work.id, rounds: 4 } }, [below]), room_below(work, [below]) - 1);
 });
 
 test('a completed run keeps the exact file even when its session has closed', () => {

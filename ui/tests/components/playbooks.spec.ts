@@ -1,4 +1,4 @@
-import type { PlaybookBody } from '@tldrack/schemas/playbooks';
+import type { PlaybookBody, PlaybookRun } from '@tldrack/schemas/playbooks';
 import { VueFlow } from '@vue-flow/core';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -12,7 +12,7 @@ import { SAVE_AFTER_MS } from '../../src/playbooks/playbooks-client.ts';
 import PlaybooksPage from '../../src/playbooks/PlaybooksPage.vue';
 import { answer_focus } from '../../src/agent-rack/rack-focus.ts';
 import { bridge_origin, set_bridge_origin } from '../../src/config/bridge-origin.ts';
-import { SYNC, UPDATE, directories, playbooks_bridge, type PlaybooksBridge } from '../playbooks-bridge.ts';
+import { LOOPED, LOOP_RUNS, SYNC, UPDATE, directories, playbooks_bridge, type PlaybooksBridge } from '../playbooks-bridge.ts';
 
 vi.mock('../../src/engine/terminal/local-network-gate.ts', () => ({ local_fetch: vi.fn(), local_event_source: vi.fn(() => null) }));
 
@@ -966,7 +966,7 @@ test('the plain list names predecessors and supports keyboard copy, paste, move,
     const items = () => list.findAll('button');
     expect(items()[2].text()).toContain('After Update the client, Update the server');
     await items()[1].trigger('click', { detail: 0 });
-    await page.findAll('.details select').at(-1)!.setValue(directories[2]);
+    await page.findAll('.details select').find((one) => one.text().includes('Choose a directory…'))!.setValue(directories[2]);
     expect(flow.props('nodes')![3].data.directory).toBe(directories[2]);
     await items()[2].trigger('click', { detail: 0, ctrlKey: true });
     const key = (key: string, ctrlKey = true, shiftKey = false) => items()[2].trigger('keydown', { key, ctrlKey, shiftKey });
@@ -1489,4 +1489,155 @@ test('a chat that could not be ended stays, with why', async () => {
     expect(page.find('.chat form').exists()).toBe(true);
     await page.get('[aria-label="Close the chat"]').trigger('click');
     expect(page.find('.chat').exists()).toBe(false);
+});
+
+const again_saved = () => bridge.playbooks[0]!.body.steps.map((step) => (step.kind === 'agent' ? step.again : undefined));
+
+test('REPEAT FROM draws a loop with its rounds, one press takes it off, and Undo brings it back', async () => {
+    const plain = structuredClone(LOOPED);
+    for (const step of plain.steps) if (step.kind === 'agent') delete step.again;
+    const { page, flow, button, saved } = await board_page([plain]);
+    const loops = () => flow.props('edges')!.filter(({ type }) => type === 'loop');
+    const control = () => page.get('.again');
+    await page.findAll('.step')[2].trigger('click');
+    expect(page.find('.again').exists()).toBe(false);
+    await page.findAll('.step')[3].trigger('click');
+    expect(control().findAll('select')).toHaveLength(1);
+    expect(control().findAll('option').map((one) => one.text())).toEqual([
+        'It runs once', 'Mix the dough', 'Fix what is wrong', 'Look at the crust', 'This step',
+    ]);
+    await control().get('select').setValue('fix');
+    expect(loops()).toMatchObject([{ source: 'taste', target: 'fix', data: { readout: { text: 'up to 4×' } } }]);
+    expect(loops()[0]).toMatchObject({ ariaLabel: 'Taste it back to Fix what is wrong, up to 4×' });
+    await control().findAll('select')[1].setValue('6');
+    await saved();
+    expect(again_saved()).toEqual([undefined, undefined, undefined, { from: 'fix', rounds: 6 }, undefined]);
+    await button('Take the loop off').trigger('click');
+    expect(loops()).toEqual([]);
+    expect(control().findAll('select')).toHaveLength(1);
+    await page.get('[aria-label=Undo]').trigger('click');
+    expect(loops()).toMatchObject([{ data: { readout: { text: 'up to 6×' } } }]);
+    // One step alone has no arrow: the mark is on its card.
+    await control().get('select').setValue('taste');
+    expect(loops()).toEqual([]);
+    expect(page.findAll('.step')[3].get('.loop-mark').text()).toBe('up to 6×');
+    await page.get('[aria-label=List]').trigger('click');
+    expect(page.get('ol[aria-label="Playbook steps"]').text()).toContain('“Taste it” can repeat, up to 6 rounds.');
+    page.unmount();
+});
+
+test('a change that breaks a loop says the rule in the panel or on the board, and saves nothing', async () => {
+    const { page, flow, button } = await board_page([structuredClone(LOOPED)]);
+    const before = bridge.actions().length;
+    const boxes = () => page.findAll<HTMLInputElement>('.details fieldset input');
+    await page.findAll('.step')[4].trigger('click');
+    await boxes()[1].setValue(true);
+    expect(page.get('.details fieldset [role=alert]').text()).toContain('names a step inside a loop: a step outside it follows the last one');
+    expect(page.findAll('[role=alert]')).toHaveLength(1);
+    expect(boxes()[1].element.checked).toBe(false);
+    await page.findAll('.step')[1].trigger('click');
+    expect(page.find('[role=alert]').exists()).toBe(false);
+    expect(page.get('.again').text()).toContain('It repeats with the loop that ends at “Taste it”.');
+    await page.get('[aria-label=Delete]').trigger('click');
+    expect(page.get('.ground [role=alert]').text()).toContain('Repeat from, in “Taste it”: names a step of this playbook');
+    expect(page.findAll('.step')).toHaveLength(5);
+    expect(page.findAll('.step')[1].attributes('aria-pressed')).toBe('true');
+    flow.vm.$emit('connect', { source: 'fix', target: 'note' });
+    await flushPromises();
+    expect(page.get('.ground [role=alert]').text()).toContain('Runs after, in “Write down the recipe”');
+    // The arrow itself: what it repeats, its step in one press, and Delete.
+    flow.vm.$emit('edge-click', { edge: { id: 'again:taste' } });
+    await flushPromises();
+    expect(page.get('.details').text()).toContain('“Fix what is wrong” to “Taste it” can repeat, up to 4 rounds.');
+    await button('Change it').trigger('click');
+    expect(page.get('.details').findAll('select')).toHaveLength(4);
+    expect(bridge.actions()).toHaveLength(before);
+    flow.vm.$emit('edge-click', { edge: { id: 'again:taste' } });
+    await flushPromises();
+    await page.get('.ground').trigger('keydown', { key: 'Delete' });
+    expect(flow.props('edges')!.some(({ type }) => type === 'loop')).toBe(false);
+    page.unmount();
+});
+
+test('RUN says before the press how many rounds it approves', async () => {
+    const { page, button } = await board_page([structuredClone(LOOPED)]);
+    await button('RUN').trigger('click');
+    expect(page.get('form.sheet').text()).toContain('“Fix what is wrong” to “Taste it” can repeat, up to 4 rounds. Starting this run approves all 4.');
+    page.unmount();
+    bridge = playbooks_bridge();
+    const plain = await board_page([structuredClone(UPDATE)]);
+    await plain.button('RUN').trigger('click');
+    expect(plain.page.find('form.sheet .repeats').exists()).toBe(false);
+    plain.page.unmount();
+});
+
+/** The board on one of the contract's own runs. */
+async function looping_page(run: PlaybookRun, inline = false) {
+    vi.useRealTimers();
+    observe_board();
+    on = true;
+    const playbook = bridge.write(structuredClone(LOOPED));
+    const shown = { ...structuredClone(run), playbook: playbook.id };
+    bridge.runs.unshift(shown);
+    if (shown.state === 'open') playbook.open_run = shown.id;
+    const target = { playbook: playbook.id, run: shown.id, step: 'taste' };
+    const page = mount(PlaybookBoard, { attachTo: document.body, props: inline || run.state !== 'open' ? { target, sessions: [] } : {} });
+    await vi.waitFor(() => expect(page.findAll('.step.live')).toHaveLength(5));
+    return page;
+}
+
+test.each([
+    [0, 'up to 4×', 'planned'], [1, 'ROUND 2 / 4', 'live'], [2, 'GREEN · ROUND 3 / 4', 'green'],
+    [3, 'STOPPED · ROUND 2 / 4', 'stopped'], [4, '4 rounds, not green', 'spent'],
+] as const)('run %i of the contract says %s on its arrow and on the last step', async (at, text, tone) => {
+    const page = await looping_page(LOOP_RUNS[at]!);
+    const [arrow] = page.getComponent(VueFlow).props('edges')!.filter(({ type }) => type === 'loop');
+    expect(arrow).toMatchObject({ data: { readout: { text, tone } } });
+    expect(page.findAll('.step .loop-mark').map((mark) => [mark.text(), mark.classes(tone)])).toEqual([[text, true]]);
+    expect(page.findAll('.step')[3].find('.loop-mark').exists()).toBe(true);
+    page.getComponent(VueFlow).vm.$emit('edge-click', { edge: { id: 'again:taste' } });
+    await flushPromises();
+    expect(page.get('.details h3').text()).toBe('Taste it');
+    page.unmount();
+});
+
+test('the panel has a row for each round, the newest first and open, and the timeline draws them one after another', async () => {
+    const page = await looping_page(LOOP_RUNS[2]!, true);
+    await page.findAll('.step')[1].trigger('click');
+    const rounds = page.findAll('.round');
+    expect(rounds.map((round) => round.get('.head').text().replaceAll(/\s+/g, ' '))).toEqual([
+        'Round 3 done 30sHalved the salt.', 'Round 2 done 50sLowered the heat.', 'Round 1 done 1mBaked it.',
+    ]);
+    expect(rounds[2].element.tagName).toBe('DETAILS');
+    expect(rounds[2].attributes('open')).toBeUndefined();
+    expect(rounds[2].text()).toContain('Heat the oven');
+    expect(rounds[2].text()).toContain('The oven runs hot');
+    // Nothing more to open.
+    expect(rounds[1].element.tagName).toBe('DIV');
+    const [mix, fix, look] = page.get('[aria-label="Run timing"]').findAll('button');
+    expect([mix, fix, look].map((row) => row.findAll('.interval').length)).toEqual([1, 3, 0]);
+    const starts = fix.findAll<HTMLElement>('.interval').map(({ element }) => parseFloat(element.style.getPropertyValue('--start')));
+    expect(starts).toEqual(starts.toSorted((a, b) => a - b));
+    expect(fix.attributes('aria-label')).toContain('3 sessions · round 1: 40s – 1m');
+    expect(fix.get('.duration').text()).toBe('2m20s');
+    await page.findAll('.step')[0].trigger('click');
+    expect(page.find('.round').exists()).toBe(false);
+    expect(page.get('.details').text()).toContain('Mixed.');
+    page.unmount();
+});
+
+test('a proposed loop is on the board before it is approved: an arrow over ghosts, and a mark on one that repeats itself', async () => {
+    const { page, flow, reread } = await board_page([structuredClone(UPDATE)]);
+    const draft = structuredClone(UPDATE);
+    const [fern] = draft.steps;
+    if (fern!.kind !== 'agent') throw new Error('an agent step');
+    draft.steps.push({ ...fern!, id: 'check', title: 'Check the client', after: ['review'], position: { x: 720, y: 0 }, again: { from: 'fern', rounds: 3 } });
+    draft.steps.push({ ...fern!, id: 'tidy', title: 'Tidy up', after: ['check'], position: { x: 1040, y: 0 }, again: { from: 'tidy', rounds: 2 } });
+    bridge.propose(draft, bridge.playbooks[0]!.id);
+    await reread();
+    await vi.waitFor(() => expect(page.findAll('.ghost').length).toBeGreaterThan(1));
+    const loops = flow.props('edges')!.filter(({ type }) => type === 'loop');
+    expect(loops).toMatchObject([{ target: 'fern', data: { ghost: true, readout: { text: 'up to 3×' } } }]);
+    expect(page.findAll('.ghost .look .loop-mark').map((mark) => mark.text())).toEqual(['up to 2×']);
+    page.unmount();
 });

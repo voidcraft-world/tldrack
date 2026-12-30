@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import type { PlaybookRun } from '@tldrack/schemas/playbooks';
 import { format_age } from '../engine/terminal/rack-board-logic.ts';
+import { loop_of, step_rounds } from './board-model.ts';
 
 const props = defineProps<{ run: PlaybookRun; now: number; picked?: string }>();
 const emit = defineEmits<{ select: [id: string] }>();
@@ -9,27 +10,33 @@ const emit = defineEmits<{ select: [id: string] }>();
 const elapsed = computed(() => Math.max(0, (props.run.ended_at ?? props.now) - props.run.started_at));
 const rows = computed(() => {
     const { run } = props;
-    // The bridge records the latest attempt. Keep each interval on the run clock so concurrent steps overlap.
+    // The bridge records the latest attempt, in a loop that of every round. Keep each interval on the run clock so concurrent
+    // steps overlap, and the rounds of one follow each other.
     const offset = (at: number) => Math.min(elapsed.value, Math.max(0, at - run.started_at));
     const percent = (seconds: number) => (elapsed.value ? (seconds / elapsed.value) * 100 : 0);
-    return run.steps.map(({ step, started_at, ended_at, state, needs, attempt }, index) => {
+    return run.steps.map((progress, index) => {
+        const { step, state, needs, attempt } = progress;
         const title = run.body.steps[index].title;
         const status = needs === 'you' ? 'You' : (needs ?? state);
         const label = [title, status];
-        if (attempt > 1) label.push('attempt ' + attempt);
-        if (started_at === null) return { step, title, label: label.join(' · '), text: status };
-        const start = offset(started_at);
-        const end = Math.max(start, ended_at === null ? elapsed.value : offset(ended_at));
-        const text = format_age(end - start);
-        label.push(format_age(start) + ' – ' + format_age(end), text);
-        return {
-            step,
-            title,
-            text,
-            label: label.join(' · '),
-            active: ended_at === null && run.state === 'open',
-            bar: { '--start': percent(start) + '%', width: percent(end - start) + '%' },
-        };
+        const loop = loop_of(step, run);
+        if (attempt > 1) label.push(loop ? attempt + ' sessions' : 'attempt ' + attempt);
+        const rounds = loop ? step_rounds(loop, progress).reverse() : [{ round: 0, stood: progress }];
+        let total = 0;
+        const bars = rounds.flatMap(({ round, stood: { started_at, ended_at } }) => {
+            if (started_at === null) return [];
+            const start = offset(started_at);
+            const end = Math.max(start, ended_at === null ? elapsed.value : offset(ended_at));
+            total += end - start;
+            label.push((round ? `round ${round}: ` : '') + format_age(start) + ' – ' + format_age(end));
+            return {
+                round,
+                active: ended_at === null && run.state === 'open',
+                style: { '--start': percent(start) + '%', width: percent(end - start) + '%' },
+            };
+        });
+        if (bars.length) label.push(format_age(total));
+        return { step, title, bars, label: label.join(' · '), text: bars.length ? format_age(total) : status };
     });
 });
 </script>
@@ -51,7 +58,7 @@ const rows = computed(() => {
         >
             <span class="name">{{ row.title }}</span>
             <span class="track" aria-hidden="true">
-                <span v-if="row.bar" class="interval" :class="{ active: row.active }" :style="row.bar"></span>
+                <span v-for="bar in row.bars" :key="bar.round" class="interval" :class="{ active: bar.active }" :style="bar.style"></span>
             </span>
             <span class="duration">{{ row.text }}</span>
         </button>

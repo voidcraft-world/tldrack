@@ -10,10 +10,10 @@ import ArtifactCard from './ArtifactCard.vue';
  * RUN approves what the steps say. That is an instruction to their agents, not a lock, and the sheet must not promise more.
  */
 import { computed, nextTick, ref, watch } from 'vue';
-import { PLAYBOOK_NOTE_MAX, playbook_unready } from '@tldrack/schemas/playbooks';
+import { PLAYBOOK_NOTE_MAX, playbook_loops, playbook_unready } from '@tldrack/schemas/playbooks';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import { ARM_MS, attention } from './run-view.ts';
-import { going_for } from './board-model.ts';
+import { going_for, loop_text } from './board-model.ts';
 import type { Book, RunNotes } from './playbooks-client.ts';
 
 const props = defineProps<{ book: Book; session_count?: number; now: number; picked?: string; marked: string | null }>();
@@ -42,6 +42,8 @@ const outputs = computed(() => {
 });
 const waiting = computed(() => attention(run.value?.steps ?? [], props.picked));
 const steps = computed(() => props.book.editor?.body.steps ?? []);
+/** What the press approves more than one pass of. */
+const loops = computed(() => playbook_loops(steps.value).map((loop) => ({ ...loop, text: loop_text(loop, steps.value) })));
 /** Why it cannot run as it is, so that nobody writes notes for nothing. */
 const unready = computed(() => {
     if (!steps.value.length) return 'Add a step first.';
@@ -178,6 +180,10 @@ function note_step(id: string, text: string) {
                 ></textarea>
             </label>
         </div>
+        <p v-for="loop in loops" :key="loop.step" class="repeats">
+            <strong>↻ {{ loop.text }}</strong> Starting this run approves all {{ loop.rounds }}. It ends sooner once
+            {{ loop.steps.length > 1 ? 'its last step' : 'the step' }} asks for no other round, and STOP ends it at once.
+        </p>
         <p>
             RUN starts an agent in each directory above and approves what these steps say, and nothing more. That tells the agents what they
             may do. It does not lock them.
@@ -300,6 +306,12 @@ button:not(.tool) {
 .sheet p {
     color: var(--muted);
     line-height: 1.5;
+}
+.sheet p.repeats {
+    padding: 8px 10px;
+    border-left: 4px solid var(--accent);
+    background: var(--tint);
+    color: var(--ink);
 }
 .sheet p.problem {
     color: var(--warn);

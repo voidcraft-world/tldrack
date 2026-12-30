@@ -43,6 +43,8 @@ export function room_below(work: PlaybookStep, steps: PlaybookStep[]): number {
         if (y > position.y && Math.abs(x - position.x) < 240) room = Math.min(room, y - position.y);
     }
     if (work.kind === 'agent' && work.artifact) room -= 32;
+    // The round it is in has a line of its own on the card.
+    if (work.kind === 'agent' && work.again) room -= 32;
     return Math.max(0, Math.min(4, Math.floor((room - 120) / 32)));
 }
 
