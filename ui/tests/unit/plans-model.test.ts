@@ -7,7 +7,8 @@ import { PLAN_ASK_ABOUT_MAX } from '@tldrack/schemas/plan.ts';
 import { read_feature_switch } from '../../src/agent-rack/feature-switch.ts';
 import { SCRIPT_RUNNER_FEATURE } from '../../src/agent-rack/launch-fork.ts';
 import { parse_lead_launch_request, post_lead_launch } from '../../src/agent-rack/lead-client.ts';
-import { post_plan_ask, post_plan_forget, type PlansState, type SyncedPlan } from '../../src/agent-rack/plan-client.ts';
+import { post_plan_ask, post_plan_forget, type SyncedPlan } from '../../src/agent-rack/plan-client.ts';
+import { parse_plan_list, type PlanListRow } from '../../src/agent-rack/plan-reads.ts';
 import * as pages from '../../src/config/pages.ts';
 import {
     NEW_SESSION,
@@ -30,6 +31,7 @@ import {
     type PlanSessionRow,
     type RunAsProfile,
 } from '../../src/plans/plans-model.ts';
+import type { PlanBody } from '../../src/plans/plan-library.ts';
 import type { LeadRun, LeadStep } from '@tldrack/schemas/lead.ts';
 import type { Plan } from '@tldrack/schemas/plan.ts';
 
@@ -47,6 +49,13 @@ function synced(key: string, path: string, more: Partial<SyncedPlan> = {}): Sync
         },
         ...more,
     };
+}
+
+/** The light list's rows for these plans. */
+function rows(...plans: SyncedPlan[]): PlanListRow[] {
+    const read = parse_plan_list({ plans });
+    assert.ok(read?.kind === 'full' && read.plans.length === plans.length);
+    return read.plans;
 }
 
 function finished(key: string, path: string): SyncedPlan {
@@ -81,18 +90,19 @@ const SESSIONS: PlanSessionRow[] = [
 
 describe('the PLANS page', () => {
     test('lists every plan, what is running apart from what is finished', () => {
-        const plans: PlansState = { plans: [synced(A, '/work/app/docs/plans/load.html'), finished(B, '/work/app/docs/plans/old.html')] };
+        const plans = rows(synced(A, '/work/app/docs/plans/load.html'), finished(B, '/work/app/docs/plans/old.html'));
         const tiles = plan_tiles(plans, null, [], NOW);
         assert.deepEqual(tiles.running.map((tile) => tile.file), ['load.html']);
         assert.deepEqual(tiles.finished.map((tile) => tile.file), ['old.html']);
         const [tile] = tiles.running;
         assert.deepEqual([tile!.folder, tile!.pushed, tile!.card.done, tile!.card.owed], ['docs/plans', '3 h ago', 1, 4]);
+        assert.deepEqual([tile!.moving, tiles.finished[0]!.moving], ['1 doing · 1 ready', '']);
         assert.equal(tiles.finished[0]!.pushed, '9 d ago');
     });
 
     test('a plan the operator marked complete is finished whatever its steps say, until it is reopened', () => {
         const groups = (completed_at: number | null) => {
-            const tiles = plan_tiles({ plans: [synced(A, '/work/a.html', { completed_at }), { ...finished(B, '/work/b.html'), completed_at: null }] }, null, [], NOW);
+            const tiles = plan_tiles(rows(synced(A, '/work/a.html', { completed_at }), { ...finished(B, '/work/b.html'), completed_at: null }), null, [], NOW);
             return [tiles.running.map((tile) => tile.file), tiles.finished.map((tile) => tile.file)];
         };
         assert.deepEqual(groups(NOW), [[], ['a.html', 'b.html']]);
@@ -103,7 +113,7 @@ describe('the PLANS page', () => {
         const first = synced(A, '/work/first/docs/plans/load.html');
         const second = synced(B, '/work/second/docs/plans/load.html');
         second.plan.title = 'Render overview';
-        const { running } = plan_tiles({ plans: [first, second] }, null, [], NOW);
+        const { running } = plan_tiles(rows(first, second), null, [], NOW);
         assert.deepEqual(matching_plans(running, '  OVERview '), [running[1]]);
         assert.deepEqual(matching_plans(running, 'FIRST/docs'), [running[0]]);
         assert.deepEqual(matching_plans(running, 'load.html'), running);
@@ -113,15 +123,12 @@ describe('the PLANS page', () => {
     });
 
     test('groups plans by the directory the bridge names, a worktree\'s plan with its repository\'s', () => {
-        const plans: PlansState = {
-            plans: [
-                synced(A, '/work/web/docs/plans/new.html', { directory: '/work/web' }),
-                finished('cccccccccccccccc', '/work/api/docs/plans/old.html'),
-                synced(B, '/trees/web/feat/docs/plans/side.html', { directory: '/work/web' }),
-                synced('dddddddddddddddd', '/work/zoo/docs/plans/zoo.html', { directory: '/work/zoo' }),
-            ],
-        };
-        plans.plans[1]!.directory = '/work/api';
+        const plans = rows(
+            synced(A, '/work/web/docs/plans/new.html', { directory: '/work/web' }),
+            { ...finished('cccccccccccccccc', '/work/api/docs/plans/old.html'), directory: '/work/api' },
+            synced(B, '/trees/web/feat/docs/plans/side.html', { directory: '/work/web' }),
+            synced('dddddddddddddddd', '/work/zoo/docs/plans/zoo.html', { directory: '/work/zoo' }),
+        );
         const groups = plan_directories(plan_tiles(plans, null, [], NOW));
         // What is running comes first, then the name; inside a group the newest push stays first.
         assert.deepEqual(groups.map((group) => group.label), ['web', 'zoo', 'api']);
@@ -137,7 +144,7 @@ describe('the PLANS page', () => {
     test('two directories of one name are told apart, and an older bridge groups by the file\'s folder', () => {
         const of = (...directories: string[]): string[] =>
             plan_directories(
-                plan_tiles({ plans: directories.map((directory, at) => synced(String(at).repeat(16), `${directory}/p.html`)) }, null, [], NOW)
+                plan_tiles(rows(...directories.map((directory, at) => synced(String(at).repeat(16), `${directory}/p.html`))), null, [], NOW)
             ).map((group) => `${group.label} ${group.path}`);
         assert.deepEqual(of('/a/web/app', '/a/api/app', '/a/tools'), ['api/app /a/api/app', 'tools /a/tools', 'web/app /a/web/app']);
         assert.deepEqual(of('/app', '/x/app'), ['/app /app', 'x/app /x/app']);
@@ -145,7 +152,7 @@ describe('the PLANS page', () => {
     });
 
     test('names who is on a plan: the run\'s lead and live workers, then whoever follows it', () => {
-        const plans: PlansState = { plans: [synced(A, '/work/app/docs/plans/load.html', { followers: [L1, 'gone-lineage'] })] };
+        const plans = rows(synced(A, '/work/app/docs/plans/load.html', { followers: [L1, 'gone-lineage'] }));
         const steps = [step('S2', { worker_session: 'wt-r7-s2', worker_live: true }), step('S3', { worker_session: 'wt-r7-s3', worker_live: false })];
         const [tile] = plan_tiles(plans, { runs: [run(A, { steps })] }, SESSIONS, NOW).running;
         assert.deepEqual(tile!.on_it, ['lead-1', 'wt-r7-s2', 'vc-3']);
@@ -154,9 +161,23 @@ describe('the PLANS page', () => {
     });
 
     test('an ended run, or a run on another plan, leaves START COORDINATOR open', () => {
-        const plans: PlansState = { plans: [synced(A, '/work/app/docs/plans/load.html')] };
+        const plans = rows(synced(A, '/work/app/docs/plans/load.html'));
         assert.equal(plan_tiles(plans, { runs: [run(A, { state: 'ended' })] }, SESSIONS, NOW).running[0]!.run, null);
         assert.equal(plan_tiles(plans, { runs: [run(B)] }, SESSIONS, NOW).running[0]!.run, null);
+    });
+
+    test('a tile has no step until its plan is opened, then the whole card, and its row again when the steps did not load', () => {
+        const [first, second] = [synced(A, '/work/load.html'), synced(B, '/work/other.html')];
+        const tiles_of = (state: PlanBody['state'], plan: SyncedPlan | null = first) =>
+            plan_tiles(rows(first, second), { runs: [run(A)] }, SESSIONS, NOW, new Map([[A, { plan, revision: 'r', state }]])).running;
+        const [open, closed] = tiles_of('current');
+        assert.deepEqual([open!.card.kind, closed!.card.kind], ['plan', 'unread']);
+        assert.ok(open!.card.kind === 'plan' && open!.card.steps.length === BASE.steps.length);
+        assert.deepEqual([closed!.card.title, closed!.card.done, closed!.card.owed], [BASE.title, 1, 4]);
+        // The older steps stay while the newer are read, and go when that read fails: the list has said they are old.
+        const cards = [tiles_of('reading'), tiles_of('reading', null), tiles_of('failed')].map(([tile]) => tile!.card);
+        assert.deepEqual(cards.map((card) => (card.kind === 'unread' ? card.failed : card.kind)), ['plan', false, true]);
+        assert.equal(cards[2]!.run?.id, 'R7');
     });
 
     test('with nothing mirrored there is nothing to list', () => {

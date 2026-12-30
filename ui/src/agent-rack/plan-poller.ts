@@ -26,7 +26,7 @@
  * Free of the DOM: it runs under bare `node --test`.
  */
 import type { PlansState, SyncedPlan } from '@tldrack/schemas/plan.ts';
-import { fetch_plan_detail, fetch_plan_list, type PlanDetailRead, type PlanListRow, type RackPlans } from './plan-reads.ts';
+import { create_body_reader, fetch_plan_list, is_of_row, type PlanDetailRead, type PlanListRow, type RackPlans } from './plan-reads.ts';
 import { create_read_lane, poller_io, type PluginPoller, type PollerIoDeps } from './plugin-poller.ts';
 import type { BaseUrl } from './worktree-client.ts';
 
@@ -84,8 +84,7 @@ export function create_plans_poller(deps: PlansPollerDeps): PlansPoller {
     const held = new Map<string, Held>();
     /** The revision whose body did not come, by plan. Only a poll asks again, and only for the opened one. */
     const failed = new Map<string, string | null>();
-    /** Reads on their way, by plan and revision, so a body wanted twice is asked for once. */
-    const reads = new Map<string, Promise<void>>();
+    const body_reader = create_body_reader(deps.base_url, do_fetch);
     let reading_ahead = false;
     /** Who follows which plan: the handoff rows, and which plan a row follows. Of an older bridge's answer, all of it. */
     let followed = '';
@@ -126,7 +125,7 @@ export function create_plans_poller(deps: PlansPollerDeps): PlansPoller {
     function unread(key: string | null): PlanListRow | null {
         const row = row_of(key);
         const body = row && held.get(row.key);
-        return row && !(body && (body.row === row.revision || body.revision === row.revision)) ? row : null;
+        return row && !(body && is_of_row(row, body)) ? row : null;
     }
 
     const has_failed = (row: PlanListRow): boolean => failed.has(row.key) && failed.get(row.key) === row.revision;
@@ -182,17 +181,10 @@ export function create_plans_poller(deps: PlansPollerDeps): PlansPoller {
 
     /** Ask for the body of `row`, unless it is on its way. Resolves once it was taken or thrown away. */
     function read_body(row: PlanListRow): Promise<void> {
-        const id = `${row.key} ${row.revision}`;
-        const on_its_way = reads.get(id);
-        if (on_its_way) return on_its_way;
         const before = held.get(row.key);
-        const read = fetch_plan_detail(deps.base_url, row.key, before?.revision, do_fetch)
-            .then((answer) => {
-                if (is_wanted(row.key) && unread(row.key)?.revision === row.revision) take(row, before, answer);
-            })
-            .finally(() => reads.delete(id));
-        reads.set(id, read);
-        return read;
+        return body_reader(row, before?.revision, (answer) => {
+            if (is_wanted(row.key) && unread(row.key)?.revision === row.revision) take(row, before, answer);
+        });
     }
 
     /** Read the next body that is wanted and not here, once the page is idle, then the one after it. */

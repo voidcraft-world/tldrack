@@ -8,8 +8,11 @@ import type { SyncedPlan } from '@tldrack/schemas/plan.ts';
 import { launch_lead, parse_lead_launch_request, parse_lead_state, post_lead_launch, type LeadLaunchRequest } from '../../src/agent-rack/lead-client.ts';
 import { review_target_text, run_reviews } from '../../src/agent-rack/lead-review-view.ts';
 import { followed_plan, plan_card, step_tooltip, type PlanCardModel } from '../../src/agent-rack/plan-client.ts';
+import { parse_plan_list } from '../../src/agent-rack/plan-reads.ts';
+import type { PlanBody } from '../../src/plans/plan-library.ts';
 import {
     NO_REVIEWS,
+    asked_reviews,
     lead_plan_request,
     picks_text,
     plan_tiles,
@@ -71,9 +74,8 @@ describe('choosing the reviews of one launch', () => {
     test('a plan that asks for reviews in its own text chooses none', () => {
         const asking = structuredClone(plan);
         asking.plan.title = 'Review every step and run a final audit';
-        const tiles = plan_tiles({ plans: [asking] }, null, [], 0);
-        assert.equal(tiles.running.length, 1);
         assert.equal(review_choice(NO_REVIEWS, asking), null);
+        assert.equal(asked_reviews(NO_REVIEWS, { plan: asking, revision: 'r', state: 'current' }), null);
     });
 
     test('only a step this run can deliver is offered, and an operator’s gate is not one', () => {
@@ -81,7 +83,21 @@ describe('choosing the reviews of one launch', () => {
         const gated = structuredClone(plan);
         gated.plan.steps[1]!.gate = 'operator';
         assert.deepEqual(reviewable_steps(gated).map(({ id }) => id), ['1.3', '1.5']);
-        assert.deepEqual(plan_tiles({ plans: [plan] }, null, [], 0).running[0]!.reviewable, reviewable_steps(plan));
+    });
+
+    test('what a launch asks for is bound to one reading of the plan, and is held while the list says there is a newer one', () => {
+        const ticked = picks(['1.2'], true);
+        const of = (state: PlanBody['state'], whole: SyncedPlan | null = plan) => asked_reviews(ticked, { plan: whole, revision: 'r-1', state });
+        const asked = of('current')!;
+        assert.deepEqual([asked.choice, asked.refusal, asked.revision], [review_choice(ticked, plan), null, 'r-1']);
+        // What was ticked stays in words, and cannot be confirmed: neither while the steps are read again nor when they do not come.
+        assert.deepEqual(of('reading')!.scope, asked.scope);
+        assert.match(of('reading')!.refusal!, /being read again/);
+        assert.match(of('failed')!.refusal!, /did not load/);
+        const moved = structuredClone(plan);
+        moved.plan.steps[1]!.state = 'done';
+        assert.match(of('current', moved)!.refusal!, /step 1\.2 is done/);
+        assert.equal(of('reading', null), null, 'with no plan read there is nothing to tick');
     });
 
     test('every combination of both buttons and both modes sends exactly what was ticked', () => {
@@ -291,9 +307,13 @@ describe('what a run’s reviews came to', () => {
         const card_of = (runs: LeadRun[], ended_runs?: LeadEndedRun[]) => {
             const lead = parse_lead_state({ runs, ended_runs });
             const follower = followed_plan({ plans: [{ ...plan, followers: ['l-1'] }] }, lead, { lineage: { id: 'l-1' } });
-            const tile = plan_tiles({ plans: [plan] }, lead, [], 0).running[0]!.card as PlanCardModel;
-            assert.deepEqual((plan_card(follower) as PlanCardModel).reviewed, runs.length ? null : tile.reviewed, 'the rack says the same');
-            return tile;
+            const list = parse_plan_list({ plans: [plan] })!;
+            assert.ok(list.kind === 'full');
+            const [closed, tile] = [undefined, new Map([[plan.key, { plan, revision: null, state: 'current' as const }]])].map(
+                (opened) => plan_tiles(list.plans, lead, [], 0, opened).running[0]!.card as PlanCardModel);
+            assert.deepEqual(closed!.reviewed, tile!.reviewed, 'a tile says them with its steps closed too');
+            assert.deepEqual((plan_card(follower) as PlanCardModel).reviewed, runs.length ? null : tile!.reviewed, 'the rack says the same');
+            return tile!;
         };
         assert.deepEqual([card_of([], [ended]).reviewed!.id, card_of([], [ended]).run], ['R-old', null]);
         assert.equal(card_of([run({ reviews: null })], [ended]).reviewed!.reviews, null, 'the open run speaks for itself');

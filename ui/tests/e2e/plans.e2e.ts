@@ -5,9 +5,20 @@ import { PLANS_PAGE } from '../../src/config/pages.ts';
 import { DECISION_SECRET_HEADER } from '@tldrack/schemas/lead.ts';
 import { REVIEWS_REST_POLL_MS } from '../../src/agent-rack/review-client.ts';
 import { SCRIPT_RUNNER_FEATURE } from '../../src/agent-rack/launch-fork.ts';
-import { open_page, push_plan, set_feature, start_rack, stop_rack, watch } from './harness.ts';
+import type { Page } from 'playwright';
+import { bridge_json, eventually, open_page, push_plan, set_feature, start_rack, stop_rack, watch } from './harness.ts';
 
 const PLAN = (JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/plan-vectors.json', import.meta.url), 'utf8')) as { base: unknown }).base;
+
+/** What `page` asks of `/plans` from now on: `list`, or the key of one plan. */
+function plan_reads(page: Page): string[] {
+    const asked: string[] = [];
+    page.on('request', (request) => {
+        const url = new URL(request.url());
+        if (url.pathname === '/plans') asked.push(url.searchParams.get('key') ?? (url.searchParams.has('list') ? 'list' : 'every plan whole'));
+    });
+    return asked;
+}
 
 describe('the PLANS page from a sealed rack', () => {
     before(async () => { await start_rack(); });
@@ -118,5 +129,71 @@ describe('the PLANS page from a sealed rack', () => {
         // The sealed rack has no account, so nothing started: owned by the COORDINATOR+RUNNER journey above.
         await page.getByRole('alert').filter({ hasText: 'Coordinator not started' }).waitFor();
         await set_feature('adversarial_review', false);
+    });
+});
+
+describe('40 plans on the PLANS page', () => {
+    before(async () => { await start_rack(); });
+    after(async () => { await stop_rack(); });
+
+    const steps = (PLAN as { steps: { id: string; state: string }[] }).steps;
+    const proof = { gate: null, claim: null, state: 'done', done: { at: '2026-12-01', note: 'PR #1' } };
+    const titled = (title: string) => ({ ...(PLAN as object), title });
+    /** Every step done, so the plan is under DONE with no press. */
+    const done = (title: string) => ({ ...titled(title), steps: steps.map((step) => ({ ...step, ...proof })) });
+
+    test('the list is one light read, a plan is read whole only when its steps are opened, and one that is gone costs the rest nothing', async () => {
+        const keys: string[] = [];
+        for (let at = 0; at < 40; at += 1) {
+            const path = `/work/${at % 2 ? 'beta' : 'alpha'}/docs/plan-${at}.html`;
+            keys.push(await push_plan(path, at < 30 ? titled(`Plan number ${at}`) : done(`Plan number ${at}`), at === 0 ? '<!doctype html><title>One</title><h1>The page of plan 0</h1>' : undefined));
+        }
+        const page = await open_page(PLANS_PAGE);
+        const asked = plan_reads(page);
+        await page.reload();
+        const tile = (at: number) => page.locator('.plans__tile', { hasText: `plan-${at}.html` });
+        await tile(0).waitFor();
+        assert.equal(await page.locator('.plans__tile').count(), 40);
+        assert.deepEqual(await page.locator('.plans__dir').allInnerTexts().then((names) => names.map((name) => /IN PROGRESS · \d+/.exec(name)?.[0])), ['IN PROGRESS · 15', 'IN PROGRESS · 15']);
+        assert.deepEqual(await page.locator('.plans__done summary').allInnerTexts(), ['DONE · 5', 'DONE · 5']);
+        assert.equal(await tile(0).locator('.plan__count').innerText(), '1 / 4');
+        assert.equal(await page.locator('.plan__chip').count(), 0);
+
+        // A search finds a completed plan by its title, and the plan's own page opens in its sandbox. Neither reads a plan.
+        await page.getByRole('searchbox').fill('number 35');
+        assert.equal(await page.locator('.plans__tile').count(), 1);
+        assert.equal(await tile(35).locator('.plan__count').innerText(), '4 / 4');
+        await page.getByRole('searchbox').fill('');
+        await tile(0).locator('.plan__title').click();
+        await page.frameLocator('iframe[title="The plan"]').getByText('The page of plan 0').waitFor();
+        assert.equal(await page.locator('iframe[title="The plan"]').getAttribute('sandbox'), 'allow-scripts');
+        await page.getByRole('button', { name: 'Close ✕' }).click();
+        await eventually('the page polled again', async () => asked.length >= 3);
+        assert.deepEqual([...new Set(asked)], ['list']);
+
+        asked.length = 0;
+        for (const at of [2, 3]) await tile(at).getByRole('button', { name: /^STEPS/ }).click();
+        await tile(3).locator('.plan__chip').first().waitFor();
+        assert.equal(await page.locator('.plan__chip').count(), 2 * steps.length);
+        assert.deepEqual(asked.filter((read) => read !== 'list').sort(), [keys[2], keys[3]].sort());
+
+        // A push of the opened plan reaches its steps, and its count, with no press. A push of a closed one reads the list alone.
+        asked.length = 0;
+        const [next] = steps.filter(({ state }) => state === 'doing');
+        await push_plan('/work/alpha/docs/plan-2.html', { ...titled('Renamed'), steps: steps.map((step) => (step === next ? { ...step, ...proof } : step)) });
+        await tile(2).locator(`.plan__chip--done[title^="${next!.id} "]`).waitFor();
+        assert.equal(await tile(2).locator('.plan__count').innerText(), '2 / 4');
+        assert.match(await tile(2).locator('.plan__title').innerText(), /Renamed/);
+        await push_plan('/work/alpha/docs/plan-4.html', titled('Another title'));
+        await tile(4).locator('.plan__title', { hasText: 'Another title' }).waitFor();
+        assert.deepEqual(asked.filter((read) => read !== 'list'), [keys[2]]);
+
+        // The bridge forgets an opened plan: its tile goes, and the other opened one keeps its steps.
+        await bridge_json('/plan/forget', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: keys[3] }) });
+        await tile(3).waitFor({ state: 'detached' });
+        assert.deepEqual([await page.locator('.plans__tile').count(), await page.locator('.plan__chip').count()], [39, steps.length]);
+        await tile(2).getByRole('button', { name: /^STEPS/ }).click();
+        assert.equal(await page.locator('.plan__chip').count(), 0);
+        assert.deepEqual(watch(page).problems(), []);
     });
 });

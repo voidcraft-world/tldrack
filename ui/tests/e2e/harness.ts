@@ -746,9 +746,10 @@ export async function register_artifact(session: string, path: string): Promise<
 }
 
 /** `POST /plan`: mirror `plan` as the plan file at `path`, the push `tldrack plan` makes after every write, and
- *  answer its key. The bridge never opens a plan file, so `path` names one without there being one. */
-export async function push_plan(path: string, plan: unknown): Promise<string> {
-    return (await bridge_json<{ key: string }>('/plan', post_json({ path, plan }))).key;
+ *  answer its key. The bridge never opens a plan file, so `path` names one without there being one. `page`: the plan's own
+ *  page, as HTML; without it the plan has none to open. */
+export async function push_plan(path: string, plan: unknown, page?: string): Promise<string> {
+    return (await bridge_json<{ key: string }>('/plan', post_json({ path, plan, page }))).key;
 }
 
 /** `POST /features`: switch one of the rack's features, as the Settings page does. */

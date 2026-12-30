@@ -6,18 +6,21 @@
  *
  * A ticked step the plan has since finished or lost stays in the list, ticked, until the operator unticks it: the page
  * says why it cannot be confirmed, and nothing is taken out of their choice for them.
+ *
+ * `steps` is null until the plan's steps are here (`plan-library.ts`). Nothing can be ticked before that, the final review
+ * included: a choice names the version of the plan it was made on.
  */
 import { computed } from 'vue';
 import { LEAD_REVIEWS_MAX } from '@tldrack/schemas/lead.ts';
 import { picked_targets, picks_text, repeats_max, type ReviewPicks, type ReviewableStep } from './plans-model.ts';
 
-const props = defineProps<{ steps: readonly ReviewableStep[]; picks: ReviewPicks }>();
+const props = defineProps<{ steps: readonly ReviewableStep[] | null; failed: boolean; picks: ReviewPicks }>();
 const emit = defineEmits<{ pick: [picks: ReviewPicks] }>();
 
 const listed = computed<ReviewableStep[]>(() => [
-    ...props.steps,
+    ...(props.steps ?? []),
     ...props.picks.steps
-        .filter((id) => !props.steps.some((step) => step.id === id))
+        .filter((id) => !props.steps?.some((step) => step.id === id))
         .map((id) => ({ id, title: 'this run can no longer deliver it' })),
 ]);
 const full = computed(() => picked_targets(props.picks) >= LEAD_REVIEWS_MAX);
@@ -51,14 +54,17 @@ const checked = (event: Event): boolean => (event.target as HTMLInputElement).ch
                     ><b>{{ step.id }}</b> {{ step.title }}</span
                 >
             </label>
-            <p v-if="listed.length === 0" class="launch-reviews__note">No step is left to review.</p>
+            <p v-if="!steps" class="launch-reviews__note" role="status">
+                {{ failed ? 'The steps did not load. Trying again.' : 'Loading the steps…' }}
+            </p>
+            <p v-else-if="listed.length === 0" class="launch-reviews__note">No step is left to review.</p>
         </fieldset>
         <label>
             <input
                 type="checkbox"
                 name="final"
                 :checked="picks.final"
-                :disabled="full && !picks.final"
+                :disabled="!steps || (full && !picks.final)"
                 @change="emit('pick', { ...picks, final: checked($event) })"
             />
             <span>One final review of the whole run</span>
