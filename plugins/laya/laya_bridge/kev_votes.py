@@ -12,7 +12,7 @@ THE CHECKMARK IS ALL THAT IS COMPARED. Under its cut an answer is a ✅, anythin
 cut and at no ⚠️ cut, so none is shown for it. Laya's answer is the one served that moment, at the cut of that moment; a turn
 served with no ✅ cut drew no ✅.
 
-THE READER is `laya-lab kev live` (`READER_ARGS`), started by the plugin and by nothing else:
+THE READER is `laya-lab kev live` (`READER_ARGS`), started by the plugin and by nothing else (`kev_live.py` owns its life):
 - it leads a process group of its own, and the plugin holds its stdin. When stdin closes it stops Kev and ends with 0, so a
   bridge that dies takes it along;
 - `EXIT_REFUSED` means that starting it again would change nothing (the finalist, its checkpoint or its identity is not
@@ -23,7 +23,7 @@ THE READER is `laya-lab kev live` (`READER_ARGS`), started by the plugin and by 
 
 WHAT COUNTS (`compared`). One row a text: a text judged twice has one label, and its newest verdict is the one that stood.
 One voter: only the rows of the newest row's fingerprint, so two frozen Kevs are never added up. And never a key in
-`left_out`, which is for the caller to fill: always every turn a blind study holds, open or abandoned
+`left_out`, which is for the caller to fill (`review_data.kev_side`): always every turn a blind study holds, open or abandoned
 (`study.py` `Study.held`), and any turn the deck does not deal. Those are in no list, no count and no score.
 
 THE AGREED SAMPLE. Two models can be wrong together, and a list of differences would never show it. So about one agreed turn
@@ -107,20 +107,23 @@ class Compared:
     agreed: tuple[Pair, ...]
 
 
-def _order(pair: Pair) -> tuple[str, str]:
+def order_of(pair: Pair) -> tuple[str, str]:
+    """Where a pair stands in time; of two at one place the later line of the file is the newer."""
     return pair["at"], pair["decision_id"]
 
 
 def compared(pairs: Iterable[Pair], left_out: Collection[str]) -> Compared:
     """WHAT COUNTS and THE AGREED SAMPLE of the module note. `pairs` as `lab_files.read_kev_live` gives them."""
-    ordered = sorted(pairs, key=_order)  # stable: of two rows for one decision, the later line wins below
+    ordered = sorted(pairs, key=order_of)  # stable: of two rows for one decision, the later line wins below
     newest = {pair["key"]: pair for pair in ordered if pair["fingerprint"] == ordered[-1]["fingerprint"]}
     kept = [pair for pair in newest.values() if pair["key"] not in left_out]
     differ = [pair for pair in kept if differs(pair)]
     agreed = {pair["key"]: pair for pair in kept if not differs(pair)}
     size = -(-len(differ) // DIFFER_PER_AGREED)  # rounded up, so the first difference already brings one
     sample = [agreed[key] for key in study.ordered(agreed, SAMPLE_SEED)[:size]]
-    return Compared(len(kept), tuple(sorted(differ, key=_order, reverse=True)), tuple(sorted(sample, key=_order, reverse=True)))
+    return Compared(
+        len(kept), tuple(sorted(differ, key=order_of, reverse=True)), tuple(sorted(sample, key=order_of, reverse=True))
+    )
 
 
 # ── the score ─────────────────────────────────────────────────────────────────

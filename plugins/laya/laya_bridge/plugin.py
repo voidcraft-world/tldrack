@@ -42,8 +42,9 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from laya_bridge import card_files, files, guard, lab_jobs, review, review_data, study
+from laya_bridge import card_files, files, guard, kev_count, lab_jobs, review, review_data, study
 from laya_bridge.landing import LandingError, LandingLog, clean_landing
+from laya_bridge.kev_live import KevLive
 from laya_bridge.envelope import Refusal, error_response, ok_body, refusal_response
 from laya_bridge.ledger import Ledger, LedgerTagError, clean_react, clean_tag, daily
 from laya_bridge.ops import ops_state
@@ -61,10 +62,11 @@ INSTALL_HINT = "tldrack laya install (or POST /plugin/laya/install): uv sync --p
 #: A `/decide` state may be a long hand-off; the host's 4 KB default refused every one past it.
 MAX_BODY_BYTES = 256 * 1024
 
-POLICY_GETS = ("/card", "/ops", "/training", "/review/queue", "/review/item", "/review/recent")
+POLICY_GETS = ("/card", "/kev", "/ops", "/training", "/review/queue", "/review/item", "/review/recent", "/review/kev")
 POLICY_POSTS = (
     "/card/publish",
     "/challenger",
+    "/kev",
     "/lab",
     "/restart",
     "/review/example",
@@ -81,6 +83,7 @@ JSON_POSTS = (
     "/review/example",
     "/card/publish",
     "/challenger",
+    "/kev",
     "/lab",
     "/review/answer",
     "/review/retest",
@@ -244,6 +247,7 @@ class LayaPlugin:
         params_dir: Callable[[], Path | None] | None = None,
         drain: LabDrain | None = None,
         landing: LandingLog | None = None,
+        kev: KevLive | None = None,
     ) -> None:
         log = getattr(context, "log", None)
         self._log: Callable[[str], None] = log if callable(log) else (lambda _m: None)
@@ -270,6 +274,8 @@ class LayaPlugin:
         self._tighten()
         if lab_jobs.read_queue(self._params_dir()):
             self._drain.kick()  # a queue that outlived a bridge restart
+        self._kev = kev or KevLive(self._params_dir, self._log)
+        self._mount_kev()
 
     def _store(self) -> Path | None:
         """The laya store (paths.py owns where). None only while its mapping is unusable, which every route then
@@ -302,6 +308,13 @@ class LayaPlugin:
         except Exception:  # noqa: BLE001 — a mode repair must never keep the plugin unmounted
             pass
 
+    def _mount_kev(self) -> None:
+        """Kev beside Laya comes back when it was left on. Never fails a mount."""
+        try:
+            self._kev.mount()
+        except Exception as error:  # noqa: BLE001 — a silent second vote must never keep the plugin unmounted
+            self._log(f"[laya] Kev was not started ({type(error).__name__})")
+
     def _extra_models(self) -> dict[str, str]:
         """What laya-serve loads: the serving view, one @champion per surface (a @challenger never reaches it)."""
         return {name: entry["path"] for name, entry in registry_view(self._params_dir())["models"].items()}
@@ -311,7 +324,10 @@ class LayaPlugin:
 
     def close(self) -> None:
         self._drain.close()
-        self._runtime.close()
+        try:
+            self._kev.close()
+        finally:
+            self._runtime.close()
 
     def routes(self) -> list[str]:
         base = f"/plugin/{self.name}"
@@ -330,9 +346,11 @@ class LayaPlugin:
             "/card/publish",
             "/lab",
             "/challenger",
+            "/kev",
             "/review/queue",
             "/review/item",
             "/review/recent",
+            "/review/kev",
             "/review/example",
             "/review/answer",
             "/review/retest",
@@ -525,6 +543,10 @@ class LayaPlugin:
             return 200, ops_state(base, self._runtime.status(), jobs, loaded=loaded, runner=self._runner)
         if subpath == "/training":
             return review.training(base, query)
+        if subpath == "/kev":
+            return self._kev_reply()
+        if subpath == "/review/kev":
+            return review.kev(base, query, loaded=loaded)
         if subpath == "/review/queue":
             return review.queue(base, query, loaded=loaded)
         if subpath == "/review/recent":
@@ -536,6 +558,12 @@ class LayaPlugin:
             return self._lifecycle(subpath)
         if subpath == "/restart":
             return self._restart(body)
+        if subpath == "/kev":
+            try:
+                self._kev.switch(body)
+            except Refusal as refusal:
+                return refusal_response(refusal, **review.NO_KEV)
+            return self._kev_reply()
         base, loaded = self._params_dir(), self._runtime.loaded()
         if subpath == "/card/publish":
             return self._card_publish(body, base)
@@ -554,6 +582,13 @@ class LayaPlugin:
         if subpath == "/review/signoff":
             return review.signoff(base, body, loaded=loaded)
         return review.undo(base, body, loaded=loaded, on_labels=self._labels_changed)
+
+    def _kev_reply(self) -> tuple:
+        """`kevStatusResultSchema`, for the read and the switch. It starts neither Kev nor laya-serve,
+        and builds no deck: every open page asks it (`kev_count.py`)."""
+        status = self._kev.status()
+        ungraded = kev_count.ungraded(self._params_dir())
+        return 200, ok_body(f"Kev: {status['state'].replace('_', ' ')}", status=status, ungraded=ungraded)
 
     def _restart(self, body: Any) -> tuple:
         if body not in (None, {}):

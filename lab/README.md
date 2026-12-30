@@ -37,6 +37,7 @@ uv run laya-lab study final score --sha256 <digest>   # the finalists' one final
 uv run laya-lab study final judge --sha256 <digest>   # then read the blind grades and print the test, once
 uv run laya-lab teacher-kappa               # gpt-oss:20b as a local teacher: κ vs Sonnet and the operator
 uv run laya-lab kev                         # Kev-0.8B from its pinned checkout: start, one invented case, stop
+uv run laya-lab kev live                    # what the rack's plugin starts: the frozen Kev answers each turn as it finishes
 uv run laya-lab kev-train --size 0.8b --arm same-rows --dry-run   # Kev fine-tuned on this Mac: count its rows first
 uv run laya-lab bench --dry-run             # the plan: which voters can answer here, on which sets, how many rows
 uv run laya-lab bench                       # every available voter on the public golden set (and the private
@@ -540,6 +541,21 @@ command that scores Kev uses `kev_server.serve(base, "0.8b")` for the length of 
 is missing, when a start would leave under 8 GB of disk or the size's memory is not available. Exit 0 · 1 it did not
 start or answer · 3 refused · 75 the gpu slot is held. Owned by `laya_lab/kev_server.py` — see the note there.
 
+### Kev beside Laya (`kev live`)
+
+`laya-lab kev live` is a quiet second reader. It follows the decision ledger from the moment it starts, asks the decision
+study's frozen `kev-0.8b-tuned` about each agent turn that finishes, and writes both answers to
+`<data>/laya/shadow/kev-live.jsonl`. Laya's marks, cuts and answers stay as they are. The plugin starts it and holds its
+stdin; by hand it runs until Ctrl+C. It downloads nothing: with no such finalist, checkpoint or environment it exits 3.
+
+It holds no gpu slot. When a lab job takes the slot, Kev is stopped and the job waits until its memory is free, about a
+second; the turns that end meanwhile are skipped for good. Kev is also stopped after 15 minutes with no turn, and the next
+turn starts it again in about 10 seconds. What it is doing now is in `shadow/kev-live-status.json`. Exit 0 it was ended · 1 it
+could not go on · 3 refused. Owned by `laya_lab/kev_live.py` — see the note there.
+
+Checked 2026-12-30 with real Kev on an invented ledger, on an M3 Pro with 36 GB: 2.4 GB in memory and about 70 ms a turn
+once warm.
+
 ### Fine-tuning Kev here (`kev-train`)
 
 ```bash
@@ -587,6 +603,8 @@ in flight, or while the last three minutes of live verdicts run well past their 
 fine-tune has no rows: `train` takes its turn but does not pause, and `kev-train` pauses between two layers of its model,
 only for a verdict in flight and for at most 15 seconds each. Owned by `laya_lab/infer.py` (the lock) and
 `laya_lab/latency.py` § Live pressure (what is read).
+
+Kev beside Laya is no lab job and never holds the slot: it leaves when a job takes it (above).
 
 There is no night window and no other queue. On a machine that runs other heavy jobs,
 `TLDRACK_LEASE_MODULE=/abs/path/lease.py` names the operator's own lease, which replaces the guard, and every

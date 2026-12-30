@@ -242,6 +242,11 @@ def kev_live_status_path(base: Path) -> Path:
     return base / SHADOW_DIRNAME / f"{KEV_LIVE_STEM}-status.json"
 
 
+def kev_live_log_path(base: Path) -> Path:
+    """What Kev's reader printed since its last start (`kev_live.py`)."""
+    return base / SHADOW_DIRNAME / f"{KEV_LIVE_STEM}.log"
+
+
 def stop_set_path(base: Path, surface: str) -> Path:
     return base / STABILITY_DIRNAME / f"{surface}-stop-set.jsonl"
 

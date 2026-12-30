@@ -92,7 +92,7 @@ def fake(tmp_path, monkeypatch, hub):
         (folder / "FAKE").write_text(mode, encoding="utf-8")
         (folder / ".venv" / "bin").mkdir(parents=True)
         (folder / ".venv" / "bin" / "python").symlink_to(sys.executable)
-        monkeypatch.setattr(kev_server, "ensure_checkout", lambda _base, _say=print: folder)
+        monkeypatch.setattr(kev_server, "ensure_checkout", lambda _base, _say=print, **_how: folder)
         return folder
 
     return install
@@ -396,6 +396,19 @@ def test_the_checkout_is_made_at_the_pin_and_follows_it(lab, upstream, monkeypat
     monkeypatch.setattr(kev_server, "KEV_COMMIT", upstream["second"])
     kev_server.ensure_checkout(lab.base)
     assert (folder / "kev" / "serve.py").read_text() == "second\n"
+
+
+def test_offline_it_fetches_nothing(lab, upstream, monkeypatch):
+    """No checkout, and one at another commit, are refused; the one at the pin is used, and uv is told too."""
+    with pytest.raises(kev_server.KevRefused, match="no checkout"):
+        kev_server.ensure_checkout(lab.base, offline=True)
+    folder = kev_server.ensure_checkout(lab.base)
+    assert kev_server.ensure_checkout(lab.base, offline=True) == folder
+    assert "--offline" in (folder / ".venv" / "asked").read_text().split()
+    monkeypatch.setattr(kev_server, "KEV_COMMIT", upstream["second"])
+    with pytest.raises(kev_server.KevRefused, match="is not at"):
+        kev_server.ensure_checkout(lab.base, offline=True)
+    assert (folder / "kev" / "serve.py").read_text() == "first\n"
 
 
 def test_an_edited_checkout_is_refused_and_left_as_it_is(lab, upstream):
