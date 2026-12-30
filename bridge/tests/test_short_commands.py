@@ -147,6 +147,19 @@ def test_a_read_that_hangs_is_given_up(fake_tmux, monkeypatch):
 ROW = "\x1f".join(("{clients}", "", "", " ", "", "", "", "", "vc-1", "{attached}", "1", "1", "/", "", "a title"))
 
 
+def handler_for(tmp_path):
+    return object.__new__(
+        build_status_handler(
+            store=main.StatusStore(),
+            icon_store=SessionIconStore(tmp_path / "icons.json"),
+            model_store=SessionModelStore(tmp_path / "models.json"),
+            default_session="tldrack",
+            bridge_info={"pid": 1234, "started_at": 0},
+            control=main.ShutdownControl("status-only"),
+        )
+    )
+
+
 def snapshot_asks(tmp_path, monkeypatch, clients: str, attached: int) -> tuple[list[str], list[str]]:
     """The `client_ttys` of the one row, and the tmux commands the snapshot ran, for a tmux that answers so."""
     asked = []
@@ -157,17 +170,7 @@ def snapshot_asks(tmp_path, monkeypatch, clients: str, attached: int) -> tuple[l
         return subprocess.CompletedProcess(arguments, 0, said + "\n", "")
 
     monkeypatch.setattr(snapshot, "read_tmux", answers)
-    handler = object.__new__(
-        build_status_handler(
-            store=main.StatusStore(),
-            icon_store=SessionIconStore(tmp_path / "icons.json"),
-            model_store=SessionModelStore(tmp_path / "models.json"),
-            default_session="tldrack",
-            bridge_info={"pid": 1234, "started_at": 0},
-            control=main.ShutdownControl("status-only"),
-        )
-    )
-    (row,) = handler.snapshot_payload()["sessions"]
+    (row,) = handler_for(tmp_path).snapshot_payload()["sessions"]
     assert row["session"] == "vc-1" and row["attached"] is (attached > 0) and row["title"] == "a title"
     return row["client_ttys"], asked
 
@@ -182,6 +185,23 @@ def test_a_snapshot_asks_tmux_once(tmp_path, monkeypatch, clients, attached, tty
 
 def test_a_tmux_that_cannot_name_the_clients_is_asked_for_them(tmp_path, monkeypatch):
     assert snapshot_asks(tmp_path, monkeypatch, "", 1) == (["/dev/ttys009"], ["list-panes", "list-clients"])
+
+
+def test_a_preview_is_read_without_a_fork_and_a_dead_pane_is_an_answer(tmp_path, monkeypatch, fake_tmux, spawned):
+    handler, said = handler_for(tmp_path), []
+    monkeypatch.setattr(handler, "_send_json", lambda status, body: said.append((status, body)))
+    dead = {"session": "vc-1", "lines": [], "live": False}
+
+    fake_tmux('echo "$@"')
+    handler._handle_capture({"session": ["vc-1"]})
+    assert said.pop() == (200, {"session": "vc-1", "lines": ["capture-pane -p -t =vc-1:"], "live": True})
+    assert spawned == ["tmux"]
+    fake_tmux("exit 1")
+    handler._handle_capture({"session": ["vc-1"]})
+    assert said.pop() == (200, dead)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    handler._handle_capture({"session": ["vc-1"]})
+    assert said.pop() == (200, dead)
 
 
 # -- a real tmux -------------------------------------------------------------
