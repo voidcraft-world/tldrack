@@ -17,6 +17,13 @@ holder; a scheduled one gives up after `SCHEDULED_WAIT_S` and exits LEASE_REFUSE
 while the live rack is being answered or answered slowly (`latency.LivePressure` reads both). A fit has no rows: `train`
 holds the lock and never pauses, and `kev-train` pauses between two layers, for a verdict in flight alone
 (`kev_train.Turns`).
+
+KEV BESIDE LAYA (`kev_live.py`) is a model in memory that is no lab job: it lives for days, so it never holds the gpu slot,
+and gives its memory back when a job wants it. Two locks make that safe whichever comes first. A job takes the slot, then
+waits for `KEV_LOCK_NAME`, which the reader holds for as long as Kev is in memory (`_wait_for_kev`): so by the time a job
+reads the free memory, Kev's is free. The reader takes that lock, then looks at `gpu.lock` (`gpu_is_taken`), and again all
+the while. A job under a configured lease holds no guard, so it marks `gpu.lock` as shared for as long as it has the slot
+(`MarkedLease`).
 """
 
 from __future__ import annotations
@@ -115,6 +122,32 @@ class FileLock:
         except (OSError, ValueError, KeyError, TypeError):
             return "another job"
 
+    @classmethod
+    def share(cls, path: Path) -> FileLock | None:
+        """A shared hold on `path`, beside other shared ones; None while somebody holds it alone. It names nobody."""
+        fd = files.open_regular(path, os.O_RDWR | os.O_CREAT)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            return None
+        return cls(path, fd)
+
+    @staticmethod
+    def is_held(path: Path) -> bool:
+        """Whether another process holds `path`, alone or shared. A look: it has the lock for microseconds and writes nothing."""
+        try:
+            fd = files.open_regular(path, os.O_RDWR)
+        except FileNotFoundError:
+            return False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        finally:
+            os.close(fd)
+        return False
+
     def fileno(self) -> int:
         """The lock's open file: a process that inherits it holds the lock too, and the last of them to end frees it."""
         return self._fd
@@ -188,6 +221,44 @@ class GpuGuard:
         return reason
 
 
+#: Held by the reader of `kev_live.py` while Kev is in memory (KEV BESIDE LAYA of the module note).
+KEV_LOCK_NAME = "kev-live.lock"
+#: The most a job waits for it: the reader sees the job within a second, and stopping Kev takes `kev_server.STOP_TIMEOUT_S`
+#: twice at worst.
+KEV_LEAVES_S = 45.0
+
+
+def gpu_is_taken(base: Path) -> bool:
+    """Whether a lab job has the gpu slot, with a lease configured or not."""
+    return FileLock.is_held(base / GpuGuard.LOCK_NAME)
+
+
+def _wait_for_kev(base: Path, holder: str) -> None:
+    """Until the reader has let Kev go. One that does not costs the job a wait and never the job itself."""
+    path = base / KEV_LOCK_NAME
+    if not path.exists():
+        return
+    try:
+        FileLock.take(path, holder, wait_s=KEV_LEAVES_S).release()
+    except (lease_seam.LeaseRefused, OSError, files.SourceError) as error:
+        print(f"[laya-lab] Kev beside Laya is still in memory: {why_line(error)}", file=sys.stderr, flush=True)
+
+
+class MarkedLease:
+    """A configured lease's gpu ticket, and the shared mark on `gpu.lock` that goes back with it."""
+
+    def __init__(self, held: Any, mark: FileLock | None) -> None:
+        self._held, self._mark = held, mark
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._held, name)
+
+    def release(self) -> bool:
+        if self._mark is not None:
+            self._mark.release()
+        return bool(self._held.release())
+
+
 #: The leases this command holds, by slot (`hold_slot`): `yield_point` asks them between units of work.
 HELD: dict[str, Any] = {}
 
@@ -208,6 +279,13 @@ def hold_slot(slot: str, kind: str, units: float, models: Sequence[str] = ()) ->
     except lease.LeaseRefused as refused:
         print(f"[laya-lab] {refused} (exit {LEASE_REFUSED_EXIT}: try again once it is free)", file=sys.stderr)
         raise SystemExit(LEASE_REFUSED_EXIT) from None
+    if slot == "gpu" and not held.reentered:
+        from laya_lab.registry import base_dir  # registry.py imports this module
+
+        base = base_dir()
+        if lease is not lease_seam:
+            held = MarkedLease(held, FileLock.share(base / GpuGuard.LOCK_NAME))
+        _wait_for_kev(base, holder)
     if not held.reentered and HELD.get(slot) is not held:
         HELD[slot] = held
         atexit.register(held.release)

@@ -42,6 +42,7 @@
     laya-lab study final judge --sha256 <digest>   # then read the blind grades and print the test, once
     laya-lab claude-vote               # a Claude model's p per bench state, on the subscription (claude_voter.py)
     laya-lab kev                       # Kev-0.8B from its pinned checkout: start, one invented case, stop (kev_server.py)
+    laya-lab kev live                  # the plugin's: the frozen Kev answers each turn as it finishes, beside Laya (kev_live.py)
     laya-lab kev-train --size 0.8b --arm same-rows   # Kev fine-tuned here on rows the label budget allows (kev_train.py)
 
 AGENT RACK › LAYA's lab buttons start `sweep`, `review-open-work`, `promote`, `golden` and `compare`
@@ -300,7 +301,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     gate.add_argument("--device", default="mps", help=DEVICE_HELP)
     kev = commands.add_parser("kev", help="start Kev from its pinned checkout, ask it one invented case, stop it")
-    kev.add_argument("target", nargs="?", default="0.8b", help="0.8b (default), 4b, or a local checkpoint folder")
+    kev.add_argument(
+        "target",
+        nargs="?",
+        default="0.8b",
+        help="0.8b (default), 4b, a local checkpoint folder, or `live`: read the rack's turns as they finish, until stdin closes",
+    )
     add_kev_train(commands)
     drop = commands.add_parser("unregister", help="stop serving a surface's fine-tune (and its swept cut)")
     drop.add_argument("surface", choices=SURFACES)
@@ -588,6 +594,12 @@ def add_teacher_kappa(commands: Any) -> None:
 
 
 def cmd_kev(args: argparse.Namespace, base: Path) -> int:
+    from laya_bridge import kev_votes
+
+    if args.target == kev_votes.READER_ARGS[1]:
+        from laya_lab import kev_live
+
+        return kev_live.run(base)
     from laya_lab import kev_server
 
     return kev_server.run(base, args.target)

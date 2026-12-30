@@ -291,21 +291,26 @@ def write_finalists(
 Heard = dict[str, dict[str, float]]
 
 
+def reply_of(client: voters.Voter, voter: FrozenVoter, live: shadow.LiveState) -> dict[str, float]:
+    """What an open `client` of `voter` says of one state, p by question id. ValueError for a reply that is not whole."""
+    asked = voter.questions
+    # The rules read the closing's last line, and every question version's state ends on the closing.
+    return decisions.unpack(client.predict(DATASET, live.state, asked, {"hand_off": live.state}), asked)
+
+
 def ask(voter: FrozenVoter, lives: Sequence[shadow.LiveState], base: Path, device: str) -> tuple[Heard, str | None]:
     """What `voter` says of each state, and why some are missing, None when none is. Never raises but for the keyboard
     (A FAILURE COSTS THAT FINALIST ONLY of the module note)."""
     heard: Heard = {}
-    asked, why, strikes = voter.questions, None, 0
+    why, strikes = None, 0
     try:
         client = voters.voter_of(voter.entry, device=device, base=base)
         try:
-            voter.require_same(client.identity(DATASET, asked))
+            voter.require_same(client.identity(DATASET, voter.questions))
             for live in lives:
                 infer.yield_point()
                 try:
-                    # The rules read the closing's last line, and every question version's state ends on the closing.
-                    reply = client.predict(DATASET, live.state, asked, {"hand_off": live.state})
-                    heard[live.decision_id] = decisions.unpack(reply, asked)
+                    heard[live.decision_id] = reply_of(client, voter, live)
                     strikes = 0
                 except ValueError as error:
                     why, strikes = infer.why_line(error), strikes + 1
@@ -320,6 +325,25 @@ def ask(voter: FrozenVoter, lives: Sequence[shadow.LiveState], base: Path, devic
     return heard, None if why is None else f"{voter.name}: {why}"
 
 
+def pair_of(finalist: Finalist, live: shadow.LiveState, p: float, at: str) -> dict[str, Any]:
+    """One turn's two answers, as `lab_files.decision_shadow_row` and `kev_live_row` take them."""
+    return {
+        "decision_id": live.decision_id,
+        "key": live.key,
+        "at": live.at,
+        "question_version": live.question_version,
+        "served_model": live.served_model,
+        "served_checkpoint": live.served_checkpoint,
+        "served_p": live.served_p,
+        "served_done_threshold": live.served_done_threshold,
+        "finalist": finalist.name,
+        "fingerprint": finalist.fingerprint,
+        "p": p,
+        "cut": finalist.cut,
+        "scored_at": at,
+    }
+
+
 def shadow_rows(finalist: Finalist, lives: Sequence[shadow.LiveState], heard: Mapping[str, Heard], at: str) -> list[dict]:
     """The finalist's rows for the states every voter of it answered."""
     whole = [live for live in lives if all(live.decision_id in heard[name] for name in finalist.voters)]
@@ -330,21 +354,7 @@ def shadow_rows(finalist: Finalist, lives: Sequence[shadow.LiveState], heard: Ma
         for name in finalist.voters
     }
     return [
-        lab_files.decision_shadow_row(
-            decision_id=live.decision_id,
-            key=live.key,
-            at=live.at,
-            question_version=live.question_version,
-            served_model=live.served_model,
-            served_checkpoint=live.served_checkpoint,
-            served_p=live.served_p,
-            served_done_threshold=live.served_done_threshold,
-            finalist=finalist.name,
-            fingerprint=finalist.fingerprint,
-            p=p,
-            cut=finalist.cut,
-            scored_at=at,
-        )
+        lab_files.decision_shadow_row(**pair_of(finalist, live, p, at))
         for live, p in zip(whole, answers_of(finalist, replies), strict=True)
     ]
 
