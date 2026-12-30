@@ -6,7 +6,9 @@ import { DECISION_SECRET_HEADER } from '@tldrack/schemas/lead.ts';
 import { REVIEWS_REST_POLL_MS } from '../../src/agent-rack/review-client.ts';
 import { SCRIPT_RUNNER_FEATURE } from '../../src/agent-rack/launch-fork.ts';
 import type { Page } from 'playwright';
-import { bridge_json, eventually, open_page, push_plan, set_feature, start_rack, stop_rack, watch } from './harness.ts';
+import {
+    UI_TIMEOUT_MS, bridge_json, eventually, launched_lead, open_page, open_rack, push_plan, select_row, set_feature, start_rack, stop_rack, watch, type RunSession,
+} from './harness.ts';
 
 const PLAN = (JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/plan-vectors.json', import.meta.url), 'utf8')) as { base: unknown }).base;
 
@@ -24,7 +26,7 @@ describe('the PLANS page from a sealed rack', () => {
     before(async () => { await start_rack(); });
     after(async () => { await stop_rack(); });
 
-    test('a search stays active as matching plans arrive on the next poll', async () => {
+    test('a search stays active as matching plans arrive', async () => {
         await push_plan('/work/alpha/docs/first.html', PLAN);
         const page = await open_page(PLANS_PAGE);
         const search = page.getByRole('searchbox', { name: 'Search plans by title or path' });
@@ -132,6 +134,88 @@ describe('the PLANS page from a sealed rack', () => {
     });
 });
 
+/** Longer than two of the pages' own polls (4 s), and shorter than the minute after which a resting one asks again. */
+const IDLE_MS = 9_000;
+
+describe('a plan that changes, on the PLANS page and on the rack beside it', () => {
+    const PATH = '/work/app/docs/plans/shared.html';
+    let lead: RunSession;
+    let rack: Page;
+    let plans: Page;
+
+    before(async () => {
+        await start_rack();
+        await push_plan(PATH, PLAN);
+        lead = await launched_lead('boss');
+        await lead.lead('start', { title: 'Load', plan_path: PATH, plan_text: JSON.stringify(PLAN), whole_plan: true });
+        [rack, plans] = [await open_rack(), await open_page(PLANS_PAGE)];
+        await select_row(rack, 'boss');
+        await card().waitFor({ timeout: UI_TIMEOUT_MS });
+        await tile(plans).waitFor({ timeout: UI_TIMEOUT_MS });
+    });
+    after(async () => { await stop_rack(); });
+
+    const card = () => rack.locator('.canvas .plan.rack-card');
+    const tile = (page: Page) => page.locator('.plans__tile', { hasText: 'shared.html' });
+    const titled = (title: string) => ({ ...(PLAN as object), title });
+    const shows = (page: Page, title: string) => tile(page).locator('.plan__title', { hasText: title }).waitFor({ timeout: UI_TIMEOUT_MS });
+    const post = (path: string, body: object) => bridge_json(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+    test('while nothing changes neither asks for the plans, and a push is on both with no poll', async () => {
+        await tile(plans).getByRole('button', { name: /^COORDINATOR R/ }).waitFor();
+        const [on_rack, on_plans] = [plan_reads(rack), plan_reads(plans)];
+        await plans.waitForTimeout(IDLE_MS);
+        assert.deepEqual([on_rack, on_plans], [[], []]);
+        await push_plan(PATH, titled('Pushed once'));
+        await Promise.all([shows(plans, 'Pushed once'), card().locator('.plan__title', { hasText: 'Pushed once' }).waitFor()]);
+        // One list each, the body that the card draws, and none for the tile, whose steps are closed.
+        assert.deepEqual([on_rack.filter((read) => read === 'list').length, on_rack.length, on_plans], [1, 2, ['list']]);
+    });
+
+    test('the mark, FORGET and a new push leave the tile, the card and the run agreeing, and no coordinator is ever offered twice', async () => {
+        // Every launch button that could be pressed, whenever it was drawn.
+        await plans.evaluate(() => {
+            const offered: string[] = [];
+            Object.assign(window, { offered });
+            new MutationObserver(() => {
+                for (const button of document.querySelectorAll<HTMLButtonElement>('.plans__acts button:enabled')) if (button.innerText.includes('COORDINATOR')) offered.push(button.innerText);
+            }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+        });
+        await tile(plans).getByRole('button', { name: 'MARK COMPLETE' }).click();
+        await card().getByText(/marked complete/).waitFor();
+        await card().getByRole('button', { name: 'REOPEN' }).click();
+        await plans.getByRole('group', { name: 'Plans still running' }).locator('.plans__tile', { hasText: 'shared.html' }).waitFor();
+        const { plans: [mirrored] } = await bridge_json<{ plans: { key: string }[] }>('/plans?list=1');
+        await post('/plan/forget', { key: mirrored!.key });
+        await tile(plans).waitFor({ state: 'detached' });
+        // The run is still there and its document is no plan of this rack's any more.
+        await rack.getByRole('region', { name: /^Run R/ }).waitFor();
+        await push_plan(PATH, titled('Back again'));
+        await Promise.all([shows(plans, 'Back again'), card().locator('.plan__title', { hasText: 'Back again' }).waitFor()]);
+        await tile(plans).getByRole('button', { name: /^COORDINATOR R/ }).waitFor();
+        assert.deepEqual(await plans.evaluate(() => (window as unknown as { offered: string[] }).offered), []);
+    });
+
+    test('a page with no stream finds a push by the count, and one that was hidden has it when it is looked at', async () => {
+        const deaf = await open_page(PLANS_PAGE);
+        await deaf.route((url) => url.pathname === '/events', (route) => route.abort());
+        await deaf.reload();
+        await tile(deaf).waitFor();
+        const set_hidden = (hidden: boolean) => plans.evaluate((now) => {
+            Object.defineProperty(document, 'hidden', { configurable: true, get: () => now });
+            document.dispatchEvent(new Event('visibilitychange'));
+        }, hidden);
+        await set_hidden(true);
+        const asked = plan_reads(plans);
+        await push_plan(PATH, titled('Pushed unseen'));
+        await shows(deaf, 'Pushed unseen');
+        assert.deepEqual([asked, await tile(plans).locator('.plan__title', { hasText: 'Back again' }).count()], [[], 1]);
+        await set_hidden(false);
+        await shows(plans, 'Pushed unseen');
+        assert.deepEqual([...watch(rack).problems(), ...watch(plans).problems()], []);
+    });
+});
+
 describe('40 plans on the PLANS page', () => {
     before(async () => { await start_rack(); });
     after(async () => { await stop_rack(); });
@@ -168,7 +252,8 @@ describe('40 plans on the PLANS page', () => {
         await page.frameLocator('iframe[title="The plan"]').getByText('The page of plan 0').waitFor();
         assert.equal(await page.locator('iframe[title="The plan"]').getAttribute('sandbox'), 'allow-scripts');
         await page.getByRole('button', { name: 'Close ✕' }).click();
-        await eventually('the page polled again', async () => asked.length >= 3);
+        await push_plan('/work/beta/docs/plan-1.html', titled('Plan number 1'));
+        await eventually('the page read the list again', async () => asked.length >= 2);
         assert.deepEqual([...new Set(asked)], ['list']);
 
         asked.length = 0;

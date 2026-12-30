@@ -1039,3 +1039,19 @@ test('reaugment puts a pending row into the last answer and takes it back, with 
     assert.equal(calls.length, answered);
     assert.equal(snapshots.length, 1);
 });
+
+test('it vouches for a domain while the bridge counts it and the poll that reads the counts runs and is answered', async () => {
+    const p = await hinted_page({ plans: 0 });
+    const vouched = () => [p.ingestor.vouches('plans'), p.ingestor.vouches('lead')];
+    assert.deepEqual(vouched(), [true, false]);
+    p.drop();
+    assert.deepEqual(vouched(), [true, false], 'the poll finds what a broken stream lost');
+    p.set_routes({ '/snapshot': () => ({ status: 503 }) });
+    await p.timed_tick();
+    assert.deepEqual(vouched(), [false, false]);
+    p.set_routes({ '/snapshot': () => ({ body: { sessions: [], changes: { epoch: EPOCH, revs: { plans: 0 } } } }) });
+    await p.timed_tick();
+    assert.deepEqual(vouched(), [true, false]);
+    p.ingestor.stop_polling();
+    assert.deepEqual(vouched(), [false, false], 'nobody reads the counts');
+});

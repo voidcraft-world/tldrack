@@ -1495,8 +1495,17 @@ def build_status_handler(
     # each row's `context_left`. statusline.py owns the formula.
     statusline_contexts = StatuslineReadingStore()
     broker = EventBroker()
-    # No domain is advertised yet: each is, by the change that makes its last writer call `changed` (events.py).
+    # A domain is advertised by the change that makes its last writer call `changed` (events.py): so far `plans` alone.
     change_hints = ChangeHints(broker)
+    if plans is not None:
+
+        def plans_changed() -> None:
+            change_hints.changed("plans")
+            # `/lead/state` names the plan of each run and the plan step of each run step (lead/plan_link.py).
+            change_hints.changed("lead")
+
+        plans.watch(plans_changed)
+        change_hints.advertise("plans")
     if plugin_changes is not None:
         plugin_changes.bind(change_hints.changed)
     transitions = TransitionLog()
@@ -1730,6 +1739,8 @@ def build_status_handler(
         # predate per-profile usage (an older page, a native client) stop flipping
         # between accounts — see UsageLimitsStore.get_preferred.
         usage = usage_limits.get_preferred(profiles.default_id if profiles else None)
+        if plans is not None:
+            plans.look_for_pages()  # so `changes` below counts a page file that came or went by another hand (plans.py)
         # Taken BEFORE tmux is listed: session_records.py § A LISTING IS EVIDENCE ONLY IF NO NAME
         # MOVED UNDER IT — see the note there.
         listing_mark = records.listing_mark() if records is not None else None

@@ -28,9 +28,15 @@ async function page({ old = false } = {}) {
     bridge.now.old = old;
     let painted = 0;
     const library = create_plan_library({ base_url: (path) => `http://bridge${path}`, fetch_impl: bridge.respond, on_change: () => (painted += 1) });
-    await library.read();
+    /** Read the list, and wait for the bodies it asked for too. Did the bridge answer? */
+    const read = async () => {
+        await library.refresh();
+        await settle();
+        return library.reachable();
+    };
+    await read();
     return {
-        mirror, bridge, library,
+        mirror, bridge, library, read,
         painted: () => painted,
         open: async (...keys: string[]) => {
             library.open(new Set(keys));
@@ -50,14 +56,14 @@ async function page({ old = false } = {}) {
 
 describe('what the PLANS page holds', () => {
     test('a list of 40 is one request a poll, and a plan is asked for only when it is opened', async () => {
-        const { library, bridge, open, body } = await page();
+        const { library, bridge, open, body, read } = await page();
         assert.equal(library.state()!.rows.length, 40);
         assert.ok(!library.state()!.rows.some((row) => 'plan' in row), 'a row has no step');
-        await library.read();
+        await read();
         assert.deepEqual(bridge.asked(), ['list', 'list']);
         await open(A);
         assert.deepEqual([bridge.asked(), body(A), body(B)], [[A], ['0 v1', 'current'], null]);
-        await library.read();
+        await read();
         assert.deepEqual(bridge.asked(), ['list'], 'nothing moved');
         await open(A, B);
         assert.deepEqual(bridge.asked(), [B], 'the one that was open is not asked for again');
@@ -66,15 +72,15 @@ describe('what the PLANS page holds', () => {
     });
 
     test('a push reads the opened plan again in the same read, and any other plan’s push reads none', async () => {
-        const { library, bridge, open, push, body } = await page();
+        const { library, bridge, open, push, body, read } = await page();
         await open(A);
         bridge.asked();
         push(1, 'other');
-        await library.read();
+        await read();
         assert.deepEqual(bridge.asked(), ['list']);
         assert.equal(library.state()!.rows[1]!.title, 'other');
         push(0, '0 v2');
-        await library.read();
+        await read();
         assert.deepEqual([bridge.asked(), body(A)], [['list', A], ['0 v2', 'current']]);
     });
 
@@ -84,12 +90,12 @@ describe('what the PLANS page holds', () => {
         bridge.hold();
         push(0, '0 v2');
         const before = painted();
-        const second = library.read();
+        const second = library.refresh();
         await settle();
         assert.deepEqual([library.state()!.rows[0]!.title, body(A)], ['0 v2', ['0 v1', 'reading']]);
         assert.equal(painted(), before + 1, 'the list does not wait to be drawn');
         push(0, '0 v3');
-        const third = library.read();
+        const third = library.refresh();
         await settle();
         bridge.release(1);
         await settle();
@@ -115,56 +121,87 @@ describe('what the PLANS page holds', () => {
 
     test('a plan that is gone or does not load costs the list nothing, and is asked for again at the next read', async () => {
         for (const fail of ['gone', 'down'] as const) {
-            const { library, bridge, open, push, body, painted } = await page();
+            const { library, bridge, open, push, body, painted, read } = await page();
             if (fail === 'gone') bridge.now.forgot.add(A);
             else bridge.now.bodies_down = true;
             await open(A, B);
             assert.deepEqual([library.state()!.rows.length, body(A), painted()], [40, [null, 'failed'], 2], fail);
             assert.deepEqual(body(B), fail === 'gone' ? ['1 v1', 'current'] : [null, 'failed']);
             push(2, 'moved');
-            assert.equal(await library.read(), true);
+            assert.equal(await read(), true);
             assert.deepEqual([library.state()!.rows[2]!.title, body(A)], ['moved', [null, 'failed']]);
             bridge.now.forgot.clear();
             bridge.now.bodies_down = false;
-            await library.read();
+            await read();
             assert.deepEqual(body(A), ['0 v1', 'current']);
         }
     });
 
     test('a bridge that does not answer leaves what is there, and a plan it forgot leaves with its steps', async () => {
-        const { library, bridge, open, mirror, body } = await page();
+        const { library, bridge, open, mirror, body, read } = await page();
         await open(A);
         bridge.now.down = true;
-        assert.equal(await library.read(), false);
+        assert.equal(await read(), false);
         assert.deepEqual([library.state()!.rows.length, body(A)], [40, ['0 v1', 'current']]);
         bridge.now.down = false;
         mirror.shift();
-        assert.equal(await library.read(), true);
+        assert.equal(await read(), true);
         assert.deepEqual([library.state()!.rows.length, body(A)], [39, null]);
     });
 
-    test('of two lists at once the one asked later wins, whichever lands last', async () => {
+    test('of two lists at once the one asked later wins, and a timer asks for none meanwhile', async () => {
         const waiting: ((response: Response) => void)[] = [];
         const list = (title: string) => Response.json({ ...answers.list, revision: `l-${title}`, plans: [{ ...answers.list.plans[0], title }] });
-        const library = create_plan_library({ base_url: (path) => `http://bridge${path}`, on_change: () => undefined, fetch_impl: () => new Promise((resolve) => waiting.push(resolve)) });
-        const [slow, quick] = [library.read(), library.read()];
-        waiting[1]!(list('new'));
-        assert.equal(await quick, true);
+        const shown: string[] = [];
+        const library = create_plan_library({ base_url: (path) => `http://bridge${path}`, on_change: () => shown.push(library.state()!.rows[0]!.title), fetch_impl: () => new Promise((resolve) => waiting.push(resolve)) });
+        const both = [library.poll(), library.refresh(), library.poll()];
+        assert.equal(waiting.length, 1);
         waiting[0]!(list('old'));
-        assert.equal(await slow, true);
-        assert.equal(library.state()!.rows[0]!.title, 'new');
+        await settle();
+        waiting[1]!(list('new'));
+        await Promise.all(both);
+        assert.deepEqual([shown, waiting.length], [['new'], 2]);
+    });
+
+    test('told of every change, its timer rests: not while a list or an opened plan did not come', async () => {
+        let told = true;
+        const mirror: Mirrored[] = [{ ...answers.detail.plan, key: A, path: '/work/a.html', plan: { ...base, title: 'A' } }];
+        const bridge = plans_bridge(() => mirror);
+        const library = create_plan_library({ base_url: (path) => `http://bridge${path}`, fetch_impl: bridge.respond, on_change: () => undefined, told_of_changes: () => told });
+        const polled = async () => {
+            await library.poll();
+            await settle();
+            return bridge.asked();
+        };
+        assert.deepEqual([await polled(), await polled(), await polled()], [['list'], [], []]);
+        await library.refresh();
+        assert.deepEqual(bridge.asked(), ['list'], 'a hint never rests');
+        bridge.now.bodies_down = true;
+        library.open(new Set([A]));
+        await settle();
+        assert.deepEqual([bridge.asked(), await polled()], [[A], ['list', A]]);
+        bridge.now.bodies_down = false;
+        assert.deepEqual([await polled(), await polled()], [['list', A], []]);
+        bridge.now.down = true;
+        await library.refresh();
+        bridge.asked();
+        assert.deepEqual([await polled(), library.reachable()], [['list'], false]);
+        bridge.now.down = false;
+        assert.deepEqual([await polled(), await polled()], [['list'], []]);
+        told = false;
+        assert.deepEqual([await polled(), await polled()], [['list'], ['list']]);
     });
 
     test('an older bridge sends every plan whole: opening one asks for nothing, and it follows an upgrade', async () => {
-        const { library, bridge, open, push, body } = await page({ old: true });
+        const { bridge, open, push, body, read } = await page({ old: true });
         await open(A);
         assert.deepEqual([bridge.asked(), body(A)], [['list'], ['0 v1', 'current']]);
         push(0, '0 v2');
-        await library.read();
+        await read();
         assert.deepEqual([bridge.asked(), body(A)], [['list'], ['0 v2', 'current']]);
         bridge.now.old = false;
         bridge.hold();
-        const upgraded = library.read();
+        const upgraded = read();
         await settle();
         assert.deepEqual(body(A), ['0 v2', 'reading'], 'what was open is not lost on the way');
         bridge.release();

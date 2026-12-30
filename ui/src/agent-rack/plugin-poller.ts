@@ -13,6 +13,12 @@
  * Never two in a row, though: while changes keep coming, every second answer is shown, each newer than the last.
  * `create_read_lane` is that rule alone, for a poller with a timer of its own (`worktree-client.ts`).
  *
+ * A TIMER THAT RESTS. Where the bridge tells of every change, and a telling that got lost is found by a read that goes on
+ * anyway (`rack-ingestor.ts` `vouches`), asking on a timer as well finds nothing. While `rests` says so, `poll` asks once in
+ * `REST_MS` instead of each time: the backstop for what nobody thought of. A `refresh` never rests, and one that came while
+ * nobody wanted the answer is still owed, so the next `poll` reads. The owner says no as long as what it holds is not whole:
+ * a read that failed is tried again at the timer's own pace.
+ *
  * It also owns whether the page may ask a plugin at all (`mounted_plugin_fetch`).
  *
  * Free of the DOM, like `worktree-client.ts`: every rack payload owner loads it, and it runs
@@ -40,6 +46,9 @@ export function poller_io(deps: PollerIoDeps): {
         stop_timer: deps.clear_interval ?? ((handle) => clearInterval(handle)),
     };
 }
+
+/** The longest a resting `poll` goes without a read. */
+export const REST_MS = 60_000;
 
 /** The same budget as the status poll; loopback answers in milliseconds. */
 const STATE_TIMEOUT_MS = 2500;
@@ -104,11 +113,28 @@ export async function fetch_plugin_state<T>(
     }
 }
 
+/** What a route says: its answer, null where this bridge has no such route (a 404), undefined when it did not answer. `read` is
+ *  a client's own reader (`fetch_plugin_state`), whose null is either of the two. */
+export async function fetch_or_absent<T>(
+    read: (do_fetch: FetchImpl) => Promise<T | null>,
+    do_fetch: FetchImpl = (...args) => local_fetch(...args)
+): Promise<T | null | undefined> {
+    let absent = false;
+    const said = await read(async (...args) => {
+        const response = await do_fetch(...args);
+        absent = response.status === 404;
+        return response;
+    });
+    return said ?? (absent ? null : undefined);
+}
+
 export interface ReadLaneDeps<T> {
     read: () => Promise<T>;
     show: (answer: T) => void;
     /** While false, `poll` and `refresh` send nothing. */
     wanted: () => boolean;
+    /** While true, `poll` reads once in `REST_MS` (the file's header: a timer that rests). Default: never. */
+    rests?: () => boolean;
 }
 
 export interface ReadLane {
@@ -128,6 +154,9 @@ export function create_read_lane<T>(deps: ReadLaneDeps<T>): ReadLane {
     /** Something changed since the last read began. */
     let dirty = false;
     let demanded = false;
+    /** When the last read began. */
+    let read_at = -Infinity;
+    const is_resting = (): boolean => !dirty && Date.now() - read_at < REST_MS && (deps.rests?.() ?? false);
     const owes_another = (): boolean => demanded || (dirty && deps.wanted());
 
     async function run(): Promise<void> {
@@ -136,6 +165,7 @@ export function create_read_lane<T>(deps: ReadLaneDeps<T>): ReadLane {
             do {
                 dirty = false;
                 demanded = false;
+                read_at = Date.now();
                 const answer = await deps.read();
                 dropped = owes_another() && !dropped;
                 if (!dropped) deps.show(answer);
@@ -152,7 +182,7 @@ export function create_read_lane<T>(deps: ReadLaneDeps<T>): ReadLane {
     }
 
     async function poll(): Promise<void> {
-        if (!in_flight && deps.wanted()) await begin();
+        if (!in_flight && deps.wanted() && !is_resting()) await begin();
     }
 
     return {

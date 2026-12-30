@@ -33,7 +33,7 @@ import {
 } from '@tldrack/schemas/lead.ts';
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 import { decision_secret_cache, decision_secret_headers, with_decision_secret } from './decision-secret.ts';
-import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from './plugin-poller.ts';
+import { create_plugin_poller, fetch_or_absent, fetch_plugin_state, type PluginPoller } from './plugin-poller.ts';
 import type { LaunchNotice } from './spawn-client.ts';
 import type { BaseUrl, FetchImpl, IslandFocus, PollerIoDeps } from './worktree-client.ts';
 
@@ -107,13 +107,8 @@ export function create_lead_poller(deps: LeadPollerDeps): LeadPoller {
     return create_plugin_poller({
         ...deps,
         fetch: async (do_fetch) => {
-            let absent = false;
-            const next = await fetch_lead_state(deps.base_url, async (...args) => {
-                const response = await do_fetch(...args);
-                absent = response.status === 404;
-                return response;
-            });
-            if (next || absent) last = next;
+            const next = await fetch_or_absent((asking) => fetch_lead_state(deps.base_url, asking), do_fetch);
+            if (next !== undefined) last = next;
             return last;
         },
         signature: lead_signature,

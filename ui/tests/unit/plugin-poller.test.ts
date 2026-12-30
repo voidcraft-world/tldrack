@@ -1,7 +1,7 @@
-import { describe, test } from 'node:test';
+import { afterEach, describe, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { create_plugin_poller } from '../../src/agent-rack/plugin-poller.ts';
+import { create_plugin_poller, create_read_lane, fetch_or_absent, fetch_plugin_state, REST_MS } from '../../src/agent-rack/plugin-poller.ts';
 
 /** A poller over a bridge whose answers a test lets go one by one. Each read takes what is so when it BEGINS. */
 function poller_over(first: string) {
@@ -142,4 +142,57 @@ describe('refresh', () => {
         await poller.refresh();
         assert.equal(poller.state(), 'new');
     });
+});
+
+describe('a timer that rests', () => {
+    /** A lane that counts its reads, on a clock of the test's own. */
+    function lane_that(rests: () => boolean) {
+        mock.timers.enable({ apis: ['Date'], now: 1_788_700_000_000 });
+        const world = { wanted: true, reads: 0 };
+        const lane = create_read_lane({ read: async () => (world.reads += 1), show: () => {}, wanted: () => world.wanted, rests });
+        return { world, lane };
+    }
+    afterEach(() => mock.timers.reset());
+
+    test('reads the first time, then once in REST_MS, and at its own pace as soon as it may not rest', async () => {
+        const may = { rest: true };
+        const { world, lane } = lane_that(() => may.rest);
+        await lane.poll();
+        assert.equal(world.reads, 1);
+        mock.timers.tick(REST_MS - 1);
+        await lane.poll();
+        assert.equal(world.reads, 1);
+        mock.timers.tick(1);
+        await lane.poll();
+        await lane.poll();
+        assert.equal(world.reads, 2);
+        may.rest = false;
+        await lane.poll();
+        await lane.poll();
+        assert.equal(world.reads, 4);
+    });
+
+    test('a refresh never rests, and one that nobody wanted then is owed to the next tick', async () => {
+        const { world, lane } = lane_that(() => true);
+        await lane.poll();
+        await lane.refresh();
+        assert.equal(world.reads, 2);
+        world.wanted = false;
+        await lane.refresh();
+        assert.equal(world.reads, 2);
+        world.wanted = true;
+        await lane.poll();
+        await lane.poll();
+        assert.equal(world.reads, 3);
+    });
+});
+
+test('a route that is not there has answered, and a bridge that says nothing or something else has not', async () => {
+    const ask = (respond: () => Promise<Response>) =>
+        fetch_or_absent((asking) => fetch_plugin_state((path) => `http://bridge${path}`, '/x', (body) => (body === 0 ? 0 : null), asking), respond);
+    assert.equal(await ask(async () => Response.json(0)), 0);
+    assert.equal(await ask(async () => new Response(null, { status: 404 })), null);
+    assert.equal(await ask(async () => new Response(null, { status: 503 })), undefined);
+    assert.equal(await ask(async () => Response.json('else')), undefined);
+    assert.equal(await ask(() => Promise.reject(new Error('refused'))), undefined);
 });
