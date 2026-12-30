@@ -32,6 +32,7 @@ PURE = (
     "review",
     "lab_files",
     "lab_settings",
+    "votes",
     "kev_votes",
     "kev_live",
     "kev_count",

@@ -44,7 +44,7 @@ from typing import Any
 
 from laya_lab import siblings  # noqa: F401  (puts laya_bridge on sys.path)
 from laya_lab import infer
-from laya_lab.data import atomic_write_text, jsonl_line
+from laya_lab.data import atomic_write_text
 from laya_lab.golden import SUITES, Suite
 from laya_lab.registry import CHALLENGER, alias_target, registry_versions, served_done_threshold, served_threshold
 from laya_bridge import files, lab_files, ledger, paths, rows
@@ -150,14 +150,9 @@ def write_newest(
 ) -> list[dict[str, Any]]:
     """Rewrite a shadow file whole: in `order`, oldest first, the newest rows that fit in `budget` bytes. Returns the
     rows written."""
-    ordered = sorted(rows_out, key=order)
-    lines = [jsonl_line(row) for row in ordered]
-    total, start = 0, len(lines)
-    while start > 0 and total + len(lines[start - 1].encode("utf-8")) <= budget:
-        start -= 1
-        total += len(lines[start].encode("utf-8"))
-    atomic_write_text(path, "".join(lines[start:]))
-    return ordered[start:]
+    kept, lines = files.newest_that_fit(rows_out, budget, order)
+    atomic_write_text(path, lines.decode("utf-8"))
+    return kept
 
 
 def _write_shadow(base: Path, surface: str, rows_out: list[dict[str, Any]]) -> list[dict[str, Any]]:

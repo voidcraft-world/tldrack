@@ -67,9 +67,6 @@ ANSWER_S = 20.0
 STRIKES = decision_shadow.STRIKES
 #: A row may reach the ledger a little after one with a later time: how far back a look reads again.
 OVERLAP = timedelta(seconds=60)
-#: The pair file is cut to `KEEP_BYTES` when a row would take it past `WRITE_BYTES`, so it is not rewritten at every turn.
-WRITE_BYTES = lab_files.KEV_LIVE_CAP_BYTES * 3 // 4
-KEEP_BYTES = lab_files.KEV_LIVE_CAP_BYTES // 2
 READER_LOCK_NAME = "kev-live-reader.lock"
 #: How long a reader waits for the one before it, which is stopping its Kev.
 READER_WAIT_S = 30.0
@@ -179,24 +176,11 @@ def write_status(base: Path, state: str, why: str | None, memory_bytes: int | No
         files.replace_whole(path, (json.dumps(found) + "\n").encode("utf-8"))
 
 
-def _order(row: dict[str, Any]) -> tuple[str, ...]:
-    return row["at"], row["decision_id"]
-
-
 def save(base: Path, row: dict[str, Any]) -> None:
     """Appends one pair, dropping the oldest when the file is full. ValueError for a file its reader refuses: it is left as
     it is."""
-    path = paths.kev_live_path(base)
-    line = data.jsonl_line(row).encode("utf-8")
-    data.make_private_dirs(path.parent)
-    stamp = files.stamp_of(path)
-    if stamp is None or stamp[2] + len(line) <= WRITE_BYTES:
-        files.append_line(path, line)
-        return
-    held, code = lab_files.read_kev_live(base)
-    if code != files.OK:
-        raise ValueError(f"{path.name} is {code}")
-    shadow.write_newest(path, [*held, row], KEEP_BYTES, _order)
+    data.make_private_dirs(paths.kev_live_path(base).parent)
+    lab_files.add_votes(base, "kev", [row])
 
 
 # ── the reader ────────────────────────────────────────────────────────────────

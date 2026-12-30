@@ -22,7 +22,7 @@ import math
 import os
 import stat
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, TypeGuard
@@ -176,6 +176,10 @@ def utf16_head(text: str, limit: int) -> str:
 def clip(text: str, limit: int) -> str:
     """`text`, or its head and `…`, within `limit` UTF-16 units: what a `.max(limit)` accepts."""
     return text if utf16_len(text) <= limit else utf16_head(text, limit - 1) + "…"
+
+
+def jsonl_line(row: Mapping[str, Any]) -> bytes:
+    return (json.dumps(row, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")
 
 
 def parse_jsonl(data: bytes) -> tuple[list[dict], int]:
@@ -391,6 +395,17 @@ def append_line(path: Path, line: bytes, *, fsync: bool = False) -> bool:
         finally:
             os.close(dir_fd)
     return created
+
+
+def newest_that_fit(rows: Iterable[dict], budget: int, order: Callable[[dict], tuple[str, ...]]) -> tuple[list[dict], bytes]:
+    """In `order`, oldest first, the newest rows whose lines fit in `budget` bytes, and those lines. Pure."""
+    ordered = sorted(rows, key=order)
+    lines = [jsonl_line(row) for row in ordered]
+    total, start = 0, len(lines)
+    while start > 0 and total + len(lines[start - 1]) <= budget:
+        start -= 1
+        total += len(lines[start])
+    return ordered[start:], b"".join(lines[start:])
 
 
 def replace_whole(path: Path, body: bytes) -> None:

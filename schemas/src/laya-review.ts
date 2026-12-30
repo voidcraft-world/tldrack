@@ -39,6 +39,8 @@ export const REVIEW_WAVE_MAX = 12;
 const textKey = z.string().regex(/^[0-9a-f]{16}$/);
 /** A golden case's id, without its `golden:` (`lab_files.py` CASE_ID). */
 const CASE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+/** The lists an answer names as its door (`review_log.py` VIAS). */
+export const REVIEW_VIAS = ['votes'] as const;
 /** The sign-off's two answers (`signals.py` ANSWERS). */
 export const REVIEW_SIGNOFF_ANSWERS = ['agree', 'flip'] as const;
 /** The three marks a turn end can draw on the agent rack: ✅ done · 💬 reply (unsure) · ⚠️ open. Owner of the cuts:
@@ -430,6 +432,7 @@ export const reviewAnswerRequestSchema = z.strictObject({
   needs: reviewNeedsSchema.optional(), // on its own side of the open this answer records (`needs_side_ok`)
   // A wave card's other keys, exactly as the card listed them: each records the verdict this answer means on `key`.
   wave: z.array(textKey).max(REVIEW_WAVE_MAX - 1).optional(),
+  via: z.enum(REVIEW_VIAS).optional(), // the list it is given in; every bridge that serves `/review/votes` takes it
 });
 /** A blind retest's answer: `open` true or false (with `needs` on its side, where the surface takes it), or null for
  *  "cannot say". `of` is the card's, so a label replaced since the card was dealt is refused (`review.py` `retest`). */
@@ -599,10 +602,9 @@ export const KEV_WHY_MAX = 200;
 /** The list's default and largest `?limit=`. */
 export const KEV_DIFFERENCES_DEFAULT = 100;
 export const KEV_DIFFERENCES_MAX = 200;
-/** One line of `<data>/laya/shadow/kev-live.jsonl`: both answers on one finished turn. Never sent over HTTP. `served_*` is
- *  Laya's, as served that moment; under its cut an answer is a ✅ (`served_done_threshold` null: served with no ✅ cut, so
- *  no ✅). Python: `lab_files.py` `kev_live_row`. */
-export const kevPairRowSchema = z.object({
+/** What a voter's row says of the finished turn it answered. `served_*` is Laya's answer, as served that moment; under its
+ *  cut an answer is a ✅ (`served_done_threshold` null: served with no ✅ cut, so no ✅). Python: `lab_files.py` `_served`. */
+const servedTurn = {
   v: z.literal(1),
   decision_id: z.string().regex(LAYA_DECISION_ID),
   key: textKey,
@@ -612,6 +614,11 @@ export const kevPairRowSchema = z.object({
   served_checkpoint: basename.min(1).nullable(),
   served_p: p01,
   served_done_threshold: p01.nullable(),
+};
+/** One line of `<data>/laya/shadow/kev-live.jsonl`: both answers on one finished turn. Never sent over HTTP. Python:
+ *  `lab_files.py` `kev_live_row`. */
+export const kevPairRowSchema = z.object({
+  ...servedTurn,
   finalist: z.string().regex(KEV_FINALIST_NAME),
   fingerprint: z.string().regex(KEV_FINGERPRINT),
   p: p01,
@@ -640,10 +647,8 @@ export const kevScoreSchema = z.object({
 /** One listed turn: a RECENT row, answered like one (`/review/answer` with its `key` and `reference_open`), and whether each
  *  model gave it a ✅. The two differ, or the turn is one of the agreed sample. Its decision, `p` and cuts are the ones the
  *  pair recorded, also when the same text was judged again since. */
-export const kevDifferenceRowSchema = reviewRecentRowSchema.extend({
-  laya_checked: z.boolean(),
-  kev: z.object({ finalist: z.string().regex(KEV_FINALIST_NAME), p: p01, cut: p01, checked: z.boolean(), ms: n }),
-});
+const kevAnswerSchema = z.object({ finalist: z.string().regex(KEV_FINALIST_NAME), p: p01, cut: p01, checked: z.boolean(), ms: n });
+export const kevDifferenceRowSchema = reviewRecentRowSchema.extend({ laya_checked: z.boolean(), kev: kevAnswerSchema });
 /** `GET /review/kev`: turns with no answer first, newest first, the agreed sample among them; then the answered ones. */
 export const kevDifferencesSchema = z.object({
   ...envelope,
@@ -651,6 +656,118 @@ export const kevDifferencesSchema = z.object({
   total: n, // how many the list holds before `limit`
   score: kevScoreSchema.nullable(), // null when the pairs cannot be read
   sources: z.record(z.string(), z.string().max(16)), // as the deck's, and `kev_live`
+  generated_at: iso,
+});
+
+// ── the votes beside Laya: Kev and Opus ──────────────────────────────────────
+// What they are and every rule over them: owned by plugins/laya/laya_bridge/votes.py — see the note there. The routes:
+// plugins/laya/README.md § The votes beside Laya. `/kev` and `/review/kev` above stay for a page from before them.
+
+export const VOTERS = ['kev', 'opus'] as const;
+export const voterSchema = z.enum(VOTERS);
+/** What a voter is doing now (`lab_files.py` VOTER_STATES). `unavailable`: it cannot run on this machine, and a page shows
+ *  nothing of it at all. `waiting_for_batch`: it saves turns up. `waiting_for_mac` (Kev) and `waiting_for_plan` (Opus): a
+ *  batch is ready, and the Mac or the Claude plan has no room for it. `voting`: it answers one now. */
+export const VOTER_STATES = [
+  'unavailable',
+  'off',
+  'waiting_for_batch',
+  'waiting_for_mac',
+  'waiting_for_plan',
+  'voting',
+  'failed',
+] as const;
+/** Which of them the voter itself says; the first two are the plugin's (`lab_files.py` KEV_SAYS, OPUS_SAYS). */
+export const KEV_SAYS = ['waiting_for_batch', 'waiting_for_mac', 'voting', 'failed'] as const;
+export const OPUS_SAYS = ['waiting_for_batch', 'waiting_for_plan', 'voting', 'failed'] as const;
+/** The one model asked, by its full id, and the p under which it says ✅: a plain midpoint, no tuned cut (`votes.py`). */
+export const OPUS_MODEL = 'claude-opus-5-6';
+export const OPUS_CUT = 0.5;
+/** `lab_files.py` CLAUDE_MODEL and PROMPT_DIGEST. */
+export const CLAUDE_MODEL = /^claude-[a-z0-9][a-z0-9.-]{0,79}$/;
+export const PROMPT_DIGEST = /^[0-9a-f]{12}$/;
+/** The list's default and largest `?limit=`. */
+export const VOTES_LIST_DEFAULT = 100;
+export const VOTES_LIST_MAX = 200;
+
+/** One line of `<data>/laya/shadow/opus-votes.jsonl`. Never sent over HTTP. Python: `lab_files.py` `opus_vote_row`. */
+export const opusVoteRowSchema = z.object({
+  ...servedTurn,
+  model: z.string().regex(CLAUDE_MODEL), // the one that answered
+  prompt: z.string().regex(PROMPT_DIGEST),
+  p: p01,
+  scored_at: iso.min(1),
+  ms: n, // the turn's share of its call
+});
+
+/** `why`: one plain sentence, null when the state says it all. `since`: when it was switched on, null while it is off or not
+ *  recorded yet; only turns that finished from then on are answered. `waiting`: how many it has not answered yet, and
+ *  `dropped`: how many it gave up since then because their text aged out; both null while it does not run, or cannot say.
+ *  `last_vote_at`: null before the first. Python: `votes.py` `status`. */
+const voterStatus = {
+  why: z.string().max(KEV_WHY_MAX).nullable(),
+  since: iso.min(1).nullable(),
+  waiting: n.nullable(),
+  dropped: n.nullable(),
+  last_vote_at: iso.min(1).nullable(),
+};
+/** `memory_bytes`: what Kev holds now, null while not known or not running. */
+export const kevVoterStatusSchema = z.object({
+  state: z.enum(['unavailable', 'off', ...KEV_SAYS]),
+  ...voterStatus,
+  memory_bytes: n.nullable(),
+});
+/** Both counts are of the machine's local day, and go on counting over a restart and while it is off. */
+export const opusVoterStatusSchema = z.object({
+  state: z.enum(['unavailable', 'off', ...OPUS_SAYS]),
+  ...voterStatus,
+  calls_today: n,
+  votes_today: n,
+});
+/** `GET /votes`, and what `POST /votes` answers. `ungraded`: the differing turns the list holds with no answer of the
+ *  operator (a skip is one), null when the votes cannot be read. A refusal carries both as null. */
+export const votesStatusResultSchema = z.object({
+  ...envelope,
+  voters: z.object({ kev: kevVoterStatusSchema, opus: opusVoterStatusSchema }).nullable(),
+  ungraded: n.nullable(),
+});
+/** `POST /votes`: one press on one switch. The other voter's is never touched. */
+export const votesSwitchRequestSchema = z.strictObject({ voter: voterSchema, on: z.boolean() });
+
+/** The running score, a line for Laya and Kev and one for all three (`votes.py` `score`). A line counts only the turns that
+ *  every voter in it answered; `turns` counts turns, graded or not, and the rest graded ones. */
+export const votesScoreSchema = z.object({
+  kev: kevScoreSchema,
+  all: z.object({
+    turns: n,
+    differ: z.object({ turns: n, laya_right: n, kev_right: n, opus_right: n }),
+    agreed: z.object({ turns: n, all_right: n, all_wrong: n }),
+  }),
+});
+
+/** Why a turn is listed, which is also the order of the ungraded ones: `missed` first (every local model that answered said
+ *  ✅ and Opus did not), then `differ` with `agreed`, the sample of turns where all that answered agree, mixed in. */
+export const VOTE_GROUPS = ['missed', 'differ', 'agreed'] as const;
+/** One listed turn: a RECENT row, answered like one with `via: 'votes'`, and each model's answer on it. A voter that is null
+ *  and in `waiting` has not answered yet; null and not in `waiting`, it was not asked: it was off when the turn finished, or
+ *  is off now. Neither is an agreement. */
+export const votesRowSchema = reviewRecentRowSchema
+  .extend({
+    laya_checked: z.boolean(),
+    kev: kevAnswerSchema.nullable(),
+    opus: z.object({ model: z.string().regex(CLAUDE_MODEL), p: p01, cut: p01, checked: z.boolean(), ms: n }).nullable(),
+    waiting: z.array(voterSchema).max(VOTERS.length),
+    group: z.enum(VOTE_GROUPS),
+  })
+  .refine((row) => row.kev !== null || row.opus !== null, { path: ['kev'], message: 'a listed turn has at least one vote' })
+  .refine((row) => row.waiting.every((voter) => row[voter] === null), { path: ['waiting'], message: 'a voter that answered is not waiting' });
+/** `GET /review/votes`: turns with no answer first, by group, then the answered ones; newest first in each part. */
+export const votesListSchema = z.object({
+  ...envelope,
+  rows: z.array(votesRowSchema).max(VOTES_LIST_MAX),
+  total: n, // how many the list holds before `limit`
+  score: votesScoreSchema.nullable(), // null when a votes file cannot be read
+  sources: z.record(z.string(), z.string().max(16)), // as the deck's, and `kev_live` and `opus_votes`
   generated_at: iso,
 });
 
@@ -697,6 +814,7 @@ export const operatorAnswerRowSchema = z.discriminatedUnion('op', [
       needs: reviewNeedsSchema.optional(), // on its own side of open (`needs_side_ok`)
       wave_id: z.string().regex(REVIEW_WAVE_ID).optional(), // one press graded a wave: every row it wrote carries this
       challenger: z.strictObject(challengerBlock).optional(), // only on an answer to a `challenger` card: what it showed
+      via: z.enum(REVIEW_VIAS).optional(), // given in the list of disagreements, so no fair sample (`review_log.py`: VIA)
       against: z.strictObject({ by: z.string().min(1).max(120), open: z.boolean(), case_id: z.string().max(64).optional() }),
       laya: z
         .strictObject({
@@ -1147,6 +1265,17 @@ export type KevSwitchRequest = z.infer<typeof kevSwitchRequestSchema>;
 export type KevScore = z.infer<typeof kevScoreSchema>;
 export type KevDifferenceRow = z.infer<typeof kevDifferenceRowSchema>;
 export type KevDifferences = z.infer<typeof kevDifferencesSchema>;
+export type Voter = z.infer<typeof voterSchema>;
+export type VoterState = (typeof VOTER_STATES)[number];
+export type OpusVoteRow = z.infer<typeof opusVoteRowSchema>;
+export type KevVoterStatus = z.infer<typeof kevVoterStatusSchema>;
+export type OpusVoterStatus = z.infer<typeof opusVoterStatusSchema>;
+export type VotesStatusResult = z.infer<typeof votesStatusResultSchema>;
+export type VotesSwitchRequest = z.infer<typeof votesSwitchRequestSchema>;
+export type VotesScore = z.infer<typeof votesScoreSchema>;
+export type VoteGroup = (typeof VOTE_GROUPS)[number];
+export type VotesRow = z.infer<typeof votesRowSchema>;
+export type VotesList = z.infer<typeof votesListSchema>;
 export type OperatorAnswerRow = z.infer<typeof operatorAnswerRowSchema>;
 export type LayaLabRequest = z.infer<typeof layaLabRequestSchema>;
 export type LayaLabResult = z.infer<typeof layaLabResultSchema>;

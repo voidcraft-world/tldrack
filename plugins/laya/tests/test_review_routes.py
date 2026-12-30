@@ -339,6 +339,19 @@ def test_a_row_carrying_needs_off_its_side_is_not_folded(needs, answer):
     assert review_log.fold([row]).bad_lines == 1
 
 
+def test_an_answer_keeps_the_list_it_was_given_in(plugin, tree, labelled):
+    press = {"surface": SURFACE, "key": labelled[0], "answer": "agree", "reference_open": True}
+    for via in ("deck", None, ["votes"]):
+        assert_refusal(post(plugin, "/review/answer", {**press, "via": via}), 400, "bad_body")
+    path = review_log.operator_path(tree.base, SURFACE)
+    assert review_log.read_operator_log(path)[0] == []
+    status, body = post(plugin, "/review/answer", {**press, "via": "votes"})
+    assert status == 200 and review_log.read_operator_log(path)[0][-1]["via"] == "votes"
+    assert post(plugin, "/review/undo", {"surface": SURFACE, "answer_id": body["answer"]["answer_id"]})[0] == 200
+    assert post(plugin, "/review/answer", press)[0] == 200
+    assert "via" not in review_log.read_operator_log(path)[0][-1]
+
+
 def test_answer_409s(plugin, labelled):
     assert_refusal(
         post(plugin, "/review/answer", {"surface": SURFACE, "key": "0" * 16, "answer": "agree", "reference_open": True}),

@@ -377,9 +377,9 @@ def answer(
     the lead (`open`, from AGREE or FLIP against the lead's reference) on every rider too, each as agree or flip
     against its OWN reference, under one `wave_id`. It must name exactly the riders the card has now: one answered
     elsewhere, or a turn that joined the run, is `wave_changed` with the fresh card, and nothing is recorded. The
-    press is written whole or not at all (`review_log.append_many`). `on_labels` hears what it left (`label_changes`)."""
+    press is written whole or not at all (`review_log.append_many`). `via`: the list it was given in (`review_log.py`: VIA). `on_labels` hears what it left (`label_changes`)."""
     try:
-        body = _body(body, ("surface", "key", "answer", "reference_open"), optional=("needs", "wave"))
+        body = _body(body, ("surface", "key", "answer", "reference_open"), optional=("needs", "wave", "via"))
         surface = _surface(body["surface"], "bad_body")
         key = _key(body["key"], "bad_body")
         wave = _wave(body["wave"]) if "wave" in body else ()
@@ -387,6 +387,8 @@ def answer(
             raise bad_request("bad_body", f"answer must be one of {', '.join(REVIEW_SURFACES[surface].answers)}")
         if not isinstance(body["reference_open"], bool):
             raise bad_request("bad_body", "reference_open must be true or false")
+        if "via" in body and body["via"] not in review_log.VIAS:
+            raise bad_request("bad_body", f"via must be {', '.join(review_log.VIAS)}, or absent")
         needs = body.get("needs")
         if needs is not None:
             if needs not in REVIEW_SURFACES[surface].needs:
@@ -462,6 +464,7 @@ def answer(
                         needs=needs,
                         wave_id=wave_id,
                         challenger=card["challenger"] if card["stratum"] == "challenger" else None,
+                        via=body.get("via"),
                     )
                 )
             review_log.append_many(base, surface, written, snap.fold)

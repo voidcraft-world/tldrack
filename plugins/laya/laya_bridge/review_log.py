@@ -30,6 +30,11 @@ file can change under it. The fold holds it in `signoffs` only, the newest last,
 last. Both have their own `answer_id`, so UNDO takes either back. What a FLIP did to its batch is not undone with it:
 `flipped` keeps the batch of every flip there ever was.
 
+VIA. An answer given in the list where Laya, Kev and Opus disagree carries `via: "votes"` (`votes.py` owns the list). Its turns
+were picked for being hard and every model's answer was in sight, so a reader that wants a fair sample must be able to leave
+it out, and `stratum` cannot tell: that is the lane the deck has for the text, whichever list it was graded in. No `via` is any
+other card or list, or a grade from before the key. A blind grade needs none: it is an op of its own (STUDY, RETEST).
+
 DRAW. The record that a blind study was drawn (`study.py` owns why it is here): `draw` rows, written by
 `laya-lab study draw` beside the draw file, name the draw, that file's digest and every key it drew. The keys of a
 large draw take several rows (`part` of `parts`, `KEYS_PER_ROW` each), all in one append, and the draw counts from its
@@ -96,6 +101,8 @@ WAVE_ID = re.compile(r"w_[0-9a-f]{16}")
 REVIEW_KEY = re.compile(r"(?:[0-9a-f]{16}|golden:[a-z0-9][a-z0-9-]{0,63})")
 ANSWERS = ("agree", "flip", "skip")
 SIGNOFF_ANSWERS = ("agree", "flip")
+#: The lists an answer names as its door (the module doc: VIA). TS twin: schemas/src/laya-review.ts REVIEW_VIAS.
+VIAS = ("votes",)
 #: A text's own key, and the names a `study` and a `signoff` row carry (`study.py` and `signals.py` own what they mean).
 KEY = re.compile(r"[0-9a-f]{16}")
 DRAW_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
@@ -266,6 +273,7 @@ def _row_ok(row: Mapping[str, Any]) -> bool:
         and (row["answer"] == "skip" or isinstance(row.get("open"), bool))
         and ("wave_id" not in row or (isinstance(row["wave_id"], str) and WAVE_ID.fullmatch(row["wave_id"]) is not None))
         and ("challenger" not in row or _challenger_ok(row["challenger"]))
+        and ("via" not in row or row["via"] in VIAS)
     )
 
 
@@ -485,12 +493,14 @@ def answer_row(
     needs: str | None = None,
     wave_id: str | None = None,
     challenger: Mapping[str, Any] | None = None,
+    via: str | None = None,
 ) -> dict:
     """One `op: answer` row. `open` is `against.open` on agree, its negation on flip, and ABSENT on skip.
     `needs` rides on its own side of `open` (`needs_ok`); the caller (review.py `answer`) refuses it anywhere else.
     `wave_id` names the one press that graded a wave; absent on an answer to one text.
     `challenger` (`{name, p, threshold}`) rides only on an answer to a `challenger` card: the @challenger's own
-    answer the card showed, so the side the operator took reads off this row (`review_data.challenger_sides`)."""
+    answer the card showed, so the side the operator took reads off this row (`review_data.challenger_sides`).
+    `via`: one of `VIAS`, absent for any other door (the module doc: VIA)."""
     row: dict[str, Any] = {
         "v": 1,
         "op": "answer",
@@ -514,6 +524,8 @@ def answer_row(
         row["wave_id"] = wave_id
     if challenger is not None:
         row["challenger"] = {"name": challenger["name"], "p": challenger["p"], "threshold": challenger["threshold"]}
+    if via is not None:
+        row["via"] = via
     return row
 
 

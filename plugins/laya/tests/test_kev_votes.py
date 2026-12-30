@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from laya_bridge import files, kev_votes, lab_files, lab_settings, paths
+from laya_bridge import files, kev_votes, lab_files, lab_settings, paths, votes
 
 FIXTURE = json.loads((Path(__file__).resolve().parents[3] / "schemas/tests/fixtures/kev-votes.json").read_text(encoding="utf-8"))
 GOOD, BAD, SCORE = FIXTURE["rows"]["good"], FIXTURE["rows"]["bad"], FIXTURE["score"]
@@ -120,7 +120,10 @@ def test_the_switch_is_off_until_it_is_pressed_and_keeps_every_other_key(base):
     assert kev_votes.switched_on(base) == (False, None)
     kev_votes.switch(base, True)
     assert kev_votes.switched_on(base) == (True, None)
-    assert json.loads(path.read_text()) == {"decision_shadow": "main", "another": [1], "kev_live": True}
+    since = votes.switch_of(base, "kev").since
+    assert since is not None
+    others = {"decision_shadow": "main", "another": [1]}
+    assert json.loads(path.read_text()) == {**others, "kev_live": True, "kev_live_since": since}
     kev_votes.switch(base, False)
     assert kev_votes.switched_on(base) == (False, None)
     assert json.loads(path.read_text()) == {"decision_shadow": "main", "another": [1], "kev_live": False}
