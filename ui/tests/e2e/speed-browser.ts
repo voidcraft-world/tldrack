@@ -237,7 +237,7 @@ function recorder({ rows, plans, press_mark, painted_mark }: Expected & { press_
         new PerformanceObserver((list) => tasks.push(...list.getEntries().map(({ startTime, duration }) => ({ at: startTime, ms: duration })))).observe({ type: 'longtask', buffered: true });
     } catch { /* a browser that times no long tasks: `blocked` says 0 of 0, and the case checks the browser by name */ }
 
-    // The PLANS page's refresh. It awaits every body and draws in the same turn of the event loop. So the second frame after the
+    // The PLANS page's refresh. It draws each answer in the turn of the event loop that parsed it. So the second frame after the
     // last body is the one after the update, and a message sent at a body arrives once the script that followed it is over.
     // The rack reads `/plans` too, on its own clock: there only the message is used.
     const updates: { path: string; url: string; parsed: number; script: number; painted: number }[] = [];
@@ -419,14 +419,25 @@ export async function type_to_echo(page: Page, frame: Frame, id: string, text: s
     return typed();
 }
 
-/** The first `count` refreshes that the PLANS page `page` begins from now on, each marked for a trace as `<id>-<n>`. */
+/** The first `count` refreshes that the PLANS page `page` begins from now on, each marked for a trace as `<id>-<n>`. Each is asked for
+ *  as the operator does who comes back to the tab: the list rests while nothing changes (`src/plans/plans-feed.ts`). A page from
+ *  before that ignores it, and refreshes by its timer. */
 export async function next_refreshes(page: Page, id: string, count: number): Promise<Refresh[]> {
     // From now on: the page's first one runs while its own code still loads.
+    // A page just opened reads its list once more when its stream's first counts come. A refresh asked for beside that read would end at it.
+    await until('PLANS reads nothing', () => page.evaluate(() => {
+        const read = performance.getEntriesByType('resource').filter(({ name }) => new URL(name).pathname === '/plans');
+        return read.length > 0 && performance.now() - read.at(-1)!.startTime > 1_000;
+    }));
     const since = await page.evaluate(() => window.__speed!.now());
-    const found = await until(`${count} refreshes of PLANS`, async () => {
-        const all = (await page.evaluate(() => window.__speed!.refreshes())).filter(({ began }) => began >= since);
-        return all.length >= count && all.slice(0, count);
-    }, WAIT_MS, 500);
+    let found: Refresh[] = [];
+    for (let asked = 1; asked <= count; asked += 1) {
+        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        found = await until(`${asked} of ${count} refreshes of PLANS`, async () => {
+            const all = (await page.evaluate(() => window.__speed!.refreshes())).filter(({ began }) => began >= since);
+            return all.length >= asked && all.slice(0, count);
+        }, WAIT_MS, 500);
+    }
     for (const [index, { began, painted }] of found.entries()) {
         await page.evaluate(([one, from, to]) => window.__speed!.mark(one, from, to), [`${id}-${index + 1}`, began, painted] as const);
     }

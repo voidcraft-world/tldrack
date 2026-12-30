@@ -54,6 +54,12 @@ that is told of the write and asks with the one it holds gets the change.
 The page sends it back by itself, not the browser: these answers are `no-store`, because a plan's text and paths do not belong
 in a browser's cache on disk (`revalidate.py` is for answers that may).
 
+WHO IS TOLD. `watch` names one listener, called after each write that changed an answer, once the lock is free and the
+revisions have moved. A write that failed halfway tells too: what is held in memory is what the pages are answered. One
+change needs no write here: a page file that appears or goes by another hand (`has_page`). `look_for_pages` finds it, with
+one listing of the directory, and `/snapshot` asks it before it counts, so also that change is told (events.py `ChangeHints`
+owns why a count may miss none).
+
 WHO FOLLOWS. A session follows the plan it last pushed. It is recorded by its lineage id, never its
 name: a rename then needs no migration, and a new session under a reused name does not inherit a
 plan. A session with no lineage stamp (one the rack did not start) is not recorded; its pushes still
@@ -75,7 +81,8 @@ import re
 import secrets
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from tldrack import checkouts, paths, plan_doc
@@ -163,6 +170,9 @@ class PlanStore:
         self._root = root if root is not None else resolve_plans_dir()
         self._clock = clock
         self._lock = threading.Lock()
+        self._changed: Callable[[], None] = lambda: None
+        #: A row or a page moved since the listener was last told. Read and written under the lock.
+        self._moved = False
         self._plans: dict[str, dict] = self._load()
         self._life = secrets.token_hex(8)
         #: By key, for the rows held and no other: each row's mark, and its title and counts once a list asked for them.
@@ -170,6 +180,49 @@ class PlanStore:
         self._headlines: dict[str, dict] = {}
         for key in self._plans:
             self._touch(key)
+        #: The keys whose page file was there when somebody was last told.
+        self._pages = self._pages_on_disk()
+        self._moved = False
+
+    # ── who is told ─────────────────────────────────────────────────────────
+
+    def watch(self, changed: Callable[[], None]) -> None:
+        self._changed = changed
+
+    @contextmanager
+    def _writing(self) -> Iterator[None]:
+        """The lock for a write, and the listener told after it if anything moved (module note: who is told)."""
+        moved = False
+        try:
+            with self._lock:
+                try:
+                    yield
+                finally:
+                    moved, self._moved = self._moved, False
+        finally:
+            if moved:
+                self._changed()
+
+    def _pages_on_disk(self) -> set[str]:
+        """The held plans that have a page file."""
+        try:
+            names = set(os.listdir(self._root))
+        except OSError:
+            return set()
+        return {key for key in self._plans if self._page_file(key).name in names}
+
+    def look_for_pages(self) -> None:
+        """Tell of a page file that another hand made or removed. During a write it leaves that to the next call: a snapshot
+        never waits for the disk here."""
+        if not self._lock.acquire(blocking=False):
+            return
+        try:
+            found = self._pages_on_disk()
+            moved, self._pages = found != self._pages, found
+        finally:
+            self._lock.release()
+        if moved:
+            self._changed()
 
     # ── the file ────────────────────────────────────────────────────────────
 
@@ -217,11 +270,14 @@ class PlanStore:
         """The row at `key` is another one from here on: every write that changes a row calls this, under the lock."""
         self._marks[key] = secrets.token_hex(8)
         self._headlines.pop(key, None)
+        self._moved = True
 
     def _forget(self, key: str) -> None:
         self._plans.pop(key, None)
         self._marks.pop(key, None)
         self._headlines.pop(key, None)
+        self._pages.discard(key)
+        self._moved = True
         try:
             self._page_file(key).unlink()
         except OSError:
@@ -248,7 +304,7 @@ class PlanStore:
             raise PlanError(f"page must be text of at most {MAX_PAGE_BYTES // 1024} KiB")
         key = plan_key(path)
         directory = directory_of(path)
-        with self._lock:
+        with self._writing():
             held = self._plans.get(key) or {}
             followers = list(held.get("followers") or [])
             if follower is not None and LINEAGE.fullmatch(follower):
@@ -268,6 +324,7 @@ class PlanStore:
             self._touch(key)
             if page is not None:
                 atomic_write(self._page_file(key), page, "the plan page")
+                self._pages.add(key)
             self._prune()
             self._save()
             return self._row(key)
@@ -277,7 +334,7 @@ class PlanStore:
         touched, and the next `tldrack plan` verb on it puts it back. False when there was none."""
         if not isinstance(key, str) or not KEY.fullmatch(key):
             return False
-        with self._lock:
+        with self._writing():
             if key not in self._plans:
                 return False
             self._forget(key)
@@ -289,7 +346,7 @@ class PlanStore:
         for, never a toggle: a second press keeps the first one's time. None when there is no such plan."""
         if not isinstance(key, str) or not KEY.fullmatch(key):
             return None
-        with self._lock:
+        with self._writing():
             row = self._plans.get(key)
             if row is None:
                 return None

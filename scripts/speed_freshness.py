@@ -708,8 +708,11 @@ class Field:
             next(row for row in plan["steps"] if row["id"] == step)["title"] = change.marker
 
         change.made = self._edit_plan(edit)
-        self._cli("plan", "sync", "--plan", str(self.plan))
+        self.sync_plan()
         return change
+
+    def sync_plan(self) -> None:
+        self._cli("plan", "sync", "--plan", str(self.plan))
 
     def escalate(self, scenario: str) -> Change:
         change = self._watched("decision", self.busy.lead_run, f"Which way for {self._number()}", scenario)
@@ -933,6 +936,8 @@ def planted(field_: Field) -> list[tuple[str, Change]]:
     field_.wait_painted([stale])
     since = time.monotonic_ns()
     observer.tell("rack", "fault", {"repeat": "/plans"})
+    # A push of the same plan, so that the page reads: its timer rests while the bridge tells of every change.
+    field_.sync_plan()
     observer.event("repeated", since, path="/plans")
 
     row, other = next(field_.idle_rows), next(field_.idle_rows)
@@ -941,7 +946,8 @@ def planted(field_: Field) -> list[tuple[str, Change]]:
     field_.end_turn(astray, other)
     with contextlib.suppress(speed.SpeedError):
         until("the plants were seen", lambda: astray.elsewhere and len(stale.paints) > 1, NEVER_S)
-    field_.wait_painted([stale])  # the page's next read mends it, and what comes after this trial's plants is not theirs
+    field_.sync_plan()
+    field_.wait_painted([stale])  # that read mends it, and what comes after this trial's plants is not theirs
     observer.forget([stale, never, astray])
     plants = [(STALE, stale), (MISSING, never), (MISDIRECTED, astray)]
     field_.changes = [change for change in field_.changes if change.scenario != "plant"]
