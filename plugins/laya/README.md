@@ -125,7 +125,8 @@ not asked, because it was off when the turn finished or is off now. Neither coun
 turns: `missed` first (Laya, and Kev if it answered, said ✅ and Opus did not), then `differ` and `agreed` (the sample of turns
 where all that answered agree) together. Graded turns come last. Each part is newest first.
 
-**The score** has two lines, `kev` (Laya and Kev) and `all` (all three). Each counts only turns that every voter in it answered.
+**The score** has three lines, `kev` (Laya and Kev), `opus` (Laya and Opus) and `all` (all three). Each counts only turns that
+every voter in it answered, so with one voter on, its own line still counts.
 
 **A grade takes the existing route**: `POST /review/answer` with the row's `key` and `reference_open`, and `via: "votes"`,
 taken back by `POST /review/undo`. It is an operator label like any card's, and its row in the answer log keeps the `via`,

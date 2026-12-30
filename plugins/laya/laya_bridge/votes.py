@@ -41,8 +41,8 @@ THE ORDER (`listed`). Ungraded turns first: those where every local model that a
 since they may be work nobody saw; then the other differing ones, the agreed sample mixed in. Graded turns last. Each of the
 three newest first.
 
-THE SCORE (`score`) reads operator labels only, in two lines: Laya and Kev, and all three. A line counts only the turns that
-every voter in it answered. DONE and READ make a ✅ right, RUNNING and NEEDS YOU make "not ✅" right, and a SKIP counts for
+THE SCORE (`score`) reads operator labels only, in three lines: Laya and Kev, Laya and Opus, and all three. A line
+counts only the turns that every voter in it answered, so with one voter on, its own line still counts. DONE and READ make a ✅ right, RUNNING and NEEDS YOU make "not ✅" right, and a SKIP counts for
 nobody. The answers are in sight while the operator grades, and the turns were picked for being hard, so it is a guide and no
 proof. That is also why a grade given here says so in the log (`review_log.py`: VIA).
 """
@@ -312,7 +312,7 @@ def score_line(found: Compared, voters: Sequence[str], labels: Labels) -> dict[s
 
 def score(found: Compared, labels: Labels) -> dict[str, Any]:
     """`votesScoreSchema`."""
-    return {"kev": score_line(found, ("kev",), labels), "all": score_line(found, VOTERS, labels)}
+    return {**{voter: score_line(found, (voter,), labels) for voter in VOTERS}, "all": score_line(found, VOTERS, labels)}
 
 
 # ── what a page is sent ───────────────────────────────────────────────────────

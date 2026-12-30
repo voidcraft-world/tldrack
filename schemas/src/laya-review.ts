@@ -637,7 +637,7 @@ export const kevLiveStatusSchema = z.object({
 export const kevStatusResultSchema = z.object({ ...envelope, status: kevLiveStatusSchema.nullable(), ungraded: n.nullable() });
 /** `POST /kev`: the switch. */
 export const kevSwitchRequestSchema = z.strictObject({ on: z.boolean() });
-/** The running score (`kev_votes.py` `score`), over graded turns. `turns` counts the turns, graded or not: every pair, the
+/** The running score (`votes.py` `score_line`), over graded turns. `turns` counts the turns, graded or not: every pair, the
  *  differing ones, and the sample of agreed ones. */
 export const kevScoreSchema = z.object({
   turns: n,
@@ -734,10 +734,15 @@ export const votesStatusResultSchema = z.object({
 /** `POST /votes`: one press on one switch. The other voter's is never touched. */
 export const votesSwitchRequestSchema = z.strictObject({ voter: voterSchema, on: z.boolean() });
 
-/** The running score, a line for Laya and Kev and one for all three (`votes.py` `score`). A line counts only the turns that
- *  every voter in it answered; `turns` counts turns, graded or not, and the rest graded ones. */
+/** The running score, a line for Laya and Kev, one for Laya and Opus and one for all three (`votes.py` `score`). A line
+ *  counts only the turns that every voter in it answered; `turns` counts turns, graded or not, and the rest graded ones. */
 export const votesScoreSchema = z.object({
   kev: kevScoreSchema,
+  opus: z.object({
+    turns: n,
+    differ: z.object({ turns: n, laya_right: n, opus_right: n }),
+    agreed: z.object({ turns: n, both_right: n, both_wrong: n }),
+  }),
   all: z.object({
     turns: n,
     differ: z.object({ turns: n, laya_right: n, kev_right: n, opus_right: n }),

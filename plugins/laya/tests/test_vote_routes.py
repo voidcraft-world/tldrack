@@ -185,6 +185,15 @@ def test_a_grade_its_score_and_its_undo_agree_and_the_log_says_where_it_was_give
     assert body["rows"][0]["key"] == wrong["key"] and body["rows"][0]["operator"] is None
 
 
+def test_with_only_opus_on_a_grade_still_shows_in_a_score(tree, plugin):  # noqa: F811
+    [text] = pick_where("alone", 1, unflagged=None)
+    opus(tree, text, 0, laya=True, opus=False)
+    assert grade(plugin, listed(plugin)["rows"][0], "flip", needs="you")[0] == 200
+    score = listed(plugin)["score"]
+    assert score["opus"]["differ"] == {"turns": 1, "laya_right": 0, "opus_right": 1}
+    assert score["kev"]["turns"] == score["all"]["turns"] == 0
+
+
 @pytest.mark.parametrize("lost", [False, True], ids=["open", "its file lost"])
 def test_a_turn_a_blind_study_holds_is_nowhere_whoever_voted_on_it(tree, plugin, lost):  # noqa: F811
     held, free = pick_where("study", 2, unflagged=None)

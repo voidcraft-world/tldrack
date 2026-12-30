@@ -285,15 +285,22 @@ def test_a_late_opus_vote_turns_an_agreed_turn_into_a_missed_one(found):
 def test_with_kev_alone_no_turn_is_a_missed_one_and_only_its_own_line_counts():
     alone = votes.compared({"kev": SET["kev"]}, SET["left_out"])
     assert not any(turn.group == "missed" for turn in alone.turns), "that takes an Opus that did not say it"
-    assert votes.score(alone, LABELS)["all"]["turns"] == 0
+    score = votes.score(alone, LABELS)
+    assert score["kev"]["turns"] > 0 and score["opus"]["turns"] == score["all"]["turns"] == 0
 
 
-def test_with_opus_alone_the_list_works_and_neither_line_counts():
+def test_with_opus_alone_the_list_works_and_only_its_own_line_counts():
     alone = votes.compared({"opus": SET["opus"]}, SET["left_out"])
     shown = votes.listed(alone, lambda _key: False)
     # Laya is the only local model that answered, and hers of minute 20 differs. 13, 11 and 10 are the sample.
     assert [int(key, 16) for key in keys(shown)] == [9, 8, 7, 6, 2, 1, 20, 13, 11, 10, 5, 4]
-    assert votes.score(alone, LABELS)["kev"]["turns"] == votes.score(alone, LABELS)["all"]["turns"] == 0
+    score = votes.score(alone, LABELS)
+    assert score["opus"] == {
+        "turns": 13,
+        "differ": {"turns": 9, "laya_right": 2, "opus_right": 4},  # 7 and 20; 2, 4, 6 and 9
+        "agreed": {"turns": 3, "both_right": 1, "both_wrong": 1},  # 10; 11
+    }
+    assert score["kev"]["turns"] == score["all"]["turns"] == 0
 
 
 def test_no_votes_give_an_empty_list():
