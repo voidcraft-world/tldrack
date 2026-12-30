@@ -1,0 +1,161 @@
+/** MODELS DISAGREE's words, parts and cursor (`votes-model.ts`), over the invented rows the contract's fixture holds. */
+import { readFileSync } from 'node:fs';
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { votesListSchema, type VotesRow, type VotesScore } from '@tldrack/schemas/laya-review.ts';
+
+import {
+    all_answers,
+    in_sections,
+    next_ungraded,
+    no_score_text,
+    score_lines,
+    sections_at,
+    vote_result,
+    votes_empty,
+    type Voters,
+} from '../../src/laya-review/votes-model.ts';
+import { laya_review_href, view_from_search } from '../../src/laya-review/open.ts';
+
+const FIXTURE = JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/votes.json', import.meta.url), 'utf8'));
+const LIST = votesListSchema.parse(FIXTURE.list_reply);
+const ROW = LIST.rows[0]!;
+
+const quiet = { why: null, since: null, waiting: null, dropped: null, last_vote_at: null };
+type States = [NonNullable<Voters>['kev']['state'], NonNullable<Voters>['opus']['state']];
+const voters = (...[kev, opus]: States): Voters => ({
+    kev: { state: kev, ...quiet, memory_bytes: null },
+    opus: { state: opus, ...quiet, calls_today: 0, votes_today: 0 },
+});
+const BOTH_ON = voters('waiting_for_batch', 'waiting_for_batch');
+
+/** `null`: that voter has no answer. `open` undefined: not graded; null: a skip. */
+function row(laya: boolean, kev: boolean | null, opus: boolean | null, open?: boolean | null, more: Partial<VotesRow> = {}): VotesRow {
+    const answer = open === null ? 'skip' : 'agree';
+    const operator = open === undefined ? null : ({ answer_id: 'a_0123456789abcdef', key: ROW.key, answer, open } as VotesRow['operator']);
+    return {
+        ...ROW,
+        laya_checked: laya,
+        kev: kev === null ? null : { ...ROW.kev!, checked: kev },
+        opus: opus === null ? null : { ...ROW.opus!, checked: opus },
+        waiting: [],
+        operator,
+        ...more,
+    };
+}
+const line = (of: VotesRow, now: Voters = BOTH_ON) => all_answers(of, now).map(({ who, text }) => `${who} ${text}`);
+
+describe('a turn', () => {
+    test('shows every answer in one plain form, and never a warning', () => {
+        assert.deepEqual(line(row(true, true, false)), ['Laya ✅', 'Kev ✅', 'Opus not ✅']);
+        assert.deepEqual(line(row(false, true, null, undefined, { waiting: ['opus'] })), ['Laya not ✅', 'Kev ✅', 'Opus waiting']);
+        assert.deepEqual(line(row(false, null, true)), ['Laya not ✅', 'Kev not asked', 'Opus ✅']);
+        for (const { text, title } of all_answers(row(false, false, false), BOTH_ON)) assert.doesNotMatch(text + title, /⚠/);
+        assert.match(all_answers(row(false, true, true, undefined, { done_threshold: null }), BOTH_ON)[0]!.title, /no ✅ cut then/);
+    });
+
+    test('does not name a voter that cannot run here, unless it answered', () => {
+        assert.deepEqual(line(row(true, null, false), voters('unavailable', 'voting')), ['Laya ✅', 'Opus not ✅']);
+        assert.deepEqual(line(row(true, false, null), voters('voting', 'unavailable')), ['Laya ✅', 'Kev not ✅']);
+        assert.deepEqual(line(row(true, false, true), voters('unavailable', 'unavailable')), ['Laya ✅', 'Kev not ✅', 'Opus ✅']);
+        assert.deepEqual(line(row(true, null, false), null), ['Laya ✅', 'Kev not asked', 'Opus not ✅']);
+    });
+
+    test('says nothing about agreement before its grade, and who was right after it', () => {
+        assert.equal(vote_result(row(true, true, true)), null);
+        assert.equal(vote_result(row(true, false, null)), null);
+        assert.equal(vote_result(row(true, false, null, false)), 'Laya right');
+        assert.equal(vote_result(row(true, true, false, true)), 'Opus right');
+        assert.equal(vote_result(row(true, true, false, false)), 'Laya and Kev right');
+        assert.equal(vote_result(row(true, null, false, true)), 'Opus right');
+        assert.equal(vote_result(row(true, true, null, false)), 'both agreed · both right');
+        assert.equal(vote_result(row(true, true, true, true)), 'all agreed · all wrong');
+        assert.equal(vote_result(row(true, false, true, null)), 'not counted');
+        assert.equal(vote_result(row(false, false, false, null)), 'all agreed · not counted');
+    });
+});
+
+describe('the order', () => {
+    const turn = (id: string, group: VotesRow['group'], open?: boolean) => row(true, true, false, open, { decision_id: id, group });
+    const parts = (rows: VotesRow[]) => in_sections(rows, sections_at(rows)).map((part) => [part.head, part.rows.map((r) => r.decision_id).join('')]);
+
+    test('what local models called done and Opus did not stands first, then the rest, then what is graded', () => {
+        const rows = [turn('g', 'missed', true), turn('a', 'differ'), turn('b', 'missed'), turn('c', 'agreed'), turn('d', 'missed'), turn('e', 'differ')];
+        assert.deepEqual(parts(rows), [
+            ['LOCAL MODELS SAID ✅, OPUS DID NOT', 'bd'],
+            ['MORE TURNS TO GRADE', 'ace'],
+            ['GRADED', 'g'],
+        ]);
+    });
+
+    test('a list of one kind has no heading, but for the missed ones', () => {
+        assert.deepEqual(parts([turn('a', 'differ'), turn('b', 'agreed')]), [[null, 'ab']]);
+        assert.deepEqual(parts([turn('a', 'missed')]), [['LOCAL MODELS SAID ✅, OPUS DID NOT', 'a']]);
+        assert.deepEqual(parts([]), []);
+    });
+
+    test('a turn keeps its place while it is graded', () => {
+        const rows = [turn('a', 'missed'), turn('b', 'differ')];
+        const graded = [turn('a', 'missed', true), rows[1]!];
+        assert.equal(in_sections(graded, sections_at(rows))[0]?.rows[0]?.decision_id, 'a');
+    });
+});
+
+describe('the score', () => {
+    const score = (kev: number[], all: number[]): VotesScore => ({
+        kev: {
+            turns: kev[0]!,
+            differ: { turns: kev[1]!, laya_right: kev[2]!, kev_right: kev[3]! },
+            agreed: { turns: kev[4]!, both_right: kev[5]!, both_wrong: kev[6]! },
+        },
+        all: {
+            turns: all[0]!,
+            differ: { turns: all[1]!, laya_right: all[2]!, kev_right: all[3]!, opus_right: all[4]! },
+            agreed: { turns: all[5]!, all_right: all[6]!, all_wrong: all[7]! },
+        },
+    });
+    const none = [0, 0, 0, 0, 0, 0, 0, 0];
+
+    test('is one short line for two and one for three, with the rest in its sentences', () => {
+        const lines = score_lines(LIST.score!);
+        assert.deepEqual(lines.map(({ text }) => text), ['Right: Laya 1 · Kev 2', 'Right: Laya 1 · Kev 3 · Opus 3']);
+        assert.match(lines[0]!.title, /^Laya and Kev both answered 14 turns and differ on 4\..* 5 sampled .* 1 right and 2 wrong\..*no proof/);
+        assert.match(lines[1]!.title, /^Laya, Kev and Opus all answered 10 turns and differ on 6\./);
+    });
+
+    test('has a line only once a turn where its models differ is graded', () => {
+        assert.deepEqual(score_lines(score([14, 4, 0, 0, 5, 0, 0], none)), []);
+        assert.deepEqual(score_lines(score([14, 4, 0, 1, 5, 0, 0], none)).map(({ text }) => text), ['Right: Laya 0 · Kev 1']);
+        assert.deepEqual(score_lines(score([14, 4, 0, 0, 5, 1, 0], none)), [], 'an agreed one alone says nothing of who was right');
+        assert.equal(no_score_text(score(none, none)), 'No score yet: it counts graded disagreements that Kev answered');
+        assert.match(no_score_text(null), /cannot be read/);
+    });
+
+    test('an empty list says why, and how to turn a voter on only while none is', () => {
+        const nothing = score(none, none);
+        assert.equal(votes_empty(nothing, null).head, 'NOTHING TO SHOW YET');
+        assert.match(votes_empty(nothing, voters('off', 'off')).why, /Kev and Opus are off: turn one on with the Votes button/);
+        assert.match(votes_empty(nothing, voters('unavailable', 'off')).why, / Opus is off: turn it on with the Votes button/);
+        for (const now of [null, BOTH_ON, voters('off', 'voting'), voters('unavailable', 'voting')])
+            assert.doesNotMatch(votes_empty(nothing, now).why, /Votes button/);
+        assert.match(votes_empty(score([9, 0, 0, 0, 0, 0, 0], none), null).why, /all 9 turns/);
+        assert.match(votes_empty(score([9, 2, 1, 1, 1, 1, 0], none), null).why, /aged out/);
+        assert.equal(votes_empty(null, null).head, 'THE VOTES CANNOT BE READ');
+    });
+});
+
+test('the cursor goes to the next ungraded turn below, then back to the first one above', () => {
+    const rows = (['a', 'b', 'c'] as const).map((id) => row(true, false, null, id === 'b' ? false : undefined, { decision_id: id }));
+    const next = (id: string | null, of = rows) => next_ungraded(of, id)?.decision_id ?? null;
+    assert.deepEqual([next(null), next('a'), next('c')], ['a', 'c', 'a']);
+    assert.equal(next('a', rows.slice(0, 2)), null, 'the turn just graded is not its own next');
+});
+
+test('the view has a link of its own, and the one from before Opus still opens it', () => {
+    const session = { name: 'invented-session', since: null };
+    assert.equal(laya_review_href(undefined, 'votes', { order: 'edge', session, stratum: 'sample' }), '/review.html?view=votes');
+    assert.equal(view_from_search('?view=votes'), 'votes');
+    assert.equal(view_from_search('?view=kev'), 'votes');
+    assert.equal(view_from_search('?view=other'), 'deck');
+});

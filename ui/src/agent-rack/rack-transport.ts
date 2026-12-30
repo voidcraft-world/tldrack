@@ -90,9 +90,10 @@ export type RackAction =
      *  host's owner reads it itself (`review-client.ts` `parse_reviews_command`). It crosses the transport because the
      *  document that owns the reads, and the decision secret, is the one that must send. Nothing of it reaches a pane. */
     | 'reviews'
-    /** Kev's switch, beside Settings. Session-less; `value` is the state asked for, `'on'` or `'off'`, never a toggle; the
-     *  payload owner posts it (`kev-client.ts`, `POST /plugin/laya/kev`). */
-    | 'kev'
+    /** The switches of the votes beside Laya, by Settings. Session-less; `value` is one voter and the state asked for, never a
+     *  toggle, or `'read'` when the panel is opened; the payload owner reads it itself and posts it (`votes-client.ts`,
+     *  `POST /plugin/laya/votes`). */
+    | 'votes'
     /** One press in the REPO view. Session-less; `value` is the JSON request
      *  `{verb, repo?, branch?, plan?}`, which the host's owner validates itself
      *  (`repo-owner.ts`, `repo-payload.ts::parse_repo_request`), so no hop reads it. It crosses

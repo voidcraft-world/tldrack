@@ -223,7 +223,7 @@ const AgentSessionGraph = defineAsyncComponent(() => import('./AgentSessionGraph
 // Off the first paint, like its owner: owned by `shared-memory-client.ts` — see the note there.
 const ReviewCounts = defineAsyncComponent(() => import('./ReviewCounts.vue'));
 const ReviewLine = defineAsyncComponent(() => import('./ReviewLine.vue'));
-const KevSwitch = defineAsyncComponent(() => import('./KevSwitch.vue'));
+const VotesSwitch = defineAsyncComponent(() => import('./VotesSwitch.vue'));
 const { session_view, density, session_stats } = use_rack_layout();
 /** Quick view. Closed on every mount. */
 const settings_open = ref(false);
@@ -2267,7 +2267,12 @@ onUnmounted(() => {
                         aria-hidden="true"
                     ></span>
                 </button>
-                <KevSwitch v-if="payload?.kev" :kev="payload.kev" :disabled="frozen" @press="(value) => send('kev', undefined, value)" />
+                <VotesSwitch
+                    v-if="payload?.votes"
+                    :votes="payload.votes"
+                    :disabled="frozen"
+                    @press="(value) => send('votes', undefined, value)"
+                />
                 <button
                     type="button"
                     class="fui-btn rack__icon"

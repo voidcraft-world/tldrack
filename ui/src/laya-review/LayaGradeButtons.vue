@@ -20,7 +20,7 @@
 </template>
 
 <script setup lang="ts">
-/** The five grades of one listed turn, as RECENT and KEV ≠ LAYA draw them inside a `.lr-grades` group (laya-review.css). */
+/** The five grades of one listed turn, as RECENT and MODELS DISAGREE draw them inside a `.lr-grades` group (laya-review.css). */
 import type { ReviewRecentRow } from '@tldrack/schemas/laya-review.ts';
 
 import { RECENT_VERDICTS, operator_verdict, type RecentVerdict } from './recent-model.ts';

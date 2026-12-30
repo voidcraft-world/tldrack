@@ -8,11 +8,6 @@
  * sample cards, and both are states the operator has to see.
  */
 import {
-    KEV_DIFFERENCES_MAX,
-    kevDifferencesSchema,
-    kevStatusResultSchema,
-    type KevDifferences,
-    type KevStatusResult,
     layaLabRequestSchema,
     layaVerifierResultSchema,
     layaVerifierPublishSchema,
@@ -37,6 +32,9 @@ import {
     reviewStudyRequestSchema,
     reviewStudyResultSchema,
     reviewUndoRequestSchema,
+    VOTES_LIST_MAX,
+    votesListSchema,
+    votesStatusResultSchema,
     type LayaLabResult,
     type LayaLabVerb,
     type LayaOpsState,
@@ -55,6 +53,8 @@ import {
     type ReviewStudyRequest,
     type ReviewStudyResult,
     type ReviewUndoRequest,
+    type VotesList,
+    type VotesStatusResult,
 } from '@tldrack/schemas/laya-review.ts';
 
 import { enable_plugin_hint, unmounted_plugin_hint } from '../laya-review/bridge-error.ts';
@@ -291,15 +291,15 @@ export function load_review_recent(
     return get_route('review/recent', `?${query}`, reviewRecentSchema);
 }
 
-/** Kev beside Laya: what it is doing, and how many differing turns wait for a grade. It starts nothing. */
-export function load_kev_status(): Promise<LayaCall<KevStatusResult>> {
-    return get_route('kev', '', kevStatusResultSchema);
+/** The votes beside Laya: what Kev and Opus are doing, and how many differing turns wait for a grade. It starts nothing. */
+export function load_votes_status(): Promise<LayaCall<VotesStatusResult>> {
+    return get_route('votes', '', votesStatusResultSchema);
 }
 
-/** The turns where Kev and Laya differ, the agreed sample among them, and the running score. */
-export function load_kev_differences(limit: number): Promise<LayaCall<KevDifferences>> {
-    const n = Math.max(1, Math.min(KEV_DIFFERENCES_MAX, Math.trunc(limit)));
-    return get_route('review/kev', `?limit=${n}`, kevDifferencesSchema);
+/** The turns where the models differ, the agreed sample among them, and the running score. */
+export function load_votes_list(limit: number): Promise<LayaCall<VotesList>> {
+    const n = Math.max(1, Math.min(VOTES_LIST_MAX, Math.trunc(limit)));
+    return get_route('review/votes', `?limit=${n}`, votesListSchema);
 }
 
 export function load_review_item(surface: string, key: string): Promise<LayaCall<ReviewItemResult>> {
