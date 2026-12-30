@@ -43,7 +43,7 @@ def test_each_signal_must_beat_its_own_noise_and_win_four_pairs():
         trial.samples["tail_rss_repeat"] = [12]
     result.trials[0].samples["snapshot_isolated"] = [10]
     said = audit.headline(result)
-    assert "git_cpu: signal" in said
+    assert "mirror_rss: signal" in said
     assert "tail_rss: inconclusive, 4/5" in said
     assert "snapshot: inconclusive, 3/5" in said
     assert "0 unclassified" in said
@@ -115,8 +115,48 @@ def test_no_helper_reads_input_outside_the_fixture(monkeypatch):
         audit.child()
 
 
-def test_the_launch_probe_checks_the_tree_before_padding_or_timing(tmp_path):
-    import speed
+def test_mirror_child_rejects_paths_from_input(monkeypatch, tmp_path):
+    import io
 
-    with pytest.raises(speed.SpeedError, match="outside the rack"):
-        audit.launch_cost(tmp_path, tmp_path.parent, list(audit.ARMS))
+    import review_double
+
+    monkeypatch.setattr(review_double, "sealed_root", lambda env: tmp_path)
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"arm": "../elsewhere", "plans": 40}'))
+    with pytest.raises(speed_cases.CaseError, match="unknown mirror"):
+        audit.child()
+
+
+@pytest.mark.parametrize("lose", ["", "last_write", "other_row"])
+def test_mirror_compares_the_reloaded_index_and_separates_load_from_updates(monkeypatch, tmp_path, lose):
+    import json
+
+    class Mirror:
+        def __init__(self, root):
+            self.index = root / "index.json"
+            self.rows = json.loads(self.index.read_text())["plans"]
+
+        def put(self, path, plan):
+            if lose == "last_write" and plan["title"] == "Updated 2":
+                return
+            self.rows[path]["plan"] = plan
+            if lose == "other_row":
+                self.rows = {path: self.rows[path]}
+            self.index.write_text(json.dumps({"plans": self.rows}))
+
+        def answer(self, *, version):
+            assert version == "1"
+            return {"plans": [{"path": path, "title": row["plan"]["title"]} for path, row in self.rows.items()]}
+
+    module = SimpleNamespace(MAX_PLANS=200, PlanStore=Mirror, plan_key=str)
+    monkeypatch.setitem(sys.modules, "tldrack.plans", module)
+    readings = iter([10, 12, 17])
+    monkeypatch.setattr(audit, "rss", lambda: next(readings) * audit.MIB)
+    if lose:
+        with pytest.raises(speed_cases.CaseError, match="dropped a plan or lost"):
+            audit.mirror_cost(tmp_path / "store", 2)
+    else:
+        result = audit.mirror_cost(tmp_path / "store", 2)
+        assert result["mirror_loaded"] == [2]
+        assert result["mirror_rss"] == [7]
+        assert len(result["mirror_cpu"]) == len(result["mirror_wall"]) == 3
+        assert result["mirror_size"][0] > 0

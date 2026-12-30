@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import statistics
 import subprocess
 import sys
@@ -26,12 +25,15 @@ from speed_cases import Block, Case, CaseError, Metric, Trial, percentile
 MIB = 1024 * 1024
 MESSAGES = 320
 ARMS = ("control", "repeat", "isolated")
-PRIMARY = ("git_cpu", "tail_rss", "snapshot")
+PRIMARY = ("tail_rss", "mirror_rss", "snapshot")
 MEASURES = {
-    "git_cpu": ("parent CPU per status", "ms"),
-    "git_wall": ("wall per status", "ms"),
     "tail_rss": ("resident growth after folding the live tails", "MiB"),
     "tail_cpu": ("CPU to search the same chat again", "ms"),
+    "mirror_loaded": ("resident growth immediately after loading the mirror", "MiB"),
+    "mirror_rss": ("resident growth after loading and updating the mirror", "MiB"),
+    "mirror_cpu": ("CPU to change one plan", "ms"),
+    "mirror_wall": ("time to change one plan", "ms"),
+    "mirror_size": ("index rewritten by one change", "MiB"),
     "snapshot": ("return to parsed snapshot", "ms"),
     "all_reads": ("return to all four reads complete", "ms"),
     "queue": ("snapshot before requestStart, including connect", "ms"),
@@ -43,46 +45,48 @@ def order(number: int) -> tuple[str, ...]:
     return ARMS if number % 2 else tuple(reversed(ARMS))
 
 
-def launch_cost(root: Path, tree: Path, arms: list[str]) -> dict[str, Any]:
-    """Run the dirty sweep's read in a disposable, large parent. Verify the spawn path by its audit event."""
-    expected = speed_fixture.git_in(root, tree, "status", "--porcelain")
-    env = speed_fixture.git_env(root)
-    spawned = 0
+def rss() -> int:
+    account = speed_bridge.Accounts().of(os.getpid())
+    if account is None:
+        raise CaseError("no RSS for the reader")
+    return account.rss
 
-    def heard(event: str, _args: object) -> None:
-        nonlocal spawned
-        if event == "os.posix_spawn":
-            spawned += 1
 
-    sys.addaudithook(heard)
-    accounts = speed_bridge.Accounts()
-    padding = b"x" * (400 * MIB)
-    account = accounts.of(os.getpid())
-    if not account or account.rss < len(padding):
-        raise CaseError("the launch parent was smaller than the target")
-    result: dict[str, Any] = {"parent_mib": account.rss / MIB}
-    for arm in arms:
-        samples: dict[str, list[float]] = {"git_cpu": [], "git_wall": []}
-        change = arm == "isolated"
-        for _ in range(20):
-            before = spawned
-            start, cpu = time.monotonic(), time.process_time()
-            ran = subprocess.run(
-                ["git", "--no-optional-locks", "-C", str(tree), "status", "--porcelain"],
-                executable=shutil.which("git") if change else None,
-                close_fds=not change,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=True,
-            )
-            samples["git_cpu"].append(1000 * (time.process_time() - cpu))
-            samples["git_wall"].append(1000 * (time.monotonic() - start))
-            if ran.stdout != expected or spawned - before != int(change):
-                raise CaseError("status result or launch mechanism differed from the requested one")
-        result[arm] = samples
-    return result
+def mirror_cost(root: Path, count: int) -> dict[str, list[float]]:
+    """Only the number of untouched plans varies. Load a synthetic index, then update one row using the real store."""
+    from tldrack.plans import MAX_PLANS, PlanStore, plan_key
+
+    if not 1 <= count <= MAX_PLANS:
+        raise CaseError("plan count outside the mirror capacity")
+    plan = speed_fixture.make_plan(1, speed_fixture.Spec(), "")
+    paths = [str(root / f"plan-{n}.html") for n in range(count)]
+    rows = {plan_key(path): {"path": path, "plan": plan, "synced_at": n} for n, path in enumerate(paths)}
+    index = root / "index.json"
+    root.mkdir()
+    # Serialize before measuring. A reload must create distinct Python objects even for identical text.
+    with index.open("w", encoding="utf-8") as file:
+        json.dump({"version": 1, "plans": rows}, file)
+    before = rss()
+    store = PlanStore(root)
+    loaded = rss() - before
+    wall, cpu = [], []
+    for n in range(3):
+        title = f"Updated {n}"
+        start, began = time.monotonic(), time.process_time()
+        store.put(paths[0], {**plan, "title": title})
+        cpu.append(1000 * (time.process_time() - began))
+        wall.append(1000 * (time.monotonic() - start))
+    growth = rss() - before
+    restored = PlanStore(root).answer(version="1")
+    if len(restored["plans"]) != count or speed_bridge.title_in(restored, paths[0]) != title:
+        raise CaseError("the mirror dropped a plan or lost the last update")
+    return {
+        "mirror_loaded": [loaded / MIB],
+        "mirror_rss": [growth / MIB],
+        "mirror_cpu": cpu,
+        "mirror_wall": wall,
+        "mirror_size": [index.stat().st_size / MIB],
+    }
 
 
 def tail_cost(paths: list[str], discard: bool) -> dict[str, list[float]]:
@@ -90,13 +94,6 @@ def tail_cost(paths: list[str], discard: bool) -> dict[str, list[float]]:
     from tldrack.ledger.rack_search import LiveTails
 
     tails = LiveTails()
-    accounts = speed_bridge.Accounts()
-
-    def rss() -> int:
-        account = accounts.of(os.getpid())
-        if account is None:
-            raise CaseError("no RSS for the tail reader")
-        return account.rss
 
     def read() -> int:
         hits = 0
@@ -120,8 +117,10 @@ def child() -> None:
 
     root = review_double.sealed_root(dict(os.environ))
     config = json.load(sys.stdin)
-    if "tree" in config:
-        result = launch_cost(root, Path(config["tree"]), config["arms"])
+    if "arm" in config:
+        if config["arm"] not in ARMS:
+            raise CaseError("unknown mirror experiment")
+        result = mirror_cost(root / ("mirror-" + config["arm"]), config["plans"])
     else:
         result = tail_cost([str(root / f"chat-{n}.jsonl") for n in range(config["rows"])], config["discard"])
     print(json.dumps(result))
@@ -132,7 +131,7 @@ def child() -> None:
 PAGE = r"""
 import { chromium } from 'playwright';
 const config = JSON.parse(process.argv[2]);
-const browser = await chromium.launch(config.browser);
+const browser = await chromium.launch({...config.browser, timeout: 90000});
 try {
     const page = await browser.newPage({viewport: {width: 1600, height: 1000}});
     await page.goto(config.url);
@@ -179,8 +178,10 @@ try {
 """
 
 
-def checked_json(argv: list[str], cwd: Path, source: str, env: dict[str, str] | None = None) -> dict[str, Any]:
-    ran = subprocess.run(argv, cwd=cwd, input=source, text=True, capture_output=True, env=env, check=False, timeout=60)
+def checked_json(
+    argv: list[str], cwd: Path, source: str, env: dict[str, str] | None = None, *, timeout: int = 60
+) -> dict[str, Any]:
+    ran = subprocess.run(argv, cwd=cwd, input=source, text=True, capture_output=True, env=env, check=False, timeout=timeout)
     if ran.returncode:
         raise CaseError(f"audit helper failed: {ran.stderr[-500:]}")
     return dict(json.loads(ran.stdout))
@@ -221,8 +222,6 @@ def run_audit(trial: Trial) -> None:
     def helper(**options: Any) -> dict[str, Any]:
         return checked_json([busy.product.python, str(Path(__file__).resolve())], busy.root, json.dumps(options), busy.rack.env())
 
-    git = helper(tree=str(next(iter(busy.repository.trees.values()))), arms=arms)
-    trial.observe("parent_mib", git["parent_mib"])
     rows = busy.spec.rows
     line = json.dumps({"type": "user", "timestamp": "2026-01-01T00:00:00Z", "message": {"content": "Audit " + "a" * 8192}})
     # One file on disk. The search keeps a distinct fold for every path, even for identical bytes.
@@ -231,6 +230,7 @@ def run_audit(trial: Trial) -> None:
     for index in range(rows):
         (busy.root / f"chat-{index}.jsonl").hardlink_to(source)
     chat = {arm: helper(rows=rows, discard=arm == "isolated") for arm in arms}
+    mirror = {arm: helper(arm=arm, plans=busy.spec.plans if arm == "isolated" else 200) for arm in arms}
     config = {
         "arms": arms,
         "rows": rows,
@@ -239,7 +239,7 @@ def run_audit(trial: Trial) -> None:
     }
     meter = speed_bridge.Meter(speed_bridge.bridge_pid(busy.rack), speed_bridge.tmux_pid(busy))
     with busy.bursts() as traffic, meter as spent:
-        page = checked_json(["node", "--input-type=module", "-", json.dumps(config)], speed_browser.UI, PAGE)
+        page = checked_json(["node", "--input-type=module", "-", json.dumps(config)], speed_browser.UI, PAGE, timeout=120)
     trial.observe("bridge_cpu", spent.rate("bridge"))
     trial.observe("bridge_rss", spent.bridge_rss / MIB)
     trial.observe("sampler_cpu", spent.rate("sampler"))
@@ -247,7 +247,7 @@ def run_audit(trial: Trial) -> None:
     trial.count("hooks_refused", len(traffic.refused))
     trial.count("late_bursts", traffic.late)
     for arm in arms:
-        for group in (git, chat, page):
+        for group in (chat, mirror, page):
             for name, values in group[arm].items():
                 for value in values:
                     trial.observe(f"{name}_{arm}", value)
@@ -298,7 +298,6 @@ CASE = Case(
         Metric("bridge_cpu", "bridge during the page replay", "ms/s"),
         Metric("bridge_rss", "bridge peak sampled RSS", "MiB"),
         Metric("sampler_cpu", "accounting overhead during the page replay", "ms/s"),
-        Metric("parent_mib", "resident launch parent", "MiB"),
         *(Metric(f"{name}_{arm}", what, unit) for name, (what, unit) in MEASURES.items() for arm in ARMS),
     ),
     counters=("late_bursts",),
