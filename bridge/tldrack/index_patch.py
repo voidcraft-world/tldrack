@@ -1260,6 +1260,11 @@ INJECTED_SCRIPT = (
        ttyd's listeners on it are gone before the next one exists. What it printed is wiped twice: at
        once, and again behind whatever of it xterm had not drawn yet.
 
+       WHAT A SESSION LEAVES IN THE TERMINAL goes with it. xterm's reset clears the screen, the scrollback,
+       the selection, every mode and the mouse reporting. It does not clear the colours a program set
+       (OSC 4, 10, 11, 12), nor the shape and the blink of its cursor, which xterm keeps with its options:
+       WIPE and `cursor` put those back.
+
        KEYS TYPED BEFORE THE SESSION ANSWERS are kept, and sent once it prints: before that, the pane
        belongs to the shell that starts it. The ones typed while there is no socket are kept only when the
        rack says `typed`, which it does when the operator pressed this session's row. So keys meant for a
@@ -1277,6 +1282,8 @@ INJECTED_SCRIPT = (
     var live = null;   // the socket in use: { socket, from, keys, answered }
     var next = null;   // a switch that has no socket yet: { keys, at, stop }
     var quiet = null;  // the switch that ttyd's overlay says nothing about
+    var WIPE = '\x1bc\x1b]104\x07\x1b]110\x07\x1b]111\x07\x1b]112\x07';
+    var cursor = null; // its shape and blink before any session printed
 
     function first_byte(data) {
         if (data instanceof ArrayBuffer) return new Uint8Array(data)[0];
@@ -1342,7 +1349,9 @@ INJECTED_SCRIPT = (
             }, 0);
         });
         socket.addEventListener('message', function (event) {
-            if (first_byte(event.data) === DATA) answer();
+            if (first_byte(event.data) !== DATA) return;
+            if (!cursor && window.term) cursor = { style: window.term.options.cursorStyle, blink: window.term.options.cursorBlink };
+            answer();
         });
         socket.addEventListener('close', function () {
             if (mine !== live) return;
@@ -1374,7 +1383,11 @@ INJECTED_SCRIPT = (
         next = quiet = begin_switch(term, typed);
         quiet_overlay(term);
         term.reset();
-        term.write('\x1bc');
+        term.write(WIPE, function () {  // behind all of the last session, before any of the next
+            if (!cursor) return;
+            term.options.cursorStyle = cursor.style;
+            term.options.cursorBlink = cursor.blink;
+        });
         if (typed) term.focus();
         if (!left) return;  // two switches in a row: the socket ttyd is about to open is for this one
         if (left.from) left.from.stop();

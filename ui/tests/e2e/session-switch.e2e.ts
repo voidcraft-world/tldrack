@@ -348,6 +348,38 @@ describe('a session switch', () => {
             assert.deepEqual([read(HERE), read(THERE)], ['bbbb', '']);
         });
 
+        test('nothing a session set in the terminal is there for the next one', async () => {
+            await select_row(timed, THERE);
+            const frame = await terminal_ready(timed, THERE);
+            const state = () => frame.evaluate(() => {
+                const { term } = window as unknown as { term: any };
+                return {
+                    cursor: [term.options.cursorStyle, term.options.cursorBlink, term._core._themeService.colors.cursor.css],
+                    modes: [term.modes.mouseTrackingMode, term.modes.bracketedPasteMode, term.modes.applicationCursorKeysMode, term.modes.sendFocusMode],
+                    buffer: [term.buffer.active.type, term.buffer.active.baseY], selected: term.getSelection(),
+                };
+            });
+            const own = await state();
+            await frame.evaluate(() => new Promise<void>((done) => {
+                const { term } = window as unknown as { term: any };
+                term.write(`\x1b[?1049l${'line\r\n'.repeat(200)}\x1b[5 q\x1b]12;#ff0000\x07\x1b[?1003h\x1b[?2004h\x1b[?1h\x1b[?1004h`, () => { term.selectAll(); done(); });
+            }));
+            const left = await state();
+            assert.deepEqual([left.cursor[0], left.modes, left.selected.length > 0], ['bar', ['any', true, true, true], true]);
+            assert.ok(left.cursor[2] !== own.cursor[2] && (left.buffer[1] as number) > 0);
+            held.socket = 1_200; // so that what is read is the wipe, before the next session says anything
+            try {
+                await select_row(timed, HERE);
+                await eventually('the terminal is wiped', async () => {
+                    const now = await state();
+                    return JSON.stringify(now) === JSON.stringify({ cursor: own.cursor, modes: ['none', false, false, false], buffer: ['normal', 0], selected: '' });
+                });
+            } finally {
+                held.socket = 0;
+            }
+            await terminal_ready(timed, HERE);
+        });
+
         test('what holds ttyd back is in the part it belongs to, and in no other', async () => {
             const HELD = 1_200;
             await turn(true);

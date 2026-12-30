@@ -16,7 +16,7 @@ pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not i
 
 PAGE = r"""
 const sockets = [], posts = [], overlays = [], listeners = {};
-const asked = [];
+const asked = [], written = [];
 let reloads = 0, resets = 0, clock = 1000;
 Date.now = () => clock;
 const timers = [];
@@ -34,7 +34,7 @@ const key_listeners = new Set(), data_listeners = new Set();
 const on = (set) => (fn) => { set.add(fn); return {dispose(){ set.delete(fn); }}; };
 const overlay = new (class { showOverlay(text) { overlays.push(text); } })();
 const term = {options:{}, cols:80, rows:24, _addonManager:{_addons:[{instance:overlay}]}, onKey:on(key_listeners), onData:on(data_listeners),
-    reset(){ resets++; }, write(){}, focus(){}, attachCustomKeyEventHandler(){}};
+    reset(){ resets++; }, write(data, done){ written.push(data); if (done) done(); }, focus(){}, attachCustomKeyEventHandler(){}};
 const press = (keys) => { for (const key of keys) { for (const fn of key_listeners) fn({key}); for (const fn of data_listeners) fn(key); } };
 global.window = {location:{href:'http://localhost:7681/?arg=attach%3Aa&fontSize=18', pathname:'/', set hash(value){ this.href = this.href.split('#')[0] + '#' + value; }, reload(){ reloads++; }}, WebSocket:Socket, term,
     parent:{postMessage(data){ posts.push(data); }}, innerHeight:800, dispatchEvent(){}, addEventListener(type, fn){ (listeners[type] ||= []).push(fn); }};
@@ -146,6 +146,41 @@ def test_a_session_that_answers_late_gets_no_old_keys():
     assert page(UP + steps, "keys(1)") == "l"
     # The same with nothing printed at all: what is typed from then on is sent.
     assert page(UP + steps.replace("says(sockets[1], 'b$ ')", "tick()"), "keys(1)") == "l"
+
+
+def test_the_cursor_and_the_colours_of_the_last_session_go_with_it():
+    # xterm's own reset leaves these. What it does clear is asked of the real one: session-switch.e2e.ts.
+    own = "Object.assign(term.options, {cursorStyle:'block', cursorBlink:false});" + UP
+    steps = own + "Object.assign(term.options, {cursorStyle:'bar', cursorBlink:true}); turn_to('b');"
+    assert page(steps, "[term.options.cursorStyle, term.options.cursorBlink, written]") == [
+        "block",
+        False,
+        ["\x1bc\x1b]104\x07\x1b]110\x07\x1b]111\x07\x1b]112\x07"],
+    ]
+
+
+def test_a_switch_that_fails_half_way_gives_its_keys_to_nobody():
+    # The socket for `b` never opens. ttyd then waits for Enter, and the one it opens is `b`'s again.
+    failed = UP + "turn_to('b'); press('rm x'); token(); press('y'); drop(sockets[1], 1006); press('z');"
+    again = failed + "token(); open(sockets[2]); says(sockets[2], 'b$ '); press('k');"
+    assert page(again, "[args(), keys(0), keys(1), keys(2)]") == [["attach:a", "attach:b", "attach:b"], "", "", "k"]
+    # Turned back to `a` instead: nothing of what was typed for `b` comes along.
+    back = failed + "turn_to('a'); token(); open(sockets.at(-1)); says(sockets.at(-1), 'a$ ');"
+    assert page(back, "[keys(0), keys(1), keys(sockets.length - 1), reloads]") == ["", "", "", 1]
+
+
+def test_a_session_that_ends_during_the_switch_takes_its_keys_with_it():
+    ended = UP + "turn_to('b'); press('ls'); token(); open(sockets[1]); press('x'); drop(sockets[1], 1000);"
+    back = ended + "turn_to('a');"
+    assert page(back, "[keys(0), keys(1), reloads, sockets.length]") == ["", "", 1, 2]
+
+
+def test_a_paste_during_a_switch_reaches_the_new_session_or_nobody():
+    # A paste is terminal data and no key: with no socket yet it goes nowhere, and after that it waits like a key.
+    paste = "const paste = (text) => { for (const fn of data_listeners) fn(text); };"
+    steps = UP + paste + "turn_to('b'); paste('early'); token(); open(sockets[1]); paste('late'); const held = keys(1);"
+    assert page(steps + "says(sockets[1], 'b$ ');", "[keys(0), held, keys(1)]") == ["", "", "late"]
+    assert page(steps + "turn_to('c'); token(); open(sockets[2]); says(sockets[2], 'c$ ');", "[0,1,2].map(keys)") == ["", "", ""]
 
 
 def test_a_dropped_socket_comes_back_to_the_session_the_page_shows():
