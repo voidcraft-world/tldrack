@@ -1,10 +1,16 @@
-# TLDRack
+<h1 align="center">Run&nbsp;more&nbsp;agents. Read&nbsp;fewer&nbsp;answers.</h1>
 
-**Run more agents. Read fewer answers.** TLDRack puts your Claude Code and Codex sessions in one
-browser tab. Watch a coordinator work through a plan with its workers, run a playbook across
-projects, or open a single terminal. Laya, an optional local model, flags replies that need a look.
+<p align="center">TLDRack brings Claude Code and Codex into one browser tab. Laya flags replies that need you.</p>
 
-[Quickstart](#quickstart) · [How it works](#how-it-works) · [Reading the rack](#reading-the-rack) · [Playbooks](#playbooks) · [Local review](#local-review)
+<p align="center">
+  <a href="docs/architecture.svg"><img src="docs/architecture.svg" width="900" alt="How TLDRack works. Hooks connect tmux sessions to the local bridge. Laya scores finished turns. Name corrections feed back into session labels, turn grades fine-tune Laya locally, and lessons from findings and reviews guide future runs across the harness."></a>
+</p>
+
+Give a coordinator a plan, run a playbook across projects, or jump into any agent’s terminal.
+Use **FINDINGS** and **REVIEWS** to spot recurring problems. [Keep a lesson](bridge/README.md#lead-lessons)
+for future workers or turn it into a project test or a hook in the harness.
+
+[Quickstart](#quickstart) · [Rack guide](#reading-the-rack) · [Playbooks](#playbooks) · [Laya](#local-review)
 
 <table>
   <tr><th colspan="2">The rack</th></tr>
@@ -30,20 +36,6 @@ Click an image to open it at full size. These sessions use optional features and
 The screenshots shorten one playbook title and two local paths.
 
 [ROC methods and caveats](docs/VERIFIER.md) · [Image workflow](.claude/skills/readme-images/SKILL.md)
-
-## How it works
-
-Each agent runs in a tmux session. Hooks tell the local bridge when an agent starts work, asks a
-question or finishes a turn. The rack shows who needs an answer and lets you jump into that terminal.
-
-<p align="center">
-  <a href="docs/architecture.svg"><img src="docs/architecture.svg" width="900" alt="Agent hooks feed the local bridge. Laya scores finished turns. You can correct session names, grade replies to fine-tune Laya locally and keep lessons for future runs."></a>
-</p>
-
-You can correct session names and grade finished turns. A third, optional feedback loop helps
-improve the project and the agent harness. **FINDINGS** collects problems agents spot as they work,
-and **REVIEWS** gives you a second opinion on a change. If workers keep missing the same check,
-you can [keep a lesson](bridge/README.md#lead-lessons) for future runs or turn it into a test or hook.
 
 ## Quickstart
 
