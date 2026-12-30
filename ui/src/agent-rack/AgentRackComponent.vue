@@ -135,6 +135,7 @@ import {
 } from '../config/icons.ts';
 import { open_laya_review } from '../laya-review/open.ts';
 import { create_office_relay } from '../engine/terminal/agent-office-link.ts';
+import { usage_age_label } from '../engine/terminal/usage-age.ts';
 import TaskGroupBar from './TaskGroupBar.vue';
 import FamilyFoldLine from './FamilyFoldLine.vue';
 import ClosedSessionButton from './ClosedSessionButton.vue';
@@ -1080,11 +1081,6 @@ function resets_label(epoch: number | null | undefined): string {
     if (typeof epoch !== 'number') return '';
     const at = new Date(epoch * 1000);
     return ` · resets ${at.toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`;
-}
-
-function usage_age_label(age: number | undefined): string {
-    if (typeof age !== 'number' || age < 120) return '';
-    return age < 7200 ? ` · as of ${Math.round(age / 60)}m ago` : ` · as of ${Math.round(age / 3600)}h ago`;
 }
 
 /** "a new A session", or the legacy bridge's bare shell. */

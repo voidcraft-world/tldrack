@@ -72,6 +72,7 @@ import {
 } from './device-readout.ts';
 import type { DevicesHistory } from './device-history.ts';
 import type { RepoSlot } from './repo-payload.ts';
+import { steady_usage_age } from './usage-age.ts';
 
 /**
  * A managed git worktree, as `GET /plugin/worktree/state` reports it.
@@ -1144,7 +1145,12 @@ export function build_rack_payload(input: RackViewInput): RackPayload {
     const attach_only = attach_only_with_profiled(input.attach_only, sessions, input.pending_profiled ?? null);
     if (attach_only !== undefined) payload.attach_only = attach_only;
     if (input.access !== undefined) payload.access = input.access;
-    if (input.profiles !== undefined) payload.profiles = input.profiles;
+    if (input.profiles !== undefined) {
+        // The age in the steps it is drawn in: owned by usage-age.ts — see the note there.
+        payload.profiles = input.profiles.map((profile) =>
+            profile.usage ? { ...profile, usage: { ...profile.usage, age_seconds: steady_usage_age(profile.usage.age_seconds) } } : profile
+        );
+    }
     if (input.launch_pick !== undefined) payload.launch_pick = input.launch_pick;
     if (input.next_step_mode !== undefined) payload.next_step_mode = input.next_step_mode;
     if (input.launch_notice !== undefined) payload.launch_notice = input.launch_notice;
