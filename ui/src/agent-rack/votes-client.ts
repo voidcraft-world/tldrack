@@ -5,7 +5,7 @@
  *
  * WHEN IT ASKS. Nothing on the rack waits for this answer, so there is one slow timer:
  *   - once at the start, when the operator comes back to the page, when the bridge's plugins change (`refresh`), and when the
- *     panel is opened (`VOTES_READ`);
+ *     panel is opened (`VOTES_READ`), and when a grade landed on the review page (`votes-channel.ts`);
  *   - every VOTES_POLL_MS while a voter can run here and the page is on screen.
  *
  * NOTHING AT ALL WHERE NEITHER CAN RUN. Both `unavailable`, a bridge from before the route and a rack with no Laya plugin give
@@ -37,6 +37,7 @@ import {
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 import { decision_secret_cache, decision_secret_headers, with_decision_secret } from './decision-secret.ts';
 import { watch_page_return } from './page-return.ts';
+import { on_votes_graded } from './votes-channel.ts';
 import type { BaseUrl, FetchImpl } from './worktree-client.ts';
 
 export const VOTES_ROUTE = '/plugin/laya/votes';
@@ -211,6 +212,9 @@ export function create_votes_owner(deps: VotesOwnerDeps): VotesOwner {
     const stop_return = watch_page_return((how) => {
         if (how === 'visible') void read();
     });
+    const stop_graded = on_votes_graded(() => {
+        if (visible() && view()) void read();
+    });
     void read();
 
     return {
@@ -230,6 +234,7 @@ export function create_votes_owner(deps: VotesOwnerDeps): VotesOwner {
             turn += 1;
             clearTimeout(timer);
             stop_return();
+            stop_graded();
         },
     };
 }

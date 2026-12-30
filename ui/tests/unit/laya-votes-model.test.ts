@@ -7,6 +7,10 @@ import { votesListSchema, type VotesRow, type VotesScore } from '@tldrack/schema
 
 import {
     all_answers,
+    grade_text,
+    graded_text,
+    sending_text,
+    stays_in_sight,
     in_sections,
     next_ungraded,
     no_score_text,
@@ -99,6 +103,28 @@ describe('the order', () => {
         const rows = [turn('a', 'missed'), turn('b', 'differ')];
         const graded = [turn('a', 'missed', true), rows[1]!];
         assert.equal(in_sections(graded, sections_at(rows))[0]?.rows[0]?.decision_id, 'a');
+    });
+});
+
+describe('what a graded turn says', () => {
+    const rows = LIST.rows.slice(0, 5).map((row) => ({ ...row, operator: null }));
+    const graded = (answer: Partial<NonNullable<VotesRow['operator']>>) => ({ band: 'done' as const, operator: { answer_id: 'a', answer: 'agree', open: false, ...answer } as VotesRow['operator'] });
+
+    test('the grade in words, without the mark of its button', () => {
+        assert.equal(grade_text(rows[0]!), null);
+        const said = [graded({}), graded({ needs: 'read' }), graded({ open: true, needs: 'running' }), graded({ open: true, needs: 'you' }), graded({ open: true }), graded({ answer: 'skip', open: null })];
+        assert.deepEqual(said.map(grade_text), ['DONE', 'READ', 'RUNNING', 'NEEDS YOU', 'OPEN', 'SKIP'].map((word) => `✓ You: ${word}`));
+        assert.deepEqual((['you', 'done'] as const).map(sending_text), ['Sending NEEDS YOU…', 'Sending DONE…']);
+    });
+
+    test('how many are graded and how many wait', () => {
+        assert.equal(graded_text(rows), `0 graded · ${rows.length} to grade`);
+        assert.equal(graded_text([...rows, graded({})]), `1 graded · ${rows.length} to grade`);
+    });
+
+    test('it stays in sight above a next one that is near below it', () => {
+        const [a, b, , , e] = rows.map(({ decision_id }) => decision_id) as [string, string, string, string, string];
+        assert.deepEqual([stays_in_sight(rows, a, b), stays_in_sight(rows, a, e), stays_in_sight(rows, b, a)], [true, false, false]);
     });
 });
 

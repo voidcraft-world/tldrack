@@ -89,7 +89,7 @@
             :refresh="votes_refresh"
             :explain="prefs.explain"
             :embedded="embedded"
-            @graded="load_votes"
+            @graded="on_votes_grade"
         />
 
         <template v-else>
@@ -438,7 +438,10 @@
                         with a few where they agree mixed in. An extra vote draws no mark on the rack and trains nothing: only your grades
                         are labels. Every answer is in sight while you grade, so the score is a guide and no proof.
                     </p>
-                    <p><strong>Keys:</strong> D done · B read · R running · N needs you · S skip · U undo · J/K move · Enter fold.</p>
+                    <p>
+                        <strong>Keys:</strong> D done · B read · R running · N needs you · S skip · U undo · J/K move · Enter open or close
+                        · Esc close.
+                    </p>
                 </template>
                 <template v-if="view === 'deck'">
                     <p><strong>The kinds of card</strong> (DEAL deals one kind; ALL mixes them):</p>
@@ -513,6 +516,7 @@ import {
     post_review_undo,
 } from '../decide/laya-review-client.ts';
 import { local_access_state, unlock_local_access } from '../engine/terminal/local-network-gate.ts';
+import { say_votes_graded } from '../agent-rack/votes-channel.ts';
 import LayaReadText from './LayaReadText.vue';
 import LayaDownState from './LayaDownState.vue';
 import LayaExampleButton from './LayaExampleButton.vue';
@@ -817,6 +821,12 @@ async function load_votes(): Promise<void> {
     if (!absent) return;
     votes.value = null;
     if (view.value === 'votes') set_view('deck');
+}
+
+/** A grade or an undo landed in MODELS DISAGREE: the count moves here and on the rack. */
+function on_votes_grade(): void {
+    say_votes_graded();
+    void load_votes();
 }
 
 function set_order(next: ReviewRecentOrder): void {

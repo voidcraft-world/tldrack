@@ -1,11 +1,12 @@
 /** The votes beside Laya, drawn: the rack's button and its panel, and the MODELS DISAGREE view with its grades, undo and score.
  *  Every turn is invented. */
-import { flushPromises, mount } from '@vue/test-utils';
+import { flushPromises, mount, type DOMWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { VotesRow, VotesScore } from '@tldrack/schemas/laya-review.ts';
 import fixture from '../../../schemas/tests/fixtures/votes.json';
 import VotesSwitch from '../../src/agent-rack/VotesSwitch.vue';
 import type { VoterStatuses, VotesView } from '../../src/agent-rack/votes-client.ts';
+import { on_votes_graded } from '../../src/agent-rack/votes-channel.ts';
 import { relock_local_access, unlock_local_access } from '../../src/engine/terminal/local-network-gate.ts';
 import LayaReviewDeck from '../../src/laya-review/LayaReviewDeck.vue';
 import LayaVotesList from '../../src/laya-review/LayaVotesList.vue';
@@ -144,7 +145,8 @@ function bridge(voters = voters_of('waiting_for_batch', 'waiting_for_batch'), ro
             agreed: { turns: 1, all_right: right([0, 1, 2], 0, true), all_wrong: right([0, 1, 2], 0, true, false) },
         },
     });
-    const bridge_state = { down: false };
+    /** `held`: the next write waits for it. `refuses`: the next write is refused with these words. */
+    const bridge_state: { down: boolean; held: Promise<void> | null; refuses: string | null } = { down: false, held: null, refuses: null };
     vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
         const route = new URL(input).pathname.replace('/plugin/laya/', '');
         const body = init?.body ? JSON.parse(String(init.body)) : null;
@@ -156,6 +158,10 @@ function bridge(voters = voters_of('waiting_for_batch', 'waiting_for_batch'), ro
         if (route === 'review/votes') {
             if (bridge_state.down) return Response.json({ error: 'broken' }, { status: 500 });
             return Response.json({ ...envelope, rows: live(), total: rows.length, score: score(), sources: {}, generated_at: first.at });
+        }
+        if (body) await bridge_state.held;
+        if (body && bridge_state.refuses) {
+            return Response.json({ v: 1, ok: false, message: bridge_state.refuses, code: 'busy', answer: null, card: null }, { status: 503 });
         }
         if (route === 'review/answer') {
             const open = body.answer === 'skip' ? null : (body.answer === 'agree') === body.reference_open;
@@ -188,8 +194,8 @@ async function list(voters = voters_of('waiting_for_batch', 'waiting_for_batch')
         window.dispatchEvent(new KeyboardEvent('keydown', { code }));
         await flushPromises();
     };
-    const lines = () => view.findAll('.lr-turn').map((row) => row.text());
-    const on = () => view.findAll('.lr-turn').findIndex((row) => row.classes('lr-turn--on'));
+    const lines = () => view.findAll('.kl-turn').map((row) => row.text());
+    const on = () => view.findAll('.kl-turn').findIndex((row) => row.classes('kl-turn--open'));
     const writes = () => calls.filter(({ body }) => body !== null);
     return { view, calls, bridge_state, key, lines, on, writes };
 }
@@ -198,7 +204,7 @@ test('each turn shows all three answers, what Opus alone doubted stands first, a
     const { view, lines, on, key } = await list();
     expect(view.text()).toContain('No score yet');
     expect(view.findAll('.kl-head').map((head) => head.text())).toEqual(['LOCAL MODELS SAID ✅, OPUS DID NOT', 'MORE TURNS TO GRADE']);
-    expect(view.findAll('.kl-part').map((part) => part.findAll('.lr-turn').length)).toEqual([1, 2]);
+    expect(view.findAll('.kl-part').map((part) => part.findAll('.kl-turn').length)).toEqual([1, 2]);
     expect(on()).toBe(0);
     expect(lines()[0]).toMatch(/Laya\s*✅.*Kev\s*✅.*Opus\s*not ✅/s);
     expect(lines()[1]).toMatch(/Laya ✅.*Kev ✅.*Opus ✅/s);
@@ -215,7 +221,7 @@ test('the page’s keys grade, the score follows, and undo takes the last one ba
     expect(on()).toBe(1);
     expect(view.text()).toContain('Right: Laya 0 · Kev 0 · Opus 1');
     expect(lines()[0]).toContain('Opus right');
-    expect(view.findAll('.kl-part')[0]!.findAll('.lr-turn'), 'it keeps its place').toHaveLength(1);
+    expect(view.findAll('.kl-part')[0]!.findAll('.kl-turn'), 'it keeps its place').toHaveLength(1);
     await key('KeyR');
     expect(lines()[1]).toContain('all agreed · all wrong');
     expect(on()).toBe(2);
@@ -242,6 +248,8 @@ test('the page’s keys grade, the score follows, and undo takes the last one ba
 });
 
 test('a press grades too, a changed mind takes the first answer back, and a refresh keeps the turn being read', async () => {
+    let now = 5000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
     const { view, on, writes, calls } = await list();
     await view.get('[data-verdict="done"].lr-grade').trigger('click');
     await flushPromises();
@@ -249,14 +257,141 @@ test('a press grades too, a changed mind takes the first answer back, and a refr
     await flushPromises();
     expect(on()).toBe(0);
     await view.get('[data-verdict="you"].lr-grade').trigger('click');
+    expect(writes(), 'the second tap of a double tap on the header is no grade').toHaveLength(1);
+    now += 1000;
+    await view.get('[data-verdict="you"].lr-grade').trigger('click');
     await flushPromises();
     expect(writes().map(({ route }) => route)).toEqual(['review/answer', 'review/undo', 'review/answer']);
-    const reading = () => view.get('.lr-turn--on').attributes('data-id');
+    const reading = () => view.get('.kl-turn--open').attributes('data-id');
     const before = { at: reading(), reads: calls.length };
     await view.setProps({ refresh: 1 });
     await flushPromises();
     expect(calls.length).toBeGreaterThan(before.reads);
     expect(reading()).toBe(before.at);
+});
+
+const chip = (row: DOMWrapper<Element>) => row.get('.kl-row__state').text();
+
+test('one button opens a turn and closes it, and stays the same button in the same place', async () => {
+    const { view, on, key, writes, lines } = await list();
+    const header = view.findAll<HTMLButtonElement>('.kl-row')[0]!;
+    const said = header.text();
+    expect([on(), header.attributes('aria-expanded')]).toEqual([0, 'true']);
+    expect(view.find(`#${header.attributes('aria-controls')}`).exists()).toBe(true);
+    header.element.focus();
+    await header.trigger('click');
+    await flushPromises();
+    expect([on(), header.attributes('aria-expanded'), header.attributes('aria-controls')]).toEqual([-1, 'false', undefined]);
+    expect(view.findAll('.kl-row')[0]!.element, 'never drawn anew').toBe(header.element);
+    expect(header.text(), 'the same words').toBe(said);
+    expect(document.activeElement).toBe(header.element);
+    expect(view.find('.lr-grades').exists(), 'no grade bar').toBe(false);
+    for (const code of ['KeyD', 'KeyB', 'KeyR', 'KeyN', 'KeyS']) await key(code);
+    expect(writes(), 'and no grade key').toEqual([]);
+
+    await view.setProps({ refresh: 1 });
+    await flushPromises();
+    expect(on(), 'a re-read opens none').toBe(-1);
+    expect(lines()).toHaveLength(3);
+    await header.trigger('click');
+    await flushPromises();
+    expect(on()).toBe(0);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape' }));
+    await flushPromises();
+    expect([on(), document.activeElement]).toEqual([-1, header.element]);
+    view.unmount();
+});
+
+test('with every turn closed J and K go on from the last one, and focus goes along', async () => {
+    const { view, on, key } = await list();
+    const headers = view.findAll<HTMLButtonElement>('.kl-row');
+    await headers[1]!.trigger('click');
+    await headers[1]!.trigger('click');
+    headers[1]!.element.focus();
+    expect(on()).toBe(-1);
+    await key('KeyJ');
+    expect([on(), document.activeElement]).toEqual([2, headers[2]!.element]);
+    await key('Enter');
+    expect(on(), 'Enter closes too').toBe(-1);
+    await key('KeyK');
+    expect([on(), document.activeElement]).toEqual([1, headers[1]!.element]);
+    view.unmount();
+});
+
+test('the header says a grade is on its way, then takes it before any re-read, and gives it back on undo', async () => {
+    const { view, on, key, bridge_state, calls } = await list();
+    const turns = view.findAll('.kl-turn');
+    expect(turns.map(chip)).toEqual(['To grade', 'To grade', 'To grade']);
+    expect(view.get('.kl-counts').text()).toBe('0 graded · 3 to grade');
+    let let_go = (): void => {};
+    bridge_state.held = new Promise((resolve) => (let_go = resolve));
+    await key('KeyN');
+    expect(chip(turns[0]!)).toBe('Sending NEEDS YOU…');
+    expect([on(), view.get('.kl-counts').text()], 'nothing is claimed yet').toEqual([0, '0 graded · 3 to grade']);
+    await turns[2]!.get('.kl-row').trigger('click');
+    expect(on(), 'and no other turn opens meanwhile').toBe(0);
+    const scrolled = vi.mocked(HTMLElement.prototype.scrollIntoView).mock;
+    const reads = calls.filter(({ route }) => route === 'review/votes').length;
+    let_go();
+    await flushPromises();
+    expect(chip(turns[0]!)).toMatch(/^✓ You: NEEDS YOU\s*Opus right$/);
+    expect(turns[0]!.get('.kl-row').classes()).toContain('kl-row--graded');
+    expect(turns[0]!.get('.kl-row').attributes('data-verdict')).toBe('you');
+    expect(view.get('.kl-counts').text()).toBe('1 graded · 2 to grade');
+    expect(calls.filter(({ route }) => route === 'review/votes'), 'only the score is read again').toHaveLength(reads + 1);
+    expect(on()).toBe(1);
+    expect(scrolled.instances[0], 'the graded turn comes into view first').toBe(turns[0]!.get('.kl-row').element);
+
+    bridge_state.held = new Promise((resolve) => (let_go = resolve));
+    await key('KeyU');
+    expect(chip(turns[0]!)).toBe('Taking it back…');
+    let_go();
+    await flushPromises();
+    expect(chip(turns[0]!)).toBe('To grade');
+    expect(view.get('.kl-counts').text()).toBe('0 graded · 3 to grade');
+    view.unmount();
+});
+
+test('a grade that fails says so on the header, and the next one that lands clears it', async () => {
+    const { view, on, key, bridge_state } = await list();
+    const turns = view.findAll('.kl-turn');
+    bridge_state.refuses = 'The log is busy';
+    await key('KeyD');
+    expect(on()).toBe(0);
+    expect(turns[0]!.get('.kl-row__failed').text()).toMatch(/^Not graded: .*The log is busy/);
+    expect([chip(turns[0]!), view.get('.kl-counts').text()]).toEqual(['To grade', '0 graded · 3 to grade']);
+    bridge_state.refuses = null;
+    await key('KeyD');
+    expect(view.find('.kl-row__failed').exists()).toBe(false);
+    expect(chip(turns[0]!)).toMatch(/^✓ You: DONE\s*Laya and Kev right$/);
+    bridge_state.refuses = 'The log is busy';
+    await key('KeyU');
+    expect(turns[0]!.get('.kl-row__failed').text()).toMatch(/^Not taken back: /);
+    expect(chip(turns[0]!), 'the grade still stands').toContain('✓ You: DONE');
+    view.unmount();
+});
+
+test('an undo with every turn closed opens none', async () => {
+    const { view, on, key } = await list();
+    await key('KeyN');
+    await view.findAll('.kl-row')[1]!.trigger('click');
+    await key('KeyU');
+    expect([on(), chip(view.findAll('.kl-turn')[0]!)]).toEqual([-1, 'To grade']);
+    view.unmount();
+});
+
+test('a next turn too far below waits until the grade was seen', async () => {
+    const { view, on, key } = await list();
+    await key('KeyJ');
+    await key('KeyD');
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    await key('KeyN'); // the last turn: what is left stands above it
+    expect([on(), chip(view.findAll('.kl-turn')[2]!)]).toEqual([2, expect.stringContaining('✓ You: NEEDS YOU')]);
+    vi.advanceTimersByTime(600);
+    vi.useRealTimers();
+    await flushPromises();
+    expect(on()).toBe(0);
+    view.unmount();
 });
 
 test('an empty list is plain, and a list that cannot be read offers a retry', async () => {
@@ -268,7 +403,7 @@ test('an empty list is plain, and a list that cannot be read offers a retry', as
     await view.setProps({ refresh: 1 });
     await flushPromises();
     expect(view.findAll('button').some((b) => b.text() === 'RETRY')).toBe(true);
-    expect(view.find('.lr-turn').exists()).toBe(false);
+    expect(view.find('.kl-turn').exists()).toBe(false);
 });
 
 // ── the page around it ───────────────────────────────────────────────────────
@@ -284,12 +419,16 @@ async function page(voters: VoterStatuses) {
 }
 
 test('the view opens by its old link too, with its count, and the count follows a grade', async () => {
+    const heard = vi.fn();
+    const stop = on_votes_graded(heard);
     const { view, tab } = await page(voters_of('unavailable', 'voting'));
     expect(tab()?.text()).toBe('MODELS DISAGREE2');
     expect(tab()?.attributes('aria-pressed')).toBe('true');
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyD' }));
     await flushPromises();
     expect(tab()?.text()).toBe('MODELS DISAGREE1');
+    await vi.waitFor(() => expect(heard, 'and the rack is told').toHaveBeenCalledOnce());
+    stop();
     expect(window.location.search).toContain('view=kev');
     expect(view.text()).toContain('Right: Laya 1 · Kev 1 · Opus 0');
 });

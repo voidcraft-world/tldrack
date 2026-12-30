@@ -13,7 +13,7 @@
 import { VOTERS, type Voter, type VotesRow, type VotesScore, type VotesStatusResult } from '@tldrack/schemas/laya-review.ts';
 
 import { WORK_DONE_EMOJI } from '../config/terminal-status-flags.ts';
-import { operator_verdict } from './recent-model.ts';
+import { operator_verdict, verdict_chip, type RecentVerdict } from './recent-model.ts';
 
 const NAMES = { laya: 'Laya', kev: 'Kev', opus: 'Opus' } as const;
 type Who = keyof typeof NAMES;
@@ -66,6 +66,24 @@ export function vote_result(row: Pick<VotesRow, 'laya_checked' | 'kev' | 'opus' 
     const right = answers.filter(([, checked]) => checked !== is_open).map(([who]) => NAMES[who]);
     if (agreed) return `${every} agreed · ${every} ${right.length ? 'right' : 'wrong'}`;
     return `${right.join(' and ')} right`;
+}
+
+/** `✓ You: NEEDS YOU`, the chip of a graded turn; null while it has no grade. The buttons' own marks are left out: one ✓ here
+ *  says "graded", whatever the grade. */
+export function grade_text(row: Pick<VotesRow, 'band' | 'operator'>): string | null {
+    const chip = verdict_chip(row);
+    return chip ? `✓ You: ${chip.label.replace(/^[^A-Z]+/, '')}` : null;
+}
+
+/** The same grade while the bridge has not taken it yet. */
+export function sending_text(verdict: RecentVerdict): string {
+    return `Sending ${verdict === 'you' ? 'NEEDS YOU' : verdict.toUpperCase()}…`;
+}
+
+/** `3 graded · 7 to grade`, over the turns listed. */
+export function graded_text(rows: readonly Pick<VotesRow, 'operator'>[]): string {
+    const graded = rows.filter((row) => operator_verdict(row) !== null).length;
+    return `${graded} graded · ${rows.length - graded} to grade`;
 }
 
 // ── the order ────────────────────────────────────────────────────────────────
@@ -187,6 +205,16 @@ export function votes_empty(score: VotesScore | null, voters: Voters): { head: s
 }
 
 // ── the cursor ───────────────────────────────────────────────────────────────
+
+/** This many closed turns and the head of the next one fit on a phone. */
+const NEAR_ROWS = 3;
+
+/** Whether the turn just graded can stay in sight above the next one, as both are drawn. */
+export function stays_in_sight(rows: readonly Pick<VotesRow, 'decision_id'>[], graded: string, next: string): boolean {
+    const at = (id: string): number => rows.findIndex((row) => row.decision_id === id);
+    const apart = at(next) - at(graded);
+    return apart > 0 && apart <= NEAR_ROWS;
+}
 
 /** The next turn with no grade after `id`, else the first one before it; null when every listed turn has one. */
 export function next_ungraded<Row extends Pick<VotesRow, 'decision_id' | 'operator'>>(rows: readonly Row[], id: string | null): Row | null {

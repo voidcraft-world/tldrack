@@ -30,6 +30,7 @@ import { voter_rows, votes_button } from '../../src/agent-rack/votes-view.ts';
 import '../../src/agent-rack/rack-section-clients.ts';
 import { create_http_transport } from '../../src/agent-rack/rack-http-transport.ts';
 import type { RackPayload } from '../../src/agent-rack/rack-transport.ts';
+import { say_votes_graded } from '../../src/agent-rack/votes-channel.ts';
 import { settle } from '../section-rack.ts';
 
 const FIXTURE = JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/votes.json', import.meta.url), 'utf8'));
@@ -259,6 +260,21 @@ describe('when the bridge is asked', () => {
             assert.deepEqual(r.states(), ['off', 'off'], 'a voter that can run since is found when the page is come back to');
             r.owner.dispose();
         }
+    });
+
+    test('once more when a grade landed on the review page, and not while hidden', async () => {
+        const r = rack();
+        await r.asked[0]!.answer(said({}, {}, 3));
+        r.page.hidden = true;
+        say_votes_graded();
+        await new Promise((resolve) => setImmediate(resolve));
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(r.asked.length, 1);
+        r.page.hidden = false;
+        say_votes_graded();
+        for (let turn = 0; turn < 50 && r.asked.length < 2; turn++) await new Promise((resolve) => setImmediate(resolve));
+        await r.asked[1]!.answer(said({}, {}, 2));
+        assert.equal(r.owner.view()?.ungraded, 2);
     });
 
     test('a hidden page rests, and coming back reads at once', async () => {
