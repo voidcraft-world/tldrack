@@ -44,7 +44,7 @@ import json
 import os
 import shutil
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -118,13 +118,11 @@ def forget(busy: BusyRack, session: str, tree: str | None) -> None:
     git_in(busy.root, main, "branch", "-D", branch)
 
 
-def take(trial: Trial, found: Mapping[str, Any], lost: str | None = None) -> None:
-    """One finding of the driver, or the launch it asks to have taken back. `lost`: the counter that a press which reached no right
-    terminal goes to, for a case that holds two products to each other and wants the older one's failures told, not refused."""
+def take(trial: Trial, found: Mapping[str, Any], lost: Callable[[str, str], None] | None = None) -> None:
+    """One finding of the driver, or the launch it asks to have taken back. `lost` is given the metric of a press that reached no right
+    terminal, and why, by a case that holds two products to each other and wants the older one's failures told, not refused."""
     if found["kind"] == "miss" and lost is not None:
-        trial.count(lost)
-        with trial.private_file("presses-lost.txt").open("a", encoding="utf-8") as file:
-            file.write(f"{found['metric']}: {found['why']}\n")
+        lost(str(found["metric"]), str(found["why"]))
     elif found["kind"] == "launched":
         forget(trial.busy, str(found["session"]), found["tree"])
     else:
@@ -137,7 +135,7 @@ def run_terminals(
     counts: Mapping[str, int] = COUNTS,
     targets: Sequence[str] = TARGETS,
     scenes: Sequence[str] = SCENES,
-    lost: str | None = None,
+    lost: Callable[[str, str], None] | None = None,
 ) -> None:
     """The case itself, or a shorter one's share of it: fewer launches, fewer rows, one scene."""
     busy = trial.busy

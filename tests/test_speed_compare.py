@@ -55,8 +55,10 @@ FAST = [50.0, 51.0, 50.0, 51.0, 50.0]
 
 
 def test_every_row_is_a_primary_metric_so_a_run_without_it_fails():
+    """But those of a press that may have landed elsewhere: `run_presses` asks for them itself."""
     primary = {metric.name for metric in CASE.metrics if metric.primary}
-    assert primary == {row.metric for row in ROWS} and len(ROWS) == len({row.metric for row in ROWS})
+    assert primary | set(speed_compare.LANDINGS) == {row.metric for row in ROWS} and not primary & set(speed_compare.LANDINGS)
+    assert len(speed_compare.LANDINGS) == 8 and len(ROWS) == len({row.metric for row in ROWS})
     assert len(GROUPS) == 4
 
 
@@ -65,6 +67,36 @@ def test_what_the_shorter_case_asks_of_the_browser_exists_there():
     assert all(f"['{part}', () =>" in driver for part in speed_compare.BROWSER["parts"])
     assert set(speed_compare.BROWSER["counts"]) == set(speed_compare.speed_browser.COUNTS)
     assert not set(speed_compare.WORKING) & {f"speed-{n:02d}" for n in range(speed_compare.CHANGES + speed_compare.QUIET_TURNS)}
+
+
+def presses(tmp_path, monkeypatch, said: list[tuple[str, str]], timed: list[str]) -> speed_cases.Trial:
+    """A trial after `run_presses`, whose driver lost `said` and timed `timed`."""
+    trial = speed_cases.Trial(CASE, 1, None, tmp_path)
+
+    def driver(_trial, *, lost, **_shorter):
+        for metric, why in said:
+            speed_compare.speed_terminal.take(trial, {"kind": "miss", "metric": metric, "why": why}, lost)
+        for metric in timed:
+            trial.observe(metric, 5.0)
+
+    monkeypatch.setattr(speed_compare.speed_terminal, "run_terminals", driver)
+    speed_compare.run_presses(trial)
+    return trial
+
+
+def test_a_launch_that_landed_elsewhere_is_counted_and_does_not_fail_the_run(tmp_path, monkeypatch):
+    others = [metric for metric in speed_compare.LANDINGS if not metric.startswith("new_")]
+    every = speed_compare.TERMINALS["launches"]
+    trial = presses(tmp_path, monkeypatch, [("new_key_3d", "it went to another row")] * every, others)
+    assert trial.samples["new_elsewhere"] == [100.0] and trial.counters["presses_lost"] == every
+    assert not any(trial.misses.values())
+    assert "another row" in trial.private_file("presses-lost.txt").read_text(encoding="utf-8")
+
+
+def test_a_time_that_is_missing_with_no_lost_press_to_explain_it_still_fails_the_run(tmp_path, monkeypatch):
+    others = [metric for metric in speed_compare.LANDINGS if not metric.startswith("tree_key")]
+    trial = presses(tmp_path, monkeypatch, [("new_key_3d", "it went to another row")], others)
+    assert [metric for metric, whys in trial.misses.items() if whys] == ["tree_key_3d"]
 
 
 # -- the runs, in turn -------------------------------------------------------------
@@ -92,6 +124,13 @@ def test_a_round_that_fails_twice_is_kept_as_the_failure_it_is():
     blocks = {OLD: side(OLD, []), NEW: side(NEW, [])}
     speed_compare.run_round(blocks, 1, lambda name, n: result(n, 1.0, failure="gone"), lambda _line: None)
     assert not blocks[OLD].whole and len(blocks[OLD].trials) == 1
+
+
+def test_the_raw_files_of_a_run_made_again_are_kept_apart(tmp_path):
+    for name in ("run-1-pages.jsonl", "run-10-pages.jsonl"):
+        (tmp_path / name).write_text(name)
+    speed_compare.keep_apart(tmp_path, 1)
+    assert sorted(file.name for file in tmp_path.iterdir()) == ["aside-run-1-pages.jsonl", "run-10-pages.jsonl"]
 
 
 @pytest.mark.parametrize(
@@ -200,6 +239,27 @@ def test_a_wrong_result_of_the_new_product_fails_and_one_of_the_old_is_told(coun
     new.trials[4].counters[counter] = 1
     lines, code = speed_compare.table(old, new)
     assert code == 1 and "1 unresolved stale results" in lines[-1]
+
+
+@pytest.mark.parametrize(("rounds_lost", "line"), [(1, "better"), (2, "too few landed"), (5, "none landed")])
+def test_launches_that_the_old_product_lost_leave_a_row_that_claims_only_what_landed(rounds_lost, line):
+    old, new = both(STEADY, FAST)
+    for trial in old.trials[:rounds_lost]:
+        trial.samples["new_shown_3d"] = []
+        trial.counters["presses_lost"] = 3
+    lines, code = speed_compare.table(old, new)
+    row = next(one for one in lines if one.startswith("| New agent HERE"))
+    assert line in row and "MISSING" not in row and code == 0
+    assert ("%" in row) is (rounds_lost == 1)
+
+
+@pytest.mark.parametrize("metric", ["new_shown_3d", "plan_total"])
+def test_a_lost_press_excuses_its_own_rows_only(metric):
+    old, new = both(STEADY, FAST)
+    old.trials[0].samples[metric] = []
+    old.trials[0].counters["presses_lost"] = 0 if metric in speed_compare.LANDINGS else 3
+    lines, code = speed_compare.table(old, new)
+    assert code == 1 and "1 missing rows" in lines[-1]
 
 
 def test_a_count_of_wrong_results_that_a_run_never_gave_is_not_zero():

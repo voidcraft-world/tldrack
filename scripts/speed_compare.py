@@ -35,7 +35,8 @@ THE VERDICT of a row is about the p50 of each run, paired by round:
 `p95 up` is added when the p95 rose by more than the noise and a tenth, so that a longer tail is never behind a better middle.
 
 WHAT THE OLD PRODUCT GETS WRONG IS A RESULT. A press that opened another terminal, keys that another session read and a row that turned
-back are counted on both sides and told under the table, and do not fail the run.
+back are counted on both sides and told under the table, and do not fail the run. The times of a path are those of the presses that landed.
+Where fewer than 4 of 5 rounds have one on both sides, the row says `too few landed` and claims no change.
 
 A ROW IS NEVER LEFT OUT. One whose number a run lacks is MISSING and fails the table, and so does such a wrong result
 of the new product.
@@ -55,8 +56,10 @@ import statistics
 import sys
 import threading
 import time
+from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any
 
 import speed
@@ -92,7 +95,7 @@ BROWSER: dict[str, Any] = {
     },
 }
 SWITCHED = speed_terminal.TARGETS[:5]
-TERMINALS = {"rounds": 1, "launches": 2, "key_ms": speed_terminal.COUNTS["key_ms"]}
+TERMINALS = {"rounds": 1, "launches": 3, "key_ms": speed_terminal.COUNTS["key_ms"]}
 
 #: Changes of each source in the busy minute, and turns that end after it on a quiet rack.
 CHANGES = P95_SAMPLES_MIN
@@ -187,15 +190,36 @@ def run_changes(trial: Trial) -> None:
         observer.close()
 
 
+def run_presses(trial: Trial) -> None:
+    """The second part (module docstring § THE CASE). A press that landed elsewhere is counted by the path it was on."""
+    lost: Counter[str] = Counter()
+
+    def lose(metric: str, why: str) -> None:
+        lost[path_of(metric)] += 1
+        with trial.private_file("presses-lost.txt").open("a", encoding="utf-8") as file:
+            file.write(f"{metric}: {why}\n")
+
+    speed_terminal.run_terminals(trial, counts=TERMINALS, targets=SWITCHED, scenes=("3d",), lost=lose)
+    trial.count("presses_lost", lost.total())
+    trial.observe("new_elsewhere", 100 * lost["new"] / TERMINALS["launches"])
+    for metric in LANDINGS:
+        if not trial.samples[metric] and not lost[path_of(metric)]:
+            trial.miss(metric, "never observed, and no press of it was lost")
+
+
 def run_waits(trial: Trial) -> None:
     trial.observe("machine_load", os.getloadavg()[0])
-    trial.count("presses_lost", 0)
     speed_browser.run_browser(trial, BROWSER)
-    speed_terminal.run_terminals(trial, counts=TERMINALS, targets=SWITCHED, scenes=("3d",), lost="presses_lost")
+    run_presses(trial)
     run_changes(trial)
 
 
 # -- the rows ------------------------------------------------------------------
+
+
+def path_of(metric: str) -> str:
+    """The path of a terminal's metric: `switch_cold` of `switch_cold_key_3d`. Pure."""
+    return metric.rsplit("_", 2)[0]
 
 
 @dataclass(frozen=True)
@@ -209,18 +233,19 @@ class Row:
 
 GROUPS: dict[str, tuple[Row, ...]] = {
     "Agents and terminals": (
-        Row("Switch to an agent, first time: its screen", "switch_cold_shown_3d", (593,)),
-        Row("… first key it reads", "switch_cold_key_3d", (593,)),
-        Row("Switch back to it: its screen", "switch_return_shown_3d", (593,)),
-        Row("… first key it reads", "switch_return_key_3d", (593,)),
-        Row("New agent HERE: its screen", "new_shown_3d", (592, 593)),
-        Row("… first key it reads", "new_key_3d", (592, 593)),
-        Row("New worktree: its screen", "tree_shown_3d", (599, 593)),
-        Row("… first key it reads", "tree_key_3d", (599, 593)),
+        Row("Switch to an agent, first time: its screen", "switch_cold_shown_3d", (593, 611)),
+        Row("… first key it reads", "switch_cold_key_3d", (593, 611)),
+        Row("Switch back to it: its screen", "switch_return_shown_3d", (593, 611)),
+        Row("… first key it reads", "switch_return_key_3d", (593, 611)),
+        Row("New agent HERE: its screen", "new_shown_3d", (592, 593, 611)),
+        Row("… first key it reads", "new_key_3d", (592, 593, 611)),
+        Row("… presses that end on another agent", "new_elsewhere", (592, 601)),
+        Row("New worktree: its screen", "tree_shown_3d", (599, 593, 611)),
+        Row("… first key it reads", "tree_key_3d", (599, 593, 611)),
     ),
     "The page": (
         Row("Open the rack: every row", "load_cold_pair_3d", (602,)),
-        Row("… its terminal", "load_terminal_pair_3d", (602,)),
+        Row("… its terminal", "load_terminal_pair_3d", (602, 611)),
         Row("… the 3D view", "load_scene_pair_3d", (602,)),
         Row("Open PLANS: the whole list", "plans_list_pair_3d", (594, 596)),
         Row("Open PLAYBOOKS: its first card", "board_open_pair_3d", (608,)),
@@ -246,9 +271,9 @@ GROUPS: dict[str, tuple[Row, ...]] = {
         Row("Data to PLAYBOOKS, unpacked", "board_kb", (608,)),
     ),
     "The bridge, one busy minute": (
-        Row("CPU, with its commands and tmux", "cpu_all", (588, 604, 607)),
-        Row("… the bridge itself", "cpu_bridge", (604, 607)),
-        Row("… its commands", "cpu_children", (588, 607)),
+        Row("CPU, with its commands and tmux", "cpu_all", (588, 604, 607, 611)),
+        Row("… the bridge itself", "cpu_bridge", (604, 607, 611)),
+        Row("… its commands", "cpu_children", (588, 607, 611)),
         Row("… tmux", "cpu_tmux", (607,)),
         Row("Memory", "bridge_rss"),
         Row("Commands started", "commands", (588, 607)),
@@ -259,6 +284,8 @@ GROUPS: dict[str, tuple[Row, ...]] = {
     ),
 }
 ROWS = tuple(row for rows in GROUPS.values() for row in rows)
+#: The rows a run may have no number for, when every press of that path landed elsewhere.
+LANDINGS = tuple(row.metric for row in GROUPS["Agents and terminals"] if row.metric.endswith("_3d"))
 
 
 def metrics() -> tuple[Metric, ...]:
@@ -277,11 +304,12 @@ def metrics() -> tuple[Metric, ...]:
         Metric("rack_frames", "rack frames pushed to the rack's page", "/min"),
         *(Metric(f"{page}_reads", f"reads by the {page} page of what changes", "/min") for page in ("rack", "board")),
         *(Metric(f"{page}_kb", f"what the {page} page was given of it, unpacked", "KB/min") for page in ("rack", "board")),
+        Metric("new_elsewhere", "launches HERE whose terminal did not stay on the new agent", "%"),
         Metric("machine_load", "the load average as the run began", "", primary=False),
     )
     told |= {metric.name: metric for metric in own}
     rows = {row.metric for row in ROWS}
-    return tuple(replace(metric, primary=name in rows) for name, metric in told.items())
+    return tuple(replace(metric, primary=name in rows and name not in LANDINGS) for name, metric in told.items())
 
 
 CASE = Case(
@@ -338,6 +366,12 @@ def run_round(blocks: Mapping[str, Block], round_: int, once: Any, say: speed.Sa
             blocks[side].set_aside.append(result)
 
 
+def keep_apart(private: Path, round_: int) -> None:
+    """Name the raw files of a run that is made again `aside-…`, so that those of the run that counts hold nothing else."""
+    for file in private.glob(f"run-{round_}-*"):
+        file.replace(file.with_name(f"aside-{file.name}"))
+
+
 @contextlib.contextmanager
 def two_products(args: argparse.Namespace, say: speed.Say) -> Iterator[dict[str, speed_fixture.Product]]:
     base = args.base.expanduser().resolve()
@@ -365,7 +399,9 @@ def run_comparison(args: argparse.Namespace, label: str, options: speed.RackOpti
         }
 
         def once(side: str, round_: int) -> TrialResult:
-            return speed.run_trial(CASE, round_, options, products[side], store.private_dir(blocks[side]), say)
+            private = store.private_dir(blocks[side])
+            keep_apart(private, round_)
+            return speed.run_trial(CASE, round_, options, products[side], private, say)
 
         try:
             for round_ in range(1, args.runs + 1):
@@ -399,14 +435,15 @@ FRAME_MS = 1000 / 60
 
 @dataclass(frozen=True)
 class Reading:
-    """One row, read. `saving` is the median over the rounds of old less new, so above 0 is better."""
+    """One row, read. `saving` is the median over the rounds of old less new, so above 0 is better. No number: no press landed, or in
+    too few rounds on both sides to hold one to the other."""
 
     row: Row
     unit: str
-    before: tuple[float, float]
-    after: tuple[float, float]
-    saving: float
-    noise: float
+    before: tuple[float, float] | None
+    after: tuple[float, float] | None
+    saving: float | None
+    noise: float | None
     improved: int
     rounds: int
     samples: int
@@ -430,18 +467,25 @@ def verdict_of(savings: Sequence[float], noise: float, before: float, unit: str)
 
 def share(saving: float, before: float) -> str:
     """The change against the old number, or that there is none to hold it to. Pure."""
-    return f"{-100 * saving / before:+.0f} %" if before else "n/a"
+    return f"{0 - 100 * saving / before:+.0f} %" if before else "n/a"
 
 
 def read_row(row: Row, old: Block, new: Block) -> Reading | None:
-    """`row` out of the raw samples of both sides, or None when a run of either lacks it."""
+    """`row` out of the raw samples of both sides, or None when a run of either lacks it and no lost press says why."""
     sides = [[trial.samples.get(row.metric) or [] for trial in block.trials] for block in (old, new)]
-    if not all(sides) or not all(samples for side in sides for samples in side) or len(sides[0]) != len(sides[1]):
+    if not all(sides) or len(sides[0]) != len(sides[1]):
+        return None
+    lost = [bool(trial.counters.get("presses_lost")) for block in (old, new) for trial in block.trials]
+    if any(not samples and not (gone and row.metric in LANDINGS) for samples, gone in zip([*sides[0], *sides[1]], lost)):
         return None
     unit = next(metric["unit"] for metric in old.metrics if metric["name"] == row.metric)
-    medians = [[percentile(samples, 50) for samples in side] for side in sides]
-    savings = [a - b for a, b in zip(*medians)]
     pooled = [[value for samples in side for value in samples] for side in sides]
+    both = [pair for pair in zip(*sides) if all(pair)]
+    if len(both) < 0.8 * len(sides[0]):
+        ends = ((percentile(values, 50), percentile(values, 95)) if values else None for values in pooled)
+        return Reading(row, unit, *ends, None, None, 0, len(both), min(map(len, pooled)), "too few landed")
+    medians = [[percentile(samples, 50) for samples in side] for side in zip(*both)]
+    savings = [a - b for a, b in zip(*medians)]
     before, after = ((percentile(values, 50), percentile(values, 95)) for values in pooled)
     noise = noise_of(*medians)
     verdict = verdict_of(savings, noise, before[0], unit)
@@ -459,10 +503,14 @@ def number(value: float) -> str:
 
 def row_line(reading: Reading) -> str:
     few = "*" if reading.samples < P95_SAMPLES_MIN else ""
-    before, after = (f"{number(p50)} / {number(p95)}{few}" for p50, p95 in (reading.before, reading.after))
+    ends = (reading.before, reading.after)
+    before, after = (f"{number(end[0])} / {number(end[1])}{few}" if end else "none landed" for end in ends)
     prs = ", ".join(f"#{pr}" for pr in reading.row.prs) or "none"
+    what = f"{reading.row.what}, {reading.unit}"
+    if reading.saving is None or reading.noise is None or reading.before is None:
+        return f"| {what} | {before} | {after} | | | | | {reading.verdict} | {prs} |"
     change = f"{number(-reading.saving) if reading.saving else '0'} | {share(reading.saving, reading.before[0])}"
-    cells = (f"{reading.row.what}, {reading.unit}", before, after, change, number(reading.noise))
+    cells = (what, before, after, change, number(reading.noise))
     return f"| {' | '.join(cells)} | {reading.improved} of {reading.rounds} | {reading.verdict} | {prs} |"
 
 

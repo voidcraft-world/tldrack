@@ -63,7 +63,7 @@ faster. It has no baseline, gates nothing and never runs in CI:
 ```bash
 (cd ui && npm ci --ignore-scripts)    # once: a case builds the page of this checkout
 python3 scripts/speed.py --machine <label> --tldrack "uv run --project $PWD/bridge tldrack" --runs 5 --case fixture
-python3 scripts/speed.py --machine <label> --case compare    # pair the newest two blocks again, and measure nothing
+python3 scripts/speed.py --machine <label> --case compare    # print the newest table or pair again, and measure nothing
 ```
 
 Each run fills a sealed rack of its own with the same 50 rows, 250 linked worktrees, 40 plans, LEAD run and playbook
@@ -85,6 +85,11 @@ What each part of a wait is: owned by `scripts/speed_terminal.py` (see the note 
 
 `--case bridge` says where the bridge's time goes, about six minutes a run. `python3 scripts/speed_bridge.py` then prints what each
 route did in its newest block and who started which command. What it measures: owned by `scripts/speed_bridge.py`.
+
+`--case waits --base <checkout>` holds an older checkout to this one: a short share of the cases above on both, in turn, and one table of
+what the operator waits for. The older one needs its own `npm ci --ignore-scripts` in `ui/`. `--case compare` prints that table again
+from the store. The control and the verdicts: owned by `scripts/speed_compare.py` (see the note there). The table of 2026-12-29:
+[rack results](performance/rack-results.md).
 
 Every kind that needs a rack runs it sealed (§ The sealed rack). A new kind whose code is not built yet gets a
 stub workflow that passes and names the change that builds it; none is a stub today.
