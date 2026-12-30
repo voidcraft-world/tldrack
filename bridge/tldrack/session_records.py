@@ -271,6 +271,11 @@ class SessionRecordStore(SessionStateFile[dict]):
             self._ticket += 1
             return self._ticket
 
+    def unmoved_since(self, mark: int) -> bool:
+        """No route renamed or ended a session since `mark`, and none is doing it now."""
+        with self._lock:
+            return not self._moving and mark > self._moved_at
+
     @contextlib.contextmanager
     def moving_names(self) -> Iterator[None]:
         """Held by a route from before its tmux call that renames or ends a session until its

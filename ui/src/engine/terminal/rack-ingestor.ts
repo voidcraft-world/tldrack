@@ -326,6 +326,12 @@ export interface RackIngestor {
     is_polling: () => boolean;
     /** One pass, out of band. `start()` calls it so the first data is immediate. */
     tick: () => Promise<void>;
+    /**
+     * Put `augment_sessions`' rows as they are NOW into the last answer, with no request: the `+ NEW` row at the press, and
+     * its removal when the launch failed. No tracker takes a step and `on_snapshot` is not called, because the bridge said
+     * nothing new. Does nothing before the first answer, or while the bridge does not answer.
+     */
+    reaugment: () => void;
     /** Null until this port's first poll lands. Synchronous by design — two
      *  callers pull it rather than subscribe. */
     last_snapshot: () => PortSnapshot | null;
@@ -384,6 +390,8 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
     /** Consecutive answers that did not mention a tracked session — see the
      *  grace in `process`. Cleared the moment it shows up again. */
     const absences = new Map<string, number>();
+    /** The last answer's rows as the bridge gave them, and those with the owner's own rows added (`augment_sessions`). */
+    let bridge_sessions: SessionStatus[] = [];
     let raw_sessions: SessionStatus[] = [];
     let last_snapshot: PortSnapshot | null = null;
     /** /snapshot 404'd (older bridge) — use per-session /status until a re-probe succeeds. */
@@ -627,6 +635,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
     function process(incoming: SessionStatus[], reachable: boolean, extras: SnapshotExtras, pushed: boolean): void {
         const { bridge, usage, profiles, launch_pick, closed, restorable, next_step_mode, plugins } = extras;
         const flags = deps.flags();
+        bridge_sessions = incoming;
         raw_sessions = deps.augment_sessions ? deps.augment_sessions(incoming) : incoming;
         const visible = flags.hide_dead_sessions ? raw_sessions.filter(is_live) : raw_sessions;
 
@@ -754,6 +763,18 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
         deps.on_snapshot(last_snapshot, pushed);
     }
 
+    function reaugment(): void {
+        if (!last_snapshot?.reachable || !deps.augment_sessions) return;
+        raw_sessions = deps.augment_sessions(bridge_sessions);
+        const reported = new Set(bridge_sessions.map((row) => row.session));
+        const added = raw_sessions.filter((row) => !reported.has(row.session));
+        const sessions = last_snapshot.sessions.filter((row) => reported.has(row.session));
+        // A row nobody reported has no history: it reads as a new tracker does until the bridge lists it.
+        sessions.push(...added.map((row) => ({ ...row, display: display_state(trackers.get(row.session) ?? new_tracker()) })));
+        sessions.sort((a, b) => a.session.localeCompare(b.session));
+        last_snapshot = { ...last_snapshot, sessions };
+    }
+
     async function tick(): Promise<void> {
         if (stopped || tick_in_flight) return; // slow bridge — skip, don't stack
         tick_in_flight = true;
@@ -819,6 +840,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
         },
         is_polling: () => timer !== null,
         tick,
+        reaugment,
         last_snapshot: () => last_snapshot,
         known_sessions: () => raw_sessions.map((s) => s.session),
         mark_seen: (session) => {
