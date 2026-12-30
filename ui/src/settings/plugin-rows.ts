@@ -45,6 +45,7 @@ import { finished_words, in_flight, only_checking, restart_pressed } from '../up
 import { LEVEL_MARKS, type DoctorLevel } from './doctor-client.ts';
 import type { DetailLine } from './feature-rows.ts';
 import {
+    PLUGINS_GROUP,
     RESTART_COMMAND,
     waits_for_restart,
     type Feature,
@@ -54,9 +55,6 @@ import {
 } from './features-client.ts';
 import { RESTART_KEEPS } from './restart-words.ts';
 import type { StatusNote } from './status-notes.ts';
-
-/** The group the bridge files a plugin's switch under. */
-export const PLUGINS_GROUP = 'plugins';
 
 export interface PluginRow {
     /** Unique on the tab. A switch row's is its feature key; a built-in's is made here and never sent. */

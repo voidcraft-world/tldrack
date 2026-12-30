@@ -57,7 +57,7 @@
                         </button>
                     </template>
                 </div>
-                <p v-if="!visible.length" role="status">No matches. Try “font” or “launch”.</p>
+                <p v-if="!visible.length" role="status">{{ reading ? 'Searching switches…' : 'No matches. Try “font” or “launch”.' }}</p>
             </aside>
             <main id="st-panel" class="st-panel" role="tabpanel" :aria-label="current.label" tabindex="0">
                 <div>
@@ -93,7 +93,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { unlock_local_access } from '../engine/terminal/local-network-gate.ts';
 import LayoutTab from './LayoutTab.vue';
@@ -102,6 +102,7 @@ import LaunchModelsCard from './LaunchModelsCard.vue';
 import DirectoriesTab from './DirectoriesTab.vue';
 import ProfilesTab from './ProfilesTab.vue';
 import BridgeDown from './BridgeDown.vue';
+import { fetch_features, PLUGINS_GROUP } from './features-client.ts';
 import { provide_page_bridge } from './page-bridge.ts';
 import {
     LAST_TAB,
@@ -112,6 +113,7 @@ import {
     tab_from_hash,
     tab_hash,
     type SettingsTabId,
+    type SwitchTitles,
 } from './settings-tabs.ts';
 
 const icons = {
@@ -145,7 +147,27 @@ const search = ref<HTMLInputElement>();
 const selected_profile = ref('');
 const tab_id = (id: SettingsTabId): string => 'st-tab-' + id;
 const tab = ref<SettingsTabId>(requested_tab());
-const visible = computed(() => matching_tabs(query.value));
+const switches = ref<SwitchTitles>({});
+const reading = shallowRef<Promise<void>>();
+const visible = computed(() => matching_tabs(query.value, switches.value));
+
+// The panels are lazy. Read their switch names once per search, even if neither has opened.
+watch([() => !!query.value.trim(), bridge.asks], ([searching]) => {
+    if (searching && !reading.value) reading.value = read_switch_titles();
+});
+
+async function read_switch_titles(): Promise<void> {
+    const result = bridge.note(await fetch_features());
+    reading.value = undefined;
+    if (!result.ok) return;
+    const titles: SwitchTitles = {};
+    for (const { group, title } of result.data.features) {
+        const id = group === PLUGINS_GROUP ? 'plugins' : 'features';
+        (titles[id] ??= []).push(title);
+    }
+    switches.value = titles;
+}
+
 const current = computed(() => SETTINGS_TABS.find((item) => item.id === tab.value) ?? SETTINGS_TABS[0]);
 const scope = computed(() => {
     if (current.value.group === 'Launch') return 'Launch · All devices';
@@ -170,8 +192,10 @@ function show_models(id: string): void {
     selected_profile.value = id;
     select('models');
 }
-function open_first(): void {
-    if (!visible.value.length) return;
+async function open_first(): Promise<void> {
+    const requested = query.value;
+    if (!visible.value.length) await reading.value;
+    if (query.value !== requested || !visible.value.length) return;
     select(visible.value[0].id);
     void nextTick(() => document.getElementById('st-panel')?.focus());
 }

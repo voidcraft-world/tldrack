@@ -410,7 +410,8 @@ def test_the_first_frame_the_poll_and_the_hints_tell_one_count(served):
 
 
 def test_no_domain_is_advertised_before_its_writers_all_tell(served):
-    """The step that wires a domain's last writer takes its name out of here."""
+    """The step that wires a domain's last writer takes its name out of here. `plans` is advertised where a bridge has the
+    mirror (test_plans.py), and this one has none."""
     port, _broker, _hints = served
     assert read_snapshot(port)["changes"]["revs"] == {}
     assert set(CHANGE_DOMAINS) == {"plans", "lead", "worktree", "playbooks"}

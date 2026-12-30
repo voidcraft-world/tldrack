@@ -1068,3 +1068,19 @@ test('refresh asks at once when no pass is on its way, and once more after one t
     await settle();
     assert.equal(asked(), 3, 'a stopped page owes nothing');
 });
+
+test('it vouches for a domain while the bridge counts it and the poll that reads the counts runs and is answered', async () => {
+    const p = await hinted_page({ plans: 0 });
+    const vouched = () => [p.ingestor.vouches('plans'), p.ingestor.vouches('lead')];
+    assert.deepEqual(vouched(), [true, false]);
+    p.drop();
+    assert.deepEqual(vouched(), [true, false], 'the poll finds what a broken stream lost');
+    p.set_routes({ '/snapshot': () => ({ status: 503 }) });
+    await p.timed_tick();
+    assert.deepEqual(vouched(), [false, false]);
+    p.set_routes({ '/snapshot': () => ({ body: { sessions: [], changes: { epoch: EPOCH, revs: { plans: 0 } } } }) });
+    await p.timed_tick();
+    assert.deepEqual(vouched(), [true, false]);
+    p.ingestor.stop_polling();
+    assert.deepEqual(vouched(), [false, false], 'nobody reads the counts');
+});
