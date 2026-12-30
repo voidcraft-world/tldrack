@@ -325,6 +325,9 @@ export interface RackIngestor {
     is_polling: () => boolean;
     /** One pass, out of band. `start()` calls it so the first data is immediate. */
     tick: () => Promise<void>;
+    /** Something the bridge knows of changed: a pass that begins from here on. One already on its way may have left the
+     *  bridge before the change, so one more follows it, however many asked. */
+    refresh: () => void;
     /**
      * Put `augment_sessions`' rows as they are NOW into the last answer, with no request: the `+ NEW` row at the press, and
      * its removal when the launch failed. No tracker takes a step and `on_snapshot` is not called, because the bridge said
@@ -404,6 +407,8 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
     let sse_connected = false;
     let timer: ReturnType<typeof setInterval> | null = null;
     let tick_in_flight = false;
+    /** `refresh` was called since the pass on its way began. */
+    let tick_owed = false;
     let stopped = false;
     /** When the last pass began, by `now`. */
     let last_poll_ms = -Infinity;
@@ -777,12 +782,20 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
     async function tick(): Promise<void> {
         if (stopped || tick_in_flight) return; // slow bridge — skip, don't stack
         tick_in_flight = true;
-        last_poll_ms = now();
         try {
-            await poll();
+            do {
+                tick_owed = false;
+                last_poll_ms = now();
+                await poll();
+            } while (tick_owed && !stopped);
         } finally {
             tick_in_flight = false;
         }
+    }
+
+    function refresh(): void {
+        tick_owed = true;
+        void tick();
     }
 
     /** `PollRest.settled`. A session in its absence grace is waiting on an observation too. */
@@ -839,6 +852,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
         },
         is_polling: () => timer !== null,
         tick,
+        refresh,
         reaugment,
         last_snapshot: () => last_snapshot,
         known_sessions: () => raw_sessions.map((s) => s.session),

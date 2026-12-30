@@ -543,6 +543,85 @@ class TestLaunchProfiles:
         assert plugin._creates.get("feature") is None  # the session is up either way
 
 
+class TestACreateIsHinted:
+    """The pages hear when the new session is there, when its job is done and when it failed, each once `/state` says so."""
+
+    @pytest.fixture
+    def job(self, profiled, monkeypatch):
+        """`run(prompt)` walks one create on a machine that works, and gives what `/state` said of it at each hint. A test
+        breaks a step by patching it first."""
+        plugin, _profiles = profiled
+        monkeypatch.setattr(plugin, "_managed", lambda *_a: [])
+        monkeypatch.setattr("worktree.create.add_worktree", lambda *_a, **_k: None)
+        monkeypatch.setattr("worktree.create.run_bootstrap", lambda *_a, **_k: None)
+        monkeypatch.setattr("worktree.create.run_spawn", lambda *_a: (200, {"created": True}))
+        monkeypatch.setattr("worktree.create.send_prompt", lambda *_a: None)
+        heard = []
+
+        def changed(domain):
+            rows = plugin.handle_get("/state", {})[1]["worktrees"]
+            heard.append((domain, *((row["create_status"], row["create_step"]) for row in rows)))
+
+        plugin._context.changed = changed
+
+        def run(prompt=""):
+            plugin._handle_create({}, {"branch": "feature", "prompt": prompt})
+            worker = next(job for job in reversed(plugin.started) if job.name == "worktree-create-feature")
+            worker.target(*worker.args)
+            return heard
+
+        run.heard = heard
+        return run
+
+    def test_a_session_without_a_task_is_there_when_the_job_is_done(self, job):
+        assert job() == [("worktree",)], "one hint, and no create is left in the answer"
+
+    def test_a_session_with_a_task_is_hinted_before_the_typing_waits(self, job, monkeypatch):
+        at_typing = []
+        monkeypatch.setattr("worktree.create.send_prompt", lambda *_a: at_typing.extend(job.heard))
+        assert job("fix the tooltip") == [("worktree", ("creating", "prompt")), ("worktree",)]
+        assert at_typing == [("worktree", ("creating", "prompt"))]
+
+    @pytest.mark.parametrize(
+        ("broken", "answer", "step"),
+        [
+            ("add_worktree", (500, {"error": "no space left"}), "worktree"),
+            ("run_spawn", (500, {"error": "no server running"}), "session"),
+        ],
+    )
+    def test_a_failure_is_hinted_with_the_step_it_died_on(self, job, monkeypatch, broken, answer, step):
+        monkeypatch.setattr(f"worktree.create.{broken}", lambda *_a, **_k: answer)
+        assert job("a task") == [("worktree", ("error", step))]
+
+    def test_a_worker_that_crashed_is_hinted_too(self, job, monkeypatch):
+        def crash(*_a, **_k):
+            raise OSError("too many open files")
+
+        monkeypatch.setattr("worktree.create.run_bootstrap", crash)
+        assert job() == [("worktree", ("error", "bootstrap"))]
+
+    def test_a_listing_from_before_the_checkout_is_not_kept_past_it(self, profiled, monkeypatch):
+        # A page reads right after its 202, while `git worktree add` runs. Kept, that listing would hide the tree from
+        # the read the hint starts, and the pane would address the session in the form that creates one.
+        plugin, _profiles = profiled
+        listings = []
+
+        def slow_listing(_root):
+            listings.append(1)
+            if len(listings) == 1:
+                plugin._invalidate()  # a step of the create ended while git was being asked
+                return []
+            return [{"path": "/wt/feature", "branch": "feature"}]
+
+        monkeypatch.setattr("worktree.plugin.list_worktrees", slow_listing)
+        monkeypatch.setattr(plugin, "_managed", lambda records=None: list(records or []))
+        monkeypatch.setattr("worktree.pr.ahead_behind", lambda *_a: (0, 0))
+        assert plugin._git_snapshot()[1] == []
+        assert [row["branch"] for row in plugin._git_snapshot()[1]] == ["feature"]
+        plugin._git_snapshot()
+        assert len(listings) == 2, "a listing that nothing overtook is still kept"
+
+
 class TestPermissionMode:
     """`POST /create {permission_mode}` — a worker starting in the CLI's automatic-approval mode.
     The mode → CLI args mapping is the host's (tldrack `profiles.permission_args`)."""

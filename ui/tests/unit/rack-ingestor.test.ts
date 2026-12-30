@@ -1039,3 +1039,32 @@ test('reaugment puts a pending row into the last answer and takes it back, with 
     assert.equal(calls.length, answered);
     assert.equal(snapshots.length, 1);
 });
+
+test('refresh asks at once when no pass is on its way, and once more after one that is, however many asked', async () => {
+    const h = harness();
+    const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+    const waiting: (() => void)[] = [];
+    let names = ['alpha'];
+    h.set_routes({ '/snapshot': () => {
+        const body = { sessions: names.map((session) => status({ session })) }; // what is so when it is asked
+        return { body: new Promise((resolve) => waiting.push(() => resolve(body))) };
+    } });
+    const asked = (): number => h.calls.filter((path) => path === '/snapshot').length;
+    h.ingestor.refresh();
+    names = ['alpha', 'beta'];
+    void h.ingestor.tick(); // a plain tick is met by the pass that is out
+    for (let turn = 0; turn < 3; turn += 1) h.ingestor.refresh();
+    assert.equal(asked(), 1, 'one at a time');
+    waiting.shift()!();
+    await settle();
+    assert.deepEqual([asked(), h.last().sessions.length], [2, 1]);
+    waiting.shift()!();
+    await settle();
+    assert.deepEqual([asked(), h.last().sessions.length], [2, 2], 'and nothing is owed after that');
+    h.ingestor.refresh();
+    h.ingestor.refresh();
+    h.ingestor.stop();
+    waiting.shift()!();
+    await settle();
+    assert.equal(asked(), 3, 'a stopped page owes nothing');
+});
