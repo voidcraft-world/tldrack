@@ -41,6 +41,8 @@ function record_page(): void {
     const faults = { hold: '', drop: '', lost: false, repeat: '' };
     const kept = new Map<string, string>();
     let release: (() => void) | null = null;
+    /** What this page was given so far: pushed rack frames, its reads of the routes that carry changes, and their characters. */
+    const heard = { frames: 0, frame_chars: 0, reads: 0, read_chars: 0 };
     let spent = 0;
     const timed = <T>(work: () => T): T => {
         const began = now();
@@ -64,7 +66,9 @@ function record_page(): void {
             return body.worktree_trees?.some((row) => row.branch === marker && row.pr?.state === 'merged') ? {} : null;
         }
         if (source === 'plan') {
-            const row = body.plans?.find((one) => one.plan?.steps?.some((step: Rows[number]) => step.id === key && step.title === marker));
+            // Every plan whole, or the one that was asked for by its key (`bridge/tldrack/plans.py` § the smaller answers).
+            const plans = [...(body.plans ?? []), ...(body.plan ? [body.plan as unknown as Rows[number]] : [])];
+            const row = plans.find((one) => one.plan?.steps?.some((step: Rows[number]) => step.id === key && step.title === marker));
             return row ? { synced_at: row.synced_at } : null;
         }
         if (source === 'decision') {
@@ -87,6 +91,8 @@ function record_page(): void {
     };
 
     function arrived(path: string, text: string, way: 'poll' | 'stream'): void {
+        heard[way === 'stream' ? 'frame_chars' : 'read_chars'] += text.length;
+        if (way === 'stream') heard.frames += 1;
         timed(() => {
             const waiting = [...watched.values()].filter((item) => !item.sent && ROUTES[item.source] === path);
             if (!waiting.length) return;
@@ -118,6 +124,7 @@ function record_page(): void {
         if (!carries) return own_fetch(input, init);
         const during = reading.get(path) ?? 0;
         tell('poll', { path, at: now(), during });
+        heard.reads += 1;
         reading.set(path, during + 1);
         try {
             return await read_through(path, input, init);
@@ -269,6 +276,7 @@ function record_page(): void {
         freshness: {
             clock: now,
             spent: () => spent,
+            heard: () => heard,
             watch(items: Watched[]) {
                 for (const item of items) watched.set(item.token, { ...item, sent: false, ok: false, elsewhere: false });
                 soon();

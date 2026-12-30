@@ -44,7 +44,7 @@ import json
 import os
 import shutil
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -118,15 +118,26 @@ def forget(busy: BusyRack, session: str, tree: str | None) -> None:
     git_in(busy.root, main, "branch", "-D", branch)
 
 
-def take(trial: Trial, found: Mapping[str, Any]) -> None:
-    """One finding of the driver, or the launch it asks to have taken back."""
-    if found["kind"] == "launched":
+def take(trial: Trial, found: Mapping[str, Any], lost: Callable[[str, str], None] | None = None) -> None:
+    """One finding of the driver, or the launch it asks to have taken back. `lost` is given the metric of a press that reached no right
+    terminal, and why, by a case that holds two products to each other and wants the older one's failures told, not refused."""
+    if found["kind"] == "miss" and lost is not None:
+        lost(str(found["metric"]), str(found["why"]))
+    elif found["kind"] == "launched":
         forget(trial.busy, str(found["session"]), found["tree"])
     else:
         keep(trial, found)
 
 
-def run_terminals(trial: Trial) -> None:
+def run_terminals(
+    trial: Trial,
+    *,
+    counts: Mapping[str, int] = COUNTS,
+    targets: Sequence[str] = TARGETS,
+    scenes: Sequence[str] = SCENES,
+    lost: Callable[[str, str], None] | None = None,
+) -> None:
+    """The case itself, or a shorter one's share of it: fewer launches, fewer rows, one scene."""
     busy = trial.busy
     for name, value in (("scene", SCENE_CHECK), ("power", power_mode())):
         trial.condition(name, value)
@@ -138,10 +149,11 @@ def run_terminals(trial: Trial) -> None:
         "python": busy.product.python,
         "browser": browser_choice(os.environ),
         "home": HOME,
-        "targets": list(TARGETS),
+        "targets": list(targets),
         "rows": busy.spec.rows,
         "trees": sorted(str(one["path"]) for one in busy.client.need("/plugin/worktree/state")["worktree_trees"]),
-        "counts": COUNTS,
+        "counts": dict(counts),
+        "scenes": list(scenes),
     }
     with tempfile.TemporaryDirectory(prefix="speed-terminal-") as folder:
         path = Path(folder) / "config.json"
@@ -151,7 +163,7 @@ def run_terminals(trial: Trial) -> None:
         argv = [node, "--import", "./tests/register.mjs", str(DRIVER.relative_to(UI)), str(path)]
         with busy.bursts() as traffic:
             for found in findings(argv):
-                take(trial, found)
+                take(trial, found, lost)
     trial.count("late_bursts", traffic.late)
     trial.count("refused_hooks", len(traffic.refused))
 

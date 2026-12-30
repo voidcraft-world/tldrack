@@ -142,11 +142,13 @@ class RackError(RuntimeError):
 
 @dataclass(frozen=True)
 class Seal:
-    """What a caller asks of a rack beyond the default seal (module docstring § THE TIGHTER SEAL)."""
+    """What a caller asks of a rack beyond the default seal (module docstring § THE TIGHTER SEAL). `plugins_dir`: where its plugins
+    are, for a bridge of another checkout: with this one's it would be neither product."""
 
     start_dir: Path | None = None
     profiles: tuple[Mapping[str, str], ...] = (SHELL_PROFILE,)
     isolated: bool = False
+    plugins_dir: Path = PLUGINS_DIR
 
 
 # -- the seal ------------------------------------------------------------------
@@ -631,7 +633,7 @@ def _start_up(
         base = isolated_base(root, os.environ)
         Path(base["HOME"]).mkdir(parents=True, exist_ok=True, mode=0o700)
     env = sealed_env(root, port, status_port, base=base)
-    write_config(root, profiles=seal.profiles)
+    write_config(root, seal.plugins_dir, profiles=seal.profiles)
     # A selftest's outer TMUX_TMPDIR is part of its base, not of the seal: it is recorded so `stop`
     # rebuilds the very environment `up` ran in, even with the seal broken on purpose.
     outer = base.get("TMUX_TMPDIR") if base is not None else None

@@ -79,12 +79,13 @@ REGISTRY: dict[str, tuple[str, str]] = {
     "browser": ("speed_browser", "opening, typing and scrolling in Chrome"),
     "freshness": ("speed_freshness", "a change at its source to the row that shows it"),
     "audit": ("speed_audit", "paired isolations of retained chat, mirrored plans and the page return burst"),
+    "waits": ("speed_compare", "what the operator waits for, short enough to hold an older checkout to this one: --base"),
     "bridge": ("speed_bridge", "the bridge's own time: its routes, its processes and its memory"),
 }
 #: The modes: they measure nothing of their own.
 MODES = {
     "all": "every measuring case, one after another; one that is missing or fails is named and fails the run",
-    "compare": "measure nothing: pair the newest two blocks of each case that may be compared",
+    "compare": "measure nothing: the before-and-after table of the newest comparison, or without one the newest pair of each case",
 }
 
 #: What decides how every case is measured. A block's `harness` is the digest of these and of its case's own files.
@@ -275,6 +276,11 @@ class Block:
     metrics: list[dict[str, Any]]
     trials: list[TrialResult] = field(default_factory=list)
     must_be_zero: list[str] = field(default_factory=list)
+    #: Of a comparison (`speed_compare.py`): the name both its blocks share, which side this is, and the runs that did not count and
+    #: were made again.
+    comparison: str = ""
+    side: str = ""
+    set_aside: list[TrialResult] = field(default_factory=list)
     id: str = field(default_factory=lambda: secrets.token_hex(4))
     format: int = FORMAT
 
@@ -300,7 +306,8 @@ class Block:
             raise CaseError(f"not a block of format {FORMAT} (it says {known!r})")
         try:
             trials = [TrialResult(**trial) for trial in body.pop("trials")]
-            return cls(**body, trials=trials)
+            set_aside = [TrialResult(**trial) for trial in body.pop("set_aside", [])]
+            return cls(**body, trials=trials, set_aside=set_aside)
         except (KeyError, TypeError) as exc:
             raise CaseError(f"not a block of format {FORMAT}: {exc}") from exc
 

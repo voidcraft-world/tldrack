@@ -108,6 +108,9 @@ MEASURES: dict[str, tuple[str, str]] = {
     "memory_processes": ("the most that Chrome's pages and its GPU process held", "MB"),
     "memory_heap": ("the most that the rack page's JavaScript heap held", "MB"),
 }
+#: Not in every layout, or not in every run: a run without one of these is still whole.
+SCENE_MEASURES: dict[str, tuple[str, str]] = {"load_scene": ("a cold navigation to the 3D view's canvas", "ms")}
+OPENED_MEASURES: dict[str, tuple[str, str]] = {"board_open": ("a press on PLAYBOOKS to its first card", "ms")}
 #: Those of the tab that only a pair has.
 BOARD_MEASURES: dict[str, tuple[str, str]] = {
     "tabs_board_gap": ("between two frames of PLAYBOOKS while nobody touches it", "ms"),
@@ -129,8 +132,30 @@ TRACED = (
     "tabs_gap",
 )
 
-COUNTS = {"cold": 3, "warm": 3, "presses": 20, "keys": 50, "plans": 3, "turns": 30, "moves": 2, "watch_ms": 5_000}
-TRACED_COUNTS = {"cold": 1, "warm": 1, "presses": 4, "keys": 25, "plans": 1, "turns": 15, "moves": 0, "watch_ms": 3_000}
+COUNTS = {
+    "cold": 3,
+    "warm": 3,
+    "presses": 20,
+    "keys": 50,
+    "plans": 3,
+    "turns": 30,
+    "moves": 2,
+    "watch_ms": 5_000,
+    "refreshes": 2,
+    "boards": 1,
+}
+TRACED_COUNTS = {
+    "cold": 1,
+    "warm": 1,
+    "presses": 4,
+    "keys": 25,
+    "plans": 1,
+    "turns": 15,
+    "moves": 0,
+    "watch_ms": 3_000,
+    "refreshes": 2,
+    "boards": 1,
+}
 
 #: Rows that are pressed in turn, then the one that is typed in and the one that is scrolled.
 PRESSED = tuple(f"{PREFIX}{n:02d}" for n in range(6))
@@ -147,6 +172,13 @@ def metrics() -> tuple[Metric, ...]:
         for name, (what, unit) in BOARD_MEASURES.items()
         for layout in LAYOUTS
         if layout.startswith("pair")
+    ]
+    found += [
+        Metric(f"{name}_{layout}", what, unit, primary=False)
+        for measures, holds in ((SCENE_MEASURES, "_3d"), (OPENED_MEASURES, "pair_"))
+        for name, (what, unit) in measures.items()
+        for layout in LAYOUTS
+        if holds in layout
     ]
     found += [
         Metric(f"traced_{name}_{layout}", f"{MEASURES[name][0]}, with a trace on", MEASURES[name][1], primary=False)
@@ -233,7 +265,16 @@ def source_maps(page: Path) -> Path:
     if maps.is_dir():
         return maps
     node = shutil.which("node")
-    argv = [str(node), str(speed_fixture.VITE), "build", "--sourcemap", "hidden", "--outDir", str(maps), "--emptyOutDir"]
+    argv = [
+        str(node),
+        str(speed.ROOT / speed_fixture.VITE),
+        "build",
+        "--sourcemap",
+        "hidden",
+        "--outDir",
+        str(maps),
+        "--emptyOutDir",
+    ]
     ran = subprocess.run([*argv, "--logLevel", "error"], cwd=UI, capture_output=True, text=True, timeout=300, check=False)
     if ran.returncode != 0:
         raise CaseError(f"the source maps were not built: {(ran.stderr or ran.stdout).strip()[-300:]}")
@@ -340,7 +381,8 @@ def keep(trial: Trial, found: Mapping[str, Any]) -> None:
         raise CaseError(f"not a finding: {kind!r}")
 
 
-def run_browser(trial: Trial) -> None:
+def run_browser(trial: Trial, shorter: Mapping[str, Any] | None = None) -> None:
+    """The case itself, or a shorter one's share of it: `shorter` replaces keys of the driver's config (`speed-browser.ts` `Config`)."""
     node = shutil.which("node")
     if node is None:
         raise CaseError("no node to drive the browser with")
@@ -353,12 +395,14 @@ def run_browser(trial: Trial) -> None:
         trial.count(counter, 0)
     config = {
         **told,
-        "maps": str(source_maps(busy.product.page)),
         "keep": str(trial.private_file("trace-")),
         "browser": browser_choice(os.environ),
         "counts": COUNTS,
         "traced": TRACED_COUNTS,
+        **(shorter or {}),
     }
+    # Only a trace is read by them, and they are of this checkout: an older product has none.
+    config["maps"] = str(source_maps(busy.product.page)) if config.get("traced_layouts") != [] else ""
     with tempfile.TemporaryDirectory(prefix="speed-browser-") as folder:
         path = Path(folder) / "config.json"
         path.write_text(json.dumps(config), encoding="utf-8")

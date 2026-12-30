@@ -360,7 +360,7 @@ def test_the_command_prints_the_headline_of_the_case_it_ran_and_only_that(tmp_pa
     monkeypatch.setattr(speed_cases, "load_case", lambda name: case(headline=headline))
     monkeypatch.setattr(speed_fixture, "built_product", lambda *_args, **_more: contextlib.nullcontext())
     monkeypatch.setattr(speed, "run_case", lambda *_args: ran)
-    args = argparse.Namespace(store=tmp_path / "store", case="fixture", tldrack=None, runs=1, json=False)
+    args = argparse.Namespace(store=tmp_path / "store", case="fixture", tldrack=None, base=None, runs=1, json=False)
     assert speed.run_cases(args, "linux-x86_64-8c", speed.RackOptions(), lambda _line: None) == 0
     own = [] if headline is None else ["  1 run"]
     assert capsys.readouterr().out.splitlines() == [PRINTED[0], *own, *PRINTED[1:], "fixture: nothing to compare with yet"]

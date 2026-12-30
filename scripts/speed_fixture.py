@@ -26,7 +26,8 @@ in a directory (`launch_here`) and in a new worktree (`launch_tree`).
 WHICH PRODUCT (`built_product`). A case times this checkout and refuses every other: no `--tldrack` and no virtualenv here is
 a refusal, never the installed CLI. The CLI named is asked for the interpreter and the package it runs, which must be
 `bridge/tldrack` of this checkout. The rack is then started with that interpreter, so no wrapper is in a number. The page is
-built from this checkout into a directory of the run, and the bridge must serve those very bytes.
+built from this checkout into a directory of the run, and the bridge must serve those very bytes. The one exception is named:
+`speed.py --base` gives the root of an older checkout, and then the same rules hold for that one, its plugins included. The harness stays this one.
 
 NO GIT COMMAND MAY REACH THE SOURCE CHECKOUT (`git_in`). Each runs in the isolated environment, in a directory under the rack's
 root whose own git directory is under that root too, or it does not run.
@@ -80,7 +81,7 @@ from speed_cases import P95_SAMPLES_MIN, Case, Metric, Trial
 ROOT = speed.ROOT
 REVIEW_DOUBLE = ROOT / "scripts" / "review_double.py"
 LEAD_DOUBLE = ROOT / "ui" / "tests" / "e2e" / "lead_double.py"
-VITE = ROOT / "ui" / "node_modules" / "vite" / "bin" / "vite.js"
+VITE = Path("ui") / "node_modules" / "vite" / "bin" / "vite.js"
 
 #: Raised by any change to what the fixture holds: two versions are never compared.
 VERSION = 1
@@ -164,6 +165,7 @@ class Product:
     commit: str
     digest: str
     tools: dict[str, str]
+    root: Path = ROOT
 
     def argv(self, *arguments: str) -> list[str]:
         """The rack's CLI: the double around this checkout's bridge. The page rides inside the line, after the seal, which
@@ -244,14 +246,14 @@ def product_digest(root: Path = ROOT) -> tuple[str, str]:
     return commit, found.hexdigest()
 
 
-def build_page(out: Path) -> Path:
-    """This checkout's page, built into `out` and never into `ui/dist`, which a live rack may be serving."""
+def build_page(out: Path, root: Path = ROOT) -> Path:
+    """The page of the checkout `root`, built into `out` and never into `ui/dist`, which a live rack may be serving."""
     node = shutil.which("node")
-    if node is None or not VITE.is_file():
-        raise speed.SpeedError("the page cannot be built: `cd ui && npm ci --ignore-scripts` first (and node on PATH)")
-    argv = [node, str(VITE), "build", "--outDir", str(out), "--emptyOutDir", "--logLevel", "error"]
+    if node is None or not (root / VITE).is_file():
+        raise speed.SpeedError(f"the page cannot be built: `npm ci --ignore-scripts` in {root}/ui first (and node on PATH)")
+    argv = [node, str(root / VITE), "build", "--outDir", str(out), "--emptyOutDir", "--logLevel", "error"]
     try:
-        ran = subprocess.run(argv, cwd=ROOT / "ui", capture_output=True, text=True, timeout=300, check=False)
+        ran = subprocess.run(argv, cwd=root / "ui", capture_output=True, text=True, timeout=300, check=False)
     except subprocess.TimeoutExpired as exc:
         raise speed.SpeedError(f"the page build took over {exc.timeout:.0f} s") from exc
     if ran.returncode != 0 or not (out / "index.html").is_file():
@@ -260,13 +262,13 @@ def build_page(out: Path) -> Path:
 
 
 @contextlib.contextmanager
-def built_product(tldrack: Sequence[str] | None, *, say: Callable[[str], None] = print) -> Iterator[Product]:
-    """The product of this checkout, checked and built once for all the runs of an invocation."""
-    python = resolve_python(tldrack)
+def built_product(tldrack: Sequence[str] | None, *, root: Path = ROOT, say: Callable[[str], None] = print) -> Iterator[Product]:
+    """The product of the checkout `root`, checked and built once for all the runs of an invocation."""
+    python = resolve_python(tldrack, root)
     missing = [name for name in ("tmux", "ttyd", "git", "lsof", "ps") if shutil.which(name) is None]
     if missing:
         raise speed.SpeedError(f"not on PATH: {', '.join(missing)}")
-    commit, digest = product_digest()
+    commit, digest = product_digest(root)
     tools = {
         "python": said_by([python, "-c", "import platform; print(platform.python_version())"]).strip(),
         "git": said_by(["git", "--version"]).strip().removeprefix("git version "),
@@ -274,10 +276,10 @@ def built_product(tldrack: Sequence[str] | None, *, say: Callable[[str], None] =
         "node": said_by(["node", "--version"]).strip() if shutil.which("node") else "none",
     }
     with tempfile.TemporaryDirectory(prefix="speed-page-") as folder:
-        say("speed: building this checkout's page")
-        page = build_page(Path(folder).resolve() / "page")
-        yield Product(python, page, commit, digest, tools)
-        if product_digest() != (commit, digest):
+        say(f"speed: building the page of {commit[:12]}")
+        page = build_page(Path(folder).resolve() / "page", root)
+        yield Product(python, page, commit, digest, tools, root)
+        if product_digest(root) != (commit, digest):
             raise speed.SpeedError("the checkout was edited during the runs: they did not time one product")
 
 
@@ -860,6 +862,14 @@ def check_page(client: Client, page: Path) -> None:
             raise speed.SpeedError("the bridge serves another page than the one built from this checkout")
 
 
+def check_plugins(root: Path, product: Product) -> None:
+    """The rack at `root` mounts the product's own plugins. Another checkout's under this bridge would be timed as neither."""
+    mounted = json.loads((root / dev_rack.SEALED_DIRS["TLDRACK_CONFIG_DIR"] / "plugins.json").read_text(encoding="utf-8"))
+    foreign = [name for name in mounted["plugins"] if not dev_rack.is_inside(Path(name), product.root / "plugins")]
+    if foreign or not mounted["exact"]:
+        raise speed.SpeedError(f"the rack mounts plugins that are not the product's: {', '.join(foreign) or 'any'}")
+
+
 def check_doubles(rack: dev_rack.Rack) -> None:
     """The processes of this rack run the double's bridge and find the double's programs first, in a pane too."""
     pid = dev_rack._listener_pid(rack.status_port)
@@ -871,11 +881,12 @@ def check_doubles(rack: dev_rack.Rack) -> None:
         raise speed.SpeedError(f"the rack has no double of {', '.join(missing)}")
 
 
-def seal_for(root: Path) -> dev_rack.Seal:
+def seal_for(root: Path, product: Product) -> dev_rack.Seal:
     account = root / "claude"
     account.mkdir(exist_ok=True)
     agent = {"id": AGENT_PROFILE, "label": "INVENTED", "kind": "claude", "config_dir": str(account)}
-    return dev_rack.Seal(start_dir=root / REPO, profiles=(dev_rack.SHELL_PROFILE, agent), isolated=True)
+    profiles = (dev_rack.SHELL_PROFILE, agent)
+    return dev_rack.Seal(start_dir=root / REPO, profiles=profiles, isolated=True, plugins_dir=product.root / "plugins")
 
 
 @contextlib.contextmanager
@@ -892,10 +903,11 @@ def busy_rack(
         watches.append(Watch(root, mark, spec))
         say(f"speed: building {spec.trees} worktrees")
         built.append(build_repository(root, spec))
-        return seal_for(root)
+        return seal_for(root, product)
 
     with speed.sealed_rack(replace(options, tldrack=product.argv(), prepare=prepare), say=say) as rack:
         check_doubles(rack)
+        check_plugins(Path(rack.root), product)
         client = Client(rack)
         check_page(client, product.page)
         say("speed: filling the rack")
@@ -907,10 +919,13 @@ def busy_rack(
 
 class Bursts:
     """Hook traffic at a fixed pace while a `with` block runs: every `every` seconds the next `rows` rows each report a tool
-    call, before and after. The pace is the clock's: a slow bridge is given the next burst late, and `late` counts it."""
+    call, before and after. The pace is the clock's: a slow bridge is given the next burst late, and `late` counts it. `names`: the
+    rows that work, all of them unless a case needs some to rest."""
 
-    def __init__(self, busy: BusyRack, *, every: float = 0.25, rows: int = 2, seed: int = SEED) -> None:
-        self.busy, self.every, self.rows = busy, every, rows
+    def __init__(
+        self, busy: BusyRack, *, every: float = 0.25, rows: int = 2, names: Sequence[str] | None = None, seed: int = SEED
+    ) -> None:
+        self.busy, self.every, self.rows, self.names = busy, every, rows, names
         self.rng = random.Random(f"{seed}/bursts")
         self.latencies_ms: list[float] = []
         self.refused: list[str] = []
@@ -919,7 +934,7 @@ class Bursts:
         self._thread = threading.Thread(target=self._run, daemon=True, name="speed-bursts")
 
     def _run(self) -> None:
-        names = sorted(self.busy.agents)
+        names = sorted(self.busy.agents if self.names is None else self.names)
         self.rng.shuffle(names)
         due, at = time.monotonic(), 0
         while not self._stop.is_set():

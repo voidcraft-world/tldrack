@@ -495,6 +495,8 @@ interface Config {
     rows: number;
     trees: string[];
     counts: Counts;
+    /** The 3D view on, off, or both: both unless a shorter case names one. */
+    scenes?: readonly Scene[];
 }
 
 /** `rounds`: fresh pages for each scene. In each, every target is opened twice, and each launch is made `launches` times. `key_ms`: between
@@ -648,8 +650,9 @@ async function run_case(config: Config): Promise<void> {
     const browser = await chromium.launch({ ...config.browser, timeout: 600_000 });
     try {
         say({ kind: 'up', browser: browser.version(), renderer: await renderer_of(browser), viewport: `${VIEWPORT.width}x${VIEWPORT.height}` });
+        const scenes = config.scenes ?? SCENES;
         for (let round = 0; round < config.counts.rounds; round += 1) {
-            for (const scene of round % 2 ? SCENES.toReversed() : SCENES) {
+            for (const scene of round % 2 ? scenes.toReversed() : scenes) {
                 const storage = [{ name: RACK_PREFS_KEY, value: JSON.stringify({ office: scene === '3d' }) }];
                 const storageState = { cookies: [], origins: [{ origin: new URL(config.url).origin, localStorage: storage }] };
                 const context = await browser.newContext({ viewport: VIEWPORT, storageState });

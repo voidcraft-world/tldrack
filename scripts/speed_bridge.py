@@ -717,13 +717,13 @@ def launches_by_kind(contexts: Mapping[str, Any]) -> Counter[str]:
     return found
 
 
-def probed_argv(argv: Sequence[str]) -> list[str]:
+def probed_argv(argv: Sequence[str], *, launches_only: bool = False) -> list[str]:
     """The rack's CLI with `speed_probe.py` in front of the double. Pure."""
     at = list(argv).index(str(speed_fixture.REVIEW_DOUBLE))
-    return [*argv[:at], str(PROBE), *argv[at:]]
+    return [*argv[:at], str(PROBE), *([speed_probe.LAUNCHES_ONLY] if launches_only else []), *argv[at:]]
 
 
-def start_probed(busy: BusyRack) -> None:
+def start_probed(busy: BusyRack, *, launches_only: bool = False) -> None:
     """Stop this rack's bridge, and only it, and start it again on the same root through the probe. The rows' tmux server stays, and
     with it their panes; what the bridge held in memory is told again."""
     rack = busy.rack
@@ -735,7 +735,8 @@ def start_probed(busy: BusyRack) -> None:
         raise speed.SpeedError(f"the bridge did not stop for the profile: {'; '.join(held)} ({ran.stderr.strip()[-200:]})")
     # `dev_rack.start` takes a fresh root alone. This is its `up` on the root that is there, held to the same lock and the same proof.
     ports = ["--port", str(rack.port), "--status-port", str(rack.status_port)]
-    argv = [*probed_argv(busy.product.argv("up")), *ports, "--no-open", "--no-build", "--start-dir", str(busy.repository.main)]
+    up = probed_argv(busy.product.argv("up"), launches_only=launches_only)
+    argv = [*up, *ports, "--no-open", "--no-build", "--start-dir", str(busy.repository.main)]
     with dev_rack.start_lock(rack.port, rack.status_port, busy.root, say=lambda _line: None):
         ran = subprocess.run(argv, env=rack.env(), capture_output=True, text=True, timeout=120, check=False)
     if ran.returncode != 0:
