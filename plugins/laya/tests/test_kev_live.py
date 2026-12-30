@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from laya_bridge import files, kev_live, kev_votes, lab_files, lab_jobs, paths, review, review_data, rows
+from laya_bridge import files, kev_live, kev_votes, lab_files, lab_jobs, paths, review, review_data, rows, votes
 from laya_bridge.kev_live import KevLive
 from laya_bridge.plugin import LayaPlugin
 
@@ -191,7 +191,7 @@ def test_with_no_store_it_is_unavailable_and_off_is_no_error(rig, fake_runtime):
 
 
 def test_a_setting_left_on_where_it_cannot_run_starts_nothing_and_says_so_in_the_log(rig):
-    kev_votes.switch(rig.base, True)
+    votes.press(rig.base, "kev", True)
     rig.finalists.unlink()
     rig.plugin()
     assert rig.starts() == [] and "There is no frozen Kev here" in rig.logged[-1]
@@ -342,7 +342,7 @@ def test_settings_that_cannot_be_written_change_nothing(rig, monkeypatch):
     def full(*_):
         raise OSError("no space left")
 
-    monkeypatch.setattr(kev_votes, "switch", full)
+    monkeypatch.setattr(votes, "press", full)
     assert_refusal(post(rig.plugin(), "/kev", {"on": True}), 503, "settings_unwritable")
     assert rig.starts() == []
 
@@ -391,7 +391,7 @@ time.sleep(600)
 
 def test_a_setting_turned_on_by_hand_is_said_and_starts_nothing(rig):
     owner = rig.owner()
-    kev_votes.switch(rig.base, True)
+    votes.press(rig.base, "kev", True)
     said = owner.status()
     assert said["state"] == "off" and "switch it on here" in said["why"] and rig.starts() == []
     paths.lab_settings_path(rig.base).write_text("[]")
@@ -710,4 +710,4 @@ console.log(JSON.stringify([m.KEV_DIFFERENCES_DEFAULT, m.KEV_DIFFERENCES_MAX]));
         timeout=60,
     )
     assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout) == [review.KEV_DEFAULT_LIMIT, review.KEV_MAX_LIMIT]
+    assert json.loads(done.stdout) == [review.VOTES_DEFAULT_LIMIT, review.VOTES_MAX_LIMIT]

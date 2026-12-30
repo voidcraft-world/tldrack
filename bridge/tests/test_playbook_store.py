@@ -39,6 +39,7 @@ TABLES = (
     "playbook_run_steps",
     "playbook_sub_steps",
     "playbook_caveats",
+    "playbook_rounds",
     "playbook_drafts",
 )
 
@@ -220,11 +221,12 @@ class Replay:
             run, replayed = self.store.start_run(action, self.saved)
             return {"run": self.dressed(run), "replayed": replayed, "missing": self.missing(run["body"])}
         if kind == "close_sessions":
-            there = {step: lineage for step, lineage in self.store.sessions_left(action).items() if lineage in self.live}
-            closed = [step for step, lineage in there.items() if self.live[lineage]["doing"] == "idle"]
-            for step in closed:
-                del self.live[there[step]]
-            return {"closed": closed, "left": [step for step in there if step not in closed]}
+            there = [one for one in self.store.sessions_left(action) if one.lineage in self.live]
+            idle = [one for one in there if self.live[one.lineage]["doing"] == "idle"]
+            left = [one.step for one in there if one not in idle]
+            for one in idle:
+                del self.live[one.lineage]
+            return {"closed": [one.step for one in idle if one.step not in left], "left": left}
         if kind == "retry":
             return {"run": self.dressed(self.store.retry(action, self.live))}
         return {"run": self.dressed(self.store.stop(action) if kind == "stop" else self.store.settle(action))}
@@ -570,7 +572,7 @@ def test_a_stopped_run_lets_go_of_its_directories(rack):
     lineage = at_work(store, run).lineage
     store.stop({"action": "stop", "run": run, "if_rev": 1})
     assert states(store, run) == {"S1": "running"}
-    assert store.sessions_left({"action": "close_sessions", "run": run, "if_rev": 2}) == {"S1": lineage}
+    assert store.sessions_left({"action": "close_sessions", "run": run, "if_rev": 2}) == [("S1", lineage, T0)]
     assert store.claim_ready(other, [shared]) is None
     assert store.claim_ready(other).step == "S1"
 
@@ -838,11 +840,17 @@ def test_an_edit_that_folds_needs_no_room_for_a_version(rack, monkeypatch):
 
 @pytest.fixture
 def lived(rack):
-    """A rack with a run that is over (RUN-00000001) and an open one, each with a sub-step and a caveat."""
+    """A rack with a run that is over (RUN-00000001) and an open one, each in the second round of a loop, with a sub-step and a
+    caveat in both rounds."""
     store = rack.store()
     for _ in range(2):
-        body = body_of(agent("S1", rack.directory("a")), agent("S2", rack.directory("b"), "S1"))
+        loop = {"from": "S1", "rounds": 3}
+        body = body_of(agent("S1", rack.directory("a"), again=loop), agent("S2", rack.directory("b"), "S1"))
         run = started(store, body)
+        lineage = at_work(store, run).lineage
+        store.verb(lineage, {"verb": "sub", "text": "An old part"})
+        store.verb(lineage, {"verb": "caveat", "text": "It creaks", "again": True})
+        store.verb(lineage, {"verb": "done", "text": "Not yet.", "again": True})
         lineage = at_work(store, run).lineage
         store.verb(lineage, {"verb": "sub", "text": "One part"})
         store.verb(lineage, {"verb": "caveat", "text": "It drips", "again": False})
@@ -876,6 +884,19 @@ def lived(rack):
         "UPDATE playbook_caveats SET again = 1 WHERE run = 1",
         "UPDATE playbook_caveats SET text = 'Other' WHERE run = 2",
         "INSERT INTO playbook_caveats VALUES (1, 0, 9, 0, 1, 'x')",
+        "DELETE FROM playbook_rounds",
+        "UPDATE playbook_rounds SET result = 'Other'",
+        "UPDATE playbook_run_steps SET spent = 1 WHERE run = 2",
+        # No line goes, and no step waits again, before its round is kept.
+        "DELETE FROM playbook_sub_steps WHERE run = 2",
+        "DELETE FROM playbook_caveats WHERE run = 2",
+        "UPDATE playbook_run_steps SET state = 'waiting', rev = rev + 1, lineage = NULL, started_at = NULL WHERE run = 2 AND ord = 0",
+        # A round of a step that is not settled, one of a run that is over, and one that skips a number.
+        *(
+            "INSERT INTO playbook_rounds SELECT s.run, s.ord, {n}, s.rev, 'done', s.attempt, s.lineage, s.started_at, 1, 'x',"
+            f" NULL, 0, '[]', '[]' FROM playbook_run_steps s WHERE s.run = {run} AND s.ord = 0".format(n=n)
+            for run, n in ((2, 2), (1, 2), (2, 4))
+        ),
     ],
 )
 def test_the_file_itself_refuses_to_rewrite_history(lived, sql):
@@ -885,10 +906,14 @@ def test_the_file_itself_refuses_to_rewrite_history(lived, sql):
     assert lived.rows() == before
 
 
-def whole_playbook(rack: Rack) -> tuple[PlaybookStore, str]:
-    """A playbook with a row in every table: two versions, a run that is over with its lines, and a draft of a change."""
+def whole_playbook(rack: Rack, *, loop: bool = True) -> tuple[PlaybookStore, str]:
+    """A playbook with a row in every table: two versions, a run that is over with its lines and, with a `loop`, an earlier round,
+    and a draft of a change."""
     store = rack.store()
-    run = started(store, body_of(agent("S1", rack.directory("a"))))
+    more = {"again": {"from": "S1", "rounds": 2}} if loop else {}
+    run = started(store, body_of(agent("S1", rack.directory("a"), **more)))
+    if loop:
+        store.verb(at_work(store, run).lineage, {"verb": "done", "text": "Not yet.", "again": True})
     lineage = at_work(store, run).lineage
     store.verb(lineage, {"verb": "sub", "text": "One part"})
     store.verb(lineage, {"verb": "caveat", "text": "It drips", "again": True})
@@ -962,7 +987,11 @@ def test_a_rack_from_before_the_delete_keeps_its_playbooks_and_can_delete_them(r
         # What a step says since V33 and V35. The rest of the store reads and writes that file as it was.
         steps_then = "SELECT *, 0 AS added, NULL AS saved_as, NULL AS delivery FROM playbook_run_steps WHERE run = ? ORDER BY ord"
         older.setattr(playbook_store, "_steps", lambda conn, run: conn.execute(steps_then, (run["seq"],)).fetchall())
-        _, playbook = whole_playbook(rack)
+        rounds = " + (SELECT COALESCE(SUM(bytes), 0) FROM playbook_rounds)"  # since V38
+        assert rounds in playbook_store._HELD
+        older.setattr(playbook_store, "_HELD", playbook_store._HELD.replace(rounds, ""))
+        older.setitem(globals(), "TABLES", tuple(table for table in TABLES if table != "playbook_rounds"))
+        _, playbook = whole_playbook(rack, loop=False)
         before = rack.rows()
         with pytest.raises(sqlite3.IntegrityError, match="never removed"), RackDb(rack.path).write() as conn:
             conn.execute("DELETE FROM playbooks")
@@ -1062,9 +1091,7 @@ def test_a_version_gives_way_only_as_the_newest_plain_save_no_run_has_used(rack)
 
 def test_the_file_moves_a_step_exactly_as_the_wire_says(rack):
     """`playbook_run_steps_move` against PLAYBOOK_STEP_CHANGES, every pair of states."""
-    # No run repeats a step yet (`unrepeatable`), so the file still holds a settled step where it is.
-    changes = {event: change for event, change in wire.PLAYBOOK_STEP_CHANGES.items() if event != "again"}
-    allowed = {(was, to) for change in changes.values() for was, to in change.items()}
+    allowed = {(was, to) for change in wire.PLAYBOOK_STEP_CHANGES.values() for was, to in change.items()}
     more = {
         "starting": "lineage = 'x', started_at = 1, attempt = attempt + (state = 'ready')",
         "running": "lineage = 'x', started_at = 1",
@@ -1093,7 +1120,14 @@ def test_the_file_moves_a_step_exactly_as_the_wire_says(rack):
                         *((1, "operator") if settled else (None, None)),
                     ),
                 )
-                columns = more.get(to, "lineage = NULL, started_at = NULL")
+                if settled:
+                    conn.execute(
+                        "INSERT INTO playbook_rounds (run, ord, round, rev, state, attempt, ended_at, bytes, sub_steps, caveats)"
+                        " VALUES (1, 1, 1, 1, ?, 0, 1, 0, '[]', '[]')",
+                        (was,),
+                    )
+                nothing = "lineage = NULL, started_at = NULL" + (", ended_at = NULL, settled_by = NULL" if settled else "")
+                columns = more.get(to, nothing)
                 try:
                     conn.execute(f"UPDATE playbook_run_steps SET state = ?, rev = 2, {columns} WHERE ord = 1", (to,))
                     moved.add((was, to))

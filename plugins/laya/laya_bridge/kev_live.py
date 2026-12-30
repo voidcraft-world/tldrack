@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from laya_bridge import files, kev_votes, lab_files, lab_jobs
+from laya_bridge import files, kev_votes, lab_files, lab_jobs, voters, votes
 from laya_bridge.envelope import Refusal
 from laya_bridge.paths import LAB_DIR, LAB_SETTINGS_FILENAME, REPO_ROOT, decision_finalists_path, kev_live_log_path
 
@@ -211,24 +211,44 @@ class KevLive:
 
     # -- reads --------------------------------------------------------------
     def status(self) -> dict[str, Any]:
-        """What Kev is doing now. It starts nothing and waits for nothing."""
+        """What Kev is doing now, for a page from before `/votes`. It starts nothing and waits for nothing."""
+        state, why, found = self._now(self._params_dir(), lab_files.read_kev_status)
+        return said(state, why, found["memory_bytes"] if found is not None else None)
+
+    def voter_status(self, last_vote_at: str | None) -> dict[str, Any]:
+        """The same in the words of `votes.py`. A reader that has not said anything yet answers nothing: turns wait."""
         base = self._params_dir()
+        state, why, found = self._now(base, lambda store: lab_files.read_voter_status(store, "kev"))
+        return votes.status(
+            "kev",
+            "waiting_for_batch" if state == "starting" else state,
+            why,
+            switch=votes.switch_of(base, "kev") if base is not None else votes.Switch(),
+            said=found,
+            last_vote_at=last_vote_at,
+        )
+
+    def _now(
+        self, base: Path | None, read: Callable[[Path], dict[str, Any] | None]
+    ) -> tuple[str, str | None, dict[str, Any] | None]:
+        """`(state, why, what the reader says of itself)`: the state is the reader's own word when it is believed, else one
+        of `unavailable`, `off`, `starting` and `failed`."""
         with self._lock:
             run = self._run
             proc, why, failed = (run.proc, run.why, run.failed) if run is not None else (None, None, None)
         if run is not None and failed is None:
-            found = lab_files.read_kev_status(base) if base is not None and proc is not None else None
+            found = read(base) if base is not None and proc is not None else None
             if found is not None and proc is not None and found["pid"] == proc.pid:
-                return said(found["state"], found["why"], found["memory_bytes"])
-            return said("starting", why)
+                return found["state"], found["why"], found
+            return "starting", why, None
         absent = missing(base)
         if absent is not None:
-            return said("unavailable", absent)
+            return "unavailable", absent, None
         if failed is not None:
-            return said("failed", failed)
+            return "failed", failed, None
         assert base is not None  # `missing` says so of None
         on, unread = kev_votes.switched_on(base)
-        return said("off", f"{LAB_SETTINGS_FILENAME} has it on, but it was not started: switch it on here" if on else unread)
+        return "off", f"{LAB_SETTINGS_FILENAME} has it on, but it was not started: switch it on here" if on else unread, None
 
     # -- the switch ---------------------------------------------------------
     def mount(self) -> None:
@@ -240,38 +260,31 @@ class KevLive:
         if absent is not None:
             self._log(f"[laya] Kev is switched on and was not started: {absent}")
             return
+        try:
+            votes.started(base, "kev")
+        except (OSError, ValueError, RecursionError, files.SourceError) as error:
+            self._log(f"[laya] when Kev was switched on could not be recorded ({type(error).__name__})")
         with self._switching:
             self._start()
 
     def switch(self, body: object) -> None:
-        """`POST /kev`. `Refusal`: bad_body, unavailable, settings_unreadable, settings_unwritable, still_running. The
-        setting is written first, so a refused one leaves the reader as it was."""
+        """`POST /kev`: `press`, from a page from before `/votes`."""
         if not isinstance(body, dict) or set(body) != {"on"} or not isinstance(body["on"], bool):
             raise Refusal(400, "bad_body", "the body must hold exactly on, true or false")
-        on, base = body["on"], self._params_dir()
+        self.press(body["on"])
+
+    def press(self, on: bool) -> None:
+        """`voters.Voter.press`. The setting is written first, so a refused one leaves the reader as it was."""
+        base = self._params_dir()
         with self._switching:
             absent = missing(base)
             if on and absent is not None:
                 raise Refusal(409, "unavailable", absent)
-            if base is not None and files.is_real_dir(base):  # with no store there is nothing to switch off
-                self._write(base, on)
+            voters.write_switch(base, "kev", on)
             if on:
                 self._start()
             elif not self._stop(self._grace):
                 raise Refusal(503, "still_running", "Kev did not end: it is switched off, and off again tries once more")
-
-    @staticmethod
-    def _write(base: Path, on: bool) -> None:
-        try:
-            kev_votes.switch(base, on)
-        except (ValueError, RecursionError, files.SourceError):
-            raise Refusal(
-                409, "settings_unreadable", f"{LAB_SETTINGS_FILENAME} does not read: nothing was changed", "repair or move it"
-            ) from None
-        except OSError:
-            raise Refusal(
-                503, "settings_unwritable", f"{LAB_SETTINGS_FILENAME} could not be written: nothing was changed"
-            ) from None
 
     def close(self) -> None:
         """The bridge is closing: end it, and start none after this. The setting stays."""

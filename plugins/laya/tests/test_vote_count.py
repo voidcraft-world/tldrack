@@ -1,16 +1,19 @@
-"""`GET /kev`'s count of waiting turns: the list's own number, with no deck built. Every turn and grade is invented."""
+"""The count of waiting turns on `GET /votes` and `GET /kev`: the list's own number, with no deck built. Every turn, vote and
+grade is invented."""
 
 from __future__ import annotations
 
 import json
 import random
+import time
 
 import pytest
 
-from laya_bridge import files, kev_count, ledger, paths, review_data, review_log, turns
+from laya_bridge import files, lab_files, ledger, paths, review_data, review_log, rows, turns, vote_count, votes
 from laya_bridge.review_surfaces import REVIEW_SURFACES
 
 from test_kev_live import NOON, pair, plugin  # noqa: F401
+from test_vote_routes import opus
 from test_review_data import SURFACE, FakeAddressees, operator, public_golden, record, snap  # noqa: F401
 from test_review_routes import get
 from test_study import drawn
@@ -18,8 +21,12 @@ from test_study import drawn
 ACTIVE = f"ledger/{SURFACE}.jsonl"
 
 
-def listed(tree) -> int:
-    return review_data.kev_side(snap(tree), tree.base).ungraded
+def listed(tree, view=votes.VOTERS) -> int:
+    return review_data.votes_side(snap(tree), tree.base, view).ungraded
+
+
+def ungraded(base) -> int | None:
+    return vote_count.count(base).ungraded
 
 
 def test_the_status_builds_no_deck_also_right_after_a_ledger_write(tree, plugin, monkeypatch):  # noqa: F811
@@ -31,21 +38,28 @@ def test_the_status_builds_no_deck_also_right_after_a_ledger_write(tree, plugin,
 
     monkeypatch.setattr(review_data, "snapshot", built)
     monkeypatch.setattr(review_data, "_build_items", built)
-    assert get(plugin, "/kev")[1]["ungraded"] == 1
+    assert get(plugin, "/kev")[1]["ungraded"] == get(plugin, "/votes")[1]["ungraded"] == 1
     pair(tree, "the second invented turn, long enough", 1, laya=False, kev=True)
-    status, body = get(plugin, "/kev")
-    assert status == 200 and body["ungraded"] == 2
+    opus(tree, "the third invented turn, long enough", 2, laya=True, opus=False)
+    assert get(plugin, "/kev")[1]["ungraded"] == 2
+    status, body = get(plugin, "/votes")
+    assert status == 200 and body["ungraded"] == 3
 
 
 def test_only_what_was_appended_is_looked_at_again(tree, monkeypatch):
     for i in range(5):
         pair(tree, f"invented turn {i}, long enough to read", i, laya=True, kev=False)
-    assert kev_count.ungraded(tree.base) == 5
+    assert ungraded(tree.base) == 5
     looked = []
     monkeypatch.setattr(review_data, "has_verdict", lambda row, _spec: looked.append(row["decision_id"]) or True)
-    assert kev_count.ungraded(tree.base) == 5 and looked == []
+    assert ungraded(tree.base) == 5 and looked == []
     pair(tree, "one more invented turn, long enough", 6, laya=True, kev=False)
-    assert kev_count.ungraded(tree.base) == 6 and len(looked) == 1
+    assert ungraded(tree.base) == 6 and len(looked) == 1
+    asked = []
+    turn_of = votes.turn_of
+    monkeypatch.setattr(votes, "turn_of", lambda said: asked.append(said) or turn_of(said))
+    opus(tree, "invented turn 1, long enough to read", 1, laya=True, opus=True, in_ledger=False)
+    assert ungraded(tree.base) == 6 and len(asked) == len(vote_count.VIEWS), "one turn, once a view"
 
 
 class Walk:
@@ -68,6 +82,27 @@ class Walk:
         self.texts.append(text)
         subject = {"subject": self.random.choice(["vc-1", "vc-2", "wt-step"])} if more.get("in_ledger", True) else {}
         self.pairs.append(pair(self.tree, text, self.minute, laya=self.flip(), kev=self.flip(), **subject, **more))
+
+    def opus_turn(self, **more) -> None:
+        """A turn only Opus answered."""
+        self.minute += 1
+        text = f"invented turn {self.minute} of a walk, long enough to read"
+        self.texts.append(text)
+        self.pairs.append(opus(self.tree, text, self.minute, laya=self.flip(), opus=self.flip(), **more))
+
+    def opus_later(self) -> None:
+        """Opus answers a turn that is there already: on the very decision, or on what that text was judged at since."""
+        path = paths.kev_live_path(self.tree.base)
+        if path.exists() and (held := [json.loads(line) for line in path.read_text().splitlines()]):
+            row = self.random.choice(held)
+            served = {name: value for name, value in row.items() if name not in ("v", "finalist", "fingerprint", "cut", "p")}
+            vote = lab_files.opus_vote_row(
+                **{**served, "p": self.random.choice([0.07, 0.5, 0.93]), "model": votes.OPUS_MODEL, "prompt": "0123456789ab"}
+            )
+            self.tree.append_jsonl("shadow/opus-votes.jsonl", vote)
+
+    def another_prompt(self) -> None:
+        self.opus_turn(prompt=self.random.choice(["0123456789ab", "ba9876543210"]))
 
     def aged_out(self) -> None:
         self.turn(in_ledger=False)
@@ -140,9 +175,13 @@ class Walk:
             path.rename(path.with_name(f"{SURFACE}-20270101T{self.minute // 60:02}{self.minute % 60:02}00.jsonl"))
 
     def oldest_pairs_dropped(self) -> None:
-        path = paths.kev_live_path(self.tree.base)
+        path = self.random.choice([paths.kev_live_path, paths.opus_votes_path])(self.tree.base)
         if path.exists():
             files.replace_whole(path, b"".join(path.read_bytes().splitlines(keepends=True)[2:]))
+
+    def opus_file_gone(self) -> None:
+        if self.random.random() < 0.3:
+            paths.opus_votes_path(self.tree.base).unlink(missing_ok=True)
 
 
 NOTICES = ("You've hit your session limit · resets 3pm", "You've hit your limit · resets 3pm", "[Request interrupted by user]")
@@ -153,15 +192,72 @@ STEPS = [name for name, step in vars(Walk).items() if callable(step) and not nam
 def test_the_count_is_the_lists_after_every_kind_of_change(tree, seed):
     walk, seen = Walk(tree, seed), set()
     for _ in range(60):
-        step = walk.random.choice([*STEPS, *["turn"] * 12])
+        step = walk.random.choice([*STEPS, *["turn"] * 10, *["opus_later"] * 6])
         getattr(walk, step)()
         seen.add(count := listed(tree))
-        assert kev_count.ungraded(tree.base) == count, step
+        assert ungraded(tree.base) == count, step
+        assert vote_count.count(tree.base, ("kev",)).ungraded == listed(tree, ("kev",)), step
     assert len(seen) > 3, "the walk went somewhere"
 
 
 def test_a_store_that_is_not_there_waits_for_nothing(tmp_path):
-    assert kev_count.ungraded(None) == 0 and kev_count.ungraded(tmp_path / "none") == 0
+    assert ungraded(None) == 0 and ungraded(tmp_path / "none") == 0
+
+
+def test_it_says_when_each_voter_last_answered_by_its_rows(tree):
+    assert vote_count.count(tree.base).last_vote_at == {"kev": None, "opus": None}
+    pair(tree, "a later invented turn, long enough", 9, laya=True, kev=True)
+    pair(tree, "an earlier invented turn, long enough", 3, laya=True, kev=True)
+    tree.append_jsonl("shadow/opus-votes.jsonl", {"v": 1, "scored_at": "2026-12-30T12:10:00Z"})  # no vote
+    assert vote_count.count(tree.base).last_vote_at == {"kev": "2026-12-30T12:09:00Z", "opus": None}
+
+
+# ── what it costs ──
+
+LEDGER_ROWS, VOTES_EACH, GRADES = 40_000, 16_000, 2_000
+
+
+def test_right_after_a_write_it_takes_under_20_ms_on_a_store_of_40000_rows(tree):
+    """The best of a few, so a busy machine does not fail it: a pass over the whole store is some twenty times the limit. The
+    first write here rotates the ledger, which is such a pass."""
+    first = pair(tree, "turn 0 of a large invented store", 0, laya=True, kev=False)
+    opus(tree, "turn 0 of a large invented store", 0, laya=True, opus=True, in_ledger=False)
+    files_of = {name: tree.path(name) for name in (ACTIVE, "shadow/kev-live.jsonl", "shadow/opus-votes.jsonl")}
+    [decision, kev_row, opus_row] = [json.loads(path.read_text().splitlines()[0]) for path in files_of.values()]
+    assert kev_row["key"] == first
+    lines: dict[str, list[str]] = {name: [] for name in files_of}
+    keys = []
+    for i in range(1, LEDGER_ROWS):
+        text = f"turn {i} of a large invented store"
+        digest, at = rows.state_digest(text), f"2026-12-{1 + i // 1440:02}T{i // 60 % 24:02}:{i % 60:02}:00Z"
+        same = {"decision_id": f"202612{1 + i // 1440:02}T{i // 60 % 24:02}{i % 60:02}00-{i:012x}", "at": at}
+        lines[ACTIVE].append(json.dumps({**decision, **same, "state": text, "state_hash": digest}))
+        if i >= LEDGER_ROWS - VOTES_EACH:
+            keys.append(digest[:16])
+            for name, row, p in (
+                ("shadow/kev-live.jsonl", kev_row, 0.6 * (i % 5 == 0)),
+                ("shadow/opus-votes.jsonl", opus_row, i % 7 / 7),
+            ):
+                lines[name].append(json.dumps({**row, **same, "key": digest[:16], "p": p}))
+    for name, path in files_of.items():
+        files.replace_whole(path, "".join(f"{line}\n" for line in lines[name]).encode())
+    for key in keys[:GRADES]:
+        operator(tree, key, "agree")
+    review_data.use_addressees(lambda: FakeAddressees(agent=set(), workers=set()))
+    before = ungraded(tree.base)
+    assert before == listed(tree) and before > 5_000
+    took = []
+    for i in range(8):
+        text = f"one more invented turn {i}, long enough"
+        if i % 2:
+            pair(tree, text, 60 + i, laya=True, kev=False)
+        else:
+            opus(tree, text, 60 + i, laya=True, opus=False)
+        began = time.perf_counter()
+        counted = ungraded(tree.base)
+        took.append(time.perf_counter() - began)
+        assert counted == before + i + 1
+    assert min(took) < 0.020, took
 
 
 # ── the followers ──

@@ -217,13 +217,19 @@ delivers a workspace file through Agent Canvas, for example with
 `tldrack playbook done --artifact report.html "Compared both versions."`, or you press **SKIP**.
 The link opens the delivered version even after the session closes.
 
+To repeat steps until a check passes, select the step that checks. Under **Repeat from**, choose that step or
+an earlier one, and set the most rounds. If the result is not good yet, its agent asks for another round with
+`tldrack playbook done "Two tests still fail." --again`. New sessions then run the steps again and read what the
+last round came to. The arrow and the card show the round, and a step's panel lists its earlier ones. If the last
+round still is not green, the loop ends, and the next step starts and is told so. **RUN** says how many rounds it approves.
+
 **RUN approves only what the steps say.** **ASK FIRST** tells the agent to show its plan and wait for a yes.
 ASK FIRST and the other rules in the brief are instructions to the agent. The rack does not enforce them.
 The agent's actual permissions depend on its CLI, permission mode and account. **STOP** prevents further
 steps from starting. Sessions already at work continue.
 
 Click a playbook title in the rack to open its board and step details beside the session list. The chevron folds or
-expands its sessions. **Run timing** shows when steps ran side by side. Each bar covers the latest attempt at a step.
+expands its sessions. **Run timing** shows when steps ran side by side. Each bar covers the latest attempt at a step, or one round of it.
 Select a row to see its result, or open its session to return to the terminal. When the run ends,
 press **Close sessions** twice to close only that run’s idle sessions. Busy sessions and those waiting for you stay open.
 

@@ -19,13 +19,14 @@ tmux that cannot be read is not a tmux with no sessions: then nothing is decided
 A DIRECTORY IS BUSY while a step holds it or its session still works in it. Parallel runs of one playbook can share
 directories while both runs are open.
 A step can be settled, or its run stopped, while its agent is in the middle of a turn: what comes next in that directory waits
-for the end of that turn. A session whose state is unknown counts as working: after a restart the rack has not heard from it.
+for the end of that turn. That can be the next round of its own loop, so a session of an earlier round counts as well. A session whose state is unknown
+counts as working: after a restart the rack has not heard from it.
 
 So what holds a directory is never idle, and CLOSE SESSIONS leaves it alone: the line of the held step names that session, for
 the operator to look at and close.
 
 CLOSE SESSIONS (`close_sessions`) is the operator's press, for a run that is over. It closes a session only when it wears the
-lineage its step holds and is known to be idle: one at work, one that waits for an answer and one whose state is unknown are
+lineage its step holds, or held in an earlier round, and is known to be idle: one at work, one that waits for an answer and one whose state is unknown are
 left. Each is looked at again right before it is closed, because its name can be another session's by then, and a turn can
 have begun.
 
@@ -70,7 +71,7 @@ from typing import Any, NamedTuple
 
 from tldrack.asks import turn_state
 from tldrack.playbooks.questions import StepQuestions
-from tldrack.playbooks.store import Claimed, PlaybookStore, StoredRun, StoredStep
+from tldrack.playbooks.store import Claimed, PlaybookStore, RunSession, StoredRun, StoredStep
 from tldrack.playbooks.wire import PLAYBOOK_SESSIONS_MAX, ArchiveAction, OpenRunAction, any_line
 from tldrack.playbooks.writers import PURPOSE as DESCRIBE_PURPOSE
 from tldrack.profiles import PROMPT_KINDS
@@ -294,8 +295,8 @@ class PlaybookEngine(SessionEngine):
             return None
         self.questions.held_by({session.name: lineage for lineage, session in live.items()})
         busy: dict[tuple[str, str], str] = {}
-        for lineage, (run, step) in self._working(live).items():
-            directory = os.path.realpath(_work(run, step["step"])["directory"])
+        for lineage, (run, step_id) in self._working(live).items():
+            directory = os.path.realpath(_work(run, step_id)["directory"])
             session = live[lineage]
             busy[run["id"], directory] = held_by(HELD_UNKNOWN if session.state == "unknown" else HELD_LEFT_OVER, session.name)
         runs = {run["id"]: run for run in reversed(self.store.open_runs())}
@@ -304,17 +305,15 @@ class PlaybookEngine(SessionEngine):
                 busy[run["id"], os.path.realpath(_work(run, step["step"])["directory"])] = HELD_DIRECTORY
         return _View(runs, busy)
 
-    def _working(self, live: Mapping[str, LiveSession]) -> dict[str, tuple[StoredRun, StoredStep]]:
-        """By lineage, the step of each session that is at work for one, also of a run that is over."""
+    def _working(self, live: Mapping[str, LiveSession]) -> dict[str, tuple[StoredRun, str]]:
+        """By lineage, the run and the step of each session that is at work for one, also of a run or a round that is over."""
         found = {}
-        for lineage, session in live.items():
-            held = self.store.session_row(lineage)
-            run = self.store.run(held["run"]) if held is not None else None
-            if held is None or run is None:
+        for lineage, held in self.store.session_rows(live).items():
+            if not self._works(live[lineage], held.started_at):
                 continue
-            step = next(step for step in run["steps"] if step["step"] == held["step"])
-            if self._works(session, step["started_at"]):
-                found[lineage] = (run, step)
+            run = self.store.run(held.row["run"])
+            if run is not None:
+                found[lineage] = (run, held.row["step"])
         return found
 
     def _works(self, session: LiveSession, started_at: int | None) -> bool:
@@ -378,28 +377,28 @@ class PlaybookEngine(SessionEngine):
 
     def close_sessions(self, action: OpenRunAction) -> tuple[list[str], list[str]] | None:
         """The operator's `close_sessions`: the steps whose session was closed, and those whose session was left. One that is
-        gone is in neither. None: tmux could not be read, and nothing was closed."""
+        gone is in neither. A step of a loop had one in each round, and is `left` while one of them is. None: tmux could not be
+        read, and nothing was closed."""
         held = self.store.sessions_left(action)
-        run, live = self.store.run(action["run"]), self.rack.sessions()
-        if run is None or live is None:
+        live = self.rack.sessions()
+        if live is None:
             return None
-        closed: list[str] = []
-        left: list[str] = []
-        for step in run["steps"]:
-            session = live.get(held.get(step["step"], ""))
+        closed: dict[str, None] = {}  # in the order of the steps, each once
+        left: dict[str, None] = {}
+        for one in held:
+            session = live.get(one.lineage)
             if session is None:
                 continue
-            status, said = (409, {}) if self._works(session, step["started_at"]) else self._close(session, step)
+            status, said = (409, {}) if self._works(session, one.started_at) else self._close(session, one)
             if status >= 400:
-                left.append(step["step"])
+                left[one.step] = None
             elif said.get("killed"):
-                closed.append(step["step"])
-        return closed, left
+                closed[one.step] = None
+        return [step for step in closed if step not in left], list(left)
 
-    def _close(self, session: LiveSession, step: StoredStep) -> tuple[int, Mapping[str, Any]]:
-        lineage, started_at = step["lineage"] or "", step["started_at"]
+    def _close(self, session: LiveSession, held: RunSession) -> tuple[int, Mapping[str, Any]]:
         return close_while(
-            self.rack.sessions, self.rack.close, lineage, session.name, lambda now: not self._works(now, started_at)
+            self.rack.sessions, self.rack.close, held.lineage, session.name, lambda now: not self._works(now, held.started_at)
         )
 
     def _close_done(self) -> bool:

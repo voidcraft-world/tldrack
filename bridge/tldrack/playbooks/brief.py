@@ -14,6 +14,10 @@ after RUN, so the rules call them information.
 THE SAME STEP HAS THE SAME BRIEF, byte for byte: it is built from the wire's `Brief` alone. Nothing here reads a clock, an
 account or the name of a session, so an agent that lost its context reads the same job again.
 
+A LOOP IS SAID WHERE IT MATTERS (`_rounds`, `_ends_loop`). From the second round on, a step reads what the rounds before it came
+to, so that it does not try the same again. Only the step that ends a loop reads how to ask for another round. A step after a
+loop that was never green is told so in a line of this file, which no result can write.
+
 A LINE GOES IN ON STDIN, behind a quoted heredoc. An agent writes commands in backticks, and between double quotes its shell
 would run them: a question about a force-push would do the force-push.
 
@@ -24,7 +28,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from tldrack.playbooks.wire import Before, Brief, SubStep
+from tldrack.playbooks.wire import Before, Brief, BriefLoop, CameTo, SubStep
 
 QUOTE = ">"
 RULES_HEADING = "# Rules"
@@ -59,6 +63,23 @@ SAY_CAVEAT = (
 )
 
 
+NOT_REPEATED = "Do not try again what an earlier round tried and what did not help."
+
+
+def _ends_loop(loop: BriefLoop) -> str:
+    """How the last step of a loop asks for another round, and when it must not."""
+    if loop["round"] == loop["rounds"]:
+        return (
+            f"- This step ends a loop, in its last round, {loop['round']} of {loop['rounds']}. If the result is still not good, add"
+            " `--again` after `done` below. No round follows, and the steps after this one read that it was not green."
+        )
+    return (
+        f"- This step ends a loop, now in round {loop['round']} of {loop['rounds']}. If the result is not good yet and another round"
+        " can change that, add `--again` after `done` below, and say in its line what is still wrong: the steps of the loop then"
+        " run again. If nothing changed since the round before, do not ask for another: ask the operator what to do."
+    )
+
+
 def _done(artifact: bool) -> list[str]:
     command = "done --artifact FILE" if artifact else "done"
     directions = (
@@ -89,9 +110,35 @@ def _listed(texts: Iterable[str]) -> list[str]:
     return [f"- {text}" for text in texts]
 
 
-def _finished(step: Before) -> str:
+def _finished(step: Before | CameTo) -> str:
     said = f": {step['result']}" if step["result"] is not None else ""
     return f"{step['title']} ({step['state']}){said}"
+
+
+def _not_green(before: Iterable[Before]) -> list[str]:
+    """Said once for each loop that this step follows and that used all its rounds."""
+    return [
+        line
+        for step in before
+        if "spent" in step
+        for line in (f"A loop before this step was NOT GREEN after all its {step['spent']} rounds: its last line says why.", "")
+    ]
+
+
+def _rounds(loop: BriefLoop) -> list[str]:
+    """What the rounds before this one came to. Nothing in the first one."""
+    if loop["round"] == 1:
+        return []
+    return [
+        *_section(f"What round {loop['round'] - 1} came to", _listed(map(_finished, loop["before"]))),
+        *_section(
+            "What this step did in the rounds before that",
+            _listed(f"round {one['round']}: {one['result']}" for one in loop["tried"]),
+        ),
+        *_section("Caveats of the earlier rounds", _listed(caveat["text"] for caveat in loop["met"])),
+        NOT_REPEATED,
+        "",
+    ]
 
 
 def sub_step_line(step: SubStep) -> str:
@@ -101,9 +148,11 @@ def sub_step_line(step: SubStep) -> str:
 
 def brief_text(brief: Brief) -> str:
     """The brief, from what the route answers for `brief`."""
+    loop = brief.get("loop")
     return "\n".join(
         [
             *_section("Your step", [brief["title"], f"in the playbook: {brief['playbook']}"]),
+            *([f"This is round {loop['round']} of {loop['rounds']}.", ""] if loop and loop["round"] > 1 else []),
             *_section("What to do", [brief["instruction"]]),
             *_section("Required artifact", [brief.get("artifact", "")]),
             *_section("Skills to use", [f"/{name}" for name in brief["skills"]]),
@@ -112,6 +161,8 @@ def brief_text(brief: Brief) -> str:
             *_section("The operator's note for this run", [brief["run_note"] or ""]),
             *_section("The operator's note for this step", [brief["note"] or ""]),
             *_section("What the steps before this one said", _listed(map(_finished, brief["before"]))),
+            *_not_green(brief["before"]),
+            *(_rounds(loop) if loop else []),
             *([STARTED_BEFORE, ""] if brief["attempt"] > 1 else []),
             *_section("Sub-steps recorded so far", map(sub_step_line, brief["sub_steps"])),
             *_section("Caveats recorded so far", _listed(caveat["text"] for caveat in brief["met"])),
@@ -124,6 +175,7 @@ def brief_text(brief: Brief) -> str:
             DIRECTORY_RULES,
             LIST_PARTS,
             SAY_CAVEAT,
+            *([_ends_loop(loop)] if loop and loop["last"] else []),
             *_done("artifact" in brief),
         ]
     )

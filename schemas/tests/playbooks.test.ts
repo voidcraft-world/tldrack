@@ -61,7 +61,7 @@ const exchange = JSON.parse(readFileSync(new URL('./fixtures/playbooks-exchange.
   waves: Array<{ why: string; after: Record<string, string[]>; waves: Record<string, number> | null }>;
   layouts: Array<{ why: string; steps: Array<Pick<playbooks.PlaybookStep, 'id' | 'after'> & { position?: playbooks.PlaybookPosition }>; places: Array<[number, number]> }>;
   folds: Fold[];
-  joins: Array<{ why: string; run: Cards; added?: playbooks.PlaybookAdded[]; states: Record<string, playbooks.PlaybookStepState>; base: Cards; draft: Cards; joined: { after: Record<string, string[]>; places: number[][]; added: string[]; waits: string[]; ids: Record<string, string>; again?: Record<string, playbooks.PlaybookAgain> } | null }>;
+  joins: Array<{ why: string; run: Cards; rounds?: Record<string, number>; added?: playbooks.PlaybookAdded[]; states: Record<string, playbooks.PlaybookStepState>; base: Cards; draft: Cards; joined: { after: Record<string, string[]>; places: number[][]; added: string[]; waits: string[]; ids: Record<string, string>; again?: Record<string, playbooks.PlaybookAgain> } | null }>;
   loops: Array<{ why: string; steps: Cards; loops: playbooks.PlaybookLoop[] }>;
   looping: Array<{ why: string; run: unknown }>;
 };
@@ -303,8 +303,9 @@ describe('the order of the steps', () => {
 
   it('takes the new steps of a draft into a run that is open', () => {
     const body = (steps: Cards) => ({ steps: Object.entries(steps).map(([id, { after, title = id, at: [x, y] = [0, 0], again }]) => ({ id, kind: again ? 'agent' : 'you', title, after, position: { x, y }, ...(again && { again }) })) }) as playbooks.PlaybookBody;
-    for (const { why, run, added, states, base, draft, joined } of exchange.joins) {
-      const got = playbooks.playbook_joined({ body: body(run), added }, new Map(Object.entries(states)), body(base), body(draft));
+    for (const { why, run, added, states, base, draft, joined, rounds = {} } of exchange.joins) {
+      const loops = Object.entries(rounds).map(([step, round]) => ({ step, round }));
+      const got = playbooks.playbook_joined({ body: body(run), added, loops }, new Map(Object.entries(states)), body(base), body(draft));
       const places = got?.body.steps.slice(-got.added.length).map(({ position: { x, y } }) => [x, y]);
       const again = got?.body.steps.flatMap((step) => (step.kind === 'agent' && step.again ? [[step.id, step.again] as const] : [])) ?? [];
       assert.deepEqual(got && { ...(again.length > 0 && { again: Object.fromEntries(again) }), after: Object.fromEntries(got.body.steps.map(({ id, after }) => [id, after])), places, added: got.added, waits: got.waits, ids: Object.fromEntries(got.ids) }, joined, why);

@@ -18,15 +18,12 @@ THE READER is `laya-lab kev live` (`READER_ARGS`), started by the plugin and by 
   `lab_files.kev_live_status` whenever its state changes.
 
 TWO THINGS READ ITS ROWS. The list of all three models (`votes.py`), and `/kev` with `/review/kev`, which stay for a page from
-before it: the same rules with Kev as the only voter (`compared`, `score`).
+before it: the same rules with Kev as the only voter (`review_data.votes_side`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from laya_bridge import lab_files, votes
 
@@ -42,52 +39,8 @@ STATES = ("unavailable", "off", *lab_files.KEV_READER_STATES)
 #: Its key in lab-settings.json.
 SETTING = votes.SETTINGS["kev"]
 
-Pair = votes.Row
-order_of = votes.order_of
-laya_checked = votes.laya_checked
-
 
 def switched_on(base: Path) -> tuple[bool, str | None]:
     """`(is it on, why the setting could not be read)`."""
     found = votes.switch_of(base, "kev")
     return found.on, found.why
-
-
-def switch(base: Path, on: bool) -> None:
-    votes.press(base, "kev", on)
-
-
-def kev_checked(pair: Pair) -> bool:
-    return votes.checked("kev", pair)
-
-
-def differs(pair: Pair) -> bool:
-    return laya_checked(pair) != kev_checked(pair)
-
-
-@dataclass(frozen=True)
-class Compared:
-    """The pairs that count, newest first: how many there are, the differing ones, and the agreed sample."""
-
-    found: votes.Compared
-
-    @property
-    def turns(self) -> int:
-        return len(self.found.turns)
-
-    @property
-    def differ(self) -> tuple[Pair, ...]:
-        return tuple(turn.served for turn in self.found.shown if turn.differs)
-
-    @property
-    def agreed(self) -> tuple[Pair, ...]:
-        return tuple(turn.served for turn in self.found.shown if not turn.differs)
-
-
-def compared(pairs: Iterable[Pair], left_out: Collection[str]) -> Compared:
-    return Compared(votes.compared({"kev": pairs}, left_out))
-
-
-def score(found: Compared, labels: votes.Labels) -> dict[str, Any]:
-    """`kevScoreSchema`."""
-    return votes.score_line(found.found, ("kev",), labels)

@@ -118,13 +118,13 @@ def test_the_switch_is_off_until_it_is_pressed_and_keeps_every_other_key(base):
     assert kev_votes.switched_on(base) == (False, None)
     path.write_text('{"decision_shadow": "main", "another": [1]}')
     assert kev_votes.switched_on(base) == (False, None)
-    kev_votes.switch(base, True)
+    votes.press(base, "kev", True)
     assert kev_votes.switched_on(base) == (True, None)
     since = votes.switch_of(base, "kev").since
     assert since is not None
     others = {"decision_shadow": "main", "another": [1]}
     assert json.loads(path.read_text()) == {**others, "kev_live": True, "kev_live_since": since}
-    kev_votes.switch(base, False)
+    votes.press(base, "kev", False)
     assert kev_votes.switched_on(base) == (False, None)
     assert json.loads(path.read_text()) == {"decision_shadow": "main", "another": [1], "kev_live": False}
     assert path.stat().st_mode & 0o077 == 0 and not list(base.glob("*.tmp")) and not list(base.glob(".*.tmp"))
@@ -137,7 +137,7 @@ def test_a_settings_file_that_does_not_read_is_off_and_is_never_written_over(bas
     on, why = kev_votes.switched_on(base)
     assert on is False and why is not None and "does not read" in why
     with pytest.raises(ValueError):
-        kev_votes.switch(base, True)
+        votes.press(base, "kev", True)
     assert path.read_text() == body
 
 
@@ -145,7 +145,7 @@ def test_a_settings_file_that_does_not_read_is_off_and_is_never_written_over(bas
 def test_a_switch_that_is_neither_true_nor_false_is_off_and_can_be_pressed(base, value):
     paths.lab_settings_path(base).write_text(json.dumps({"kev_live": value}))
     assert kev_votes.switched_on(base) == (False, "kev_live in lab-settings.json is neither true nor false")
-    kev_votes.switch(base, True)
+    votes.press(base, "kev", True)
     assert kev_votes.switched_on(base) == (True, None)
 
 
@@ -165,33 +165,45 @@ def test_writers_of_different_keys_lose_none(base):
 # ── what counts, and the score ──
 
 
+def compared(pairs: list[dict], left_out=()) -> votes.Compared:
+    """Kev as the only voter: `GET /review/kev`."""
+    return votes.compared({"kev": pairs}, left_out)
+
+
+def score(found: votes.Compared, held: dict) -> dict:
+    return votes.score(found, held)["kev"]
+
+
+def shown(found: votes.Compared, differing: bool) -> list[str]:
+    return [turn.key for turn in found.shown if turn.differs is differing]
+
+
 def test_the_hand_counted_set():
-    found = kev_votes.compared(SCORE["pairs"], SCORE["left_out"])
-    assert [pair["key"] for pair in found.differ] == SCORE["differ"]
-    assert [pair["key"] for pair in found.agreed] == SCORE["agreed"]
-    assert kev_votes.score(found, labels()) == SCORE["score"]
+    found = compared(SCORE["pairs"], SCORE["left_out"])
+    assert (shown(found, True), shown(found, False)) == (SCORE["differ"], SCORE["agreed"])
+    assert score(found, labels()) == SCORE["score"]
 
 
 def test_an_undone_grade_leaves_the_score_and_a_flipped_one_changes_sides():
-    found, held = kev_votes.compared(SCORE["pairs"], SCORE["left_out"]), labels()
+    found, held = compared(SCORE["pairs"], SCORE["left_out"]), labels()
     first = SCORE["differ"][-1]  # graded NEEDS YOU, and only Laya drew a checkmark: Kev was right
     before = SCORE["score"]["differ"]
     undone = {key: label for key, label in held.items() if key != first}
-    assert kev_votes.score(found, undone)["differ"] == {**before, "kev_right": before["kev_right"] - 1}
-    flipped = kev_votes.score(found, {**held, first: GRADES["read"]})["differ"]
+    assert score(found, undone)["differ"] == {**before, "kev_right": before["kev_right"] - 1}
+    flipped = score(found, {**held, first: GRADES["read"]})["differ"]
     assert flipped == {**before, "kev_right": before["kev_right"] - 1, "laya_right": before["laya_right"] + 1}
 
 
 def test_a_skip_row_counts_for_nobody():
     skip = {"answer": "skip"}
-    found = kev_votes.compared(SCORE["pairs"], SCORE["left_out"])
-    nobody = kev_votes.score(found, dict.fromkeys(SCORE["grades"], skip))
+    found = compared(SCORE["pairs"], SCORE["left_out"])
+    nobody = score(found, dict.fromkeys(SCORE["grades"], skip))
     assert nobody["differ"] == {"turns": 7, "laya_right": 0, "kev_right": 0}
     assert nobody["agreed"] == {"turns": 2, "both_right": 0, "both_wrong": 0}
 
 
 def test_nothing_gives_an_empty_score():
-    empty = kev_votes.score(kev_votes.compared([], ()), {})
+    empty = score(compared([]), {})
     assert empty == {
         "turns": 0,
         "differ": {"turns": 0, "laya_right": 0, "kev_right": 0},
@@ -201,9 +213,9 @@ def test_nothing_gives_an_empty_score():
 
 def test_the_checkmark_is_under_the_cut_and_a_turn_served_without_one_drew_none():
     pair = {**GOOD[0], "served_p": 0.3, "served_done_threshold": 0.3, "p": 0.21, "cut": 0.21}
-    assert not kev_votes.laya_checked(pair) and not kev_votes.kev_checked(pair), "at the cut is not under it"
-    assert kev_votes.laya_checked({**pair, "served_p": 0.299}) and kev_votes.kev_checked({**pair, "p": 0.209})
-    assert not kev_votes.laya_checked({**pair, "served_p": 0.0, "served_done_threshold": None})
+    assert not votes.laya_checked(pair) and not votes.checked("kev", pair), "at the cut is not under it"
+    assert votes.laya_checked({**pair, "served_p": 0.299}) and votes.checked("kev", {**pair, "p": 0.209})
+    assert not votes.laya_checked({**pair, "served_p": 0.0, "served_done_threshold": None})
 
 
 def many(differing: int, agreeing: int, p: float = 0.08) -> list[dict]:
@@ -218,10 +230,11 @@ def many(differing: int, agreeing: int, p: float = 0.08) -> list[dict]:
     ("differing", "agreeing", "sampled"), [(0, 50, 0), (1, 50, 1), (4, 50, 1), (5, 50, 2), (40, 50, 10), (40, 3, 3)]
 )
 def test_about_one_agreed_turn_is_sampled_for_every_four_that_differ(differing, agreeing, sampled):
-    found = kev_votes.compared(many(differing, agreeing), ())
-    assert (found.turns, len(found.differ), len(found.agreed)) == (differing + agreeing, differing, sampled)
+    found = compared(many(differing, agreeing))
+    counts = (len(found.turns), len(shown(found, True)), len(shown(found, False)))
+    assert counts == (differing + agreeing, differing, sampled)
 
 
 def test_the_sample_reads_the_key_and_no_p():
-    drawn = {tuple(pair["key"] for pair in kev_votes.compared(many(40, 200, p), ()).agreed) for p in (0.0, 0.08, 0.2)}
+    drawn = {tuple(shown(compared(many(40, 200, p)), False)) for p in (0.0, 0.08, 0.2)}
     assert len(drawn) == 1
