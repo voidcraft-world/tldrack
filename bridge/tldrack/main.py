@@ -42,7 +42,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Iterable, Mapping, MutableMapping
+from collections.abc import Callable, Collection, Iterable, Mapping, MutableMapping
 from typing import Any, TypeVar, cast
 from dataclasses import replace
 from functools import partial
@@ -438,6 +438,8 @@ MAX_USAGE_BODY_BYTES = 64 * 1024
 # POST /spawn runs one `tmux new-session -d`, which returns once the pane is
 # forked — a wedged-tmux backstop, not a budget for the agent inside it.
 SPAWN_TIMEOUT_SECONDS = 15
+#: How old the tmux listing of AUTO's pick may be and still answer the name check of its own request (`picked_sessions`).
+PICK_LISTING_SECONDS = 0.5
 #: How old the STATS page's count of Laya's calls may be.
 LAYA_COUNT_SECONDS = 300
 # POST /spawn's optional first message: why it is bounded, `_handle_spawn`.
@@ -2014,10 +2016,33 @@ def build_status_handler(
             **({"next_step": {"mode": next_steps.mode}} if next_steps is not None and next_steps.mode != "off" else {}),
         }
 
+    # What AUTO's pick read of tmux, for the name check of the SAME request: POST /spawn asks both within milliseconds, and
+    # each listing is a process. Per thread, so no other request sees it, and taken once. `picked_sessions` owns when it
+    # still counts; else the check lists tmux itself.
+    pick_listing = threading.local()
+
+    def pick_launch_now() -> dict | None:
+        mark = records.listing_mark() if records is not None else None
+        began = time.monotonic()  # before tmux is listed: the age is the listing's, not the snapshot's
+        payload = snapshot_payload()
+        pick_listing.read = (began, mark, frozenset(row["session"] for row in payload["sessions"] if row.get("live")))
+        return payload.get("launch_pick")
+
+    def picked_sessions() -> frozenset[str] | None:
+        """The live sessions this thread's last pick saw, or None: no pick, one older than PICK_LISTING_SECONDS (a pick can
+        wait for a CLI's `--help` after it listed), or a rename or a kill since (session_records.py § A LISTING IS EVIDENCE)."""
+        read = pick_listing.__dict__.pop("read", None)
+        if read is None:
+            return None
+        began, mark, live = read
+        if time.monotonic() - began > PICK_LISTING_SECONDS or (records is not None and not records.unmoved_since(mark)):
+            return None
+        return live
+
     if profiles is not None:
         # `"auto"` resolves against a FRESH snapshot — the rows a click just
         # changed (a spawn a second ago) — never a cached one.
-        profiles.set_launch_picker(lambda: snapshot_payload().get("launch_pick"))
+        profiles.set_launch_picker(pick_launch_now)
 
     # POST /restore spawns serially: two clicks must never race one name.
     restore_lock = threading.Lock()
@@ -2834,6 +2859,7 @@ def build_status_handler(
         session_id: str | None = None,
         runner_trial: bool = False,
         title: str | None = None,
+        listed: Callable[[], Collection[str] | None] = lambda: None,
     ) -> tuple[int, dict]:
         """Start a NEW tmux session on a resolved profile. POST /spawn and the LEAD launch share it.
         `lineage_for` runs only after the name is known to be free (it may stamp a legacy parent).
@@ -2844,7 +2870,9 @@ def build_status_handler(
         `runner_trial`: the operator's explicit opt-in to the script runner trial, refused while the rack's
         switch is off and on a kind outside the trial: owned by rack_script/trial.py — see the note there.
         `title`: what the session is for, in words someone wrote. It is the row's label, for good and with no
-        model call, where the prompt would only name the rack's own fixed line."""
+        model call, where the prompt would only name the rack's own fixed line.
+        `listed`: the live sessions the caller has just read (`picked_sessions`), or None to list them here. tmux itself
+        still refuses a name that was taken since."""
         profile = profiles.get(profile_id) if profiles is not None else None
         if profile is None or profiles is None:
             return 400, {"ok": False, "error": f"unknown profile '{profile_id}'"}
@@ -2872,7 +2900,8 @@ def build_status_handler(
                 return 400, {"ok": False, "error": mode_refused}
         if session_id is not None and (profile.kind != "claude" or not conversation_ok(session_id)):
             return 400, {"ok": False, "error": "a launch names its conversation only for Claude, and only as a uuid"}
-        if name in list_tmux_sessions():
+        live = listed()
+        if name in (list_tmux_sessions() if live is None else live):
             return 409, {"ok": False, "error": f"a session named '{name}' already exists"}
         try:
             lineage = lineage_for()
@@ -4001,6 +4030,7 @@ def build_status_handler(
                 # the echo and the log all name the REAL profile. A first prompt
                 # rules out the accounts whose CLI cannot take one.
                 asked = (payload.get("model"), payload.get("subagent_model"), payload.get("permission_mode"))
+                picked_sessions()  # drops what an earlier request on this connection's thread left
                 # The trial runs on its own kinds alone (rack_script/trial.py), which all take a prompt.
                 if runner_trial:
                     profile_id = profiles.pick_launch(*asked, kinds=RUNNER_KINDS, hook_refusal=codex_hook_refusal)
@@ -4031,6 +4061,7 @@ def build_status_handler(
                 subagent_model=payload.get("subagent_model"),
                 permission_mode=payload.get("permission_mode"),
                 runner_trial=runner_trial,
+                listed=picked_sessions if auto else lambda: None,
             )
             self._send_json(status, body)
 

@@ -572,8 +572,12 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
                 pending_new = name;
                 pending_profile = next_profile;
                 spawning = name;
+                // The row comes from what this page holds. A `/snapshot` asked here cannot know the session yet, and the
+                // bridge would build it at the same time as it starts the agent.
+                ingestor.reaugment();
                 emit();
-                void ingestor.tick();
+                // A launch that failed may still have made the session (no answer in time), so then the bridge is asked.
+                if (name === null) void ingestor.tick();
             },
             on_spawned: (name) => {
                 spawning = null;
