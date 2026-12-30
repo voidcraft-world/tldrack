@@ -645,8 +645,8 @@ def harbor_verdict(plugin, branch):
     verdict = None
     for fetched_at in range(1, 5):
         plugin._cache = None
-        taken, _rows, _trees, _probe, refs = plugin._git_snapshot()
-        verdict = plugin._state_landing(taken, refs, float(fetched_at))[branch]
+        git_half = plugin._git_snapshot()
+        verdict = plugin._state_landing(git_half.taken, git_half.refs, float(fetched_at))[branch]
     return verdict
 
 

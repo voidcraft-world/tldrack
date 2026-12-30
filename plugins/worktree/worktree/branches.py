@@ -99,6 +99,10 @@ REF_FIELDS = (
     "subject",
 )
 
+#: The field that makes `for-each-ref` list every worktree of the repository, as `git worktree list` does: with
+#: hundreds of them it is most of the sweep. A caller that has a listing of its own asks without it (`sweep_refs`).
+WORKTREE_PATH_FIELD = "worktreepath"
+
 #: The REMOTE sweep's fields. `symref` is the one that is not decoration:
 #: `refs/remotes/<remote>/HEAD` is git's pointer to that remote's default
 #: branch, and its `refname:short` is bare `origin`. Read without this field it
@@ -200,15 +204,24 @@ REMOTE_UNLANDED_REASON = "has work its remote's base does not — not a cleanup"
 # ── argv builders (pure) ──────────────────────────────────────────────────
 
 
-def ref_format(base: str, *, ahead_behind: bool) -> str:
+def ref_fields(*, ahead_behind: bool, worktree_paths: bool = True) -> list[str]:
+    """`REF_FIELDS` without what this sweep does not ask for: one answer for the format and its parser."""
+    left_out = {
+        field for field, asked in ((AHEAD_BEHIND_FIELD, ahead_behind), (WORKTREE_PATH_FIELD, worktree_paths)) if not asked
+    }
+    return [field for field in REF_FIELDS if field not in left_out]
+
+
+def ref_format(base: str, *, ahead_behind: bool, worktree_paths: bool = True) -> str:
     """The `--format` string. `%1F` is git's hex escape for U+001F, so the argv
     stays printable in a log while the OUTPUT carries the real byte."""
-    fields = [field for field in REF_FIELDS if ahead_behind or field != AHEAD_BEHIND_FIELD]
+    fields = ref_fields(ahead_behind=ahead_behind, worktree_paths=worktree_paths)
     return "%1F".join(f"%({field.format(base=base)})" for field in fields)
 
 
-def build_for_each_ref_command(repo_root: Path | str, base: str, *, ahead_behind: bool) -> list[str]:
-    return ["git", "-C", str(repo_root), "for-each-ref", "refs/heads/", "--format", ref_format(base, ahead_behind=ahead_behind)]
+def build_for_each_ref_command(repo_root: Path | str, base: str, *, ahead_behind: bool, worktree_paths: bool = True) -> list[str]:
+    wanted = ref_format(base, ahead_behind=ahead_behind, worktree_paths=worktree_paths)
+    return ["git", "-C", str(repo_root), "for-each-ref", "refs/heads/", "--format", wanted]
 
 
 def remote_ref_format(remote: str, base: str, *, ahead_behind: bool) -> str:
@@ -371,39 +384,36 @@ def strip_heads(ref: str) -> str:
     return ref.removeprefix("refs/heads/")
 
 
-def parse_for_each_ref(text: object, base: str, *, ahead_behind: bool) -> list[dict]:
+def parse_for_each_ref(text: object, base: str, *, ahead_behind: bool, worktree_paths: bool = True) -> list[dict]:
     """The sweep's stdout → one dict per branch. Total: a line with the wrong
     field count is skipped, never guessed at.
 
     `ahead_behind` says which format PRODUCED the text; without the field every
     row's `ahead`/`behind`/`merged` is None. The row's `worktree_path` is the
     ABSOLUTE path git printed — the join against `git worktree list` happens on
-    it, and only the assembled document collapses paths.
+    it, and only the assembled document collapses paths. Without `worktree_paths`
+    the row has NO such key: None says "checked out nowhere", which nobody asked.
     """
     if not isinstance(text, str):
         return []
-    expected = len(REF_FIELDS) - (0 if ahead_behind else 1)
+    fields = ref_fields(ahead_behind=ahead_behind, worktree_paths=worktree_paths)
     rows: list[dict] = []
     for line in text.splitlines():
         parts = line.split(FIELD_SEP)
-        if len(parts) != expected:
+        if len(parts) != len(fields):
             continue
-        if ahead_behind:
-            (branch, sha, oid, up_ref, up_remote, up_remoteref, up_track, ab, worktree_path, committed, author, subject) = parts
-            counts = parse_ahead_behind(ab)
-        else:
-            (branch, sha, oid, up_ref, up_remote, up_remoteref, up_track, worktree_path, committed, author, subject) = parts
-            counts = None
+        said = dict(zip(fields, parts, strict=True))
+        branch, oid, committed = said["refname:short"], said["objectname"], said["committerdate:unix"]
         if not branch:
             continue
-        ahead, behind = counts or (None, None)
+        ahead, behind = parse_ahead_behind(said.get(AHEAD_BEHIND_FIELD)) or (None, None)
         upstream = None
-        if up_ref:
-            track_ahead, track_behind, gone = parse_upstream_track(up_track)
-            up_branch = strip_heads(up_remoteref)
+        if said["upstream:short"]:
+            track_ahead, track_behind, gone = parse_upstream_track(said["upstream:track"])
+            up_branch = strip_heads(said["upstream:remoteref"])
             upstream = {
-                "ref": up_ref,
-                "remote": up_remote,
+                "ref": said["upstream:short"],
+                "remote": said["upstream:remotename"],
                 "branch": up_branch,
                 "kind": upstream_kind(up_branch, branch, base),
                 "ahead": track_ahead,
@@ -413,17 +423,17 @@ def parse_for_each_ref(text: object, base: str, *, ahead_behind: bool) -> list[d
         rows.append(
             {
                 "branch": branch,
-                "sha": sha,
+                "sha": said["objectname:short"],
                 "oid": oid if is_full_oid(oid) else None,
                 "is_base": branch == base,
                 "committed_at": int(committed) if committed.isdigit() else 0,
-                "author": author,
-                "subject": subject,
+                "author": said["authorname"],
+                "subject": said["subject"],
                 "ahead": ahead,
                 "behind": behind,
                 "merged": merged_flag(ahead),
                 "upstream": upstream,
-                "worktree_path": worktree_path or None,
+                **({"worktree_path": said[WORKTREE_PATH_FIELD] or None} if worktree_paths else {}),
             }
         )
     return rows
@@ -940,7 +950,9 @@ def scuttle_verdict(row: dict) -> tuple[str, str | None]:
 Runner = Callable[..., tuple[int, str, str]]
 
 
-def sweep_refs(repo_root: Path | str, base: str, *, runner: Runner | None = None) -> tuple[list[dict], dict, str | None]:
+def sweep_refs(
+    repo_root: Path | str, base: str, *, worktree_paths: bool = True, runner: Runner | None = None
+) -> tuple[list[dict], dict, str | None]:
     """`(rows, capabilities, error)` for every local branch — the ladder.
 
     Rung one asks for `%(ahead-behind:<base>)`. If git answers "unknown field
@@ -949,21 +961,29 @@ def sweep_refs(repo_root: Path | str, base: str, *, runner: Runner | None = None
     failure is final — a missing base branch is reported as exactly that,
     because retrying without the field would quietly turn "your base branch
     does not exist" into "merge state unknown" on every row.
+
+    `worktree_paths=False` leaves `WORKTREE_PATH_FIELD` out, for a caller that
+    never asks where a branch is checked out (that field owns what it costs).
     """
     run = runner or create_mod.run_bounded
-    code, out, err = run(build_for_each_ref_command(repo_root, base, ahead_behind=True), GIT_LOCAL_TIMEOUT_SECONDS)
+
+    def ask(ahead_behind: bool) -> tuple[int, str, str]:
+        command = build_for_each_ref_command(repo_root, base, ahead_behind=ahead_behind, worktree_paths=worktree_paths)
+        return run(command, GIT_LOCAL_TIMEOUT_SECONDS)
+
+    code, out, err = ask(True)
     if code == 0:
-        return (parse_for_each_ref(out, base, ahead_behind=True), {"ahead_behind": True}, None)
+        return (parse_for_each_ref(out, base, ahead_behind=True, worktree_paths=worktree_paths), {"ahead_behind": True}, None)
     if NOT_A_REPOSITORY_MARKER in err:
         return [], {"ahead_behind": True}, NOT_A_REPOSITORY
     if any(marker in err for marker in MISSING_BASE_MARKERS):
         return [], {"ahead_behind": True}, f"base branch {base} not found"
     if OLD_GIT_MARKER not in err:
         return [], {"ahead_behind": True}, (err or "git for-each-ref failed").strip()[:300]
-    code, out, err = run(build_for_each_ref_command(repo_root, base, ahead_behind=False), GIT_LOCAL_TIMEOUT_SECONDS)
+    code, out, err = ask(False)
     if code != 0:
         return [], {"ahead_behind": False}, (err or "git for-each-ref failed").strip()[:300]
-    return (parse_for_each_ref(out, base, ahead_behind=False), {"ahead_behind": False}, None)
+    return (parse_for_each_ref(out, base, ahead_behind=False, worktree_paths=worktree_paths), {"ahead_behind": False}, None)
 
 
 class AncestryCache:

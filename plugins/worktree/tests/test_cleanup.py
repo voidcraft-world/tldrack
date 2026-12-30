@@ -164,7 +164,7 @@ class TestStateRows:
     def test_the_cached_rows_are_never_mutated_by_the_overlays(self, plugin):
         plugin._cleanups.claim(OPEN)
         state_rows(plugin)
-        assert all("landed" not in row and "cleanup_status" not in row for row in plugin._cache[1])
+        assert all("landed" not in row and "cleanup_status" not in row for row in plugin._cache.rows)
 
     def test_cleanup_progress_rides_the_row(self, plugin):
         plugin._cleanups.claim(OPEN)

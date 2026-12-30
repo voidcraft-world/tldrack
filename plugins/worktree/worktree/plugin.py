@@ -62,8 +62,10 @@ import re
 import shutil
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
+from types import MappingProxyType
+from typing import NamedTuple
 
 from worktree import absorption as absorption_mod
 from worktree import hook_trust
@@ -101,8 +103,10 @@ from worktree.harbor import (
 from worktree.listing import list_worktrees, main_worktree_path, worktree_by_branch
 from worktree.names import (
     display_path,
+    is_inside,
     is_managed_path,
     is_primary_checkout,
+    resolved_path,
     scrub_home,
     session_name_for,
     validate_branch,
@@ -151,6 +155,26 @@ LEAD_DOMAIN = "lead"
 GROUP_CAPABILITIES = {"task_group_modes": True}
 
 
+class GitSnapshot(NamedTuple):
+    """One listing of a repository, and all that follows from it alone: built once, read until the TTL or `_invalidate`
+    drops it, never changed. What can move meanwhile (dirt, PRs, landing, jobs) is no part of it and is laid over a
+    COPY of a row at each read."""
+
+    #: When it was begun, on the monotonic clock: what tells one listing from the next.
+    taken: float
+    #: The git half of each `/state` row.
+    rows: list[dict]
+    #: Every worktree but the main checkout, `~`-collapsed: what `/state` sends.
+    trees: list[dict]
+    #: Each of `trees`' own path, as git printed it, in the same order: what the dirty tier is asked by.
+    tree_paths: list[str]
+    #: Every live tree the dirty sweep covers.
+    probe: list[str]
+    #: Every local branch, and the same rows by name.
+    refs: list[dict]
+    by_branch: Mapping[str, dict]
+
+
 class WorktreePlugin:
     """One repository's worktrees. The bridge mounts `repos.RepoRouter`, which
     holds one of these per configured repository; built alone (the tests, a
@@ -174,8 +198,7 @@ class WorktreePlugin:
         # Cleanup-job progress (`POST /cleanup`) — the same test-and-set shape.
         self._cleanups = CleanupStore()
         self._cache_lock = threading.Lock()
-        # (taken, git rows, non-main trees, dirty probe list, every local ref).
-        self._cache: tuple[float, list[dict], list[dict], list[str], list[dict]] | None = None
+        self._cache: GitSnapshot | None = None
         # Counts the `_invalidate` calls: a listing that began before one is not kept after it.
         self._cache_drops = 0
         # `/state`'s landing overlay, keyed on (cache fill, PR index fetch) — `_state_landing`.
@@ -458,8 +481,8 @@ class WorktreePlugin:
         for base in self._group_content.keys() - pending.keys():
             del self._group_content[base]
         if self._base in pending:
-            taken, _rows, _trees, _probe, refs = self._git_snapshot()
-            self._land_groups(self._state_landing(taken, refs, fetched_at), self._base)
+            git = self._git_snapshot()
+            self._land_groups(self._state_landing(git.taken, git.refs, fetched_at), self._base)
         for base, names in pending.items():
             if base != self._base:
                 self._sync_group_landing(base, names, prs)
@@ -470,7 +493,7 @@ class WorktreePlugin:
         tip, error = adopt_mod.rev_of(self._repo_root, f"refs/remotes/origin/{base}")
         if error or not tip:
             return
-        refs, _, error = branches_mod.sweep_refs(self._repo_root, tip)
+        refs, _, error = branches_mod.sweep_refs(self._repo_root, tip, worktree_paths=False)
         if error:
             return
         rows = [row for row in refs if row["branch"] in names]
@@ -503,14 +526,15 @@ class WorktreePlugin:
     def _managed(self, records: list[dict] | None = None) -> list[dict]:
         """Every worktree of OURS, newest git order preserved.
 
-        Filtered by `is_managed_path`, which is the guard that keeps the 20+
+        Filtered by `is_managed_path`'s rule (the root resolved once), which is the guard that keeps the 20+
         `~/other-tool/worktrees/` trees Claude Code owns out of this list — and,
         far more importantly, out of `POST /remove`'s reach. `records` is a
         listing the caller already holds; absent, it lists afresh.
         """
         rows = []
+        root = resolved_path(self._root)
         for record in list_worktrees(self._repo_root) if records is None else records:
-            if not is_managed_path(record.get("path"), self._root):
+            if not is_inside(resolved_path(record.get("path")), root):
                 continue
             if not record.get("branch"):
                 continue  # detached HEAD — not something this plugin created
@@ -529,16 +553,15 @@ class WorktreePlugin:
         merged list instead would give a four-step ladder a four-second cache
         in front of it, which is most of the latency this route exists to remove.
         """
-        taken, rows, worktree_trees, probe, refs = self._git_snapshot()
-        dirty = self._dirty.read(probe)
+        git = self._git_snapshot()
+        worktree_trees, by_branch = git.trees, git.by_branch
+        dirty = self._dirty.read(git.probe)
         fetched_at, prs = self._pr_index.snapshot()
-        landing = self._state_landing(taken, refs, fetched_at)
-        by_branch = {ref["branch"]: ref for ref in refs}
+        landing = self._state_landing(git.taken, git.refs, fetched_at)
         # Each branch's PR, live like `dirty`: ONE answer (`tree_pr`) for the row's PR button and the tree's
         # island, so neither can miss a PR the other shows.
         drawn = self._watch_trees(worktree_trees, by_branch, landing, polled=True)
         branch_prs = {branch: self._branch_pr(branch, _indexed_pr(branch, by_branch, prs)) for branch in drawn}
-        dirt = {display_path(path): state for path, state in dirty.items()}
         cleanups = self._cleanups.snapshot()
         # Rebuilt with a spread, never mutated: the cached rows are read again
         # on every poll for the next four seconds.
@@ -550,7 +573,7 @@ class WorktreePlugin:
                 **landing.get(row["branch"], UNJUDGED),
                 **_cleanup_fields(cleanups.get(row["branch"])),
             }
-            for row in rows
+            for row in git.rows
         ]
         # ADDITIVE: `landing` (`{how, pr}`, or None) is the harbor's verdict on the tree's branch, the same
         # one its `worktrees` row carries. The island reads it first: a branch that landed inside another
@@ -563,10 +586,10 @@ class WorktreePlugin:
                 **tree,
                 "pr": branch_prs.get(tree["branch"]),
                 "landing": landing.get(tree["branch"] or "", UNJUDGED)["landing"],
-                "has_work": tree_has_work(owed_commits(tree["branch"], by_branch, landing), dirt.get(tree["path"])),
-                "dirty": dirt.get(tree["path"]),
+                "has_work": tree_has_work(owed_commits(tree["branch"], by_branch, landing), dirty.get(path)),
+                "dirty": dirty.get(path),
             }
-            for tree in worktree_trees
+            for tree, path in zip(worktree_trees, git.tree_paths, strict=True)
         ]
         return {
             "worktrees": self._merge_creates(rows),
@@ -605,7 +628,7 @@ class WorktreePlugin:
         }
 
     def _watch_trees(
-        self, trees: list[dict], refs: dict[str, dict], landing: dict[str, dict], *, polled: bool = False
+        self, trees: list[dict], refs: Mapping[str, dict], landing: dict[str, dict], *, polled: bool = False
     ) -> list[str]:
         """Let the PR index refresh itself, and answer the trees' branches: the ones it watches, for a merge where
         the PR is open and for a new PR where commits of its own have none yet. Not due is a stat and a compare, so
@@ -645,7 +668,8 @@ class WorktreePlugin:
         """
         if not gh_found():
             return None
-        taken, _rows, trees, _probe, refs = self._git_snapshot()
+        git = self._git_snapshot()
+        trees, by_branch = git.trees, git.by_branch
         wanted = path.expanduser().resolve()
         tree = next((tree for tree in trees if Path(tree["path"]).expanduser().resolve() == wanted), None)
         if tree is None:
@@ -653,9 +677,8 @@ class WorktreePlugin:
         branch = tree["branch"]
         if not branch or branch == self._base:
             return None
-        by_branch = {ref["branch"]: ref for ref in refs}
         fetched_at, prs = self._pr_index.snapshot()
-        landing = self._state_landing(taken, refs, fetched_at)
+        landing = self._state_landing(git.taken, git.refs, fetched_at)
         self._watch_trees(trees, by_branch, landing)
         if fetched_at is None:
             return None
@@ -697,12 +720,12 @@ class WorktreePlugin:
         except (ValueError, TypeError) as exc:
             return 400, {"error": str(exc)}
 
-    def _git_snapshot(self) -> tuple:
-        """`(taken, rows, trees, probe, refs)`: `/state`'s git half, cached for `STATE_TTL_SECONDS`. The group
+    def _git_snapshot(self) -> GitSnapshot:
+        """`/state`'s git half, cached for `STATE_TTL_SECONDS`. The group
         runner reads the same snapshot, so its landing and the island's can never disagree."""
         now = time.monotonic()
         with self._cache_lock:
-            cached = self._cache if self._cache and now - self._cache[0] < STATE_TTL_SECONDS else None
+            cached = self._cache if self._cache and now - self._cache.taken < STATE_TTL_SECONDS else None
             drops = self._cache_drops
         if cached is None:
             records = list_worktrees(self._repo_root)
@@ -716,9 +739,17 @@ class WorktreePlugin:
             # so one sweep answers both routes.
             probe = [r["path"] for r in records if r.get("path") and not r.get("prunable")]
             managed = self._managed(records)
-            trees = _non_main_trees(records)
-            refs = self._state_refs(bool(trees) or self._groups.awaiting_delivery())
-            cached = (now, self._git_rows(managed, refs), trees, probe, refs)
+            others = _non_main_trees(records)
+            refs = self._state_refs(bool(others) or self._groups.awaiting_delivery())
+            cached = GitSnapshot(
+                taken=now,
+                rows=self._git_rows(managed, refs),
+                trees=[{"path": display_path(record["path"]), "branch": record.get("branch") or None} for record in others],
+                tree_paths=[record["path"] for record in others],
+                probe=probe,
+                refs=refs,
+                by_branch=MappingProxyType({ref["branch"]: ref for ref in refs}),
+            )
             with self._cache_lock:
                 # Dropped meanwhile: git may have been read before the change, and kept, that would hide a new tree from
                 # the read its hint starts, for the whole TTL.
@@ -731,10 +762,11 @@ class WorktreePlugin:
         own ladder. `/state` reads it for each managed tree's ahead/behind, and
         for `landed`, judged over all of them (`_prove_landed` owns why), on its
         rows, its trees and its groups' workers. `[]` with none of those to
-        answer for (`wanted`), or when the sweep failed."""
+        answer for (`wanted`), or when the sweep failed. Without the checkouts: the
+        listing beside it has them, and git would walk every worktree again."""
         if not wanted:
             return []
-        refs, _capabilities, _error = branches_mod.sweep_refs(self._repo_root, self._base)
+        refs, _capabilities, _error = branches_mod.sweep_refs(self._repo_root, self._base, worktree_paths=False)
         return refs
 
     def _git_rows(self, records: list[dict], refs: list[dict]) -> list[dict]:
@@ -3243,17 +3275,17 @@ def _pr_fields(row: dict, pr: dict | None) -> dict:
     return {"pr_status": None, "pr_url": None} if row["pr_status"] == "open" else {}
 
 
-def _indexed_pr(branch: str, refs: dict[str, dict], prs: dict[str, dict]) -> dict | None:
+def _indexed_pr(branch: str, refs: Mapping[str, dict], prs: dict[str, dict]) -> dict | None:
     """`branches.row_pr` by name. A branch the sweep has not reached yet has no upstream to read: its own name alone."""
     return branches_mod.row_pr(refs.get(branch) or {"branch": branch}, prs.get)
 
 
-def _github_names(branches: list[str], refs: dict[str, dict]) -> list[str]:
+def _github_names(branches: list[str], refs: Mapping[str, dict]) -> list[str]:
     """Every name GitHub may know these branches by: their own, and the one each is published as."""
     return branches + [name for branch in branches if (name := branches_mod.published_as(refs.get(branch) or {}))]
 
 
-def owed_commits(branch: str | None, refs: dict[str, dict], landing: dict[str, dict]) -> int | None:
+def owed_commits(branch: str | None, refs: Mapping[str, dict], landing: dict[str, dict]) -> int | None:
     """Commits on `branch` that no merge has delivered, or None while git has not counted.
 
     `ahead` alone over-counts: it is measured against the LOCAL base, so after a merge on GitHub every commit the
@@ -3279,15 +3311,11 @@ def _cleanup_fields(job: dict | None) -> dict:
 
 
 def _non_main_trees(records: list[dict]) -> list[dict]:
-    """Every worktree but the main checkout, `~`-collapsed, with its branch
-    (`None` when detached) — the rack's island chip names the branch a session
-    stands on (the UI's `rack-view.ts`, `island_for_session`)."""
-    main_path = main_worktree_path(records)
-    return [
-        {"path": display_path(record["path"]), "branch": record.get("branch") or None}
-        for record in records
-        if record.get("path") and not is_primary_checkout(record["path"], main_path)
-    ]
+    """Every worktree but the main checkout (`is_primary_checkout`'s rule, the main one resolved once). `/state` sends
+    each with its branch, None when detached: the rack's island chip names the branch a session stands on (the UI's
+    `rack-view.ts`, `island_for_session`)."""
+    main = resolved_path(main_worktree_path(records))
+    return [record for record in records if record.get("path") and (main is None or resolved_path(record["path"]) != main)]
 
 
 def gh_found() -> bool:
