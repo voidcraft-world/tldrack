@@ -100,8 +100,11 @@ describe('a playbook that repeats two steps', { timeout: 180_000 }, () => {
             run = { ...LOOP_RUNS[at]!, playbook };
             await page.goto('about:blank');
             await page.goto(new URL(`${PLAYBOOKS_PAGE}#run=${run.id}`, board.url()).href);
-            await page.locator('.vue-flow__edge-labels .loop-mark', { hasText: text }).waitFor({ timeout: UI_TIMEOUT_MS });
-            await page.locator('.step', { hasText: 'Taste it' }).locator('.loop-mark', { hasText: text }).waitFor({ timeout: UI_TIMEOUT_MS });
+            const marks = [page.locator('.vue-flow__edge-labels'), page.locator('.step', { hasText: 'Taste it' })];
+            const inks = await Promise.all(
+                marks.map((at_it) => at_it.locator('.loop-mark', { hasText: text }).evaluate((mark) => getComputedStyle(mark).color, null, { timeout: UI_TIMEOUT_MS }))
+            );
+            assert.equal(inks[1], inks[0], `“${text}” has one color on the arrow and another on the card`);
             await page.locator('.step', { hasText: 'Fix what is wrong' }).click();
             assert.equal(await page.locator('.round').count(), run.loops![0]!.round);
         }

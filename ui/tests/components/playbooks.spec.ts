@@ -1593,7 +1593,7 @@ test.each([
     const page = await looping_page(LOOP_RUNS[at]!);
     const [arrow] = page.getComponent(VueFlow).props('edges')!.filter(({ type }) => type === 'loop');
     expect(arrow).toMatchObject({ data: { readout: { text, tone } } });
-    expect(page.findAll('.step .loop-mark').map((mark) => [mark.text(), mark.classes(tone)])).toEqual([[text, true]]);
+    expect(page.findAll('.step .loop-mark').map((mark) => [mark.text(), mark.classes('tone-' + tone)])).toEqual([[text, true]]);
     expect(page.findAll('.step')[3].find('.loop-mark').exists()).toBe(true);
     page.getComponent(VueFlow).vm.$emit('edge-click', { edge: { id: 'again:taste' } });
     await flushPromises();

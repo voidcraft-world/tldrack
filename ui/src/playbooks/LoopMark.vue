@@ -1,5 +1,6 @@
 <script setup lang="ts">
-/** The repeat glyph with what a loop says of itself: on its arrow, on a card and in the panels. Its words: `loop_readout`. */
+/** The repeat glyph with what a loop says of itself: on its arrow, on a card and in the panels. Its words: `loop_readout`.
+ *  A host's scoped rules reach this root element, so its classes are names that no host uses for a state of its own. */
 import { mdiRepeat } from '@mdi/js';
 import type { LoopReadout } from './board-model.ts';
 
@@ -7,7 +8,7 @@ defineProps<{ readout: LoopReadout }>();
 </script>
 
 <template>
-    <span class="loop-mark" :class="readout.tone">
+    <span class="loop-mark" :class="`tone-${readout.tone}`">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiRepeat" /></svg>{{ readout.text }}
     </span>
 </template>
@@ -27,15 +28,15 @@ defineProps<{ readout: LoopReadout }>();
     font: 600 12px/16px var(--fui-mono);
     white-space: nowrap;
 }
-.green {
+.tone-green {
     --tone: var(--good);
 }
-.spent {
+.tone-spent {
     --tone: var(--warn);
     background: var(--warn);
     color: var(--paper);
 }
-.stopped {
+.tone-stopped {
     --tone: var(--muted);
 }
 svg {
