@@ -68,6 +68,10 @@ attempt exceeded the driver timeout. That block contributed no samples.
    of the same 16,000 messages. Treat 330.28 MiB as an upper bound for this workload.
    Compare hits, partial lines, concurrent searches and an index advance before shipping.
 
+   **Changed on 2026-12-29.** The text goes 45 s after the last search, and lies in mapped memory, because
+   dropping the message strings alone gave the system almost nothing back. Owned by
+   `bridge/tldrack/ledger/rack_search.py` — see the note there. The readings above are from before.
+
 2. **Plan mirror.** At `f4275e86` the store kept every plan in one index, and at most 200. For 200 ordinary 24-step plans
    compared with 40, the extra RSS was 31.44 MiB after loading and 73.44 MiB
    after three updates. These numbers include allocator effects. Neither measurement

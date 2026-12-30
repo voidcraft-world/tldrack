@@ -2201,7 +2201,9 @@ def build_status_handler(
         """Re-tail each turn-over row's transcript, every arbiter tick; True when a
         stop failure moved. A cut-off turn can land with no hook at all
         (TranscriptTracker.refresh owns why) — and is then free only because the
-        arbiter corrected it, which is exactly the tick this runs at the end of."""
+        arbiter corrected it, which is exactly the tick this runs at the end of.
+        The tick also gives an idle search its memory back (ledger/rack_search.py)."""
+        rack_tails.release_idle()
         changed = drop_skipped_asks()
         for session, version in store.versions().items():
             if version["state"] in TURN_OVER_STATES:

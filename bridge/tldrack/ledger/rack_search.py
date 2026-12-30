@@ -7,10 +7,11 @@ matches is left out: the rack shows those by itself, instantly (`ui/src/agent-ra
 rack-search.ts`), and this route only ever adds rows to that.
 
 ── SEMANTICS ─────────────────────────────────────────────────────────────────────
-The rack filter's own (`rack-search.ts`): whitespace-separated terms, case-folded substrings, every
-term somewhere. One term may be met by the title and another by the chat, and two terms by two
-different messages: this finds a SESSION, not a line. The snippet is still the best LINE: the newest
-message holding every term the title did not, else the newest holding any of them.
+The rack filter's own (`rack-search.ts`): words and quoted phrases, case-folded, every term somewhere.
+What a term is: owned by `search_terms.py` — see the note there. One term may be met by the title and
+another by the chat, and two terms by two different messages: this finds a SESSION, not a line. A phrase
+is one term, so one message must hold all of it. The snippet is still the best LINE: the newest message
+holding every term the title did not, else the newest holding any of them.
 
 The CHAT is what the operator and the agent said (`CHAT_ROLES`), never a `machine` message. Seen
 the first day: a hook's typecheck failure, injected into every session that edited while it stood,
@@ -31,6 +32,16 @@ folded, with the ledger's own folds, so a tail message reads exactly as its inde
 `LiveTails` entry is kept per path and only the bytes appended since are read on the next keystroke.
 At most `TAIL_BYTES` from the end: with the ledger off, that window is all a row is searched by.
 
+── GIVING THE MEMORY BACK ────────────────────────────────────────────────────────
+Fifty long chats are hundreds of MB, and nobody searches for hours. The tails go `IDLE_SECONDS` after the
+last search ended (`LiveTails.release_idle`, called on the state arbiter's tick, so no thread waits for
+it). Dropping the objects is not enough: measured on macOS on 2026-12-29, 335 MB of message strings
+left 330 MB with the process, because the allocator keeps what a small block used. So the text of each
+read is one block of mapped memory (`_block`), which the system takes back when the last reader lets go.
+It is UTF-8, where a `str` spends two or four bytes on every character of a message with one dash or
+emoji in it. Both the text and its lowercased twin are kept: lowercasing again on every keystroke is
+what the second search is spared.
+
 The live path is the tracker's binding, else the conversation's newest ledger file, else a glob for
 its id under the configured account roots (`ingest.discover_roots`). Every one of those is a path
 the bridge chose; nothing in the request names a file.
@@ -39,11 +50,13 @@ the bridge chose; nothing in the request names a file.
 from __future__ import annotations
 
 import glob
+import mmap
 import os
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -61,18 +74,25 @@ from tldrack.ledger.reader import (
     ledger_read,
     ledger_ready,
 )
+from tldrack.ledger.search_terms import encoded, find_term, find_term_utf8, is_phrase, query_terms
 from tldrack.profiles import AGENT_SESSION_ID_RE
 from tldrack.snapshot import SESSION_NAME_RE
 
 #: Sessions per call: `RACK_SEARCH_SESSIONS_MAX`, owned by schemas/src/agent-history.ts.
 SESSIONS_MAX = 64
-#: Terms per call. Every term past the title is one scan of each row's thread.
+#: Terms per call, a phrase being one. Every term past the title is one scan of each row's thread.
 TERMS_MAX = 8
 #: The most of a live transcript read past the ledger's fold, from its end.
 TAIL_BYTES = 8 * 1024 * 1024
 #: A tail held this far past its window is rebuilt from the window, so an entry stays bounded
 #: when the ledger is off and never moves the window itself.
 TAIL_SLACK = 2
+#: The tails are dropped this long after the last search. Longer than reading the results and typing the next
+#: words takes, since the search after it folds every row again (about a second for 50 long chats).
+IDLE_SECONDS = 45.0
+#: A read's text from this size on is mapped memory. A smaller one, a few lines since the last keystroke,
+#: is not worth whole pages.
+MAPPED_MIN_BYTES = 64 * 1024
 #: How long a glob that found no transcript for a conversation is believed.
 MISS_SECONDS = 60.0
 #: The ledger roles a search reads: the operator's prompts and the agent's replies.
@@ -93,12 +113,56 @@ class RowBinding:
     transcript: str | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class TailMessage:
+    """One message of a tail. Its text is `block[start:middle]` lowercased and `block[middle:end]` as written, and
+    holding the message holds the block: a search keeps what it reads even when the tails are dropped under it."""
+
     ts: float | None
     role: str
-    text: str
-    lowered: str
+    block: bytes | mmap.mmap
+    start: int
+    middle: int
+    end: int
+
+    @property
+    def lowered(self) -> str:
+        return self.block[self.start : self.middle].decode("utf-8", "surrogatepass")
+
+    @property
+    def text(self) -> str:
+        return self.block[self.middle : self.end].decode("utf-8", "surrogatepass")
+
+    def says(self, term: str) -> bool:
+        return find_term_utf8(self.block, term, self.start, self.middle) >= 0
+
+    def hit(self, term: str) -> dict:
+        """What the route answers for a message that says the term."""
+        return {"snippet": snippet(self.text, find_term(self.lowered, term)), "role": self.role, "ts": self.ts}
+
+
+def _block(parts: Sequence[bytes]) -> bytes | mmap.mmap:
+    size = sum(map(len, parts))
+    if size < MAPPED_MIN_BYTES:
+        return b"".join(parts)
+    block = mmap.mmap(-1, size)
+    for part in parts:
+        block.write(part)
+    return block
+
+
+def _tail_messages(messages: Iterable[dict]) -> list[TailMessage]:
+    """What was SAID in one read of a transcript, its text in one block."""
+    said = [m for m in messages if m.get("text") and m.get("role") in CHAT_ROLES]
+    parts = [encoded(text) for m in said for text in (m["text"].lower(), m["text"])]
+    block = _block(parts)
+    found = []
+    at = 0
+    for message, lowered, text in zip(said, parts[::2], parts[1::2], strict=True):
+        middle = at + len(lowered)
+        found.append(TailMessage(message["ts"], message["role"], block, at, middle, middle + len(text)))
+        at = middle + len(text)
+    return found
 
 
 @dataclass
@@ -129,11 +193,40 @@ class LiveTails:
         self._tails: dict[str, _Tail] = {}
         self._found: dict[str, tuple[str, str] | None] = {}
         self._missed_at: dict[str, float] = {}
+        self._searches = 0
+        self._used_at = time.monotonic()
+
+    @contextmanager
+    def searching(self) -> Iterator[None]:
+        """Around one search: the tails are not idle while it runs, and count as used until it ends."""
+        with self._lock:
+            self._searches += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._searches -= 1
+                self._used_at = time.monotonic()
+
+    def release_idle(self, now: float | None = None) -> bool:
+        """Drop every tail once no search has run for `IDLE_SECONDS`; True when there was one to drop. It never
+        waits: a lock that is held means a search is reading. `now` is `time.monotonic`'s."""
+        if not self._tails or not self._lock.acquire(blocking=False):
+            return False
+        try:
+            now = time.monotonic() if now is None else now
+            if self._searches or now - self._used_at < IDLE_SECONDS:
+                return False
+            self._tails = {}
+            return True
+        finally:
+            self._lock.release()
 
     def messages(self, path: str, source: str, indexed: int) -> list[TailMessage]:
         """The messages in `path` past byte `indexed` (what the ledger has folded), newest last.
         An unreadable file is no messages, never an error: the row keeps its ledger hits."""
         with self._lock:
+            self._used_at = time.monotonic()
             try:
                 return list(self._refresh(path, source, indexed).messages)
             except OSError:
@@ -209,11 +302,7 @@ class LiveTails:
         tail.end += len(whole)
         lines = whole.splitlines(keepends=True)
         fold = fold_codex(lines) if source == "codex" else fold_claude(lines, path=path)
-        tail.messages.extend(
-            TailMessage(m["ts"], m["role"], m["text"], m["text"].lower())
-            for m in fold.messages
-            if m.get("text") and m.get("role") in CHAT_ROLES
-        )
+        tail.messages.extend(_tail_messages(fold.messages))
         return tail
 
 
@@ -228,7 +317,7 @@ def parse_query(query: dict) -> tuple[list[str], list[str]]:
     raw = query.get("q", [""])
     if len(raw) != 1 or len(raw[0]) > QUERY_MAX:
         raise ValueError(f"q must be at most {QUERY_MAX} characters")
-    terms = list(dict.fromkeys(term for term in raw[0].lower().split() if term))
+    terms = query_terms(raw[0])
     if len(terms) > TERMS_MAX:
         raise ValueError(f"at most {TERMS_MAX} search terms")
     sessions = list(dict.fromkeys(query.get("s", [])))
@@ -248,7 +337,7 @@ class _Row:
     #: The thread's main ledger files (`_thread_rows`), read in the slot and used after it.
     threads: list[sqlite3.Row] = field(default_factory=list)
     #: The newest ledger message holding EVERY wanted term, when there are two or more: the snippet
-    #: a phrase deserves over a line holding one of its words.
+    #: they deserve over a line holding one of its words.
     together: dict | None = None
     #: The live transcript: `(path, source, bytes the ledger has folded)`.
     live: tuple[str, str, int] | None = None
@@ -284,6 +373,26 @@ def _thread_rows(conn: sqlite3.Connection, row: _Row) -> list[sqlite3.Row]:
     ).fetchall()
 
 
+def _phrase_at(text: str | None, term: str) -> int:
+    """`instr` for a phrase: where the text says it, from 1, or 0."""
+    return find_term((text or "").lower(), term) + 1
+
+
+def _at(term: str) -> str:
+    """The SQL position of a term in `text`, from 1, or 0. Its one parameter is the term."""
+    return "phrase_at(text, ?)" if is_phrase(term) else "instr(lower(text), lower(?))"
+
+
+def _says(term: str) -> tuple[str, list[str]]:
+    """The SQL condition that `text` says a term, and its parameters. A phrase is decided by `phrase_at`, which is
+    Python and called once per message, so its two longest words narrow the messages first. ASCII words only:
+    SQLite's `lower()` folds no others."""
+    if not is_phrase(term):
+        return f"{_at(term)} > 0", [term]
+    words = sorted((word for word in term.split() if word.isascii()), key=len, reverse=True)[:2]
+    return " AND ".join([*(f"{_at(word)} > 0" for word in words), f"{_at(term)} > 0"]), [*words, term]
+
+
 def _ledger_hits(conn: sqlite3.Connection, rows: list[_Row]) -> dict[tuple[int, str], dict]:
     """`(file_id, term)` → the newest message in that file holding the term. One scan per term,
     over the searched rows' threads only (the `messages_file` index), never the whole ledger."""
@@ -293,13 +402,14 @@ def _ledger_hits(conn: sqlite3.Connection, rows: list[_Row]) -> dict[tuple[int, 
         if not ids:
             continue
         marks = ", ".join("?" for _ in ids)
+        says, says_args = _says(term)
         # SQLite's bare columns beside max(): ts, role and the snippet come from the newest match.
         for found in conn.execute(
             "SELECT file_id, max(seq) AS seq, ts, role, "
-            "substr(text, max(1, instr(lower(text), lower(?)) - ?), ?) AS snippet "
+            f"substr(text, max(1, {_at(term)} - ?), ?) AS snippet "
             f"FROM messages WHERE file_id IN ({marks}) AND role IN ({_ROLE_MARKS}) "
-            "AND instr(lower(text), lower(?)) > 0 GROUP BY file_id",
-            [term, SNIPPET_LEAD, SNIPPET_CHARS, *ids, term],
+            f"AND {says} GROUP BY file_id",
+            [term, SNIPPET_LEAD, SNIPPET_CHARS, *ids, *says_args],
         ):
             hits[(found["file_id"], term)] = {"snippet": found["snippet"], "role": found["role"], "ts": found["ts"]}
     return hits
@@ -311,12 +421,13 @@ def _together(conn: sqlite3.Connection, row: _Row) -> dict | None:
     if len(row.wanted) < 2 or not ids:
         return None
     marks = ", ".join("?" for _ in ids)
-    every = " AND ".join("instr(lower(text), lower(?)) > 0" for _ in row.wanted)
+    conditions = [_says(term) for term in row.wanted]
+    every = " AND ".join(says for says, _ in conditions)
     found = conn.execute(
-        "SELECT ts, role, substr(text, max(1, instr(lower(text), lower(?)) - ?), ?) AS snippet "
+        f"SELECT ts, role, substr(text, max(1, {_at(row.wanted[0])} - ?), ?) AS snippet "
         f"FROM messages WHERE file_id IN ({marks}) AND role IN ({_ROLE_MARKS}) AND {every} "
         "ORDER BY ts DESC, seq DESC LIMIT 1",
-        [row.wanted[0], SNIPPET_LEAD, SNIPPET_CHARS, *ids, *row.wanted],
+        [row.wanted[0], SNIPPET_LEAD, SNIPPET_CHARS, *ids, *(arg for _, args in conditions for arg in args)],
     ).fetchone()
     return {"snippet": found["snippet"], "role": found["role"], "ts": found["ts"]} if found else None
 
@@ -359,11 +470,13 @@ def plan_rows(
     rows = []
     for binding in bindings:
         title = binding.title.lower()
-        wanted = [term for term in terms if term not in title]
+        wanted = [term for term in terms if find_term(title, term) < 0]
         if wanted:
             rows.append(_Row(binding, wanted, _conversation_of(binding)))
     if conn is None:
         return rows, {}
+    if any(map(is_phrase, terms)):
+        conn.create_function("phrase_at", 2, _phrase_at, deterministic=True)
     for row in rows:
         row.threads = _thread_rows(conn, row)
     hits = _ledger_hits(conn, rows)
@@ -378,7 +491,13 @@ def match_rows(
 ) -> dict[str, dict]:
     """The file half, run after the slot is released: each row's live tail, then the verdict.
     session → `{snippet, role, ts}` for every row the chat decided."""
-    now = time.time() if now is None else now
+    with tails.searching():
+        return _match_rows(rows, ledger, tails, roots, time.time() if now is None else now)
+
+
+def _match_rows(
+    rows: list[_Row], ledger: dict[tuple[int, str], dict], tails: LiveTails, roots: Sequence[Root], now: float
+) -> dict[str, dict]:
     for row in rows:
         found = _live_path(row, tails, roots, now)
         if found is not None:
@@ -388,24 +507,10 @@ def match_rows(
     matches: dict[str, dict] = {}
     for row in rows:
         tail = tails.messages(*row.live) if row.live else []
-        together = next(
-            (
-                {"snippet": snippet(m.text, m.lowered.find(row.wanted[0])), "role": m.role, "ts": m.ts}
-                for m in reversed(tail)
-                if all(term in m.lowered for term in row.wanted)
-            ),
-            None,
-        )
+        together = next((m.hit(row.wanted[0]) for m in reversed(tail) if all(map(m.says, row.wanted))), None)
         newest_by_term: list[dict] = []
         for term in row.wanted:
-            hit = next(
-                (
-                    {"snippet": snippet(m.text, m.lowered.find(term)), "role": m.role, "ts": m.ts}
-                    for m in reversed(tail)
-                    if term in m.lowered
-                ),
-                None,
-            )
+            hit = next((m.hit(term) for m in reversed(tail) if m.says(term)), None)
             hit = hit or _newest(ledger[(t["file_id"], term)] for t in row.threads if (t["file_id"], term) in ledger)
             if hit is None:
                 break

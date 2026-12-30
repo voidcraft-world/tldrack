@@ -1,0 +1,304 @@
+{
+  "about": "What the rack's search box asks for. Read by bridge/tests/test_search_terms.py and ui/tests/unit/search-vectors.test.ts. The grammar: bridge/tldrack/ledger/search_terms.py.",
+  "queries": [
+    {
+      "why": "words, case-folded, each once",
+      "query": "  Harbor  harbor\tATOLL ",
+      "terms": [
+        "harbor",
+        "atoll"
+      ]
+    },
+    {
+      "why": "nothing",
+      "query": "   ",
+      "terms": []
+    },
+    {
+      "why": "a phrase",
+      "query": "\"Merge the plan\"",
+      "terms": [
+        "merge the plan"
+      ]
+    },
+    {
+      "why": "a phrase and a word",
+      "query": "\"merge the plan\" codex",
+      "terms": [
+        "merge the plan",
+        "codex"
+      ]
+    },
+    {
+      "why": "a word and a phrase",
+      "query": "codex \"merge the plan\"",
+      "terms": [
+        "codex",
+        "merge the plan"
+      ]
+    },
+    {
+      "why": "two phrases",
+      "query": "\"merge the plan\" \"open the PR\"",
+      "terms": [
+        "merge the plan",
+        "open the pr"
+      ]
+    },
+    {
+      "why": "not closed yet",
+      "query": "codex \"merge the pl",
+      "terms": [
+        "codex",
+        "merge the pl"
+      ]
+    },
+    {
+      "why": "not closed yet, between two words",
+      "query": "\"merge the ",
+      "terms": [
+        "merge the"
+      ]
+    },
+    {
+      "why": "one quote alone",
+      "query": "\"",
+      "terms": []
+    },
+    {
+      "why": "empty quotes",
+      "query": "\"\"",
+      "terms": []
+    },
+    {
+      "why": "white space in quotes",
+      "query": "\"  \" codex",
+      "terms": [
+        "codex"
+      ]
+    },
+    {
+      "why": "empty quotes before a word",
+      "query": "\"\" codex",
+      "terms": [
+        "codex"
+      ]
+    },
+    {
+      "why": "white space inside a phrase and at its ends",
+      "query": "\" merge   the\n\tplan \"",
+      "terms": [
+        "merge the plan"
+      ]
+    },
+    {
+      "why": "curly quotes",
+      "query": "“merge the plan” codex",
+      "terms": [
+        "merge the plan",
+        "codex"
+      ]
+    },
+    {
+      "why": "low and high quotes",
+      "query": "„merge the plan“",
+      "terms": [
+        "merge the plan"
+      ]
+    },
+    {
+      "why": "one curly, one straight",
+      "query": "“merge the plan\" codex",
+      "terms": [
+        "merge the plan",
+        "codex"
+      ]
+    },
+    {
+      "why": "one quoted word is a word",
+      "query": "\"Plan\" plan",
+      "terms": [
+        "plan"
+      ]
+    },
+    {
+      "why": "a quote at the end of a word",
+      "query": "5\" pipe",
+      "terms": [
+        "5\"",
+        "pipe"
+      ]
+    },
+    {
+      "why": "a quote inside a word",
+      "query": "say\"hi there\"",
+      "terms": [
+        "say\"hi",
+        "there\""
+      ]
+    },
+    {
+      "why": "a curly quote at the end of a word",
+      "query": "5” pipe",
+      "terms": [
+        "5\"",
+        "pipe"
+      ]
+    },
+    {
+      "why": "apostrophes are characters",
+      "query": "don't ‘merge’",
+      "terms": [
+        "don't",
+        "‘merge’"
+      ]
+    },
+    {
+      "why": "an apostrophe inside a phrase",
+      "query": "\"don't merge\"",
+      "terms": [
+        "don't merge"
+      ]
+    },
+    {
+      "why": "no space after a phrase",
+      "query": "\"merge the plan\"codex",
+      "terms": [
+        "merge the plan",
+        "codex"
+      ]
+    },
+    {
+      "why": "no space between two phrases",
+      "query": "\"merge the\"\"plan it\"",
+      "terms": [
+        "merge the",
+        "plan it"
+      ]
+    },
+    {
+      "why": "the next quote closes",
+      "query": "\"a 5\" pipe\" now",
+      "terms": [
+        "a 5",
+        "pipe\"",
+        "now"
+      ]
+    },
+    {
+      "why": "letters of any alphabet",
+      "query": "\"Émile ZOLA\" ЖУК",
+      "terms": [
+        "émile zola",
+        "жук"
+      ]
+    },
+    {
+      "why": "a no-break space is white space",
+      "query": "\"merge the\" plan b",
+      "terms": [
+        "merge the",
+        "plan",
+        "b"
+      ]
+    }
+  ],
+  "texts": [
+    {
+      "why": "in one run",
+      "query": "\"merge the plan\"",
+      "text": "Please MERGE the Plan today.",
+      "says": true
+    },
+    {
+      "why": "the words apart",
+      "query": "\"merge the plan\"",
+      "text": "merge it, then read the plan",
+      "says": false
+    },
+    {
+      "why": "the words in another order",
+      "query": "\"merge the plan\"",
+      "text": "the plan: merge",
+      "says": false
+    },
+    {
+      "why": "one word of it missing",
+      "query": "\"merge the plan\"",
+      "text": "merge the branch",
+      "says": false
+    },
+    {
+      "why": "across a line break",
+      "query": "\"merge the plan\"",
+      "text": "now merge\nthe plan",
+      "says": true
+    },
+    {
+      "why": "across an indented line and two spaces",
+      "query": "\"merge the plan\"",
+      "text": "now merge\r\n    the  plan",
+      "says": true
+    },
+    {
+      "why": "across a no-break and a wide space",
+      "query": "\"merge the plan\"",
+      "text": "merge the　plan",
+      "says": true
+    },
+    {
+      "why": "no space at all",
+      "query": "\"merge the plan\"",
+      "text": "mergetheplan",
+      "says": false
+    },
+    {
+      "why": "it may end inside a word, as it does while it is typed",
+      "query": "\"merge the pl",
+      "text": "merge the plan",
+      "says": true
+    },
+    {
+      "why": "it may start inside a word",
+      "query": "\"merge the plan\"",
+      "text": "submerge the plan",
+      "says": true
+    },
+    {
+      "why": "signs are not a pattern",
+      "query": "\"a.b (c) [d]*\"",
+      "text": "see A.B (C) [D]* here",
+      "says": true
+    },
+    {
+      "why": "signs are not a pattern, no match",
+      "query": "\"a.b c\"",
+      "text": "axb c",
+      "says": false
+    },
+    {
+      "why": "after letters of more than one byte",
+      "query": "\"Émile zola\"",
+      "text": "— 🚀 émile Zola",
+      "says": true
+    },
+    {
+      "why": "words may be apart",
+      "query": "plan merge",
+      "text": "merge it, then read the plan",
+      "says": true
+    },
+    {
+      "why": "a phrase and a word",
+      "query": "\"merge the\" codex",
+      "text": "codex: merge the branch",
+      "says": true
+    },
+    {
+      "why": "a phrase and a word that is missing",
+      "query": "\"merge the\" codex",
+      "text": "claude: merge the branch",
+      "says": false
+    }
+  ]
+}
