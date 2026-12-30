@@ -34,6 +34,7 @@ from __future__ import annotations
 import os
 import math
 import re
+import shutil
 import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -200,7 +201,17 @@ def fold_session_memory(processes: dict[int, Process], panes: dict[int, str], da
 
 def _run(argv: list[str]) -> str:
     """stdout, or a raise: an empty string from a failed command would read as an empty machine."""
-    result = subprocess.run(argv, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_SECONDS, check=False, errors="replace")
+    result = subprocess.run(
+        argv,
+        # These two start it without copying the bridge: owned by bridge/tldrack/short_commands.py, see the note there.
+        executable=shutil.which(argv[0]) or argv[0],
+        close_fds=False,
+        capture_output=True,
+        text=True,
+        timeout=COMMAND_TIMEOUT_SECONDS,
+        check=False,
+        errors="replace",
+    )
     if result.returncode != 0 and not (argv[0] == "tmux" and any(words in result.stderr for words in _TMUX_NOT_RUNNING)):
         raise subprocess.CalledProcessError(result.returncode, argv, result.stdout, result.stderr)
     return result.stdout

@@ -1,5 +1,6 @@
 """Per-session memory: the fold, and what an orphan is. Every process line is invented."""
 
+import os
 import subprocess
 
 import pytest
@@ -149,6 +150,15 @@ def test_no_tmux_server_is_an_answer_not_a_failure(monkeypatch):
         sessions.subprocess, "run", lambda *_, **__: completed(1, stderr="no server running on /private/tmp/tmux-501/default")
     )
     assert sessions._run(["tmux", "list-panes"]) == ""
+
+
+@pytest.mark.skipif(not getattr(subprocess, "_USE_POSIX_SPAWN", False), reason="this Python always forks here")
+def test_a_listing_is_started_without_a_fork(monkeypatch):
+    started = []
+    spawn = os.posix_spawn
+    monkeypatch.setattr(os, "posix_spawn", lambda path, *rest, **more: started.append(path) or spawn(path, *rest, **more))
+    assert str(os.getpid()) in sessions._run(["ps", "-A", "-o", "pid="])
+    assert [os.path.basename(path) for path in started] == ["ps"]
 
 
 def test_cpu_uses_the_same_tree_including_multiple_panes_and_never_leaks_commands():

@@ -15,6 +15,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+from worktree.short_commands import without_a_fork
+
 PROBE_TIMEOUT_SECONDS = 10
 
 BRANCH_REF_PREFIX = "refs/heads/"
@@ -101,12 +103,9 @@ def list_worktrees(repo_root: Path) -> list[dict]:
     rather than a 500 the panel has to special-case.
     """
     try:
+        command = ["git", "-C", str(repo_root), "worktree", "list", "--porcelain"]
         result = subprocess.run(
-            ["git", "-C", str(repo_root), "worktree", "list", "--porcelain"],
-            capture_output=True,
-            text=True,
-            timeout=PROBE_TIMEOUT_SECONDS,
-            check=False,
+            command, capture_output=True, text=True, timeout=PROBE_TIMEOUT_SECONDS, check=False, **without_a_fork(command)
         )
     except (subprocess.TimeoutExpired, OSError):
         return []

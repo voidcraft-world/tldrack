@@ -64,6 +64,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+from tldrack.short_commands import read_tmux
 from tldrack.snapshot import TMUX_FIELD_SEP
 
 #: States a caller may wait for. `unknown` is includable on purpose — "the bridge
@@ -155,13 +156,7 @@ def list_session_ids() -> dict[str, str] | None:
     `-t 'vc_dbg:'` → `$8`. An exact dict lookup has no such failure mode.
     """
     try:
-        result = subprocess.run(
-            ["tmux", "list-sessions", "-F", TMUX_SESSION_ID_FORMAT],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=2,
-        )
+        result = read_tmux("list-sessions", "-F", TMUX_SESSION_ID_FORMAT, timeout=2)
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return None
     if result.returncode != 0:

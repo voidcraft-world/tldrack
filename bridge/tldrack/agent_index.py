@@ -124,6 +124,7 @@ from pathlib import Path
 from collections.abc import Callable, Iterable, Iterator, Mapping
 
 from tldrack.profiles import AGENT_SESSION_ID_RE
+from tldrack.short_commands import run_short
 from tldrack.snapshot import PANE_ID_RE, SESSION_NAME_RE, list_tmux_pane_sessions
 
 #: Claude's status word → the bridge's state vocabulary. Anything else (a
@@ -351,12 +352,9 @@ def process_started(pid: int) -> str | None:
     """`ps -o lstart=` in UTC and the C locale — the exact format Claude writes
     as `procStart` ("Thu Oct  1 09:00:00 2026"), whitespace-normalized."""
     try:
-        result = subprocess.run(
+        result = run_short(
             ["ps", "-o", "lstart=", "-p", str(pid)],
-            capture_output=True,
-            text=True,
             timeout=PS_TIMEOUT_SECONDS,
-            check=False,
             env={**os.environ, "LC_ALL": "C", "TZ": "UTC"},
         )
     except (OSError, subprocess.SubprocessError):
@@ -419,12 +417,9 @@ def read_process_table() -> str | None:
     """ONE `ps` over the whole machine — the arbiter's per-tick read. `-ww`
     so no command is cut at a terminal width; None when ps fails."""
     try:
-        result = subprocess.run(
+        result = run_short(
             ["ps", "-A", "-ww", "-o", "pid=,ppid=,command="],
-            capture_output=True,
-            text=True,
             timeout=PS_TIMEOUT_SECONDS,
-            check=False,
             env={**os.environ, "LC_ALL": "C"},
         )
     except (OSError, subprocess.SubprocessError):
