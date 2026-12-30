@@ -110,6 +110,7 @@ from tldrack.rack_script.trial_arms import TrialArmLog, resolve_arms_path
 from tldrack import plan_ask
 from tldrack import pr_ask
 from tldrack.lead import plan_link
+from tldrack.lead import shown as lead_shown
 from tldrack.lead import stall as lead_stall
 from tldrack.pane_typist import capture_pane, draft_line, holds_draft
 from tldrack.plan_doc import PlanError
@@ -1495,14 +1496,18 @@ def build_status_handler(
     # each row's `context_left`. statusline.py owns the formula.
     statusline_contexts = StatuslineReadingStore()
     broker = EventBroker()
-    # A domain is advertised by the change that makes its last writer call `changed` (events.py): so far `plans` alone.
+    # A domain is advertised by the change that makes its last writer call `changed` (events.py): so far `plans` alone. `lead`
+    # is told of and never advertised: owned by lead/shown.py — see the note there.
     change_hints = ChangeHints(broker)
+    lead_changed = partial(change_hints.changed, "lead")
+    if rack_db is not None:
+        rack_db.watch(lead_shown.triggers, lead_changed)
     if plans is not None:
 
         def plans_changed() -> None:
             change_hints.changed("plans")
             # `/lead/state` names the plan of each run and the plan step of each run step (lead/plan_link.py).
-            change_hints.changed("lead")
+            lead_changed()
 
         plans.watch(plans_changed)
         change_hints.advertise("plans")
@@ -1906,6 +1911,9 @@ def build_status_handler(
         # Who is alive, and which new children join their parent's mission (missions.py).
         if missions is not None:
             missions.observe_rows(sessions)
+        # A lead or a worker that appeared or went is a change of `/lead/state` (lead/shown.py).
+        if lead_service is not None:
+            lead_service.note_live(sessions)
         # The suggested next step (next_step.py): this pass feeds it, and in `live` mode a turn-over
         # row carries the additive `next_step` it settled on. Shadow mode adds nothing to any row.
         if next_steps is not None:
@@ -3369,6 +3377,7 @@ def build_status_handler(
                 push_name=lambda session: push_labels().get(session),
                 parked_pane=lambda conversation: arbiter.parked_pane(conversation),
                 on_change=notify_snapshot,
+                on_shown=lead_changed,
                 log=lambda message: click.echo(message, err=True),
                 plan_for_path=plans.plan_for_path if plans is not None else (lambda path: None),
                 lessons_for=step_lessons.shown if step_lessons is not None else (lambda run, step: []),

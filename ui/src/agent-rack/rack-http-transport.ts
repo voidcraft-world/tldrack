@@ -686,7 +686,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
         island_focus,
         launch_notice,
         tick_rack: () => void ingestor.tick(),
-        tick_lead: () => void lead.tick(),
+        tick_lead: () => void lead.refresh(),
     };
 
     async function make_pr(row: WorktreeRow): Promise<void> {
