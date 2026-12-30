@@ -161,17 +161,25 @@ export interface PlanDirectory {
 
 /** `/a/web/app` and `/b/api/app` → `web/app` and `api/app`; a name nobody else has stays one word. */
 function directory_labels(paths: readonly string[]): Map<string, string> {
-    const tail = (path: string, depth: number): string => path.split('/').filter(Boolean).slice(-depth).join('/');
-    return new Map(
-        paths.map((path) => {
-            const depths = path.split('/').filter(Boolean).length;
-            for (let depth = 1; depth <= depths; depth += 1) {
-                const label = tail(path, depth);
-                if (paths.every((other) => other === path || tail(other, depth) !== label)) return [path, label];
-            }
-            return [path, path];
-        })
-    );
+    /** Its last word, its last two, and so on to the whole of it. */
+    const tails = (path: string): string[] => {
+        const parts = path.split('/').filter(Boolean);
+        return parts.map((_, at) => parts.slice(-at - 1).join('/'));
+    };
+    // How many directories end so.
+    const ending = new Map<string, number>();
+    for (const tail of paths.flatMap(tails)) ending.set(tail, (ending.get(tail) ?? 0) + 1);
+    return new Map(paths.map((path) => [path, tails(path).find((tail) => ending.get(tail) === 1) ?? path]));
+}
+
+function by_directory(tiles: readonly PlanTile[]): Map<string, PlanTile[]> {
+    const groups = new Map<string, PlanTile[]>();
+    for (const tile of tiles) {
+        const group = groups.get(tile.directory);
+        if (group) group.push(tile);
+        else groups.set(tile.directory, [tile]);
+    }
+    return groups;
 }
 
 /**
@@ -179,14 +187,16 @@ function directory_labels(paths: readonly string[]): Map<string, string> {
  * first, then by name: a push moves a plan to the front of its own group and never moves a group.
  */
 export function plan_directories({ running, finished }: { running: PlanTile[]; finished: PlanTile[] }): PlanDirectory[] {
-    const paths = [...new Set([...running, ...finished].map((tile) => tile.directory))];
+    const running_in = by_directory(running);
+    const finished_in = by_directory(finished);
+    const paths = [...new Set([...running_in.keys(), ...finished_in.keys()])];
     const labels = directory_labels(paths);
     return paths
         .map((path): PlanDirectory => ({
             path,
             label: labels.get(path) ?? path,
-            running: running.filter((tile) => tile.directory === path),
-            finished: finished.filter((tile) => tile.directory === path),
+            running: running_in.get(path) ?? [],
+            finished: finished_in.get(path) ?? [],
         }))
         .sort(
             (left, right) =>

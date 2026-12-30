@@ -170,7 +170,15 @@ import { attention_rows, is_directory_heading, is_session } from './attention-ro
 import IslandMark from './IslandMark.vue';
 import { auto_branch } from './auto-branch.ts';
 import { fork_eligible, fork_offers, lead_launch_value, type ForkOffers } from './launch-fork.ts';
-import { chat_query, focus_snippet, highlight_terms, only_rack_rows, search_rack_rows, starred_rack_rows } from './rack-search.ts';
+import {
+    chat_query,
+    focus_snippet,
+    highlight_terms,
+    history_query,
+    only_rack_rows,
+    search_rack_rows,
+    starred_rack_rows,
+} from './rack-search.ts';
 import PrStageFilter from './PrStageFilter.vue';
 import { count_stages, row_stage, type PrStage } from '../engine/terminal/pr-stage.ts';
 import { star_filter_title, star_known, star_title, star_value, starred_count } from './star-client.ts';
@@ -2748,10 +2756,11 @@ onUnmounted(() => {
                     v-model="session_search"
                     type="search"
                     aria-label="Find a session by name, role or chat"
-                    placeholder="Find a session — name, role or chat…"
+                    placeholder='Find a session — name, role, chat, "exact phrase"…'
+                    title="Every word must be in the session's name, role or chat. Put words in quotes to find them as one exact phrase."
                     autocomplete="off"
                     spellcheck="false"
-                    @keydown.enter="open_history?.(session_search)"
+                    @keydown.enter="open_history?.(history_query(session_search))"
                     @keydown.esc.stop="session_search = ''"
                 />
                 <button
@@ -2759,7 +2768,7 @@ onUnmounted(() => {
                     class="fui-btn"
                     type="button"
                     title="Search all conversations, including closed sessions (Enter)"
-                    @click="open_history(session_search)"
+                    @click="open_history(history_query(session_search))"
                 >
                     Search history
                 </button>

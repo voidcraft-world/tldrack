@@ -53,6 +53,8 @@ describe('rack_search_url', () => {
         assert.equal(at.pathname, '/ledger/rack-search');
         assert.equal(at.searchParams.get('q'), 'the cache');
         assert.deepEqual(at.searchParams.getAll('s'), ['vc-1', 'vc-2']);
+        // The quotes go as typed: the bridge reads them, and one that predates them must still get its words.
+        assert.equal(new URL(rack_search_url(url, '"the  cache" fix', ['vc-1'])!).searchParams.get('q'), '"the cache" fix');
         const many = Array.from({ length: 80 }, (_, i) => `vc-${i}`);
         assert.equal(new URL(rack_search_url(url, 'x', many)!).searchParams.getAll('s').length, 64);
     });
@@ -60,6 +62,7 @@ describe('rack_search_url', () => {
     test('nothing to ask is no URL', () => {
         assert.equal(rack_search_url(url, '   ', ['vc-1']), null);
         assert.equal(rack_search_url(url, 'cache', []), null);
+        assert.equal(rack_search_url(url, ' "" ', ['vc-1']), null);
     });
 });
 

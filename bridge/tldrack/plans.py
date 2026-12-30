@@ -7,8 +7,8 @@ is the plan's only writer, and after every write it pushes the plan and its page
 or `tldrack plan sync`, puts a lost plan back. Only the operator's mark below is not in the file.
 
 It is also the rack's LIST of plans (the PLANS page), so nothing here ages out: a plan finished months
-ago is still a document the operator wants to find. A plan leaves when the operator forgets it
-(`forget`, which never touches the file) or when the cap pushes the least recently pushed one out.
+ago is still a document the operator wants to find. A plan leaves when the operator forgets it (`forget`, which never
+touches the file), and never otherwise: there is no limit on how many are kept, here or on the page that lists them.
 
 WHOSE PLAN. Each row names its `directory`: the main checkout that holds the plan, also for one pushed from
 a linked worktree, so one repository's plans are one group on the page. No checkout: the folder the file is
@@ -65,6 +65,24 @@ name: a rename then needs no migration, and a new session under a reused name do
 plan. A session with no lineage stamp (one the rack did not start) is not recorded; its pushes still
 land. A LEAD and its workers are tied to their plan through the run instead (`lead/plan_link.py`).
 
+ON DISK (`<state>/plans/`): `<key>.json` is one plan with its followers and the operator's mark, `<key>.html` its page. One file
+each, so a change costs the same however many plans there are: it writes the plan it is about, and the one that lost a follower to
+it. A file rather than a row of `rack.sqlite`: a broken one is that plan's alone, and an older bridge needs no schema.
+
+- A file this cannot read is left out of the list and said in the log. It is never deleted: a new push of that plan sets it aside
+  under a name with `unreadable` in it.
+- A follower that moved is two files. The plan it left is written after the plan it went to, so at worst both name it. Then it
+  follows the one that was pushed last (`_one_plan_each`), which is what the finished write says.
+- A write that the disk refused stays in memory, and that is what the pages are answered. The plan is OWED (`_owed`): every later
+  write of any plan writes it too, so memory and disk agree again as soon as the disk takes a write.
+
+FROM ONE INDEX (`_take_index`). An older bridge kept every plan in one `index.json`, and at most 200. The first start of this one
+writes each of them to its own file, and once ALL are there keeps a copy of the index as it was, `index.before-one-file-each.1.json`.
+That copy says that the move is done. A crash before it runs the move again, and a plan that has its file already keeps it.
+`index.json` itself is never written or removed here, so an older bridge that is started again lists what there was at the move.
+What THAT bridge then changes makes `index.json` differ from the copy, so the next start of this one takes those rows in, and no
+other: a plan forgotten here since does not come back, and one that is newer here stays. A copy is then kept of that index too.
+
 A session's own Markdown checklist (`tldrack plan sync TODO.md`) is not a plan and is not kept here: owned by
 `checklists.py` — see the note there.
 
@@ -79,21 +97,18 @@ import json
 import os
 import re
 import secrets
+import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 from tldrack import checkouts, paths, plan_doc
-from tldrack.atomic_store import atomic_write
+from tldrack.atomic_store import atomic_write, replace_file
 from tldrack.lead.state_reuse import Once
 from tldrack.plan_doc import PlanError
 
-#: The mirror is also the rack's list of plans (the PLANS page), so it is sized as a library: a
-#: finished plan stays findable until the operator forgets it (`forget`) or the cap pushes it out.
-#: The pages read this many and no more (`schemas/src/plan.ts` `PLANS_MAX`), so the two move together.
-MAX_PLANS = 200
 MAX_FOLLOWERS = 64
 #: The page as pushed. `plan_file.MAX_PAGE_BYTES` is the same number on the writing side.
 MAX_PAGE_BYTES = 1024 * 1024
@@ -106,6 +121,9 @@ LINEAGE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 LIST_FORMAT = "tldrack-plan-list/1"
 DETAIL_FORMAT = "tldrack-plan-detail/1"
 LIST_VERSION = "1"
+
+#: What the copy of an older bridge's index is called, before its number (module note: from one index).
+INDEX_COPY = "index.before-one-file-each"
 
 PAGE_POLICY = (
     "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
@@ -136,6 +154,64 @@ def directory_of(path: str) -> str:
 def _moment(value: object) -> float | None:
     """Epoch seconds as stored, or None: an index from before the mark has no such key."""
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _say(text: str) -> None:
+    print(f"tldrack: {text}", file=sys.stderr)
+
+
+def _checked(key: str, row: object) -> dict | None:
+    """One stored plan, or None when it is not one."""
+    if not (
+        isinstance(row, dict)
+        and KEY.fullmatch(key)
+        and isinstance(row.get("path"), str)
+        and plan_key(row["path"]) == key
+        and _moment(row.get("synced_at")) is not None
+        and not plan_doc.validate(row.get("plan"))
+    ):
+        return None
+    followers = row.get("followers")
+    directory = row.get("directory")
+    return {
+        "path": row["path"],
+        # An index from before the directory was kept has none: worked out once, here.
+        "directory": directory if isinstance(directory, str) and directory else directory_of(row["path"]),
+        "synced_at": row["synced_at"],
+        "followers": [item for item in followers if isinstance(item, str) and LINEAGE.fullmatch(item)][:MAX_FOLLOWERS]
+        if isinstance(followers, list)
+        else [],
+        "completed_at": _moment(row.get("completed_at")),
+        "plan": row["plan"],
+    }
+
+
+def stored_plan(row: dict) -> str:
+    """A plan's own file."""
+    return json.dumps({"version": 1, **row}, ensure_ascii=False)
+
+
+def _index_rows(text: str) -> dict[str, object]:
+    """The rows of an older bridge's index. ValueError when it is not one."""
+    raw = json.loads(text)
+    rows = raw.get("plans") if isinstance(raw, dict) else None
+    if not isinstance(rows, dict):
+        raise ValueError("no plans in it")
+    return rows
+
+
+def _one_plan_each(plans: dict[str, dict]) -> list[str]:
+    """A session follows one plan: the one pushed last of those that name it. The keys of the rows this had to change."""
+    changed = []
+    taken: set[str] = set()
+    for key in sorted(plans, key=lambda key: plans[key]["synced_at"], reverse=True):
+        followers = plans[key]["followers"]
+        own = [item for item in followers if item not in taken]
+        taken.update(own)
+        if own != followers:
+            plans[key]["followers"] = own
+            changed.append(key)
+    return changed
 
 
 def _resolver() -> Once[str, str]:
@@ -173,7 +249,14 @@ class PlanStore:
         self._changed: Callable[[], None] = lambda: None
         #: A row or a page moved since the listener was last told. Read and written under the lock.
         self._moved = False
+        #: What the disk does not have yet, by key (module note: on disk). The value is the plan that must be written first.
+        self._owed: dict[str, str | None] = {}
+        #: The keys whose file is there and could not be read.
+        self._unreadable: set[str] = set()
+        #: An older bridge's index whose plans are not all in files of their own yet.
+        self._moving: str | None = None
         self._plans: dict[str, dict] = self._load()
+        self._pay()
         self._life = secrets.token_hex(8)
         #: By key, for the rows held and no other: each row's mark, and its title and counts once a list asked for them.
         self._marks: dict[str, str] = {}
@@ -203,13 +286,15 @@ class PlanStore:
             if moved:
                 self._changed()
 
-    def _pages_on_disk(self) -> set[str]:
-        """The held plans that have a page file."""
+    def _names(self) -> set[str]:
         try:
-            names = set(os.listdir(self._root))
+            return set(os.listdir(self._root))
         except OSError:
             return set()
-        return {key for key in self._plans if self._page_file(key).name in names}
+
+    def _pages_on_disk(self) -> set[str]:
+        """The held plans that have a page file: one listing, however many plans there are."""
+        return {name.removesuffix(".html") for name in self._names() if name.endswith(".html")} & self._plans.keys()
 
     def look_for_pages(self) -> None:
         """Tell of a page file that another hand made or removed. During a write it leaves that to the next call: a snapshot
@@ -227,44 +312,133 @@ class PlanStore:
     # ── the file ────────────────────────────────────────────────────────────
 
     def _index(self) -> Path:
+        """An older bridge's."""
         return self._root / "index.json"
+
+    def _plan_file(self, key: str) -> Path:
+        return self._root / f"{key}.json"
 
     def _page_file(self, key: str) -> Path:
         return self._root / f"{key}.html"
 
-    def _load(self) -> dict[str, dict]:
-        """What survived the last run. A file this cannot read is dropped whole: the plans are on disk
-        in their repositories, and the next push restores each."""
-        try:
-            raw = json.loads(self._index().read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-        rows = raw.get("plans") if isinstance(raw, dict) else None
-        out: dict[str, dict] = {}
-        for key, row in (rows if isinstance(rows, dict) else {}).items():
-            if (
-                isinstance(row, dict)
-                and KEY.fullmatch(key)
-                and isinstance(row.get("path"), str)
-                and plan_key(row["path"]) == key
-                and isinstance(row.get("synced_at"), (int, float))
-                and not plan_doc.validate(row.get("plan"))
-            ):
-                followers = [item for item in row.get("followers") or [] if isinstance(item, str) and LINEAGE.fullmatch(item)]
-                directory = row.get("directory")
-                out[key] = {
-                    "path": row["path"],
-                    # An index from before the directory was kept has none: worked out once, here.
-                    "directory": directory if isinstance(directory, str) and directory else directory_of(row["path"]),
-                    "synced_at": row["synced_at"],
-                    "followers": followers[:MAX_FOLLOWERS],
-                    "completed_at": _moment(row.get("completed_at")),
-                    "plan": row["plan"],
-                }
-        return out
+    def _set_aside(self, stem: str) -> dict[int, Path]:
+        """What is kept as `<stem>.<n>.json`, by its number."""
+        found = re.compile(re.escape(stem) + r"\.([1-9][0-9]{0,8})\.json")
+        return {int(match[1]): self._root / name for name in self._names() if (match := found.fullmatch(name))}
 
-    def _save(self) -> None:
-        atomic_write(self._index(), json.dumps({"version": 1, "plans": self._plans}, ensure_ascii=False), "the plan mirror")
+    def _free_name(self, stem: str) -> Path:
+        """The next such name: what is set aside replaces nothing."""
+        return self._root / f"{stem}.{max(self._set_aside(stem), default=0) + 1}.json"
+
+    def _load(self) -> dict[str, dict]:
+        """What survived the last run (module note: on disk)."""
+        plans: dict[str, dict] = {}
+        for name in self._names():
+            key = name.removesuffix(".json")
+            if key == name or not KEY.fullmatch(key):
+                continue
+            row = None
+            try:
+                raw = json.loads(self._plan_file(key).read_text(encoding="utf-8"))
+                row = _checked(key, raw) if isinstance(raw, dict) and raw.get("version") == 1 else None
+            except (OSError, ValueError, RecursionError):
+                pass
+            if row is not None:
+                plans[key] = row
+            else:
+                self._unreadable.add(key)
+                _say(
+                    f"could not read the plan in {self._plan_file(key)}: it is not listed until it is pushed again, and the file stays"
+                )
+        self._take_index(plans)
+        self._owed.update(dict.fromkeys(_one_plan_each(plans)))
+        # The order of the pushes: a listing of a directory has none that holds from one start to the next.
+        return dict(sorted(plans.items(), key=lambda item: item[1]["synced_at"]))
+
+    def _take_index(self, plans: dict[str, dict]) -> None:
+        """Take in what an older bridge's index has and the files do not (module note: from one index)."""
+        try:
+            text = self._index().read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError) as err:
+            _say(f"could not read {self._index()} ({err}): its plans are not moved, and the file stays")
+            return
+        before: dict[str, object] = {}
+        copies = self._set_aside(INDEX_COPY)
+        if copies:
+            try:
+                copied = copies[max(copies)].read_text(encoding="utf-8")
+                if copied == text:
+                    return
+                before = _index_rows(copied)
+            except (OSError, ValueError):
+                pass  # then every row counts as one that the older bridge changed
+        try:
+            rows = _index_rows(text)
+        except (ValueError, RecursionError) as err:
+            _say(f"could not read {self._index()} ({err}): its plans are not moved, and the file stays")
+            return
+        refused = 0
+        for key, raw in rows.items():
+            was = before.get(key)
+            if raw == was:
+                continue
+            row = _checked(key, raw)
+            if row is None:
+                refused += 1
+                continue
+            held = plans.get(key)
+            old_mark = _moment(was.get("completed_at")) if isinstance(was, dict) else None
+            marked = row["completed_at"] != old_mark
+            if held is None or row["synced_at"] > held["synced_at"]:
+                plans[key] = row if held is None or marked else {**row, "completed_at": held["completed_at"]}
+            elif was is not None and marked:
+                held["completed_at"] = row["completed_at"]
+            else:
+                continue
+            self._owed[key] = None
+        if refused:
+            _say(f"plans in {self._index()} that this bridge cannot read: {refused}. They stay in that file")
+        self._moving = text
+
+    def _save(self, key: str, losers: Iterable[str] = ()) -> None:
+        """Write the plan at `key`, then those that lost a follower to it, and whatever is owed from before."""
+        self._owed[key] = None
+        for other in losers:
+            self._owed.pop(other, None)  # to the end: after the plan it waits for
+            self._owed[other] = key
+        self._pay()
+
+    def _pay(self) -> None:
+        for key, first in list(self._owed.items()):
+            if first in self._owed:
+                continue
+            try:
+                self._write(key)
+            except OSError as err:
+                _say(f"could not persist {self._plan_file(key)} ({err}): kept in memory, and written with the next change")
+            else:
+                del self._owed[key]
+        if self._moving is not None and not self._owed:
+            try:
+                replace_file(self._free_name(INDEX_COPY), self._moving)
+            except OSError as err:
+                _say(f"could not keep a copy of {self._index()} ({err}): tried again with the next change")
+            else:
+                self._moving = None
+
+    def _write(self, key: str) -> None:
+        """Make the disk say what is in memory of one plan. Raises OSError."""
+        file = self._plan_file(key)
+        if key not in self._plans:
+            file.unlink(missing_ok=True)
+            return
+        if key in self._unreadable:
+            if file.exists():
+                file.rename(self._free_name(f"{key}.unreadable"))
+            self._unreadable.discard(key)
+        replace_file(file, stored_plan(self._plans[key]))
 
     def _touch(self, key: str) -> None:
         """The row at `key` is another one from here on: every write that changes a row calls this, under the lock."""
@@ -282,10 +456,6 @@ class PlanStore:
             self._page_file(key).unlink()
         except OSError:
             pass
-
-    def _prune(self) -> None:
-        for key in sorted(self._plans, key=lambda key: self._plans[key]["synced_at"])[: max(0, len(self._plans) - MAX_PLANS)]:
-            self._forget(key)
 
     # ── writes ──────────────────────────────────────────────────────────────
 
@@ -307,11 +477,14 @@ class PlanStore:
         with self._writing():
             held = self._plans.get(key) or {}
             followers = list(held.get("followers") or [])
+            losers = []
             if follower is not None and LINEAGE.fullmatch(follower):
                 for other_key, other in self._plans.items():  # a session follows one plan: the one it last pushed
                     if follower in other["followers"]:
                         other["followers"].remove(follower)
                         self._touch(other_key)
+                        if other_key != key:
+                            losers.append(other_key)
                 followers = [*(item for item in followers if item != follower), follower][-MAX_FOLLOWERS:]
             self._plans[key] = {
                 "path": path,
@@ -325,8 +498,7 @@ class PlanStore:
             if page is not None:
                 atomic_write(self._page_file(key), page, "the plan page")
                 self._pages.add(key)
-            self._prune()
-            self._save()
+            self._save(key, losers)
             return self._row(key)
 
     def forget(self, key: object) -> bool:
@@ -338,7 +510,7 @@ class PlanStore:
             if key not in self._plans:
                 return False
             self._forget(key)
-            self._save()
+            self._save(key)
             return True
 
     def set_completed(self, key: object, completed: bool) -> dict | None:
@@ -353,7 +525,7 @@ class PlanStore:
             if completed != (row["completed_at"] is not None):
                 row["completed_at"] = self._clock() if completed else None
                 self._touch(key)
-                self._save()
+                self._save(key)
             return self._row(key)
 
     # ── reads ───────────────────────────────────────────────────────────────
@@ -380,8 +552,8 @@ class PlanStore:
         with self._lock:
             return {"plans": [self._row(key) for key in self._newest_first()]}
 
-    def _revision(self, key: str) -> str:
-        return f"{self._marks[key]}{'p' if self._page_file(key).is_file() else ''}"
+    def _revision(self, key: str, has_page: bool) -> str:
+        return f"{self._marks[key]}{'p' if has_page else ''}"
 
     def _summary(self, key: str, revision: str) -> dict:
         """A plan in a list: what is not here takes the plan itself (`?key=`)."""
@@ -408,12 +580,13 @@ class PlanStore:
         with self._lock:
             if key is not None:
                 held = key in self._plans
-                revision = self._revision(key) if held else None
+                revision = self._revision(key, self._page_file(key).is_file()) if held else None
                 told = {"format": DETAIL_FORMAT, "key": key, "revision": revision}
                 if held and known == revision:
                     return {**told, "unchanged": True}
                 return {**told, "plan": self._row(key) if held else None}
-            revisions = {each: self._revision(each) for each in self._newest_first()}
+            pages = self._pages_on_disk()
+            revisions = {each: self._revision(each, each in pages) for each in self._newest_first()}
             said = f"{self._life};" + "".join(f"{each}:{own};" for each, own in revisions.items())
             whole = hashlib.sha256(said.encode()).hexdigest()[:32]
             told = {"format": LIST_FORMAT} if version == LIST_VERSION else {}

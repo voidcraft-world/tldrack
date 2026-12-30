@@ -12,7 +12,7 @@ A JOB IS STARTED ONCE, as a playbook's step is (`playbooks/store.py`). `claim` m
 commits, with a lineage made here, BEFORE its session is started. It is queued again only through `lost`, which names that
 lineage. So a bridge that is killed at any moment leaves a job that says which session to look for. This file starts nothing.
 
-A PULL REQUEST AND ITS CLAIM ARE ONE WRITE. `ready` moves the job and adds the claim to its finding or its lesson in the same
+A FIX AND ITS CLAIM ARE ONE WRITE. The fix is a pull request, or a commit that has landed with none (`proof` says so of a job). `ready` moves the job and adds the claim to its finding or its lesson in the same
 transaction, so neither is ever there alone. A claim is taken whatever became of a lesson meanwhile, and changes no state.
 
 AN APPLIED LESSON THAT CAME BACK IS A SUBJECT AGAIN (`lessons/store.py` `_whole` owns when). Its first job is `ready` for good, with
@@ -85,6 +85,7 @@ class StoredJob(TypedDict):
     lineage: str | None
     session: str | None
     pr: str | None
+    proof: str | None
     reason: str | None
     at: int
     started_at: int | None
@@ -361,23 +362,39 @@ class FixStore:
         with self.db.read() as conn:
             return self._speaking(conn, lineage)
 
-    def ready(self, lineage: str | None, name: str, link: str, head: str | None = None, *, already_merged: bool = False) -> Said:
+    def ready(
+        self,
+        lineage: str | None,
+        name: str,
+        link: str,
+        head: str | None = None,
+        *,
+        already_merged: bool = False,
+        proof: str | None = None,
+    ) -> Said:
         """This session's pull request is ready: it is stored, and claimed on the finding or the lesson that the job is about.
         `name`: what the session is called now. `head`: the commit the pull request was at when this was said, None when nobody
-        could read it. Said again of the same pull request it is no second claim, but it stands for the commit of now."""
+        could read it. Said again of the same pull request it is no second claim, but it stands for the commit of now.
+        `proof`: `link` is a commit instead, which the caller saw on the default branch, and this is why it fixes the problem."""
         self.up(lineage)
         with self.db.write() as conn:
             job = self._speaking(conn, lineage)
-            pr = wire.fix_pull_request(link)
-            if pr is None:
+            pr = wire.fix_pull_request(link) if proof is None else wire.fix_commit(link)
+            if pr is None and proof is None:
                 raise FixRefused("not_a_pull_request", "that is not the link of a pull request on GitHub")
+            if pr is None:
+                raise FixRefused("not_a_commit", "that is not the link of a commit on GitHub, with its whole hash")
+            if proof is not None and wire.fix_is_lesson(job["subject"]):
+                raise FixRefused(
+                    "bad_state", "only a problem is fixed by a commit: a lesson takes a pull request", {"state": job["state"]}
+                )
             if job["state"] == "ready":
                 if job["pr"] != pr:
                     raise FixRefused("other_pull_request", "this fix job already named another", {"pr": job["pr"]})
                 if head is not None:
                     self._stands_for(conn, job, head)
                 return Said(known_job(conn, job["id"]), True)
-            self._move(conn, job, "ready", pr=pr)
+            self._move(conn, job, "ready", pr=pr, proof=proof)
             self._claim_fix(conn, job, name, pr)
             self._stands_for(conn, job, head)
             if already_merged and head and not wire.fix_is_lesson(job["subject"]):

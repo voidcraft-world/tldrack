@@ -15,7 +15,6 @@
 import {
     PLAN_DETAIL_FORMAT,
     PLAN_LIST_FORMAT,
-    PLANS_MAX,
     plan_detail_schema,
     plan_list_schema,
     plan_summary_schema,
@@ -34,7 +33,7 @@ const fields = (body: unknown): Fields => (typeof body === 'object' && body !== 
 /** The rows this page can read: one it cannot is dropped alone. */
 function readable<T>(rows: unknown, schema: { safeParse: (row: unknown) => { success: true; data: T } | { success: false } }): T[] | null {
     if (!Array.isArray(rows)) return null;
-    return rows.slice(0, PLANS_MAX).flatMap((row) => {
+    return rows.flatMap((row) => {
         const parsed = schema.safeParse(row);
         return parsed.success ? [parsed.data] : [];
     });
@@ -99,7 +98,7 @@ export type PlanDetailRead =
     /** `revision` is this answer's own: it may be newer than the list's row that led here. Null from an older bridge. */
     | { kind: 'plan'; revision: string | null; plan: SyncedPlan }
     | { kind: 'unchanged' }
-    /** The bridge has no such plan: the operator forgot it, or the mirror's cap did. */
+    /** The bridge has no such plan: the operator forgot it, or an older bridge pushed it out. */
     | { kind: 'gone' };
 
 export function parse_plan_detail(body: unknown, key: string, known?: string | null): PlanDetailRead | null {

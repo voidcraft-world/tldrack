@@ -280,6 +280,7 @@ export const ungroup_action = ({ id, rev }: FindingRecord): FindingAction => ({ 
 /** The start of a report on one line. */
 export const one_line = (text: string, most = 300): string => text.replace(/\s+/g, ' ').slice(0, most);
 
+const COMMIT_PATH = /^\/([\w.-]+\/[\w.-]+)\/commit\/([0-9a-f]{40})\/?$/;
 const PULL_PATH = /^\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:\/(?:files|commits|checks))?\/?$/;
 
 /**
@@ -294,8 +295,10 @@ export const opens_as_written = (ref: string): boolean => URL.canParse(ref) && n
  */
 export function fix_text(ref: string): string {
     const url = opens_as_written(ref) ? new URL(ref) : null;
-    const pull = url?.origin === 'https://github.com' ? PULL_PATH.exec(url.pathname) : null;
+    const path = url?.origin === 'https://github.com' ? url.pathname : '';
+    const [pull, commit] = [PULL_PATH.exec(path), COMMIT_PATH.exec(path)];
     if (pull) return `${pull[1]}#${pull[2]}`;
+    if (commit) return `${commit[1]}@${commit[2].slice(0, 7)}`;
     return /^[0-9a-f]{40}$/.test(ref) ? ref.slice(0, 12) : ref;
 }
 

@@ -261,6 +261,7 @@ from tldrack.review_login import LoginRefused, login_state as review_login_state
 from tldrack.review_prove import installed_client
 from tldrack.session_records import RECORD_MAX_AGE_DAYS, SessionRecordStore, resolve_records_path
 from tldrack.service_names import reserved_error, reserved_prefix
+from tldrack.short_commands import read_tmux
 from tldrack.agents_cli import PublicStatus
 from tldrack.permission_ledger import PermissionLedger, redact
 from tldrack.permission_ledger import resolve_path as resolve_permissions_path
@@ -2200,7 +2201,9 @@ def build_status_handler(
         """Re-tail each turn-over row's transcript, every arbiter tick; True when a
         stop failure moved. A cut-off turn can land with no hook at all
         (TranscriptTracker.refresh owns why) — and is then free only because the
-        arbiter corrected it, which is exactly the tick this runs at the end of."""
+        arbiter corrected it, which is exactly the tick this runs at the end of.
+        The tick also gives an idle search its memory back (ledger/rack_search.py)."""
+        rack_tails.release_idle()
         changed = drop_skipped_asks()
         for session, version in store.versions().items():
             if version["state"] in TURN_OVER_STATES:
@@ -4717,13 +4720,7 @@ def build_status_handler(
                 return
             lines = capture_lines((query.get("lines") or [None])[0])
             try:
-                result = subprocess.run(
-                    ["tmux", "capture-pane", "-p", "-t", f"={session}:"],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    timeout=2,
-                )
+                result = read_tmux("capture-pane", "-p", "-t", f"={session}:", timeout=2)
             except (FileNotFoundError, subprocess.TimeoutExpired):
                 self._send_json(200, {"session": session, "lines": [], "live": False})
                 return
@@ -7525,9 +7522,13 @@ def ttyd_session_script(session: str, start_dir: str | None) -> str:
       cause, `sessions should be nested with care` from a bridge that had
       inherited a pane's TMUX (`PANE_IDENTITY_ENV`), stayed invisible.
 
-    stderr goes to an UNLINKED temp file (fds 3 and 4), so nothing is left in
-    $TMPDIR when ttyd SIGHUPs the attach, which is how most connections end; if
-    mktemp fails, stderr goes to /dev/null. Nothing branches on the text: the
+    The shell keeps tmux's stderr in a variable: `$( )` reads that stream alone,
+    and fd 3 hands tmux the terminal as its stdout, as it always had. So an
+    attach starts no program but tmux (a temp file took `mktemp` and `rm`, two
+    thirds of the wait for a terminal), and nothing is on disk for the hang-up
+    that ends most connections to leave behind. `exec` puts tmux in the place of
+    the shell that `$( )` makes, so no second one waits beside it for the life
+    of the terminal. Nothing branches on the text: the
     exit status is what `&& exit 0` reads, and the HTTP routes that DO match on
     "can't find session" parse their own `subprocess` stderr, not this pane.
     """
@@ -7536,14 +7537,11 @@ def ttyd_session_script(session: str, start_dir: str | None) -> str:
         'case "$1" in\n'
         "attach:*)\n"
         "  name=${1#attach:}\n"
-        "  exec 3>/dev/null 4</dev/null\n"
-        '  if err=$(mktemp "${TMPDIR:-/tmp}/ttyd-attach.XXXXXX" 2>/dev/null); then\n'
-        '    exec 3>"$err" 4<"$err"; rm -f "$err"\n'
-        "  fi\n"
-        '  tmux attach -t "=$name" 2>&3 && exit 0\n'
+        "  exec 3>&1\n"
+        '  why=$(exec tmux attach -t "=$name" 2>&1 >&3 3>&-) && exit 0\n'
         '  if tmux has-session -t "=$name" >/dev/null 2>&1; then\n'
-        "    printf '\\n  session %s is running, but tmux refused to attach:\\n  %s\\n"
-        '  press Enter to retry.\\n\' "$name" "$(head -c 300 <&4)"\n'
+        "    printf '\\n  session %s is running, but tmux refused to attach:\\n  %.300s\\n"
+        '  press Enter to retry.\\n\' "$name" "$why"\n'
         "  else\n"
         "    printf '\\n  session %s is gone — press Enter to retry, "
         'or delete this panel.\\n\' "$name"\n'

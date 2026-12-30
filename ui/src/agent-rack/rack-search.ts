@@ -9,10 +9,28 @@ export function chat_query(text: string): string {
     return text.trim().replace(/\s+/g, ' ');
 }
 
-/** The terms a query must ALL meet: whitespace-separated, case-folded. The bridge splits the same
- *  way (`tldrack/ledger/rack_search.py` `parse_query`). */
+const CURLY_QUOTES = /[\u201c\u201d\u201e\u201f]/g;
+
+/** The terms a query must ALL meet: words and `"quoted phrases"`, case-folded, each once. A term with a space in it
+ *  is a phrase. The grammar: owned by `bridge/tldrack/ledger/search_terms.py` — see the note there. */
 export function query_terms(query: string): string[] {
-    return chat_query(query).toLocaleLowerCase().split(' ').filter(Boolean);
+    const found = query
+        .replace(CURLY_QUOTES, '"')
+        .toLowerCase()
+        .matchAll(/"([^"]*)(?:"|$)|(\S+)/g);
+    return [...new Set(Array.from(found, ([, phrase, word]) => chat_query(phrase || word || '')).filter(Boolean))];
+}
+
+/** Each term as a pattern for lowercased text: the white space inside a phrase stands for any. */
+function term_patterns(query: string): RegExp[] {
+    return query_terms(query).map((term) => new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replaceAll(' ', '\\s+'), 'g'));
+}
+
+/** The box's text as the history page takes it. That page finds its whole text as it stands, so one phrase alone goes
+ *  there without its quotes, which no message holds. */
+export function history_query(text: string): string {
+    const plain = text.replace(CURLY_QUOTES, '"').trim();
+    return plain.startsWith('"') && query_terms(plain).length === 1 ? chat_query(plain.replaceAll('"', ' ')) : text;
 }
 
 /**
@@ -52,14 +70,14 @@ export function starred_rack_rows(rows: readonly RackRow[]): RackRow[] {
  * answer for this query, `RackPayload.chat_search.matches`) names it: its conversation met the rest.
  */
 export function search_rack_rows(rows: readonly RackRow[], query: string, chat: Readonly<Record<string, unknown>> = {}): RackRow[] {
-    const terms = query_terms(query);
+    const terms = term_patterns(query);
     if (!terms.length) return [...rows];
     const matches = rows.filter((row) => {
         if (row.kind !== 'session') return false;
         if (row.session !== undefined && Object.hasOwn(chat, row.session)) return true;
         const role = row.agent_role ? AGENT_ROLE_LABELS[row.agent_role] : '';
-        const text = `${row.session ?? ''} ${row.auto_name ?? ''} ${role}`.toLocaleLowerCase();
-        return terms.every((term) => text.includes(term));
+        const text = `${row.session ?? ''} ${row.auto_name ?? ''} ${role}`.toLowerCase();
+        return terms.every((term) => text.search(term) >= 0);
     });
     return with_context(rows, matches);
 }
@@ -72,11 +90,12 @@ const MAX_MARKS = 40;
  * Rendered as Vue text nodes and `<mark>`s, never as markup: a snippet is transcript text.
  */
 export function highlight_terms(text: string, query: string): { text: string; match: boolean }[] {
-    const lower = text.toLocaleLowerCase();
+    const lower = text.toLowerCase();
     const spans: [number, number][] = [];
-    for (const term of query_terms(query)) {
-        for (let at = lower.indexOf(term); at >= 0 && spans.length < MAX_MARKS * 4; at = lower.indexOf(term, at + term.length)) {
-            spans.push([at, at + term.length]);
+    for (const term of term_patterns(query)) {
+        for (const found of lower.matchAll(term)) {
+            if (spans.length >= MAX_MARKS * 4) break;
+            spans.push([found.index, found.index + found[0].length]);
         }
     }
     spans.sort((a, b) => a[0] - b[0]);
@@ -108,10 +127,10 @@ const SNIPPET_LEAD = 24;
  */
 export function focus_snippet(text: string, query: string): string {
     const line = text.replace(/\s+/g, ' ').trim();
-    const lower = line.toLocaleLowerCase();
+    const lower = line.toLowerCase();
     const first = Math.min(
-        ...query_terms(query)
-            .map((term) => lower.indexOf(term))
+        ...term_patterns(query)
+            .map((term) => lower.search(term))
             .filter((at) => at >= 0)
     );
     if (!Number.isFinite(first) || first <= SNIPPET_LEAD) return line;

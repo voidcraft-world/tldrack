@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chat_query, focus_snippet, highlight_terms, query_terms, search_rack_rows } from '../../src/agent-rack/rack-search.ts';
+import { chat_query, focus_snippet, highlight_terms, history_query, query_terms, search_rack_rows } from '../../src/agent-rack/rack-search.ts';
 import type { RackRow } from '../../src/engine/terminal/multi-terminal-layout.ts';
 
 const heading = (text: string): RackRow => ({ kind: 'cohort', text, dim: false, focused: false, actions: [] });
@@ -62,4 +62,29 @@ test('focus_snippet brings the first match near the start, at a word boundary', 
     assert.ok(!/\s{2}|\n/.test(focused) && !focused.slice(1).startsWith(' '));
     assert.equal(focus_snippet('the cache', 'cache'), 'the cache');
     assert.equal(focus_snippet('no hit here', 'cache'), 'no hit here');
+});
+
+test('a phrase is one run of the title, and not its words apart', () => {
+    const a = session('vc-1', { auto_name: 'Merge the plan' });
+    const b = session('vc-2', { auto_name: 'The plan to merge' });
+    assert.deepEqual(search_rack_rows([a, b], '"merge the plan"'), [a]);
+    assert.deepEqual(search_rack_rows([a, b], 'merge the plan'), [a, b]);
+    assert.deepEqual(search_rack_rows([a, b], '"the plan" vc-2'), [b]);
+    // Quotes with nothing in them yet ask for nothing, so the list stands.
+    assert.deepEqual(search_rack_rows([a, b], '"'), [a, b]);
+});
+
+test('a phrase is marked whole, across a line break, and brought near the start', () => {
+    assert.deepEqual(highlight_terms('the plan: Merge\n  the plan', '"merge the plan"'), [
+        { text: 'the plan: ', match: false }, { text: 'Merge\n  the plan', match: true },
+    ]);
+    const text = 'merge one two three four five six seven eight nine ten merge\nthe plan again';
+    assert.ok(focus_snippet(text, '"merge the plan"').endsWith(' ten merge the plan again'));
+    assert.deepEqual(highlight_terms('a.b axb', 'a.b'), [{ text: 'a.b', match: true }, { text: ' axb', match: false }]);
+});
+
+test('history takes one phrase alone without its quotes, and anything else as typed', () => {
+    assert.equal(history_query(' "Merge the  plan" '), 'Merge the plan');
+    assert.equal(history_query('\u201cMerge the plan'), 'Merge the plan');
+    for (const text of ['merge the plan', '"merge the" plan', '5" pipe', '"', '']) assert.equal(history_query(text), text);
 });

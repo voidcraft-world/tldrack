@@ -1,4 +1,5 @@
-"""`tldrack fix`: how the agent of a fix job reads its problem or its lesson, names its pull request, or says that it cannot.
+"""`tldrack fix`: how the agent of a fix job reads its problem or its lesson, names its pull request or the commit that
+fixed it before, or says that it cannot.
 
 A client of the running bridge, never of the database. The pane header (`mission_cli.call`) is the caller's whole identity, so
 no command takes a job. What a verb does: `service.py` and `store.py`. What the brief says: `brief.py`.
@@ -25,8 +26,8 @@ OFF = "shared memory is off, so a fix job has no brief and takes no answer: only
 AGAIN = "It may be stored or not. Run the same command again: it is stored once."
 
 
-#: The bridge asks GitHub for the commit that a `ready` stands for, and gives up in less (`finish.py` HEAD_SECONDS).
-READY_SECONDS = 30.0
+#: The bridge asks GitHub what a `ready` stands for, and gives up in less (`finish.py` HEAD_SECONDS, `landed.py` READ_SECONDS).
+READY_SECONDS = 40.0
 
 
 def _say(**said: Any) -> dict[str, Any]:
@@ -51,6 +52,14 @@ def _settle(**said: Any) -> dict[str, Any]:
         raise click.ClickException(f"not confirmed: {err.message}. {AGAIN}") from err
 
 
+def _text(said: str, hint: str) -> str:
+    """An agent's own words, from stdin for `-`."""
+    text = (sys.stdin.read() if said == "-" else said).strip()
+    if not text or len(text.encode("utf-8", "surrogatepass")) > FIX_REASON_MAX_BYTES:
+        raise click.BadParameter(f"is text of 1 to {FIX_REASON_MAX_BYTES} bytes", param_hint=hint)
+    return text
+
+
 @click.group(name="fix")
 def fix() -> None:
     """What this session was started for, a problem or a lesson: read it, then name your pull request or say why there is none.
@@ -65,12 +74,27 @@ def brief() -> None:
 
 
 @fix.command()
-@click.option("--pr", "link", required=True, metavar="URL", help="The https link of the pull request on GitHub.")
-def ready(link: str) -> None:
+@click.option("--pr", "link", metavar="URL", help="The https link of the pull request on GitHub.")
+@click.option(
+    "--commit",
+    metavar="URL",
+    help="Instead of --pr: the https link of the commit, with its whole hash, that fixed it with no pull request.",
+)
+@click.option(
+    "--proof", metavar="TEXT", help="With --commit: what you saw that shows it is fixed. With `-` it is read from stdin."
+)
+def ready(link: str | None, commit: str | None, proof: str | None) -> None:
     """Say that the pull request at URL fixes the problem or makes the lesson code, and that its checks are what they should be.
 
+    A problem that a commit on the default branch fixed already, with no pull request, takes --commit and --proof instead.
+
     The rest is the rack's or the operator's."""
-    answer = _settle(verb="ready", pr=link)
+    if (link is None) == (commit is None):
+        raise click.UsageError("name one: --pr, or --commit with --proof")
+    if (commit is None) != (proof is None):
+        raise click.UsageError("--commit and --proof go together")
+    named = {"pr": link} if proof is None else {"commit": commit, "proof": _text(proof, "--proof")}
+    answer = _settle(verb="ready", **named)
     click.echo(f"{'ready already' if answer['replayed'] else 'ready'}: {answer['pr']}")
     click.echo("The rest is the rack's or the operator's. Do nothing more for this job.")
 
@@ -79,8 +103,5 @@ def ready(link: str) -> None:
 @click.argument("why")
 def cannot(why: str) -> None:
     """End the job with no pull request, and say WHY. With `-`, WHY is read from stdin, where no shell looks into it."""
-    reason = (sys.stdin.read() if why == "-" else why).strip()
-    if not reason or len(reason.encode("utf-8", "surrogatepass")) > FIX_REASON_MAX_BYTES:
-        raise click.BadParameter(f"is text of 1 to {FIX_REASON_MAX_BYTES} bytes", param_hint="WHY")
-    answer = _settle(verb="cannot", reason=reason)
+    answer = _settle(verb="cannot", reason=_text(why, "WHY"))
     click.echo("said already" if answer["replayed"] else "said: the operator reads why. Do nothing more for this job.")

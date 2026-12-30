@@ -34,6 +34,9 @@ FIX_COMMIT_RE = re.compile(
     r"https://github\.com/([A-Za-z0-9][A-Za-z0-9_-]{0,99})/(?!\.{1,2}/)([A-Za-z0-9._-]{1,100})/commit/([0-9a-f]{7,40})(?![^?#]*[/\\](?:\.|%2[eE]){1,2}(?:[/\\?#]|$))(?:[/?#].*)?"
 )
 
+#: The characters of a commit's whole hash.
+FIX_WHOLE_HASH = 40
+
 FIX_STATES = ("queued", "starting", "working", "ready", "cannot", "ended", "stopped")
 FIX_UNSETTLED = ("queued", "starting", "working")
 FIX_AT_WORK = ("starting", "working")
@@ -110,6 +113,8 @@ FIX_REFUSALS = MappingProxyType(
         "job_over": 422,
         "bad_state": 422,
         "not_a_pull_request": 422,
+        "not_a_commit": 422,
+        "not_landed": 422,
         "off": 503,
         "full": 507,
     }
@@ -140,3 +145,10 @@ def fix_pull_request(link: str) -> str | None:
     """The pull request a link is about, written the one way. None: it is not one on GitHub."""
     found = FIX_PULL_RE.fullmatch(link)
     return f"https://github.com/{found[1]}/{found[2]}/pull/{found[3]}" if found is not None else None
+
+
+def fix_commit(link: str) -> str | None:
+    """The commit a link is about, written the one way. None: it is not one on GitHub, or not its whole hash."""
+    found = FIX_COMMIT_RE.fullmatch(link)
+    whole = found is not None and len(found[3]) == FIX_WHOLE_HASH
+    return f"https://github.com/{found[1]}/{found[2]}/commit/{found[3]}" if found is not None and whole else None

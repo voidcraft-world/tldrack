@@ -68,7 +68,11 @@ attempt exceeded the driver timeout. That block contributed no samples.
    of the same 16,000 messages. Treat 330.28 MiB as an upper bound for this workload.
    Compare hits, partial lines, concurrent searches and an index advance before shipping.
 
-2. **Plan mirror.** The store keeps up to 200 plans. For 200 ordinary 24-step plans
+   **Changed on 2026-12-29.** The text goes 45 s after the last search, and lies in mapped memory, because
+   dropping the message strings alone gave the system almost nothing back. Owned by
+   `bridge/tldrack/ledger/rack_search.py` — see the note there. The readings above are from before.
+
+2. **Plan mirror.** At `f4275e86` the store kept every plan in one index, and at most 200. For 200 ordinary 24-step plans
    compared with 40, the extra RSS was 31.44 MiB after loading and 73.44 MiB
    after three updates. These numbers include allocator effects. Neither measurement
    explains hundreds of MiB by itself at this plan size.
@@ -77,14 +81,12 @@ attempt exceeded the driver timeout. That block contributed no samples.
    48.25 ms longer. Each helper loaded an invented index, updated the same plan
    three times through `PlanStore.put` and verified the count and last title by reopening
    the store. Only the number of untouched rows varied. The difference estimates the
-   cost of a larger library. No change to the retention limit is proposed.
+   cost of a larger library. No change to the retention limit was proposed here.
 
-   **Follow-up** in `bridge/tldrack/plans.py` — try storing each changed body separately
-   from a small index. Rerun the command above with the same 200 plans, watching
-   `mirror_wall` and `mirror_cpu`. This adds file reads on restart and needs a safe
-   transition for existing indexes. Keep follower moves, completion marks, write
-   failures and recovery consistent across a crash. The measured size difference is
-   an upper bound on avoidable writes for the 160 extra plans.
+   **Since then** each plan has a file of its own and there is no limit on how many are kept
+   (`bridge/tldrack/plans.py` § on disk). `mirror_size` is now what one change writes: one plan,
+   whatever the count. The table above is the reading of the old store. The same command measures
+   the new one, and its 200 plans are no longer the most that a rack can hold.
 
 3. **Page return.** Chrome replayed the reads from
    `ui/src/agent-rack/rack-http-transport.ts` on a visible PLAYBOOKS page during hook

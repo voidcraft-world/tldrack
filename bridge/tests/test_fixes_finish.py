@@ -142,6 +142,8 @@ class World(test_fixes_engine.World):
     def landed(self, link: str) -> str:
         if self.kill_at == "before the merge is proven":
             raise Killed
+        if "/commit/" in link:
+            return self.landed_says or "landed"
         merged = self.pulls[link.rpartition("/")[2]]["state"] == "MERGED"
         return self.landed_says or ("landed" if merged else "open")
 
@@ -180,6 +182,11 @@ class World(test_fixes_engine.World):
         self.clock.now += 1
         known = self.job(job)
         self.finisher.ready(known["lineage"], known["session"] or "", link)
+
+    def says_fixed_by(self, job: str, link: str) -> None:
+        self.clock.now += 1
+        known = self.job(job)
+        self.finisher.ready_with_commit(known["lineage"], known["session"] or "", link, "Its servings stay")
 
     def turn_ends(self, job: str, *, open_work: bool | None = False) -> None:
         self.clock.now += 1
@@ -778,6 +785,70 @@ def test_existing_fix_verification_cannot_merge_repair_or_accept_a_different_pr(
     world.turn_ends(job)
     world.looks()
     assert (world.standing(job), world.closed, world.merges, world.typed) == ("fix_waits", [], [], [])
+
+
+COMMIT = f"https://github.com/{SLUG}/commit/{ONE}"
+
+
+@pytest.mark.parametrize("finish", [False, True])
+def test_a_commit_that_fixed_it_resolves_and_closes_after_the_turn_even_across_restart(world, finish):
+    job = world.started(finish=finish)
+    world.says_fixed_by(job, COMMIT)
+    world.looks()
+    assert (world.standing(job), world.waits(job), world.closed) == ("fix_waits", "turn", [])
+    world.bridge()
+    world.turn_ends(job)
+    world.looks()
+    finished_after_a_merge_by_hand(world, job)
+    assert world.job(job)["proof"] == "Its servings stay"
+    assert not any(argv[1:3] == ["pr", "view"] for argv in world.gh_calls)
+    world.says_fixed_by(job, COMMIT)
+    world.looks()
+    assert len(world.decided(job)) == 1 and len(world.closed) == 1
+
+
+@pytest.mark.parametrize(
+    ("link", "says", "on_github", "code"),
+    [
+        (COMMIT, "open", True, "not_landed"),
+        (COMMIT, "unknown", True, "not_landed"),
+        (COMMIT, "landed", False, "not_landed"),
+        (COMMIT.replace(SLUG, "sample-org/tide-table"), "landed", True, "not_landed"),
+        (COMMIT.replace(SLUG, f"{SLUG}-2"), "landed", True, "not_landed"),
+        (COMMIT[:-1], "landed", True, "not_a_commit"),
+        (PULL, "landed", True, "not_a_commit"),
+    ],
+)
+def test_a_commit_is_taken_only_once_it_landed_in_the_jobs_repository(world, link, says, on_github, code):
+    job = world.started()
+    world.landed_says, world.on_github = says, on_github
+    known = world.job(job)
+    refused = refusal(world.finisher.ready_with_commit, known["lineage"], known["session"], link, "It is gone")
+    assert refused.code == code
+    after = world.job(job)
+    assert (after["state"], after["pr"], after["proof"], world.standing(job)) == ("working", None, None, "open")
+
+
+def test_a_repository_is_named_in_any_case(world):
+    job = world.started()
+    world.says_fixed_by(job, COMMIT.replace(SLUG, SLUG.upper()))
+    assert world.job(job)["state"] == "ready"
+
+
+def test_a_commit_that_left_the_default_branch_resolves_nothing(world):
+    job = world.started()
+    world.says_fixed_by(job, COMMIT)
+    world.turn_ends(job)
+    world.landed_says = "open"
+    world.looks()
+    assert (world.waits(job), world.standing(job), world.closed) == ("github", "fix_waits", [])
+
+
+@pytest.mark.parametrize("statement", ["UPDATE fix_jobs SET proof = 'x'", "UPDATE fix_jobs SET proof = NULL"])
+def test_the_file_itself_keeps_the_proof_as_it_was_said(world, statement):
+    world.says_fixed_by(world.started(), COMMIT)
+    with closing(sqlite3.connect(world.path)) as conn, pytest.raises(sqlite3.IntegrityError):
+        conn.execute(statement)
 
 
 def test_withdrawal_during_verification_survives_a_replay(world):

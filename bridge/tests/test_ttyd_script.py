@@ -3,11 +3,18 @@
 The thing under test is a STRING that becomes a shell script, so these tests
 actually execute it against a fake `tmux` on PATH rather than asserting on
 substrings — a quoting bug that a `in script` assertion sails past is exactly
-the kind that turns into a resurrected session or a shell injection.
+the kind that turns into a resurrected session or a shell injection. The last
+part runs it on a pseudo-terminal, as ttyd does, against a real tmux of its own.
 """
 
 import os
+import pty
+import select
+import shutil
 import subprocess
+import sys
+import tempfile
+import time
 
 import pytest
 
@@ -130,13 +137,23 @@ def test_a_LIVE_session_that_refuses_the_attach_says_why(run_script):
     assert code != 0
 
 
-def test_the_attach_leaves_no_temp_file(run_script, tmp_path):
-    """stderr goes to an UNLINKED file, so a SIGHUP mid-attach (how ttyd ends most
-    connections) cannot leave one behind."""
-    run_script("attach:alive")
-    run_script("attach:vc-6", tmux_rc="1", has_rc="0")
-    run_script("attach:gone", tmux_rc="1")
+@pytest.mark.parametrize("answers", [{}, {"tmux_rc": "1", "has_rc": "0"}, {"tmux_rc": "1"}])
+def test_the_attach_starts_no_program_but_tmux_and_leaves_no_file(run_script, tmp_path, answers):
+    """Everything but tmux and what the shell has built in is a trap here: `mktemp` and `rm` were two
+    thirds of the wait for a terminal, and a file is what a SIGHUP mid-attach could leave behind."""
+    for name in ("mktemp", "rm", "head", "cat"):
+        trap = tmp_path / "bin" / name
+        trap.write_text(f'#!/bin/sh\necho {name} >> "{tmp_path}/started"\n')
+        trap.chmod(0o755)
+    run_script("attach:vc-6", **answers)
+    assert not (tmp_path / "started").exists()
     assert list((tmp_path / "tmp").iterdir()) == []
+
+
+def test_a_long_reason_is_cut_and_never_read_as_a_format(run_script):
+    _, out = run_script("attach:vc-6", tmux_rc="1", has_rc="0", tmux_err="100%s $(id) " + "x" * 5000)
+    assert "100%s $(id) xxx" in out
+    assert 250 < out.count("x") < 320
 
 
 def test_a_SUCCESSFUL_attach_still_shows_tmux_output(run_script):
@@ -206,3 +223,158 @@ def test_shed_pane_identity_is_a_no_op_outside_tmux():
     assert shed_pane_identity(environ) == []
     assert environ == {"HOME": "/Users/x"}
     assert set(PANE_IDENTITY_ENV) == {"TMUX", "TMUX_PANE"}
+
+
+# ── on a terminal, with a real tmux ──────────────────────────────────────
+
+
+#: Takes the terminal on its stdin as its controlling one, then is the script: `pty.fork` in a test run with threads can hang.
+ON_ITS_TERMINAL = "import fcntl, os, sys, termios; fcntl.ioctl(0, termios.TIOCSCTTY, 0); os.execvp('sh', sys.argv[1:])"
+
+
+class Terminal:
+    """The script on a pseudo-terminal that is its controlling one, as ttyd runs it."""
+
+    def __init__(self, arg: str, env: dict[str, str]) -> None:
+        self.said = b""
+        self.fd, theirs = pty.openpty()
+        argv = [sys.executable, "-c", ON_ITS_TERMINAL, "sh", "-c", ttyd_session_script("tldrack", None), "ttyd-session", arg]
+        self.script = subprocess.Popen(argv, env=env, stdin=theirs, stdout=theirs, stderr=theirs, start_new_session=True)
+        os.close(theirs)
+
+    def _read(self) -> None:
+        if self.fd >= 0 and select.select([self.fd], [], [], 0.05)[0]:
+            try:
+                self.said += os.read(self.fd, 65536)
+            except OSError:  # Linux: nobody holds the other end any more
+                time.sleep(0.02)
+
+    def shows(self, *words: str, seconds: float = 10.0) -> str:
+        deadline = time.monotonic() + seconds
+        while not all(word.encode() in self.said for word in words):
+            assert time.monotonic() < deadline, self.said.decode(errors="replace")
+            self._read()
+        return self.said.decode(errors="replace")
+
+    def type(self, text: str) -> None:
+        os.write(self.fd, text.encode())
+
+    def ended(self, seconds: float = 10.0) -> int:
+        """Its exit status. What it still draws is read meanwhile: a Mac holds the exit until it is."""
+        deadline = time.monotonic() + seconds
+        while (status := self.script.poll()) is None:
+            assert time.monotonic() < deadline, "the script is still there"
+            self._read()
+            time.sleep(0.01)
+        return status
+
+    def hang_up(self) -> None:
+        if self.fd >= 0:
+            os.close(self.fd)
+            self.fd = -1
+
+    def close(self) -> None:
+        self.hang_up()
+        self.script.kill()
+        self.script.wait(10)
+
+
+@pytest.fixture
+def real(monkeypatch):
+    """`(open a terminal, run a tmux command)` on a server of this test alone, with a session `one`."""
+    if shutil.which("tmux") is None:
+        pytest.skip("no tmux on this machine")
+    folder = tempfile.mkdtemp(prefix="attach-", dir="/tmp")  # short: a socket's path has a limit
+    os.mkdir(f"{folder}/tmp")
+    env = {key: value for key, value in os.environ.items() if key not in PANE_IDENTITY_ENV}
+    env |= {"TMUX_TMPDIR": folder, "TMPDIR": f"{folder}/tmp", "TERM": "xterm-256color", "PS1": "ready> "}
+    opened: list[Terminal] = []
+
+    def tmux(*arguments: str) -> str:
+        argv = ["tmux", "-f", "/dev/null", *arguments]
+        return subprocess.run(argv, env=env, capture_output=True, text=True, timeout=10, check=False).stdout
+
+    def terminal(arg: str, **more: str) -> Terminal:
+        opened.append(Terminal(arg, env | more))
+        return opened[-1]
+
+    tmux("new-session", "-d", "-s", "one", "/bin/sh")
+    try:
+        yield terminal, tmux
+        assert os.listdir(f"{folder}/tmp") == []
+    finally:
+        for one in opened:
+            one.close()
+        tmux("kill-server")
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def clients(tmux) -> list[str]:
+    return tmux("list-clients", "-F", "#{session_name} #{client_pid}").split()
+
+
+def until(look, seconds: float = 10.0):
+    deadline = time.monotonic() + seconds
+    while not (found := look()):
+        assert time.monotonic() < deadline, "tmux did not get there"
+        time.sleep(0.02)
+    return found
+
+
+def test_a_real_attach_takes_the_terminal_and_a_detach_ends_it(real):
+    terminal, tmux = real
+    view = terminal("attach:one", TMPDIR="/nowhere/at/all")  # there is nothing to write there any more
+    view.type("echo $((41+1))-seen\n")
+    view.shows("42-seen")
+    assert clients(tmux)[0] == "one"
+    tmux("detach-client", "-s", "=one")
+    assert view.ended() == 0
+
+
+def test_the_script_waits_with_tmux_alone_below_it(real):
+    """No second shell for the life of a terminal: `exec` inside `$( )`."""
+    terminal, tmux = real
+    view = terminal("attach:one")
+    _, client = until(lambda: clients(tmux))
+    parent = subprocess.run(["ps", "-o", "ppid=", "-p", client], capture_output=True, text=True, check=True).stdout
+    assert int(parent) == view.script.pid
+
+
+def test_a_real_gone_session_is_told_once_and_enter_ends_it(real):
+    terminal, tmux = real
+    view = terminal("attach:gone")
+    said = view.shows("session gone is gone", "delete this panel.")
+    assert "can't find" not in said
+    with pytest.raises(AssertionError, match="still there"):
+        view.ended(seconds=0.3)
+    view.type("\n")
+    view.ended()
+    assert tmux("list-sessions", "-F", "#{session_name}").split() == ["one"]
+
+
+def test_a_real_refusal_shows_tmuxs_own_reason(real):
+    """tmux refuses a client that sits in one of its own panes, so the script runs in one here."""
+    _terminal, tmux = real
+    tmux("new-session", "-d", "-s", "outer", "sh", "-c", ttyd_session_script("tldrack", None), "ttyd-session", "attach:one")
+
+    def screen() -> str:
+        return tmux("capture-pane", "-p", "-t", "=outer:")
+
+    until(lambda: "press Enter to retry" in screen())
+    assert "session one is running, but tmux refused to attach" in screen()
+    assert "sessions should be nested with care" in screen()
+    assert "is gone" not in screen()
+    tmux("send-keys", "-t", "=outer:", "Enter")
+    until(lambda: tmux("list-sessions", "-F", "#{session_name}").split() == ["one"])
+
+
+def test_a_hang_up_mid_attach_leaves_no_process_and_no_file(real):
+    terminal, tmux = real
+    view = terminal("attach:one")
+    _, client = until(lambda: clients(tmux))
+    view.hang_up()
+    view.ended()
+    until(lambda: not clients(tmux))
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(client), 0)
+    assert tmux("has-session", "-t", "=one") == "" and tmux("list-sessions", "-F", "#{session_name}").split() == ["one"]

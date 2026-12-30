@@ -97,6 +97,8 @@ export interface SubjectFix {
     is_aside: boolean;
     /** A job resolved it, because its START said so. */
     by_itself: boolean;
+    /** Why its agent said that a commit had fixed it, with no pull request; null when none did. */
+    proof: string | null;
 }
 
 /** What the desk tells the list. */
@@ -155,6 +157,7 @@ function fix_of(subject: FixSubject, about: readonly FixJob[]): SubjectFix {
         can_fix: stage === 'todo' && subject.startable,
         is_aside,
         by_itself: settled && about.some((job) => resolved_by(job, subject.settled_at)),
+        proof: about.find(({ pr, proof }) => proof !== undefined && pr === subject.fix?.ref)?.proof ?? null,
     };
 }
 

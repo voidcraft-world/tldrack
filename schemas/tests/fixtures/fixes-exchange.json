@@ -1,5 +1,5 @@
 {
-  "about": "Every request, reply, refusal and state change of fix jobs, and of a lesson that is applied. Owner: schemas/src/fixes.ts, and schemas/src/lessons.ts for the lesson. `scenarios`: each starts from an empty store and is replayed in order; every status and reply must match (a refusal’s wording is the bridge’s own). A step is one request, or one thing the bridge does itself: act (POST /fixes/action), verb (POST /fixes/session), read (GET /fixes?), count (GET /fixes/counts), claim (the engine asks for the next job, with the session it would start; the reply is the job, or null for none), came (that session is there: `up`, or never came: `lost`, no reply), hold (why a queued job did not start, no reply), now (what a session does from now on, null when the live sessions cannot be read, no reply), finisher (what the bridge learned of a ready job that finishes by itself: `waits` for `why`, a `repair` it asked for, a merge it `sent`, one that is proven: `merged`; no reply), lessons (their switch, no reply). `finding` and `lesson` are steps of findings-exchange.json (submit, act, read, count) and of lessons-exchange.json (end, act, settle, assign, read), on the stores that the jobs are about. `as` is whose pane or page asks: `operator` has the decision secret, any other is a session of `sessions`. `off` means that shared memory is switched off. `world`: the repositories that the worktree plugin serves, and the one each reporting session worked in, by lineage. A new job is numbered from FIX-00000001, a finding from f-000000000001 and a lesson from L-00000001: a store whose ids are random maps them. `invalid`: requests that no parser takes. `links`: what a fix’s `ref` names, and the one way its pull request is written. `landed`: POST /fixes/landed, as a bridge would answer that was told so by GitHub. `others`: refusals that no scenario can reach.",
+  "about": "Every request, reply, refusal and state change of fix jobs, and of a lesson that is applied. Owner: schemas/src/fixes.ts, and schemas/src/lessons.ts for the lesson. `scenarios`: each starts from an empty store and is replayed in order; every status and reply must match (a refusal’s wording is the bridge’s own). A step is one request, or one thing the bridge does itself: act (POST /fixes/action), verb (POST /fixes/session), read (GET /fixes?), count (GET /fixes/counts), claim (the engine asks for the next job, with the session it would start; the reply is the job, or null for none), came (that session is there: `up`, or never came: `lost`, no reply), hold (why a queued job did not start, no reply), now (what a session does from now on, null when the live sessions cannot be read, no reply), finisher (what the bridge learned of a ready job that finishes by itself: `waits` for `why`, a `repair` it asked for, a merge it `sent`, one that is proven: `merged`; no reply), lessons (their switch, no reply). `finding` and `lesson` are steps of findings-exchange.json (submit, act, read, count) and of lessons-exchange.json (end, act, settle, assign, read), on the stores that the jobs are about. `as` is whose pane or page asks: `operator` has the decision secret, any other is a session of `sessions`. `off` means that shared memory is switched off. `world`: the repositories that the worktree plugin serves, and the one each reporting session worked in, by lineage. A new job is numbered from FIX-00000001, a finding from f-000000000001 and a lesson from L-00000001: a store whose ids are random maps them. `invalid`: requests that no parser takes. `links`: what a fix’s `ref` names, and the one way its pull request, or its whole commit, is written. Every commit that a `ready` names has landed. `landed`: POST /fixes/landed, as a bridge would answer that was told so by GitHub. `others`: refusals that no scenario can reach.",
   "world": {
     "repositories": ["recipe-box-0123abcd","tide-table-4567cdef"],
     "places": {"a0a0a0a0-0000-4000-8000-0000000000a0":"recipe-box-0123abcd","b0b0b0b0-0000-4000-8000-0000000000b0":"tide-table-4567cdef","c0c0c0c0-0000-4000-8000-0000000000c0":"garden-map-89ab0123"}
@@ -978,6 +978,14 @@
           "reply": {"ok":true,"job":"FIX-00000001","repository":"recipe-box-0123abcd","problem":null,"lesson":{"lesson":{"id":"L-00000001","seq":1,"rev":2,"repository":"recipe-box-0123abcd","run":"R0501-0a01","at":1770300030,"updated_at":1770300050,"state":"kept","expires_at":1775484050,"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]},"evidence":["e1"],"confidence":"medium","why":"One failure and its fix.","again":0,"reports":0,"wrong":null,"claim":null,"applied":null,"came_back":null,"again_problems":null,"came_back_problems":null,"back":null},"source":{"attempt":1,"tried":[{"what":"Renamed the column alone.","verdict":"hurt","why":"The view that reads it failed.","evidence":["e1"]}],"cited":[{"id":"e1","kind":"ci","step":"S1","at":1770300015,"text":"failing: test_weekly_menu, no such column: portions","cut":false}]},"history":[{"kind":"decided","decision":"keep","from":"draft","to":"kept","reason":null,"words":{"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]}},"expires_at":1775484050,"rev":2,"at":1770300050},{"kind":"drafted","rev":1,"at":1770300030,"words":{"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]}}}],"given":[{"run":"R0504-0a04","step":"S1","title":"Add a menu table","at":1770300150,"match":{"paths":[],"terms":["column"]}},{"run":"R0503-0a03","step":"S1","title":"Add a menu table","at":1770300080,"match":{"paths":[],"terms":["column"]}},{"run":"R0502-0a02","step":"S1","title":"Add a menu table","at":1770300060,"match":{"paths":[],"terms":["column"]}}]}}
         },
         {
+          "note": "A lesson is not fixed by a commit",
+          "at": 1770300165,
+          "as": "fixer-1",
+          "verb": {"verb":"ready","commit":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567","proof":"The rename keeps the servings since that commit, and its test covers it"},
+          "status": 422,
+          "reply": {"ok":false,"code":"bad_state","state":"working","error":"only a problem is fixed by a commit"}
+        },
+        {
           "note": "Ready",
           "at": 1770300170,
           "as": "fixer-1",
@@ -1736,6 +1744,97 @@
       ]
     },
     {
+      "name": "A commit had fixed it, with no pull request",
+      "steps": [
+        {
+          "note": "A bug",
+          "at": 1770700010,
+          "as": "rs-dev-a",
+          "finding": {"submit":{"submission_id":"sub-report-70","description":"Renaming a recipe drops its servings","impact":"The card shows an empty number","evidence":[{"text":"Renamed Soup to Stew: servings was empty after a reload"}],"next_check":"Rename a recipe and read its servings back"}},
+          "status": 200,
+          "reply": {"ok":true,"id":"f-000000000001","rev":1,"replayed":false}
+        },
+        {
+          "note": "FIX, and nothing is asked to merge",
+          "at": 1770700020,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000070","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"}]},
+          "status": 200,
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770700020,"started_at":null,"settled_at":null,"finish":null}}],"replayed":false}
+        },
+        {
+          "note": "It takes a session",
+          "at": 1770700030,
+          "claim": "fixer-1",
+          "status": 200,
+          "reply": {"job":"FIX-00000001"}
+        },
+        {
+          "note": "Which is up",
+          "at": 1770700040,
+          "came": {"session":"fixer-1","event":"up"}
+        },
+        {
+          "note": "A short hash can come to mean another commit",
+          "at": 1770700050,
+          "as": "fixer-1",
+          "verb": {"verb":"ready","commit":"https://github.com/sample-org/recipe-box/commit/0123456789","proof":"The rename keeps the servings since that commit, and its test covers it"},
+          "status": 422,
+          "reply": {"ok":false,"code":"not_a_commit","error":"that is not the link of a commit on GitHub, with its whole hash"}
+        },
+        {
+          "note": "The bug is gone, and the commit that fixed it had no pull request",
+          "at": 1770700060,
+          "as": "fixer-1",
+          "verb": {"verb":"ready","commit":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567?diff=split","proof":"The rename keeps the servings since that commit, and its test covers it"},
+          "status": 200,
+          "reply": {"ok":true,"job":"FIX-00000001","pr":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567","replayed":false}
+        },
+        {
+          "note": "The reply was lost: the same commit is no second claim, and the first proof stays",
+          "at": 1770700070,
+          "as": "fixer-1",
+          "verb": {"verb":"ready","commit":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567","proof":"It is gone"},
+          "status": 200,
+          "reply": {"ok":true,"job":"FIX-00000001","pr":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567","replayed":true}
+        },
+        {
+          "note": "It cannot name a pull request after that",
+          "at": 1770700080,
+          "as": "fixer-1",
+          "verb": {"verb":"ready","pr":"https://github.com/sample-org/recipe-box/pull/12"},
+          "status": 409,
+          "reply": {"ok":false,"code":"other_pull_request","pr":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567","error":"this fix job already named another"}
+        },
+        {
+          "note": "It is ready with the commit, and finishes by itself",
+          "at": 1770700090,
+          "read": "subjects=f-000000000001",
+          "status": 200,
+          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"ready","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":"busy"},"pr":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567","reason":null,"at":1770700020,"started_at":1770700030,"settled_at":1770700060,"finish":{"asked_at":1770700020,"waits":null,"repairs":0,"merged_at":null,"resolved_at":null},"proof":"The rename keeps the servings since that commit, and its test covers it"}}]}
+        },
+        {
+          "note": "It has landed, and the turn is over",
+          "at": 1770700100,
+          "finisher": {"job":"FIX-00000001","event":"merged"}
+        },
+        {
+          "note": "So it is resolved",
+          "at": 1770700110,
+          "read": "subjects=f-000000000001",
+          "status": 200,
+          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"ready","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":"busy"},"pr":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567","reason":null,"at":1770700020,"started_at":1770700030,"settled_at":1770700060,"finish":{"asked_at":1770700020,"waits":null,"repairs":0,"merged_at":1770700100,"resolved_at":1770700100},"proof":"The rename keeps the servings since that commit, and its test covers it"}}]}
+        },
+        {
+          "note": "By that commit",
+          "at": 1770700120,
+          "finding": {"read":"id=f-000000000001"},
+          "status": 200,
+          "reply": {"finding":{"id":"f-000000000001","seq":1,"rev":3,"state":"resolved","submission_id":"sub-report-70","description":"Renaming a recipe drops its servings","impact":"The card shows an empty number","evidence":[{"text":"Renamed Soup to Stew: servings was empty after a reload"}],"next_check":"Rename a recipe and read its servings back","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","label":"rs-dev-a"},"run":null,"turn":null,"revision":null,"repeats":0,"created_at":1770700010,"updated_at":1770700100,"same_as":null,"fix":{"ref":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567","at":1770700060,"by":"agent"},"decided_at":1770700100,"seen_at":1770700010},"history":[{"kind":"decided","actor":{"kind":"operator"},"decision":"resolve","from":"open","to":"resolved","reason":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567","group":"f-000000000001","by_itself":{"job":"FIX-00000001","asked_at":1770700020},"rev":3,"at":1770700100},{"kind":"claimed","actor":{"kind":"agent","lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001"},"submission_id":"FIX-00000001","source":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","label":"FIX-00000001"},"run":null,"turn":null,"revision":null,"ref":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567","rev":2,"at":1770700060},{"kind":"captured","actor":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","name":"rs-dev-a"},"rev":1,"at":1770700010}],"next_before":null}
+        }
+      ]
+    },
+    {
       "name": "Everything is off with shared memory",
       "steps": [
         {
@@ -1807,6 +1906,11 @@
     {"why":"ready with an option","verb":{"verb":"ready","pr":"--repo=x"}},
     {"why":"ready with a plain http link","verb":{"verb":"ready","pr":"http://github.com/sample-org/recipe-box/pull/12"}},
     {"why":"ready that names its session","verb":{"verb":"ready","pr":"https://github.com/sample-org/recipe-box/pull/12","lineage":"d1d1d1d1-0000-4000-8000-0000000000d1"}},
+    {"why":"ready with a commit and no proof","verb":{"verb":"ready","commit":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567"}},
+    {"why":"ready with a commit and a blank proof","verb":{"verb":"ready","commit":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567","proof":" \n"}},
+    {"why":"ready with a bare hash","verb":{"verb":"ready","commit":"0123456789abcdef0123456789abcdef01234567","proof":"It is gone"}},
+    {"why":"ready with a proof of a pull request","verb":{"verb":"ready","pr":"https://github.com/sample-org/recipe-box/pull/12","proof":"It is gone"}},
+    {"why":"ready with both","verb":{"verb":"ready","pr":"https://github.com/sample-org/recipe-box/pull/12","commit":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567","proof":"It is gone"}},
     {"why":"cannot without a reason","verb":{"verb":"cannot"}},
     {"why":"cannot, blank","verb":{"verb":"cannot","reason":" \n"}},
     {"why":"a parameter there is not","read":"job=FIX-00000001"},
@@ -1847,7 +1951,8 @@
     {"ref":"https://github.com/sample-org/recipe-box/pull/12#issuecomment-1","change":{"kind":"pull","repository":"sample-org/recipe-box","number":12},"pull_request":"https://github.com/sample-org/recipe-box/pull/12"},
     {"ref":"https://github.com/sample-org/recipe-box/pull/12?diff=split","change":{"kind":"pull","repository":"sample-org/recipe-box","number":12},"pull_request":"https://github.com/sample-org/recipe-box/pull/12"},
     {"ref":"https://github.com/sample-org/recipe-box/pull/12/commits/0123456789abcdef0123456789abcdef01234567","change":{"kind":"pull","repository":"sample-org/recipe-box","number":12},"pull_request":"https://github.com/sample-org/recipe-box/pull/12"},
-    {"ref":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567","change":{"kind":"commit","repository":"sample-org/recipe-box","commit":"0123456789abcdef0123456789abcdef01234567"},"pull_request":null},
+    {"ref":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567","change":{"kind":"commit","repository":"sample-org/recipe-box","commit":"0123456789abcdef0123456789abcdef01234567"},"pull_request":null,"commit":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567"},
+    {"ref":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567?diff=split#r1","change":{"kind":"commit","repository":"sample-org/recipe-box","commit":"0123456789abcdef0123456789abcdef01234567"},"pull_request":null,"commit":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567"},
     {"ref":"https://github.com/sample-org/recipe-box/commit/0123456","change":{"kind":"commit","repository":"sample-org/recipe-box","commit":"0123456"},"pull_request":null},
     {"ref":"0123456789abcdef0123456789abcdef01234567","change":{"kind":"commit","repository":null,"commit":"0123456789abcdef0123456789abcdef01234567"},"pull_request":null},
     {"ref":"sha256:abababababababababababababababababababababababababababababababab","change":"not_a_change","pull_request":null},
@@ -1899,6 +2004,7 @@
   "others": [
     {"note":"A request that does not parse","status":400,"reply":{"ok":false,"code":"invalid","error":"action.press is missing"}},
     {"note":"A finding that took its last claim while the session worked","status":507,"reply":{"ok":false,"code":"full","error":"this finding holds the most claims it may"}},
+    {"note":"A commit that GitHub does not show on the default branch","status":422,"reply":{"ok":false,"code":"not_landed","error":"that commit is not on the default branch"}},
     {"note":"A refusal from before the route’s own checks","status":403,"reply":{"error":"origin not allowed"}}
   ]
 }

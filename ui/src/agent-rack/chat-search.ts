@@ -21,7 +21,7 @@
  */
 import { RACK_SEARCH_SESSIONS_MAX, rack_search_schema, type RackSearchHit } from '@tldrack/schemas/agent-history.ts';
 import type { ChatSearchView } from '../engine/terminal/rack-view.ts';
-import { chat_query } from './rack-search.ts';
+import { chat_query, query_terms } from './rack-search.ts';
 import { poller_io, type BaseUrl, type FetchImpl } from './worktree-client.ts';
 
 export type { ChatSearchView, RackSearchHit };
@@ -55,7 +55,7 @@ export interface ChatSearch {
 /** `GET /ledger/rack-search`'s URL, or null when there is nothing to ask. */
 export function rack_search_url(base_url: BaseUrl, query: string, sessions: readonly string[]): string | null {
     const q = chat_query(query);
-    if (!q || !sessions.length) return null;
+    if (!query_terms(q).length || !sessions.length) return null;
     const params = new URLSearchParams({ q });
     for (const name of sessions.slice(0, RACK_SEARCH_SESSIONS_MAX)) params.append('s', name);
     return base_url(`/ledger/rack-search?${params}`);

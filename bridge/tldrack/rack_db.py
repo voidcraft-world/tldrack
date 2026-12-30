@@ -1237,6 +1237,15 @@ WHEN NEW.holds IS NOT NULL AND EXISTS (
 BEGIN SELECT RAISE(ABORT, 'another playbook holds the directory'); END;
 """
 
+#: A fix that landed with no pull request (fixes/store.py `ready`): `pr` is then the link of its commit, and `proof` the agent's
+#: words for why it fixes the problem.
+_SCHEMA_V37 = """
+ALTER TABLE fix_jobs ADD COLUMN proof TEXT CHECK (proof IS NULL OR pr IS NOT NULL);
+CREATE TRIGGER fix_jobs_proved_once BEFORE UPDATE OF proof ON fix_jobs
+WHEN OLD.pr IS NOT NULL AND NEW.proof IS NOT OLD.proof
+BEGIN SELECT RAISE(ABORT, 'what an agent said of its fix job never changes'); END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1274,6 +1283,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V34,
     _SCHEMA_V35,
     _SCHEMA_V36,
+    _SCHEMA_V37,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

@@ -23,7 +23,7 @@ const exchange = JSON.parse(text) as {
   sessions: Record<string, Session>;
   scenarios: Array<{ name: string; steps: Step[] }>;
   invalid: Asked[];
-  links: Array<{ ref: string; change: unknown; pull_request: string | null }>;
+  links: Array<{ ref: string; change: unknown; pull_request: string | null; commit?: string }>;
   landed: Array<{ note: string; request: fixes.FixLandedRequest; status: number; reply: fixes.FixLandedReply }>;
   others: Array<{ note: string; status: number; reply: { code?: fixes.FixRefusal } }>;
 };
@@ -278,10 +278,12 @@ describe('what a press, a verb and a read say', () => {
 
 describe('landed', () => {
   it('reads each link the one way, and sends no other host and no odd path anywhere', () => {
-    for (const { ref, change, pull_request } of exchange.links) {
+    for (const { ref, change, pull_request, commit } of exchange.links) {
       assert.deepEqual(fixes.fix_change(ref), change, ref);
       assert.equal(fixes.fix_pull_request(ref), pull_request, ref);
       if (pull_request !== null) assert.equal(fixes.fix_pull_request(pull_request), pull_request);
+      assert.equal(fixes.fix_commit(ref), commit ?? null, ref);
+      if (commit !== undefined) assert.equal(fixes.fix_commit(commit), commit);
     }
   });
 

@@ -258,17 +258,19 @@ test('steps that do not load are said on that tile alone, and the list and its b
     expect(page.findAll('article')).toHaveLength(2);
 });
 
-test('a full mirror is drawn whole, and search finds the plan pushed longest ago', async () => {
-    const mirrored = Array.from({ length: vectors.mirror_max }, (_, at) => ({
+test('more plans than the 200 that were once the most are all drawn, and search finds the one pushed longest ago', async () => {
+    const many = 230;
+    const mirrored = Array.from({ length: many }, (_, at) => ({
         ...NEW_PLAN,
         key: at.toString(16).padStart(16, '0'),
         path: `/work/${at}/plan.html`,
         synced_at: 1000 - at,
     }));
     const { page, served } = await plans(true, mirrored);
-    expect(page.findAll('article')).toHaveLength(vectors.mirror_max);
+    expect(page.findAll('article')).toHaveLength(many);
+    expect(page.get('.plans__head .fui-tag').text()).toBe(String(many));
     expect(served.asked()).toEqual(['list']);
-    await page.get('input[type=search]').setValue(`/work/${vectors.mirror_max - 1}/`);
+    await page.get('input[type=search]').setValue(`/work/${many - 1}/`);
     expect(page.findAll('article')).toHaveLength(1);
 });
 

@@ -182,7 +182,8 @@ class Replay:
             job = self.store.of_session(lineage)
             return {"ok": True, "job": job["id"], "repository": job["repository"]}
         if body["verb"] == "ready":
-            said = self.store.ready(lineage, session["name"], body["pr"], HEAD)
+            link, proof = body.get("pr") or body["commit"], body.get("proof")
+            said = self.store.ready(lineage, session["name"], link, HEAD, already_merged=proof is not None, proof=proof)
             return {"ok": True, "job": said.job["id"], "pr": said.job["pr"], "replayed": said.replayed}
         said = self.store.cannot(lineage, body["reason"])
         return {"ok": True, "job": said.job["id"], "replayed": said.replayed}
@@ -272,7 +273,7 @@ def at_the_store(step: dict) -> bool:
 
 
 @pytest.mark.parametrize("reopened", [False, True], ids=["one bridge", "a restart before every step"])
-@pytest.mark.parametrize("scenario", EXCHANGE["scenarios"][:6], ids=lambda scenario: scenario["name"])
+@pytest.mark.parametrize("scenario", EXCHANGE["scenarios"][:7], ids=lambda scenario: scenario["name"])
 def test_the_wire_exchange_replays_against_the_store(path, scenario, reopened):
     """Every status and every reply, field for field, but for a refusal's wording and what the route adds (`at_the_store`)."""
     replay = Replay(path)
@@ -294,6 +295,7 @@ def test_the_wire_exchange_replays_against_the_store(path, scenario, reopened):
 @pytest.mark.parametrize("link", EXCHANGE["links"], ids=lambda link: link["ref"])
 def test_a_pull_request_is_written_the_one_way(link):
     assert wire.fix_pull_request(link["ref"]) == link["pull_request"]
+    assert wire.fix_commit(link["ref"]) == link.get("commit")
 
 
 # ── One press, one job ───────────────────────────────────────────────────────────────────────────────────────────

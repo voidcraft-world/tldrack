@@ -1,6 +1,6 @@
 {
   "cli.brief-lessons": 322,
-  "cli.fix-brief": 2285,
+  "cli.fix-brief": 2462,
   "cli.fix-brief-lesson": 2981,
   "cli.fix-brief-lesson-again": 3574,
   "cli.plan-guide": 8226,
@@ -10,7 +10,7 @@
   "deny.lead-ask": 176,
   "deny.lead-edit": 124,
   "deny.lead-fork": 283,
-  "guide.bridge": 95583,
+  "guide.bridge": 95582,
   "guide.root": 15072,
   "hook.canvas-nudge": 338,
   "hook.canvas-start": 1070,
