@@ -12,7 +12,7 @@ import {
 } from '../src/decide.ts';
 import { CLOUD_ERROR_MAX, CLOUD_LABEL_MAX, CLOUD_MACHINES_MAX, CLOUD_ROUTES, CLOUD_STATES, CLOUD_VERBS, CloudMachineSchema } from '../src/cloud-host.ts';
 import * as findings from '../src/findings.ts';
-import { DEFAULT_CARD_REPO, GITHUB_REPO } from '../src/laya-review.ts';
+import { DEFAULT_CARD_REPO, GITHUB_REPO, KEV_FINALIST_NAME, KEV_FINGERPRINT, KEV_LIVE_STATES, KEV_WHY_MAX } from '../src/laya-review.ts';
 import * as lead from '../src/lead.ts';
 import * as fixes from '../src/fixes.ts';
 import * as lessons from '../src/lessons.ts';
@@ -136,6 +136,16 @@ describe('the Python twins', () => {
     const shape = /^REPO_SHAPE\s*=\s*re\.compile\(r"([^"]+)"\)/m.exec(card);
     assert.ok(shape, 'REPO_SHAPE is not a re.compile literal any more: update this pin');
     assert.equal(`^${shape[1]}$`, GITHUB_REPO.source.replace('\\/', '/'));
+  });
+
+  it('Kev beside Laya: plugins/laya/laya_bridge/lab_files.py and kev_votes.py', () => {
+    const lab = python('plugins/laya/laya_bridge/lab_files.py');
+    const reader = tuple(lab, 'KEV_READER_STATES');
+    assert.match(python('plugins/laya/laya_bridge/kev_votes.py'), /^STATES = \("unavailable", "off", \*lab_files\.KEV_READER_STATES\)$/m);
+    assert.deepEqual(['unavailable', 'off', ...reader], [...KEV_LIVE_STATES]);
+    assert.equal(integer(lab, 'KEV_WHY_MAX'), KEV_WHY_MAX);
+    assert.equal(pattern(lab, 'FINALIST_NAME'), KEV_FINALIST_NAME.source.replace('\\/', '/'));
+    assert.equal(pattern(lab, 'FINGERPRINT'), KEV_FINGERPRINT.source);
   });
 
   it('a scheduler\'s names: plugins/laya/laya_bridge/env_names.py and lab/laya_lab/lease.py', () => {

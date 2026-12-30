@@ -76,6 +76,45 @@ Strata, cards and stats: owned by
 `laya_bridge/review_data.py`; the operator's answer log: owned by `laya_bridge/review_log.py` — see
 the notes there.
 
+## Kev beside Laya
+
+The contract of a silent second vote: while the operator has it switched on, the decision study's frozen
+`kev-0.8b-tuned` also answers each agent turn that finishes, and the turns where its ✅ differs from Laya's are listed to
+grade. Off by default. Laya keeps every mark, cut, label and answer. The shapes, files and rules below are in place;
+**no route here is mounted and no process runs yet**. What it compares, what counts, the sample and the score: owned by
+`laya_bridge/kev_votes.py` — see the note there. Wire shapes: `schemas/src/laya-review.ts` § Kev beside Laya.
+
+| route | guard | what |
+|---|---|---|
+| `GET /kev` | policy | `{status: {state, why, memory_bytes}, ungraded}`. `state`: `unavailable` (no lab environment, finalist or checkpoint: a page shows no switch and no list) · `off` · `starting` · `on` · `asleep` (unloaded after no turns) · `paused` (a lab job has the gpu) · `short_of_memory` · `failed`. `ungraded`: the differing turns in the list with no answer. It starts nothing |
+| `POST /kev` | policy + JSON | `{on: true}` or `{on: false}` → the body of `GET /kev`. Off answers once Kev's memory is free. `409 unavailable` for on where it cannot run, `409 settings_unreadable` when `lab-settings.json` does not read; neither changes anything |
+| `GET /review/kev` | policy | `{rows, total, score, sources}`, up to `limit` (1–200, default 100): unanswered turns first, newest first, with a sample of the turns where both agree, then the answered ones. A row is a `/review/recent` row with `laya_checked` and `kev` |
+
+**A grade takes the existing route**: `POST /review/answer` with the row's `key` and `reference_open`, taken back by
+`POST /review/undo`. There is no other way to grade here, so it is an operator label like any card's.
+
+A turn that a blind study holds, open or abandoned, is in no list, no count and no score. A turn whose text has aged out
+of the ledger leaves the list and stays in the score.
+
+**The pair row**, one line of `<data>/laya/shadow/kev-live.jsonl` per turn (`lab_files.kev_live_row`; at most 8 MB, oldest
+rows go first). Ids, names and numbers only; the text stays in the ledger:
+
+| field | what |
+|---|---|
+| `v` | 1 |
+| `decision_id`, `key`, `at` | the ledger's decision, the turn's text key, when it ended |
+| `question_version` | the question version Laya was asked at |
+| `served_model`, `served_checkpoint`, `served_p`, `served_done_threshold` | Laya's answer and its ✅ cut, as served that moment (cut `null`: served with none, so no ✅) |
+| `finalist`, `fingerprint`, `p`, `cut` | the frozen Kev, its answer and its ✅ cut |
+| `scored_at`, `ms` | when Kev answered, and how long it took in milliseconds |
+
+**The setting** is `kev_live` in `<data>/laya/lab-settings.json`, `true` or `false`; absent or unreadable is off. That file
+has other keys, and one writer that keeps them: `laya_bridge/lab_settings.py`.
+
+**The reader** is `laya-lab kev live`, which only this plugin starts. It writes the pair rows and says what it is doing in
+`shadow/kev-live-status.json` (`lab_files.kev_live_status`). How it is started, ended and restarted: `kev_votes.py`
+§ THE READER.
+
 ## Lab jobs
 
 Each lab verb (`challenger-sweep`, `sweep`, `sweep-reset`, `score`, `promote`, `golden`, `compare`, `retrain`) runs one fixed
@@ -108,7 +147,7 @@ folder.
 ## Pure modules
 
 `rows`, `agreement`, `files`, `paths`, `wire`, `ledger`, `landing`, `envelope`, `review_surfaces`,
-`review_log`, `turns`, `study`, `signals`, `label_budget`, `review_data`, `review`, `lab_files`, `lab_jobs`, `ops`, `challenger`, `card_files`,
+`review_log`, `turns`, `study`, `signals`, `label_budget`, `review_data`, `review`, `lab_files`, `lab_settings`, `kev_votes`, `lab_jobs`, `ops`, `challenger`, `card_files`,
 `install`, `env_names`, `model_env` and `training` import ONLY the stdlib and each other:
 laya-lab imports them from its own venv, which has no bridge SDK. So the shared rules — the state
 key, κ, the operator-log fold, the label rules, the operator-label budget, every laya-lab file format — have one owner here,
@@ -128,7 +167,7 @@ and laya-lab never forks them. Only `guard`, `runtime` and `plugin` import `void
 - **Fine-tunes**: each surface's @champion in `<data>/laya/models.json` (written by laya-lab, `lab/`)
   is served by name — a caller pins one with `"model": "tldrack-paste"` (a legacy `voidcraft-` name, from before step 6.8, reads as the same model for one release: `served_name` in `paths.py`). A @challenger is never loaded:
   laya-lab's nightly pack scores it in shadow (`shadow/<surface>.jsonl`, read through `lab_files.read_shadow`). The decision study's finalists have a
-  file of their own there, `shadow/decisions.jsonl`, which nothing in this plugin opens.
+  file of their own there, `shadow/decisions.jsonl`, which nothing in this plugin opens; Kev beside Laya has another (above).
 - **File modes**: at mount the plugin tightens the operator's files under `laya/` to 0600 and their
   folders to 0700 (`files.tighten_params`), and logs each path it changed.
 

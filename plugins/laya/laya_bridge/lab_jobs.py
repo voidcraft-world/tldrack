@@ -288,23 +288,9 @@ def read_queue(base: Path | None) -> list[dict]:
 
 
 def write_queue(base: Path, queue: list[dict]) -> None:
-    """Replace the queue whole: a 0600 temp file in the same folder, then one rename (a link at the path is replaced,
-    never followed). OSError propagates."""
-    target = queue_path(base)
-    temp = base / f".{QUEUE_FILENAME}.{os.getpid()}.{threading.get_ident()}.tmp"
+    """Replace the queue whole (`files.replace_whole`). OSError propagates."""
     body = json.dumps({"version": QUEUE_VERSION, "queue": queue}, sort_keys=True).encode("utf-8") + b"\n"
-    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    try:
-        view = memoryview(body)
-        while view:
-            view = view[os.write(fd, view) :]
-    finally:
-        os.close(fd)
-    try:
-        os.replace(temp, target)
-    except OSError:
-        temp.unlink(missing_ok=True)
-        raise
+    files.replace_whole(queue_path(base), body)
 
 
 def position(queue: list[dict], verb: str, surface: str) -> int | None:
