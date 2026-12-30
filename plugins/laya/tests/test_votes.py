@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from laya_bridge import files, kev_votes, lab_files, paths, review_log, votes
+from laya_bridge import files, lab_files, paths, review_log, votes
 
 REPO = Path(__file__).resolve().parents[3]
 FIXTURE = json.loads((REPO / "schemas/tests/fixtures/votes.json").read_text(encoding="utf-8"))
@@ -167,6 +167,8 @@ def test_a_voter_that_is_off_shows_no_old_figure_as_the_current_one():
     today, tomorrow = (votes.status("opus", "off", switch=votes.Switch(), said=said, today=f"2026-12-{day}") for day in (30, 31))
     assert (today["calls_today"], today["votes_today"]) == (3, 71), "asked today, and off since"
     assert (tomorrow["calls_today"], tomorrow["votes_today"]) == (0, 0)
+    with pytest.raises(ValueError):
+        votes.status("kev", "asleep", switch=votes.Switch())
 
 
 # ── the switches ──
@@ -233,6 +235,7 @@ def test_a_switch_left_on_by_an_older_version_stays_on_and_gets_its_moment_once(
         ("2026-12-30T17:00:00Z", False),  # a stamp of whole seconds may be from before the press
         ("2026-12-29T23:00:00Z", False),
         ("later", False),
+        ("laterZ", False),
         ("", False),
     ],
 )
@@ -279,11 +282,8 @@ def test_a_late_opus_vote_turns_an_agreed_turn_into_a_missed_one(found):
     assert votes.ungraded(after.turns, answered) == SET["ungraded"] + 1
 
 
-def test_with_kev_alone_the_list_and_the_line_are_the_ones_of_the_older_route():
+def test_with_kev_alone_no_turn_is_a_missed_one_and_only_its_own_line_counts():
     alone = votes.compared({"kev": SET["kev"]}, SET["left_out"])
-    older = kev_votes.compared(SET["kev"], SET["left_out"])
-    assert older.turns == len(alone.turns) and {pair["key"] for pair in (*older.differ, *older.agreed)} == set(keys(alone.shown))
-    assert votes.score(alone, LABELS)["kev"] == kev_votes.score(older, LABELS)
     assert not any(turn.group == "missed" for turn in alone.turns), "that takes an Opus that did not say it"
     assert votes.score(alone, LABELS)["all"]["turns"] == 0
 
@@ -330,9 +330,9 @@ def test_a_grade_of_this_list_says_so_in_the_log():
 
 #: Who may name the two files: their owner, the rules, and what draws the list. A trainer, an export, a golden set or a cut
 #: sweep is none of these, so a module that joins them says here why it reads votes.
-READERS = {"paths", "lab_files", "votes", "kev_votes", "kev_live", "kev_count", "review_data", "review"}
+READERS = {"paths", "lab_files", "votes", "kev_votes", "kev_live", "vote_count", "review_data", "review"}
 OPENS: Callable[[str], object] = re.compile(
-    r"\b(read_votes|votes_follower|read_kev_live|kev_live_follower|kev_live_path|opus_votes_path|KEV_LIVE_STEM|OPUS_VOTES_STEM)\b"
+    r"\b(read_votes|votes_follower|read_kev_live|kev_live_path|opus_votes_path|KEV_LIVE_STEM|OPUS_VOTES_STEM)\b"
     r"|kev-live\.jsonl|opus-votes\.jsonl"
 ).search
 

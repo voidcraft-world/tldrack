@@ -90,17 +90,18 @@ would reach. Kev's cut is the one it was tested at.
 
 | route | guard | what |
 |---|---|---|
-| `GET /votes` | policy | `{voters: {kev, opus}, ungraded}`: both statuses (below), and how many differing turns in the list have no answer. It starts nothing and makes no call |
-| `POST /votes` | policy + JSON | `{voter: "kev" or "opus", on: true or false}` → the body of `GET /votes`. One press, one switch: the other voter's is never touched. Refusals as `POST /kev` has them |
-| `GET /review/votes` | policy | `{rows, total, score, sources}`, up to `limit` (1–200, default 100), in the order below |
+| `GET /votes` | policy | `{voters: {kev, opus}, ungraded}`: both statuses (below), and how many differing turns in the list have no answer, `null` when a votes file does not read. Always the number `GET /review/votes` lists; counted without building the deck, a few milliseconds also right after a turn or a vote (`laya_bridge/vote_count.py`). It starts nothing and makes no call |
+| `POST /votes` | policy + JSON | `{voter: "kev" or "opus", on: true or false}` → the body of `GET /votes`. One press, one switch: the other voter's is never touched (`laya_bridge/voters.py`). Refusals as `POST /kev` has them |
+| `GET /review/votes` | policy | `{rows, total, score, sources}`, up to `limit` (1–200, default 100), in the order below. A votes file that does not read is named in `sources` (`kev_live`, `opus_votes`): the score is `null` then, and the other voter's turns are still listed |
 | `GET /kev`, `POST /kev`, `GET /review/kev` | the same | the same list, count and switch with Kev as the only other voter, for a page from before the three above (next table) |
 
-**Not served yet:** the first three rows are the contract the page and the plugin are built to, and answer 404 until the
-plugin serves them. The routes for an older page answer today:
+**Opus is not asked by this version yet**: its status is `unavailable`, and its switch only goes off.
+
+The routes for an older page:
 
 | route | what |
 |---|---|
-| `GET /kev` | `{status: {state, why, memory_bytes}, ungraded}`. `state`: `unavailable` (no lab environment, finalist or checkpoint: a page shows no switch and no list) · `off` · `starting` · `on` · `asleep` (unloaded after no turns) · `paused` (a lab job has the gpu) · `short_of_memory` · `failed`. A reader that waits for batches is told in these words: `voting` is `on`, `waiting_for_batch` is `asleep`, `waiting_for_mac` is `paused`. `ungraded`: always the number `GET /review/kev` lists; counted without building the deck, a few milliseconds also right after a turn (`laya_bridge/kev_count.py`). It starts nothing |
+| `GET /kev` | `{status: {state, why, memory_bytes}, ungraded}`. `state`: `unavailable` (no lab environment, finalist or checkpoint: a page shows no switch and no list) · `off` · `starting` · `on` · `asleep` (unloaded after no turns) · `paused` (a lab job has the gpu) · `short_of_memory` · `failed`. A reader that waits for batches is told in these words: `voting` is `on`, `waiting_for_batch` is `asleep`, `waiting_for_mac` is `paused`. `ungraded`: always the number `GET /review/kev` lists; counted without building the deck, a few milliseconds also right after a turn (`laya_bridge/vote_count.py`). It starts nothing |
 | `POST /kev` | `{on: true}` or `{on: false}` → the body of `GET /kev`. Off answers once Kev's memory is free. `409 unavailable` for on where it cannot run, `409 settings_unreadable` when `lab-settings.json` does not read; neither changes anything. `503 settings_unwritable`: likewise. `503 still_running`: it is switched off, and a process of Kev's did not end; off again tries once more |
 | `GET /review/kev` | `{rows, total, score, sources}`, up to `limit` (1–200, default 100): unanswered turns first, newest first, with a sample of the turns where both agree, then the answered ones. A row is a `/review/recent` row with `laya_checked` and `kev` |
 
@@ -195,7 +196,7 @@ folder.
 ## Pure modules
 
 `rows`, `agreement`, `files`, `paths`, `wire`, `ledger`, `landing`, `envelope`, `review_surfaces`,
-`review_log`, `turns`, `study`, `signals`, `label_budget`, `review_data`, `review`, `lab_files`, `lab_settings`, `votes`, `kev_votes`, `kev_live`, `kev_count`, `lab_jobs`, `ops`, `challenger`, `card_files`,
+`review_log`, `turns`, `study`, `signals`, `label_budget`, `review_data`, `review`, `lab_files`, `lab_settings`, `votes`, `voters`, `kev_votes`, `kev_live`, `vote_count`, `lab_jobs`, `ops`, `challenger`, `card_files`,
 `install`, `env_names`, `model_env` and `training` import ONLY the stdlib and each other:
 laya-lab imports them from its own venv, which has no bridge SDK. So the shared rules — the state
 key, κ, the operator-log fold, the label rules, the operator-label budget, every laya-lab file format — have one owner here,

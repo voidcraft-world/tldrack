@@ -42,7 +42,7 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from laya_bridge import card_files, files, guard, kev_count, lab_jobs, review, review_data, study
+from laya_bridge import card_files, files, guard, lab_jobs, review, review_data, study, vote_count, voters
 from laya_bridge.landing import LandingError, LandingLog, clean_landing
 from laya_bridge.kev_live import KevLive
 from laya_bridge.envelope import Refusal, error_response, ok_body, refusal_response
@@ -62,11 +62,23 @@ INSTALL_HINT = "tldrack laya install (or POST /plugin/laya/install): uv sync --p
 #: A `/decide` state may be a long hand-off; the host's 4 KB default refused every one past it.
 MAX_BODY_BYTES = 256 * 1024
 
-POLICY_GETS = ("/card", "/kev", "/ops", "/training", "/review/queue", "/review/item", "/review/recent", "/review/kev")
+POLICY_GETS = (
+    "/card",
+    "/kev",
+    "/votes",
+    "/ops",
+    "/training",
+    "/review/queue",
+    "/review/item",
+    "/review/recent",
+    "/review/kev",
+    "/review/votes",
+)
 POLICY_POSTS = (
     "/card/publish",
     "/challenger",
     "/kev",
+    "/votes",
     "/lab",
     "/restart",
     "/review/example",
@@ -84,6 +96,7 @@ JSON_POSTS = (
     "/card/publish",
     "/challenger",
     "/kev",
+    "/votes",
     "/lab",
     "/review/answer",
     "/review/retest",
@@ -248,6 +261,7 @@ class LayaPlugin:
         drain: LabDrain | None = None,
         landing: LandingLog | None = None,
         kev: KevLive | None = None,
+        opus: voters.Voter | None = None,
     ) -> None:
         log = getattr(context, "log", None)
         self._log: Callable[[str], None] = log if callable(log) else (lambda _m: None)
@@ -275,7 +289,12 @@ class LayaPlugin:
         if lab_jobs.read_queue(self._params_dir()):
             self._drain.kick()  # a queue that outlived a bridge restart
         self._kev = kev or KevLive(self._params_dir, self._log)
-        self._mount_kev()
+        #: Who runs each voter of `votes.VOTERS`, in that order.
+        self._voters: dict[str, voters.Voter] = {
+            "kev": self._kev,
+            "opus": opus or voters.NotHere("opus", "This version of the rack does not ask Opus yet", self._params_dir),
+        }
+        self._mount_voters()
 
     def _store(self) -> Path | None:
         """The laya store (paths.py owns where). None only while its mapping is unusable, which every route then
@@ -308,12 +327,13 @@ class LayaPlugin:
         except Exception:  # noqa: BLE001 — a mode repair must never keep the plugin unmounted
             pass
 
-    def _mount_kev(self) -> None:
-        """Kev beside Laya comes back when it was left on. Never fails a mount."""
-        try:
-            self._kev.mount()
-        except Exception as error:  # noqa: BLE001 — a silent second vote must never keep the plugin unmounted
-            self._log(f"[laya] Kev was not started ({type(error).__name__})")
+    def _mount_voters(self) -> None:
+        """A voter beside Laya comes back when it was left on. Never fails a mount, nor the other voter's."""
+        for name, voter in self._voters.items():
+            try:
+                voter.mount()
+            except Exception as error:  # noqa: BLE001 — a silent extra vote must never keep the plugin unmounted
+                self._log(f"[laya] {name.capitalize()} was not started ({type(error).__name__})")
 
     def _extra_models(self) -> dict[str, str]:
         """What laya-serve loads: the serving view, one @champion per surface (a @challenger never reaches it)."""
@@ -325,7 +345,11 @@ class LayaPlugin:
     def close(self) -> None:
         self._drain.close()
         try:
-            self._kev.close()
+            for name, voter in self._voters.items():
+                try:
+                    voter.close()
+                except Exception as error:  # noqa: BLE001 — the other voter must still end
+                    self._log(f"[laya] {name.capitalize()} was not closed ({type(error).__name__})")
         finally:
             self._runtime.close()
 
@@ -347,10 +371,12 @@ class LayaPlugin:
             "/lab",
             "/challenger",
             "/kev",
+            "/votes",
             "/review/queue",
             "/review/item",
             "/review/recent",
             "/review/kev",
+            "/review/votes",
             "/review/example",
             "/review/answer",
             "/review/retest",
@@ -546,7 +572,11 @@ class LayaPlugin:
         if subpath == "/kev":
             return self._kev_reply()
         if subpath == "/review/kev":
-            return review.kev(base, query, loaded=loaded)
+            return review.disagreements(base, query, ("kev",), loaded=loaded)
+        if subpath == "/votes":
+            return self._votes_reply()
+        if subpath == "/review/votes":
+            return review.disagreements(base, query, loaded=loaded)
         if subpath == "/review/queue":
             return review.queue(base, query, loaded=loaded)
         if subpath == "/review/recent":
@@ -564,6 +594,13 @@ class LayaPlugin:
             except Refusal as refusal:
                 return refusal_response(refusal, **review.NO_KEV)
             return self._kev_reply()
+        if subpath == "/votes":
+            try:
+                voter, on = voters.clean_switch(body)
+                self._voters[voter].press(on)
+            except Refusal as refusal:
+                return refusal_response(refusal, **review.NO_VOTES)
+            return self._votes_reply()
         base, loaded = self._params_dir(), self._runtime.loaded()
         if subpath == "/card/publish":
             return self._card_publish(body, base)
@@ -585,10 +622,16 @@ class LayaPlugin:
 
     def _kev_reply(self) -> tuple:
         """`kevStatusResultSchema`, for the read and the switch. It starts neither Kev nor laya-serve,
-        and builds no deck: every open page asks it (`kev_count.py`)."""
+        and builds no deck: every open page asks it (`vote_count.py`)."""
         status = self._kev.status()
-        ungraded = kev_count.ungraded(self._params_dir())
+        ungraded = vote_count.count(self._params_dir(), ("kev",)).ungraded
         return 200, ok_body(f"Kev: {status['state'].replace('_', ' ')}", status=status, ungraded=ungraded)
+
+    def _votes_reply(self) -> tuple:
+        """`votesStatusResultSchema`, for the read and the switch, under the same promise as `_kev_reply`."""
+        counted = vote_count.count(self._params_dir())
+        found = {name: voter.voter_status(counted.last_vote_at[name]) for name, voter in self._voters.items()}
+        return 200, ok_body("ok", voters=found, ungraded=counted.ungraded)
 
     def _restart(self, body: Any) -> tuple:
         if body not in (None, {}):

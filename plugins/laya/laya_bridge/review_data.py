@@ -113,7 +113,7 @@ from __future__ import annotations
 
 import re
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -122,7 +122,6 @@ from typing import Any
 from laya_bridge import (
     agreement,
     files,
-    kev_votes,
     label_budget,
     lab_files,
     landing,
@@ -132,6 +131,7 @@ from laya_bridge import (
     rows,
     signals,
     study,
+    votes,
 )
 from laya_bridge.files import clip, is_p, utf16_len, utf16_tail
 from laya_bridge.review_log import OperatorFold
@@ -675,7 +675,7 @@ class Items:
     #: Texts left out because their newest verdict judged a turn written for another agent (module docstring).
     agent_turns: int = 0
     #: What RECENT shows of each live decision with a verdict (`_recent_meta`), by decision_id: `recent` has only the
-    #: newest one of each text, and Kev's pairs name the one they were made on (`kev_row`).
+    #: newest one of each text, and a vote names the one it was given beside (`votes_row`).
     metas: dict[str, dict] = field(default_factory=dict)
     #: The keys of ledger turns nobody is dealt: written for another agent, or a text the surface does not admit.
     undealt: frozenset[str] = frozenset()
@@ -1792,66 +1792,63 @@ def recent_row(snap: Snapshot, key: str, meta: Mapping[str, Any]) -> dict:
     }
 
 
-# ── Kev beside Laya ───────────────────────────────────────────────────────────
-# Which pairs count, the agreed sample and the score: owned by kev_votes.py — see the note there. Here they meet the
+# ── the votes beside Laya ─────────────────────────────────────────────────────
+# Which rows count, the order, the agreed sample and the score: owned by votes.py — see the note there. Here they meet the
 # ledger's text and the operator's answers.
 
 
 @dataclass(frozen=True)
-class KevSide:
-    """`code`: how the pairs read. `listed`: the pairs whose text the deck still has a card for, unanswered ones first and
-    each half newest first. A pair whose text has aged out is in `found`, so in the score, and not in `listed`."""
+class VotesSide:
+    """`codes`: how each voter's rows read. `listed`: the turns whose text the deck still has a card for, in THE ORDER of
+    votes.py. A turn whose text has aged out is in `found`, so in the score, and not in `listed`."""
 
-    code: str
-    found: kev_votes.Compared
-    listed: tuple[kev_votes.Pair, ...] = ()
+    codes: Mapping[str, str]
+    found: votes.Compared
+    listed: tuple[votes.Turn, ...] = ()
     #: The differing ones of `listed` with no answer.
     ungraded: int = 0
 
     @property
     def readable(self) -> bool:
-        return self.code in (files.OK, files.MISSING)  # no file yet is no turn yet
+        return all(code in (files.OK, files.MISSING) for code in self.codes.values())  # no file yet is no turn yet
 
 
-def kev_side(snap: Snapshot, base: Path) -> KevSide:
-    """The pairs of Kev's reader against this snapshot. It reads files only."""
-    pairs, code = lab_files.read_kev_live(base)
+def votes_side(snap: Snapshot, base: Path, voters: Iterable[str] = votes.VOTERS) -> VotesSide:
+    """The rows of `voters` against this snapshot. It reads files only."""
+    read = {voter: lab_files.read_votes(base, voter) for voter in voters}
     items, addressees = snap.items.items, addressees_now()
     # A turn that left the ledger is in no snapshot, so who it was for is asked by its decision.
-    gone = {pair["key"] for pair in pairs if pair["key"] not in items and for_agent(addressees, pair)}
-    found = kev_votes.compared(pairs, snap.items.study.held | snap.items.undealt | gone)
-    listed = [pair for pair in (*found.differ, *found.agreed) if pair["key"] in items]
-    listed.sort(key=lambda pair: (pair["at"], pair["decision_id"]), reverse=True)
-    listed.sort(key=lambda pair: snap.fold.answered(pair["key"]))  # stable: each half stays newest first
-    ungraded = sum(kev_votes.differs(pair) and not snap.fold.answered(pair["key"]) for pair in listed)
-    return KevSide(code, found, tuple(listed), ungraded)
+    gone = {
+        row["key"] for found, _code in read.values() for row in found if row["key"] not in items and for_agent(addressees, row)
+    }
+    compared = votes.compared(
+        {voter: found for voter, (found, _code) in read.items()}, snap.items.study.held | snap.items.undealt | gone
+    )
+    listed = tuple(turn for turn in votes.listed(compared, snap.fold.answered) if turn.key in items)
+    codes = {voter: code for voter, (_found, code) in read.items()}
+    return VotesSide(codes, compared, listed, votes.ungraded(listed, snap.fold.answered))
 
 
-def kev_row(snap: Snapshot, pair: kev_votes.Pair) -> dict:
-    """`kevDifferenceRowSchema`. The verdict is the pair's own; its session and its ⚠️ cut, which a pair does not carry,
-    are its decision's, else the newest one's on the same text, else none and the surface's default."""
-    item, metas = snap.items.items[pair["key"]], snap.items.metas
-    newest = next(iter(snap.items.decisions_of.get(pair["key"], ())), "")
-    known = metas.get(pair["decision_id"]) or metas.get(newest) or {}
+def votes_row(snap: Snapshot, turn: votes.Turn, switches: Mapping[str, votes.Switch]) -> dict:
+    """`votesRowSchema`. The verdict is the one the turn's newest vote was given beside; its session and its ⚠️ cut, which a
+    vote does not carry, are its decision's, else the newest one's on the same text, else none and the surface's default."""
+    item, metas, served = snap.items.items[turn.key], snap.items.metas, turn.served
+    newest = next(iter(snap.items.decisions_of.get(turn.key, ())), "")
+    known = metas.get(served["decision_id"]) or metas.get(newest) or {}
     meta = {
-        "decision_id": pair["decision_id"],
-        "at": pair["at"],
+        "decision_id": served["decision_id"],
+        "at": served["at"],
         "subject": known.get("subject"),
         "conversation": known.get("conversation"),
-        "p": pair["served_p"],
+        "p": served["served_p"],
         "threshold": known.get("threshold", snap.spec.default_threshold),
-        "done_threshold": pair["served_done_threshold"],
-        "model": pair["served_model"],
-        "checkpoint": pair["served_checkpoint"],
+        "done_threshold": served["served_done_threshold"],
+        "model": served["served_model"],
+        "checkpoint": served["served_checkpoint"],
         "text": item.text,
         "read": item.read,
     }
-    kev = {"finalist": pair["finalist"], "p": pair["p"], "cut": pair["cut"], "ms": pair["ms"]}
-    return {
-        **recent_row(snap, pair["key"], meta),
-        "laya_checked": kev_votes.laya_checked(pair),
-        "kev": {**kev, "checked": kev_votes.kev_checked(pair)},
-    }
+    return {**recent_row(snap, turn.key, meta), **votes.answers(turn, switches)}
 
 
 def recent_rows(

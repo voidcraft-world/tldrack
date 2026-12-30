@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from laya_bridge import files, kev_votes, lab_files, ledger, review_data, review_log, rows, signals, study as blind_study
+from laya_bridge import files, lab_files, ledger, review_data, review_log, rows, signals, study as blind_study, votes
 from laya_bridge.envelope import Refusal, Response, error_response, ok_body, params_unavailable, refusal_response
 from laya_bridge.review_surfaces import REVIEW_SURFACES
 
@@ -32,9 +32,10 @@ MAX_SUBJECTS = 9
 RECENT_OFFSET = re.compile(r"[0-9]{1,6}")
 RECENT_OFFSET_MAX = 100_000
 
-#: `limit` on /review/kev. TS twins: schemas/src/laya-review.ts KEV_DIFFERENCES_DEFAULT, KEV_DIFFERENCES_MAX.
-KEV_DEFAULT_LIMIT = 100
-KEV_MAX_LIMIT = 200
+#: `limit` on /review/votes and /review/kev. TS twins: schemas/src/laya-review.ts VOTES_LIST_DEFAULT, VOTES_LIST_MAX, and
+#: KEV_DIFFERENCES_DEFAULT, KEV_DIFFERENCES_MAX.
+VOTES_DEFAULT_LIMIT = 100
+VOTES_MAX_LIMIT = 200
 
 #: A `reviewResultSchema` refusal still carries its three result fields, each null.
 NO_RESULT: dict[str, None] = {"answer": None, "card": None, "stats": None}
@@ -45,6 +46,10 @@ NO_STUDY: dict[str, None] = {"study": None, "stats": None}
 NO_SIGNOFF: dict[str, None] = {"signoff": None, "stats": None}
 #: A `kevStatusResultSchema` refusal, likewise.
 NO_KEV: dict[str, None] = {"status": None, "ungraded": None}
+#: A `votesStatusResultSchema` refusal, likewise.
+NO_VOTES: dict[str, None] = {"voters": None, "ungraded": None}
+#: Each voter's rows file under `sources`.
+VOTE_SOURCES = {"kev": "kev_live", "opus": "opus_votes"}
 
 #: What an UNDO of a row that is no label says it took back.
 UNDONE = {"retest": "retest undone", "study": "study grade undone", "signoff": "sign-off undone"}
@@ -292,30 +297,37 @@ def recent(
     )
 
 
-def kev(
-    base: Path | None, query: Mapping[str, Any] | None, *, loaded: Mapping[str, str] | None = None, now: datetime | None = None
+def disagreements(
+    base: Path | None,
+    query: Mapping[str, Any] | None,
+    voters: tuple[str, ...] = votes.VOTERS,
+    *,
+    loaded: Mapping[str, str] | None = None,
+    now: datetime | None = None,
 ) -> Response:
-    """GET /review/kev: the turns where Kev's ✅ and Laya's differ, a sample of those where both agree, and the running
-    score (`kev_votes.py`). Each is answered like a RECENT row, through `answer` and `undo`. It reads files and asks no
-    model."""
+    """GET /review/votes: the turns where Laya and `voters` do not all say the same of the ✅, a sample of those where they
+    do, and the running score (`votes.py`). Each is answered like a RECENT row, through `answer` and `undo`. It reads files
+    and asks no model. GET /review/kev is the same with Kev as the only voter, its score that one line."""
     try:
         raw_limit = _query_value(_check_query(query, ("limit",)), "limit")
-        if raw_limit is not None and (not RECENT_LIMIT.fullmatch(raw_limit) or not 1 <= int(raw_limit) <= KEV_MAX_LIMIT):
-            raise bad_request("bad_query", f"limit must be a whole number from 1 to {KEV_MAX_LIMIT}")
-        limit = KEV_DEFAULT_LIMIT if raw_limit is None else int(raw_limit)
+        if raw_limit is not None and (not RECENT_LIMIT.fullmatch(raw_limit) or not 1 <= int(raw_limit) <= VOTES_MAX_LIMIT):
+            raise bad_request("bad_query", f"limit must be a whole number from 1 to {VOTES_MAX_LIMIT}")
+        limit = VOTES_DEFAULT_LIMIT if raw_limit is None else int(raw_limit)
     except Refusal as refusal:
         return refusal_response(refusal)
     if not params_ready(base):
         return unavailable()
     assert base is not None
     snap = review_data.snapshot(base, blind_study.RACK_SURFACE, loaded=loaded)
-    side = review_data.kev_side(snap, base)
+    side = review_data.votes_side(snap, base, voters)
+    switches = {voter: votes.switch_of(base, voter) if voter in voters else votes.Switch() for voter in votes.VOTERS}
+    score = votes.score(side.found, snap.fold.labels)
     return 200, ok_body(
         f"{side.ungraded} to grade",
-        rows=[review_data.kev_row(snap, pair) for pair in side.listed[:limit]],
+        rows=[review_data.votes_row(snap, turn, switches) for turn in side.listed[:limit]],
         total=len(side.listed),
-        score=kev_votes.score(side.found, snap.fold.labels) if side.readable else None,
-        sources={**review_data.sources(snap), "kev_live": side.code},
+        score=(score if len(voters) > 1 else score[voters[0]]) if side.readable else None,
+        sources={**review_data.sources(snap), **{VOTE_SOURCES[voter]: code for voter, code in side.codes.items()}},
         generated_at=rows.utc_stamp(now),
     )
 
