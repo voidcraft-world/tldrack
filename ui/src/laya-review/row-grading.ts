@@ -1,5 +1,5 @@
 /**
- * One grade on one listed turn, and its undo: what the review page's two lists (`LayaRecentList.vue`, `LayaKevList.vue`)
+ * One grade on one listed turn, and its undo: what the review page's two lists (`LayaRecentList.vue`, `LayaVotesList.vue`)
  * do on a press. The verdict's encoding: owned by `recent-model.ts` `answer_request` — see the note there. Each list keeps
  * where its cursor goes next.
  *
@@ -8,7 +8,7 @@
  * with the reference. ANSWERED ELSEWHERE (the deck, another tab, the phone) is shown as it is.
  */
 import { nextTick, ref, type Ref } from 'vue';
-import type { ReviewRecentRow } from '@tldrack/schemas/laya-review.ts';
+import type { ReviewAnswerRequest, ReviewRecentRow } from '@tldrack/schemas/laya-review.ts';
 
 import { fail_text, post_review_answer, post_review_undo } from '../decide/laya-review-client.ts';
 import { answer_request, operator_verdict, with_answer, type RecentVerdict } from './recent-model.ts';
@@ -18,13 +18,15 @@ type LiveAnswer = NonNullable<ReviewRecentRow['operator']>;
 export interface RowGradesDeps<Row extends ReviewRecentRow> {
     rows: Ref<Row[]>;
     surface: () => string;
+    /** The door each grade names in the operator's log, for a list whose turns are no fair sample (`review_log.py`: VIA). */
+    via?: ReviewAnswerRequest['via'];
     in_flight: Ref<boolean>;
     status_line: Ref<{ ok: boolean; text: string } | null>;
     /** What holds the drawn grade group: a grade pressed from the keyboard finds its button there again once the cursor moved. */
     host: () => HTMLElement | null;
 }
 
-export function use_row_grades<Row extends ReviewRecentRow>({ rows, surface, in_flight, status_line, host }: RowGradesDeps<Row>) {
+export function use_row_grades<Row extends ReviewRecentRow>({ rows, surface, via, in_flight, status_line, host }: RowGradesDeps<Row>) {
     const undo_stack = ref<{ answer_id: string; key: string }[]>([]);
 
     /** The same grade button on the group's new place, once it has mounted (its Teleport is `defer`). */
@@ -60,7 +62,7 @@ export function use_row_grades<Row extends ReviewRecentRow>({ rows, surface, in_
             for (let attempt = 0; attempt < 2; attempt++) {
                 const request = answer_request(row, surface(), verdict, reference);
                 if (!request) return;
-                const got = await post_review_answer(request);
+                const got = await post_review_answer(via ? { ...request, via } : request);
                 if (got.ok && got.data.answer) {
                     const answer = got.data.answer;
                     const was = before();

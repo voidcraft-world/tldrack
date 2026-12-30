@@ -319,7 +319,7 @@ describe('each input that a payload is built from', () => {
         repo: { from: { open: false }, to: { open: true } },
         review_counts: { from: { lines: [] }, to: { lines: [{ id: 'runs' }] } },
         reviews: { from: { recent: [] }, to: { recent: [{ id: 'r' }] } },
-        kev: { from: { ungraded: 1 }, to: { ungraded: 2 } },
+        votes: { from: { ungraded: 1 }, to: { ungraded: 2 } },
         for_you_rev: { from: 'a', to: 'b' },
         playbooks_heard: { from: 1, to: 2 },
         diagnostics: { to: { mode: 'live', ended: [] } },

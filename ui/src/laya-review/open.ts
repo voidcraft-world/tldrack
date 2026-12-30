@@ -16,9 +16,9 @@ export const LAYA_REVIEW_TARGET = 'tldrack-review';
 // Wide enough for the deck's two columns (`LayaReviewDeck.vue` `.lr`, 1280px).
 export const LAYA_REVIEW_FEATURES = 'popup,width=1320,height=940';
 
-/** The page's views: the sampled DECK, one card at a time, the RECENT list of live verdicts, and KEV ≠ LAYA, the turns where
- *  the two models differ (drawn only where Kev can run). */
-export type LayaReviewView = 'deck' | 'recent' | 'kev';
+/** The page's views: the sampled DECK, one card at a time, the RECENT list of live verdicts, and MODELS DISAGREE, the
+ *  turns where Laya and an extra voter differ (drawn only where one can run). */
+export type LayaReviewView = 'deck' | 'recent' | 'votes';
 
 /**
  * One rack session the RECENT list is narrowed to, and its NAME card drawn for: the rack's per-session LABEL button
@@ -63,10 +63,11 @@ export function laya_review_href(surface?: string, view: LayaReviewView = 'deck'
     return search ? `${LAYA_REVIEW_PATH}?${search}` : LAYA_REVIEW_PATH;
 }
 
-/** `?view=` off the page's own URL; anything but `recent` and `kev` is the deck. */
+/** `?view=` off the page's own URL; anything unknown is the deck. `kev` is what `votes` was called before Opus voted too. */
 export function view_from_search(search: string): LayaReviewView {
     const view = new URLSearchParams(search).get('view');
-    return view === 'recent' || view === 'kev' ? view : 'deck';
+    if (view === 'kev') return 'votes';
+    return view === 'recent' || view === 'votes' ? view : 'deck';
 }
 
 /** `?session=` (+ `since`) off the page's own URL, or null: the whole list. Only the RECENT view reads it. */
