@@ -344,6 +344,7 @@ from tldrack.snapshot import (
     list_tmux_clients,
     list_tmux_sessions,
     merge_snapshot,
+    pane_clients,
     read_tmux_sessions,
     tail_visible,
 )
@@ -1750,6 +1751,7 @@ def build_status_handler(
         # MOVED UNDER IT — see the note there.
         listing_mark = records.listing_mark() if records is not None else None
         panes = list_tmux_sessions()
+        watching = pane_clients(panes)  # who is attached, from that same listing
         for name in store.drop_reused_codex(panes):
             verdict_left_row(name, "expired")
         recover_codex(panes)
@@ -1764,7 +1766,7 @@ def build_status_handler(
             tmux_sessions,
             store_rows,
             icon_store.get_all(),
-            list_tmux_clients(),
+            watching if watching is not None else list_tmux_clients(),
             # Cached per cwd, so this is one `git rev-parse` the first time a
             # session's directory is seen and a dict hit on every poll after.
             repo_resolver.resolve_all(tmux_sessions),

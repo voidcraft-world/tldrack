@@ -166,7 +166,7 @@ def test_a_cli_that_would_ignore_the_force_is_refused_not_trusted(tmp_path, vers
 
 
 def test_the_stamps_ride_one_leading_field_and_reach_the_row(tmp_path):
-    assert TMUX_PANE_FORMAT.split(TMUX_FIELD_SEP)[1:3] == ["#{" + RUNNER_TRIAL_OPTION + "}", TMUX_MODELS_FIELD]
+    assert TMUX_PANE_FORMAT.split(TMUX_FIELD_SEP)[2:4] == ["#{" + RUNNER_TRIAL_OPTION + "}", TMUX_MODELS_FIELD]
     tail = ("", "", "1700000000", "", "lead-1", "0", "1", "1", "/repo", "a", "a title")
     both = parse_tmux_panes(TMUX_FIELD_SEP.join(("", "fable opus", *tail)))["lead-1"]
     assert (both["launch_model"], both["subagent_model"]) == ("fable", "opus")
