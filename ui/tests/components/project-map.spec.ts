@@ -251,7 +251,7 @@ async function open_card(record: typeof report) {
         const body = JSON.parse(String(init?.body));
         if (body.op === 'projects') return Response.json({ projects });
         if (body.op === 'runs') return Response.json({ project: projects.find((p) => p.id === body.project), runs: [], next_before: null });
-        const page = { ...sample, selection, next_before: null };
+        const page = { ...sample, selection: { ...selection, ref: body.ref }, next_before: null };
         if (body.op === 'select') return Response.json(page);
         if (body.op === 'tree') {
             const branches = sample.records.filter((r) => r.kind !== 'result').map((r) => {
@@ -270,6 +270,7 @@ async function open_card(record: typeof report) {
     });
     const page = mount(ProjectMapPage, { attachTo: document.body, slots: { 'source-actions': 'Source actions' } });
     await flushPromises();
+    await vi.dynamicImportSettled();
     return page;
 }
 
@@ -456,6 +457,27 @@ test('a different time or revision cannot replace a card with an unrelated path'
     await flushPromises();
     expect(page.text()).toContain('Cannot read the map');
     expect(page.find('.trace, article, #map-runs').exists()).toBe(false);
+});
+
+test('a window returning to another result shows its card and drops the previous path', async () => {
+    const page = await open_card(report);
+    const hidden = vi.spyOn(document, 'hidden', 'get');
+    await page.get('[aria-label=Selection] > button').trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(page.get('.trace .selected').text()).toContain(report.title);
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    const fetches = vi.mocked(globalThis.fetch).mockClear();
+    history.replaceState(history.state, '', map_hash({ project, ref: merge.id, known_at: null }));
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(page.get('article h2').text()).toBe(merge.title);
+    expect(page.find('.trace').exists()).toBe(false);
+    expect(history.state?.trace).toBeUndefined();
+    expect(fetches.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).op)).toEqual(['projects', 'runs', 'select']);
 });
 
 test.each([false, true])('return restores a checked path and one Back reaches the card (drawer open %s)', async (drawer) => {
