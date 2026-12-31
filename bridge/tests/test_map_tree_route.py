@@ -76,3 +76,17 @@ def test_the_anchor_survives_more_than_a_page_of_ideas(world, boats):
     assert all(branch["status"] == "open" for branch in tree["branches"])
     with pytest.raises(wire.MapInvalid, match="records"):
         wire.check_select_reply(tree["page"])
+
+
+def test_an_anchor_missing_from_the_page_never_falls_back_to_the_next_result(world, boats, monkeypatch):
+    asked = request_for(world, boats)
+    original = reads.visible_records
+
+    def missing(*args, **kwargs):
+        seen = original(*args, **kwargs)
+        seen.records[:] = [record for record in seen.records if record["id"] != asked["ref"]]
+        seen.absent.append({"id": asked["ref"], "state": "elsewhere", "reason": None})
+        return seen
+
+    monkeypatch.setattr(reads, "visible_records", missing)
+    world.refused("unknown_ref", asked)

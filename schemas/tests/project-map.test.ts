@@ -174,6 +174,33 @@ describe('what a reply lets a reader say', () => {
     });
   }
 
+  it('requires every scoped ground of a closed question, with an unchecked answer left unknown', () => {
+    const page = map.map_select_reply_schema.parse(step_of('A run: a report with no commit, a merge, a claim, and links that go round').reply);
+    const [asked, , idea, , answer, report] = page.records;
+    assert.ok(asked && idea && answer && report);
+    page.selection.ref = report.id;
+    page.next_before = null;
+    const suggested = page.edges.find((edge) => edge.relation === 'settles');
+    assert.ok(suggested);
+    const branches = [
+      { id: answer.id, status: 'settled', grounds: [answer.id] },
+      { id: idea.id, status: 'unknown', grounds: [] },
+    ];
+    const unknown: map.MapTreeBranch = { id: asked.id, status: 'unknown', grounds: [] };
+    const read = (last: map.MapTreeBranch) => map.map_tree_reply_schema.safeParse({ page, branches: [...branches, last] }).success;
+    assert.ok(read(unknown));
+    const exact = { ...suggested, standing: 'exact' as const, basis: 'stored_id' as const };
+    page.edges = [exact, { ...exact, id: 'edge-000000000099', from_id: answer.id }];
+    assert.ok(!read({ id: asked.id, status: 'settled', grounds: [report.id] }));
+    assert.ok(read({ id: asked.id, status: 'settled', grounds: [report.id, answer.id] }));
+    page.coverage = page.coverage.map(({ kind }) => ({ kind, state: 'covered', reason: null }));
+    page.edges = [{ ...exact, from_id: 'result-000000000099' }];
+    page.absent = [{ id: 'result-000000000099', state: 'elsewhere', reason: null }];
+    branches[1]!.status = 'open';
+    assert.ok(read(unknown));
+    assert.ok(!read({ ...unknown, status: 'open' }));
+  });
+
   it('says that a source changed only when both ends are known', () => {
     const [then, now] = ['1', '2'].map((digit) => digit.repeat(40)) as [string, string];
     assert.equal(map.map_freshness({ revision: then, latest: then }), 'same');
