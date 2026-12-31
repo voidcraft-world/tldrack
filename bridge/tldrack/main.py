@@ -330,6 +330,7 @@ from tldrack.features import (
     LEAD_LESSONS,
     PLAYBOOK_CLOSE,
     PLAYBOOKS,
+    PROJECT_MAP,
     INCIDENT_CAPTURE,
     FeatureSwitches,
     mountable,
@@ -361,6 +362,11 @@ from tldrack.profiles import (
     load_profiles,
     resolve_profiles_path,
 )
+from tldrack.project_map.access import Caller as MapCaller
+from tldrack.project_map.ops import MapRack
+from tldrack.project_map.routes import MapRoutes
+from tldrack.project_map.store import MapStore
+from tldrack.project_map.wire import MAP_BODY_MAX_BYTES, MAP_ROUTE
 from tldrack.snapshot import (
     SESSION_NAME_RE,
     PaneSessionCache,
@@ -3452,6 +3458,15 @@ def build_status_handler(
             playbook_engine, launch_directories.view, claude_accounts, start_describe_session, describing_now
         )
 
+    # The project map (project_map/routes.py). It is asked by a request and by nothing else: no timer, hook or snapshot knows it.
+    map_routes: MapRoutes | None = None
+    if rack_db is not None and plans is not None:
+        map_store = MapStore(rack_db, lambda: lead_service.served_repositories() if lead_service is not None else None)
+        map_routes = MapRoutes(
+            MapRack(map_store, LeadRuns(rack_db), plans, on=lambda: switches.on(PROJECT_MAP)),
+            log=lambda message: click.echo(message, err=True),
+        )
+
     if decision_inbox is not None:
         decision_inbox.on_resolved(inbox_settles_ask)
     if decision_inbox is not None and decisions is not None:
@@ -3724,6 +3739,8 @@ def build_status_handler(
             "/playbooks": "_handle_get_playbooks",
             # The skills a Claude session started in one saved directory would have (playbooks/skills.py).
             "/playbooks/skills": "_handle_get_playbook_skills",
+            # The project map (project_map/routes.py): the projects that are on.
+            "/map": "_handle_get_map",
             # The script runner's recent runs, metadata only, behind its switch (rack_script/script_runs.py).
             "/script-runs": "_handle_script_runs",
             # May the calling pane run a script now: `tldrack run` asks before it prints or runs anything.
@@ -3817,6 +3834,8 @@ def build_status_handler(
             "/playbook/step": "_handle_playbook_step",
             # A draft of a playbook from any rack session, known by its pane (`tldrack playbook propose`).
             "/playbook/draft": "_handle_playbook_draft",
+            # Everything else that the project map is asked, reads included, by POST so that no words of it are in a URL.
+            "/map": "_handle_post_map",
             # The LEAD launch (lead/service.py): one handler, the verb is the path's last segment.
             **{f"/lead/{verb}": "_handle_lead_verb" for verb in LEAD_VERBS},
             # The operator's decision verbs, behind the per-launch secret (decision_secret.py).
@@ -3937,6 +3956,7 @@ def build_status_handler(
                 "/playbooks/action",
                 "/playbook/step",
                 "/playbook/draft",
+                MAP_ROUTE,
                 "/script-runs",
                 "/script-runs/trace",
                 "/script-runs/source",
@@ -3960,6 +3980,7 @@ def build_status_handler(
                 REVIEWS_ACTION_ROUTE,
                 LESSONS_ACTION_ROUTE,
                 PLAYBOOKS_ACTION_ROUTE,
+                MAP_ROUTE,
             )
             if keyword == "Access-Control-Allow-Headers" and operators:
                 value = f"{value}, {SECRET_HEADER}"
@@ -6404,6 +6425,40 @@ def build_status_handler(
             if body is not None:
                 self._send_json(*playbook_routes.act(body))
 
+        # ── The project map ─────────────────────────────────────────────────────────────────────────────────────
+        # What each op answers, and every refusal but these guards: project_map/routes.py.
+
+        def _handle_get_map(self) -> None:
+            """GET /map: the projects whose map is on."""
+            if self._expensive_route_guard() and not self._unavailable(map_routes, "project map") and map_routes is not None:
+                self._send_json(*map_routes.get(urlsplit(self.path).query, self._map_caller))
+
+        def _handle_post_map(self) -> None:
+            """POST /map {op, …}: every op of the map (schemas/src/project-map.ts § The requests)."""
+            if not self._origin_allowed() or self._unavailable(map_routes, "project map") or map_routes is None:
+                return
+            length = self._content_length()
+            # A body that is too long is not read: one byte past the most there may be says as much to the parser.
+            fits = length is not None and 0 <= length <= MAP_BODY_MAX_BYTES
+            body = self.rfile.read(length) if fits and length is not None else b" " * (MAP_BODY_MAX_BYTES + 1)
+            self._send_json(*map_routes.post(body, self._map_caller))
+
+        def _map_caller(self) -> MapCaller:
+            """Who asks (project_map/access.py), off the headers alone."""
+            pane, resolved = (self.headers.get(PANE_HEADER) or "").strip(), self._pane_caller()
+            session = resolved[1] if resolved is not None else None
+            rows = snapshot_payload().get("sessions") or [] if session is not None else []
+            row = next((row for row in rows if row.get("session") == session), None) or {}
+            lineage, directory = (row.get("lineage") or {}).get("id"), row.get("cwd")
+            return MapCaller(
+                not_operator=answer_refusal(self.headers, secret, self._allows_origin),
+                page=browser_origin(self.headers, self._allows_origin) is not None,
+                pane=bool(pane),
+                session=session,
+                lineage=lineage if isinstance(lineage, str) else None,
+                directory=directory if isinstance(directory, str) else None,
+            )
+
         def _handle_turn_quiet(self) -> None:
             """POST /turn/quiet {}: the caller's pane declares its running turn quiet (quiet_turns.py owns which
             turns may be, and what it changes). The session is the pane's (X-VC-Pane), never a name the body
@@ -7157,6 +7212,7 @@ def build_status_handler(
     StatusHandler.reviews = review_service
     StatusHandler.lessons = lesson_service
     StatusHandler.playbooks = playbook_engine
+    StatusHandler.project_map = map_routes
     StatusHandler.fixes = fix_engine
     StatusHandler.finisher = fix_finisher
     StatusHandler.reflections = reflection_closer

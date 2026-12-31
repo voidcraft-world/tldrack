@@ -388,6 +388,16 @@ A procedure the operator repeats, as steps on a board, and its runs (wire: `sche
   that. Owned by `tldrack/playbooks/learned.py` — see the note there.
 - **A run's text stays on these routes**: never in a log, push, snapshot, event or hook reply. Its two titles alone are on the step's own row (`playbook`), and the playbook's title with a count of steps on the row of every session that works for it (`playbook_group`): `engine.py` `on_rows`.
 
+## The project map
+
+What one project's LEAD runs led to, who decided what, and what is open (wire: `schemas/src/project-map.ts`; package map: `tldrack/project_map/__init__.py`). Off by default (`features.py` `project_map`), and then for each repository the operator enrolls. `POST /map {op, …}` takes every op, reads included, and `GET /map` lists the projects that are on. The order of the refusals, and the table a new part adds its line to: owned by `tldrack/project_map/routes.py` — see the note there.
+
+- **A run is read only when somebody opens it**: no timer, hook, snapshot, event or end of a run may ask the map anything. Owned by `tldrack/project_map/reads.py` — see the note there.
+- **A session reads the one project it works in**, and hears `unknown_project` of any other. Owned by `tldrack/project_map/access.py` — see the note there.
+- **Text of the map stays on this route**: never in a log, push, snapshot, event or hook reply, and never in a refusal.
+
+Tests: `tests/test_map_*.py`.
+
 ## Agent ops and the session ledger
 
 - **Attention metrics** (`rack_metrics.py`): a local SQLite file, `GET /rack-metrics`, `POST /rack-metrics/event|settings`. The bridge writes its own attention signals there through `SignalQueue`, so no hook waits on SQLite.

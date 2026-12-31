@@ -1,0 +1,160 @@
+"""`/map`: one door to the project map, for every op of it.
+
+`POST /map` takes each op as its JSON body. `GET /map` is `projects`, which has nothing to say. What is asked of every request is asked
+here and in this order, and the first thing that is wrong is the answer:
+
+1. it parses, by the op's own check (`invalid`);
+2. the switch is on (`off`). Up to here nothing of the rack was read;
+3. this bridge answers that op (`unsupported`);
+4. who asks may ask it (`not_operator`, `no_session`): `access.py`;
+5. its project is enrolled, the caller's to read, on, and where it was (`unknown_project`, `off`, `unplaced`).
+
+Then the op's own handler answers. A read is given only if the switch and the project are still on after it, and no answer leaves
+that its own check refuses. A fault says that it is one, with nothing of what was read or sent: the log has the op and the kind of
+fault.
+
+THE REGISTRY IS THE TABLE BELOW, written out by hand. A name from a request is looked up in it and is never used to find or to import
+anything. A part of the map that is still to come has its line, with no op, and takes it with a module of its own: see `ops.py`. This
+dispatcher is not edited for it.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
+from typing import Any
+
+from tldrack.lead.runs import LeadError
+from tldrack.project_map import enrollment, reads, wire
+from tldrack.project_map.access import Caller, check_caller, open_project
+from tldrack.project_map.enrollment import enrolled
+from tldrack.project_map.ops import MapCall, MapRack, Op
+from tldrack.project_map.scope import ScopeRefused
+from tldrack.project_map.store import MapProject, MapRefused
+
+FAULT = "the project map cannot answer that right now"
+NOT_YET = "this bridge does not answer that yet"
+
+#: The parts of the map, each with its ops. A line of its own for each, with its words above it, so that two parts that are built at
+#: the same time do not touch the same lines.
+_NONE: Mapping[str, Op] = MappingProxyType({})
+MODULES: Mapping[str, Mapping[str, Op]] = MappingProxyType(
+    {
+        # The projects, and what the operator does with them.
+        "enrollment": enrollment.OPS,
+        # The runs, a selection, a source, a history and a search.
+        "reads": reads.OPS,
+        # A selection as a tree of decisions (tree.py).
+        "tree": _NONE,
+        # One thing on a card.
+        "card": _NONE,
+        # Pinning, proposing and deciding ideas.
+        "idea": _NONE,
+        # What changed, in short.
+        "digest": _NONE,
+        # Where the operator left a project.
+        "return_point": _NONE,
+        # What was done in one batch, and before it.
+        "batch_history": _NONE,
+        # The open questions.
+        "questions": _NONE,
+        # What is near a selection.
+        "near": _NONE,
+        # Trials.
+        "trial": _NONE,
+        # The features of a project.
+        "features": _NONE,
+        # What a project's work was, over all its runs.
+        "history": _NONE,
+        # The same by time.
+        "timeline": _NONE,
+        # What a project is for.
+        "goals": _NONE,
+        # What was proposed for a project.
+        "proposals": _NONE,
+    }
+)
+
+
+def registry(modules: Mapping[str, Mapping[str, Op]]) -> Mapping[str, Op]:
+    """Every op by its name. Two parts that have the same one, or an op nobody may ask, stop the bridge from being built."""
+    ops: dict[str, Op] = {}
+    for part, held in modules.items():
+        for name, op in held.items():
+            if name in ops:
+                raise ValueError(f"{part}: the map has two ops {name!r}")
+            if op.who not in ("reader", "operator", "session"):
+                raise ValueError(f"{part}: nobody may ask {name!r}")
+            if wire.MAP_OPS.get(name, op.who) != op.who:
+                raise ValueError(f"{part}: the wire says who asks {name!r}")
+            ops[name] = op
+    return MappingProxyType(ops)
+
+
+OPS = registry(MODULES)
+
+
+class MapRoutes:
+    """What `/map` answers. `caller` is asked for only once a request parsed and the switch is on. `log` takes no words of anybody's."""
+
+    def __init__(self, rack: MapRack, *, log: Callable[[str], None], ops: Mapping[str, Op] = OPS) -> None:
+        self.rack = rack
+        self.log = log
+        self.ops = ops
+
+    def get(self, query: str, caller: Callable[[], Caller]) -> tuple[int, Mapping[str, Any]]:
+        if query:
+            return self._refused(MapRefused("invalid", "GET /map takes no query: ask with a POST"))
+        return self.answer({"op": "projects"}, caller)
+
+    def post(self, body: bytes, caller: Callable[[], Caller]) -> tuple[int, Mapping[str, Any]]:
+        try:
+            said = wire.read_body(body)
+        except wire.MapInvalid as wrong:
+            return self._refused(MapRefused("invalid", str(wrong)))
+        return self.answer(said, caller)
+
+    def answer(self, said: object, caller: Callable[[], Caller]) -> tuple[int, Mapping[str, Any]]:
+        name = said.get("op") if isinstance(said, dict) else None
+        op = self.ops.get(name) if isinstance(name, str) else None
+        try:
+            try:
+                asked = (op.parse if op is not None else wire.check_request)(said)
+            except wire.MapInvalid as wrong:
+                raise MapRefused("invalid", str(wrong)) from None
+            self.rack.check_on()
+            if op is None:
+                raise MapRefused("unsupported", NOT_YET)
+            return 200, self._asked(op, asked, caller())
+        except MapRefused as refused:
+            return self._refused(refused)
+        except ScopeRefused as refused:
+            return self._refused(MapRefused("unplaced", str(refused)), reason=refused.reason)
+        except (sqlite3.Error, OSError, ValueError, LeadError) as fault:
+            self.log(f"  map: {name if op is not None else 'request'}: {type(fault).__name__}")
+            return 500, {"ok": False, "error": FAULT}
+
+    def _asked(self, op: Op, asked: Mapping[str, Any], caller: Caller) -> Mapping[str, Any]:
+        check_caller(op.who, caller)
+        opened = open_project(self.rack.store, caller, op.who, asked["project"]) if op.scoped else None
+        call = MapCall(self.rack, caller, opened)
+        try:
+            reply: Any = op.answer(call, asked)
+        except wire.MapInvalid as wrong:
+            if op.who == "reader":
+                raise  # a read says nothing that can be wrong, so what is wrong is what was read
+            raise MapRefused("invalid", str(wrong)) from None
+        if op.who == "reader":
+            call.check_on()
+        op.check(reply)
+        return reply
+
+    def _refused(self, refused: MapRefused, *, reason: str | None = None) -> tuple[int, Mapping[str, Any]]:
+        reply: dict[str, Any] = {"ok": False, "code": refused.code, "error": str(refused)[: wire.FINDING_ERROR_MAX]}
+        if refused.current is not None:
+            now = refused.current
+            reply["current"] = enrolled(self.rack.store, now) if isinstance(now, MapProject) else now
+        if reason is not None:
+            reply["reason"] = reason
+        return wire.MAP_REFUSALS[refused.code], reply

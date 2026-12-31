@@ -32,6 +32,8 @@ from tldrack.lead.runs import RUN_ID_RE, STEP_ID_RE
 from tldrack.plan_doc import PLAN_ID
 from tldrack.wire_checks import Checks, WireInvalid
 
+MAP_ROUTE = "/map"
+
 MAP_LINE_MAX = 200
 MAP_TEXT_MAX = 2000
 MAP_EXCERPT_MAX = 8000
@@ -43,6 +45,7 @@ MAP_PROJECTS_MAX = 100
 MAP_PAGE_DEFAULT = 25
 MAP_PAGE_MAX = 100
 MAP_REPLY_MAX = 1000
+MAP_SEARCH_LOOK_MAX = 2000
 MAP_BODY_MAX_BYTES = 64 * 1024
 
 MAP_PROJECT_ID_RE = re.compile(r"prj-[0-9a-f]{12}")
@@ -52,6 +55,7 @@ MAP_EDGE_ID_RE = re.compile(r"edge-[0-9a-f]{12}")
 MAP_COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 MAP_DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
 MAP_DECISION_KEY_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}")
+MAP_REPOSITORY_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{8}")
 MAP_PATH_RE = re.compile(r"(?!~|[A-Za-z]:)(?!.*\\)(?!(?:.*/)?\.{0,2}(?:/|$)).+")
 MAP_TEXT_RE = re.compile(r"[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\ufeff]*")
 #: The wire's `PLAN_KEY`: what `plans.py` makes of a path.
@@ -59,6 +63,7 @@ _PLAN_KEY_RE = re.compile(r"[0-9a-f]{16}")
 
 MAP_NODE_KINDS = ("source", "result", "decision", "idea")
 MAP_ACTOR_KINDS = ("operator", "session", "bridge", "unknown")
+MAP_SCOPE_REASONS = ("unavailable", "no_repository", "not_served", "ambiguous", "moved", "taken")
 
 MAP_COVERAGE_STATES = ("covered", "partial", "missing", "unavailable")
 MAP_COVERAGE_REASONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
@@ -127,9 +132,15 @@ MAP_STANDING_ACTORS: Mapping[str, tuple[str, ...]] = MappingProxyType(
 MAP_OPS: Mapping[str, str] = MappingProxyType(
     {
         "projects": "reader",
+        "enrolled": "operator",
+        "enroll": "operator",
+        "configure": "operator",
+        "reconcile": "operator",
+        "runs": "reader",
         "select": "reader",
         "source": "reader",
         "history": "reader",
+        "search": "reader",
         "pin": "operator",
         "propose": "session",
         "decide": "operator",
@@ -144,9 +155,11 @@ MAP_REFUSALS: Mapping[str, int] = MappingProxyType(
         "ahead": 409,
         "press_conflict": 409,
         "stale_rev": 409,
+        "unplaced": 409,
         "unknown_project": 422,
         "unknown_ref": 422,
         "bad_transition": 422,
+        "unsupported": 501,
         "off": 503,
         "full": 507,
     }
@@ -160,6 +173,24 @@ MAP_QUESTION_STANDINGS = ("settled", "dropped", "open", "unknown")
 
 class ProjectRef(TypedDict):
     id: str
+    label: str
+
+
+class Enrolled(TypedDict):
+    """A project as only the operator sees it."""
+
+    kind: str
+    id: str
+    label: str
+    enabled: bool
+    rev: int
+    repository: str | None
+    standing: str | None
+    enrolled_at: int
+
+
+class Repository(TypedDict):
+    key: str
     label: str
 
 
@@ -277,6 +308,39 @@ class ProjectsRequest(TypedDict):
     op: str
 
 
+class EnrolledRequest(TypedDict):
+    op: str
+
+
+class EnrollRequest(TypedDict):
+    op: str
+    repository: str
+    label: str
+    anew: bool
+
+
+class ConfigureRequest(TypedDict):
+    op: str
+    project: str
+    if_rev: int
+    label: str | None
+    enabled: bool | None
+
+
+class ReconcileRequest(TypedDict):
+    op: str
+    project: str
+    if_rev: int
+    repository: str
+
+
+class RunsRequest(TypedDict, total=False):
+    op: str
+    project: str
+    limit: int
+    before: str
+
+
 class SelectRequest(TypedDict, total=False):
     """`limit` is there once it was parsed. `rev` and `before` are a further page's."""
 
@@ -300,6 +364,16 @@ class HistoryRequest(TypedDict, total=False):
     project: str
     record: str
     limit: int
+    before: int
+
+
+class SearchRequest(TypedDict, total=False):
+    op: str
+    project: str
+    text: str
+    known_at: int | None
+    limit: int
+    rev: int
     before: int
 
 
@@ -330,7 +404,20 @@ class DecideRequest(TypedDict):
     evidence: list[str]
 
 
-Request = ProjectsRequest | SelectRequest | SourceRequest | HistoryRequest | KeepRequest | DecideRequest
+Request = (
+    ProjectsRequest
+    | EnrolledRequest
+    | EnrollRequest
+    | ConfigureRequest
+    | ReconcileRequest
+    | RunsRequest
+    | SelectRequest
+    | SourceRequest
+    | HistoryRequest
+    | SearchRequest
+    | KeepRequest
+    | DecideRequest
+)
 
 
 class Absent(TypedDict):
@@ -347,6 +434,38 @@ class Area(TypedDict):
 
 class ProjectsReply(TypedDict):
     projects: list[ProjectRef]
+
+
+class EnrolledReply(TypedDict):
+    projects: list[Enrolled]
+    repositories: list[Repository]
+
+
+class SettingsReply(TypedDict):
+    ok: bool
+    project: Enrolled
+
+
+class RunRecord(TypedDict):
+    id: str
+    project: str
+    title: str
+
+
+class Run(TypedDict):
+    source: str
+    run: str
+    title: str
+    started_at: int
+    ended_at: int | None
+    read: bool
+    record: RunRecord | None
+
+
+class RunsReply(TypedDict):
+    project: ProjectRef
+    runs: list[Run]
+    next_before: str | None
 
 
 class SelectReply(TypedDict):
@@ -379,6 +498,16 @@ class HistoryReply(TypedDict):
     next_before: int | None
 
 
+class SearchReply(TypedDict):
+    project: ProjectRef
+    known_at: int | None
+    rev: int
+    read_at: int
+    records: list[Record]
+    unread: int
+    next_before: int | None
+
+
 class IdeaReply(TypedDict):
     ok: bool
     idea: Idea
@@ -386,12 +515,13 @@ class IdeaReply(TypedDict):
 
 
 class ErrorReply(TypedDict, total=False):
-    """`ok`, `code` and `error`, and with `stale_rev` the idea as it is."""
+    """`ok`, `code` and `error`, with `stale_rev` the idea or the project's settings as they are, and with `unplaced` why."""
 
     ok: bool
     code: str
     error: str
-    current: Idea
+    current: Idea | Enrolled
+    reason: str
 
 
 class MapInvalid(WireInvalid):
@@ -438,18 +568,22 @@ def edge_id(project: str, relation: str, from_id: str, to_id: str) -> str:
 
 
 def parse_request(body: bytes | str) -> Request:
-    """A request from its body, with its defaults. Its size is checked before anything reads it."""
+    """A request from its body, with its defaults."""
+    return check_request(read_body(body))
+
+
+def read_body(body: bytes | str) -> object:
+    """The JSON value of a body. Its size is checked before anything reads it."""
     try:
         # The length check first: a character is at least one byte, so a huge body is refused before it is encoded.
         if len(body) > MAP_BODY_MAX_BYTES or (isinstance(body, str) and utf8_bytes(body) > MAP_BODY_MAX_BYTES):
             raise MapInvalid("request", f"is at most {MAP_BODY_MAX_BYTES} bytes of UTF-8")
         text = body if isinstance(body, str) else body.decode("utf-8")
-        value = json.loads(text, parse_float=_number, parse_constant=_no_number)
+        return json.loads(text, parse_float=_number, parse_constant=_no_number)
     except MapInvalid:
         raise
     except (ValueError, RecursionError):
         raise MapInvalid("request", "is one JSON value") from None
-    return check_request(value)
 
 
 def check_request(value: object) -> Request:
@@ -459,16 +593,29 @@ def check_request(value: object) -> Request:
     op = _one_of(f"{at}.op", said.get("op"), tuple(MAP_OPS))
     if op == "projects":
         return cast(ProjectsRequest, _fields(at, said, ProjectsRequest))
+    if op == "enrolled":
+        return cast(EnrolledRequest, _fields(at, said, EnrolledRequest))
+    if op in ("enroll", "configure", "reconcile"):
+        return _settings_request(at, op, said)
+    if op == "runs":
+        asked = _fields(at, {"limit": MAP_PAGE_DEFAULT, **said}, RunsRequest, optional=("before",))
+        _match(f"{at}.project", asked["project"], MAP_PROJECT_ID_RE)
+        _whole(f"{at}.limit", asked["limit"], 1, MAP_PAGE_MAX)
+        if "before" in asked:
+            _match(f"{at}.before", asked["before"], MAP_SOURCE_ID_RE)
+        return cast(RunsRequest, asked)
     if op == "select":
         asked = _fields(at, {"limit": MAP_PAGE_DEFAULT, **said}, SelectRequest, optional=("rev", "before"))
         _selection(at, asked)
-        _whole(f"{at}.limit", asked["limit"], 1, MAP_PAGE_MAX)
-        for name in ("rev", "before"):
-            if name in asked:
-                _rev(f"{at}.{name}", asked[name])
-        if "before" in asked and ("rev" not in asked or asked["before"] > asked["rev"]):
-            raise MapInvalid(f"{at}.before", "is of the revision of the first page")
+        _page_of(at, asked)
         return cast(SelectRequest, asked)
+    if op == "search":
+        asked = _fields(at, {"limit": MAP_PAGE_DEFAULT, **said}, SearchRequest, optional=("rev", "before"))
+        _match(f"{at}.project", asked["project"], MAP_PROJECT_ID_RE)
+        _line(f"{at}.text", asked["text"], MAP_LINE_MAX)
+        _maybe(f"{at}.known_at", asked["known_at"], _at)
+        _page_of(at, asked)
+        return cast(SearchRequest, asked)
     if op == "source":
         asked = _fields(at, said, SourceRequest)
         _match(f"{at}.project", asked["project"], MAP_PROJECT_ID_RE)
@@ -483,6 +630,37 @@ def check_request(value: object) -> Request:
             _rev(f"{at}.before", asked["before"])
         return cast(HistoryRequest, asked)
     return _decide(at, said) if op == "decide" else _keep(at, said)
+
+
+def _page_of(at: str, asked: dict[str, Any]) -> None:
+    """The page of a view: how much, and for a further one the revision of the first and where that ended."""
+    _whole(f"{at}.limit", asked["limit"], 1, MAP_PAGE_MAX)
+    for name in ("rev", "before"):
+        if name in asked:
+            _rev(f"{at}.{name}", asked[name])
+    if "before" in asked and ("rev" not in asked or asked["before"] > asked["rev"]):
+        raise MapInvalid(f"{at}.before", "is of the revision of the first page")
+
+
+def _settings_request(at: str, op: str, value: object) -> EnrollRequest | ConfigureRequest | ReconcileRequest:
+    if op == "enroll":
+        asked = _fields(at, value, EnrollRequest)
+        _repository(f"{at}.repository", asked["repository"])
+        _line(f"{at}.label", asked["label"], MAP_LINE_MAX)
+        _bool(f"{at}.anew", asked["anew"])
+        return cast(EnrollRequest, asked)
+    asked = _fields(at, value, ConfigureRequest if op == "configure" else ReconcileRequest)
+    _match(f"{at}.project", asked["project"], MAP_PROJECT_ID_RE)
+    _rev(f"{at}.if_rev", asked["if_rev"])
+    if op == "reconcile":
+        _repository(f"{at}.repository", asked["repository"])
+        return cast(ReconcileRequest, asked)
+    if asked["label"] is not None:
+        _line(f"{at}.label", asked["label"], MAP_LINE_MAX)
+    _maybe(f"{at}.enabled", asked["enabled"], _bool)
+    if asked["label"] is None and asked["enabled"] is None:
+        raise MapInvalid(f"{at}.enabled", "changes something, or the label does")
+    return cast(ConfigureRequest, asked)
 
 
 def _keep(at: str, value: object) -> KeepRequest:
@@ -642,6 +820,57 @@ def check_projects_reply(value: object) -> ProjectsReply:
     return cast(ProjectsReply, reply)
 
 
+def check_enrolled_reply(value: object) -> EnrolledReply:
+    reply = _fields("reply", value, EnrolledReply)
+    projects = [_enrolled(at, item) for at, item in _items("reply.projects", reply["projects"], most=MAP_PROJECTS_MAX)]
+    _distinct("reply.projects", (project["id"] for project in projects))
+    repositories = []
+    for at, item in _items("reply.repositories", reply["repositories"], most=MAP_REPLY_MAX):
+        repository = _fields(at, item, Repository)
+        _repository(f"{at}.key", repository["key"])
+        _line(f"{at}.label", repository["label"], MAP_LINE_MAX)
+        repositories.append(repository)
+    _distinct("reply.repositories", (repository["key"] for repository in repositories))
+    return cast(EnrolledReply, reply)
+
+
+def check_settings_reply(value: object) -> SettingsReply:
+    reply = _fields("reply", value, SettingsReply)
+    if reply["ok"] is not True:
+        raise MapInvalid("reply.ok", "is true")
+    _enrolled("reply.project", reply["project"])
+    return cast(SettingsReply, reply)
+
+
+def check_runs_reply(value: object) -> RunsReply:
+    reply = _fields("reply", value, RunsReply)
+    project = check_project(reply["project"], "reply.project")
+    runs = []
+    for at, item in _items("reply.runs", reply["runs"], most=MAP_PAGE_MAX):
+        run = _fields(at, item, Run)
+        _match(f"{at}.source", run["source"], MAP_SOURCE_ID_RE)
+        _match(f"{at}.run", run["run"], RUN_ID_RE)
+        _line(f"{at}.title", run["title"], MAP_LINE_MAX)
+        _at(f"{at}.started_at", run["started_at"])
+        _maybe(f"{at}.ended_at", run["ended_at"], _at)
+        _bool(f"{at}.read", run["read"])
+        if run["record"] is not None:
+            record = _fields(f"{at}.record", run["record"], RunRecord)
+            _match(f"{at}.record.id", record["id"], MAP_RECORD_ID_RE)
+            _match(f"{at}.record.project", record["project"], MAP_PROJECT_ID_RE)
+            _line(f"{at}.record.title", record["title"], MAP_LINE_MAX)
+        runs.append(run)
+    if reply["next_before"] is not None:
+        _match("reply.next_before", reply["next_before"], MAP_SOURCE_ID_RE)
+    for place, run in enumerate(runs):
+        if run["record"] is not None and run["record"]["project"] != project["id"]:
+            raise MapInvalid(f"reply.runs.{place}.record.project", "is the one project of the reply")
+    _distinct("reply.runs", (run["source"] for run in runs))
+    if reply["next_before"] is not None and (not runs or reply["next_before"] != runs[-1]["source"]):
+        raise MapInvalid("reply.next_before", "is the last run")
+    return cast(RunsReply, reply)
+
+
 def check_select_reply(value: object) -> SelectReply:
     """A page: each part alone, then what they may not say together, in the order the owner asks."""
     reply = _fields("reply", value, SelectReply)
@@ -769,6 +998,32 @@ def check_history_reply(value: object) -> HistoryReply:
     return cast(HistoryReply, reply)
 
 
+def check_search_reply(value: object) -> SearchReply:
+    reply = _fields("reply", value, SearchReply)
+    project = check_project(reply["project"], "reply.project")
+    _maybe("reply.known_at", reply["known_at"], _at)
+    _whole("reply.rev", reply["rev"], 0, MAP_REV_MAX)
+    _at("reply.read_at", reply["read_at"])
+    records = [check_record(item, at) for at, item in _items("reply.records", reply["records"], most=MAP_PAGE_MAX)]
+    _whole("reply.unread", reply["unread"], 0, MAP_REV_MAX)
+    _maybe("reply.next_before", reply["next_before"], _rev)
+    known_at, read_at, next_before = reply["known_at"], reply["read_at"], reply["next_before"]
+    if known_at is not None and known_at > read_at:
+        raise MapInvalid("reply.known_at", "is not in the future")
+    for place, record in enumerate(records):
+        if record["project"] != project["id"]:
+            raise MapInvalid(f"reply.records.{place}.project", "is the one project of the reply")
+        if record["rev"] > reply["rev"]:
+            raise MapInvalid(f"reply.records.{place}.rev", "is not newer than the view")
+        if record["observed_at"] > (read_at if known_at is None else known_at):
+            raise MapInvalid(f"reply.records.{place}.observed_at", "is not after the time of the view")
+    _distinct("reply.records", (record["id"] for record in records))
+    _newest_first(records)
+    if next_before is not None and next_before > (records[-1]["rev"] if records else reply["rev"]):
+        raise MapInvalid("reply.next_before", "is no newer than the last record")
+    return cast(SearchReply, reply)
+
+
 def check_idea_reply(value: object) -> IdeaReply:
     reply = _fields("reply", value, IdeaReply)
     if reply["ok"] is not True:
@@ -780,24 +1035,35 @@ def check_idea_reply(value: object) -> IdeaReply:
 
 def check_error_reply(value: object) -> ErrorReply:
     """Any refusal. `MAP_REFUSALS` has the status of its code."""
-    reply = _fields("reply", value, ErrorReply, optional=("current",))
+    reply = _fields("reply", value, ErrorReply, optional=("current", "reason"))
     if reply["ok"] is not False:
         raise MapInvalid("reply.ok", "is false")
     _one_of("reply.code", reply["code"], tuple(MAP_REFUSALS))
     _line("reply.error", reply["error"], FINDING_ERROR_MAX)
     if "current" in reply:
-        _an_idea("reply.current", reply["current"])
+        settings = _kind("reply.current", reply["current"], ("idea", "project")) == "project"
+        (_enrolled if settings else _an_idea)("reply.current", reply["current"])
+    if "reason" in reply:
+        _one_of("reply.reason", reply["reason"], MAP_SCOPE_REASONS)
     if (reply["code"] == "stale_rev") != ("current" in reply):
         raise MapInvalid("reply.current", "comes with a stale revision, and with no other refusal")
+    if (reply["code"] == "unplaced") != ("reason" in reply):
+        raise MapInvalid("reply.reason", "comes with an unplaced project, and with no other refusal")
     return cast(ErrorReply, reply)
 
 
 _REPLIES: Mapping[str, Callable[[object], object]] = MappingProxyType(
     {
         "projects": check_projects_reply,
+        "enrolled": check_enrolled_reply,
+        "enroll": check_settings_reply,
+        "configure": check_settings_reply,
+        "reconcile": check_settings_reply,
+        "runs": check_runs_reply,
         "select": check_select_reply,
         "source": check_source_reply,
         "history": check_history_reply,
+        "search": check_search_reply,
         "pin": check_idea_reply,
         "propose": check_idea_reply,
         "decide": check_idea_reply,
@@ -895,6 +1161,25 @@ def check_project(value: object, at: str = "project") -> ProjectRef:
     _match(f"{at}.id", project["id"], MAP_PROJECT_ID_RE)
     _line(f"{at}.label", project["label"], MAP_LINE_MAX)
     return cast(ProjectRef, project)
+
+
+def _enrolled(at: str, value: object) -> Enrolled:
+    _kind(at, value, ("project",))
+    project = _fields(at, value, Enrolled)
+    _match(f"{at}.id", project["id"], MAP_PROJECT_ID_RE)
+    _line(f"{at}.label", project["label"], MAP_LINE_MAX)
+    _bool(f"{at}.enabled", project["enabled"])
+    _rev(f"{at}.rev", project["rev"])
+    _maybe(f"{at}.repository", project["repository"], _repository)
+    if project["standing"] is not None:
+        _one_of(f"{at}.standing", project["standing"], MAP_SCOPE_REASONS)
+    _at(f"{at}.enrolled_at", project["enrolled_at"])
+    return cast(Enrolled, project)
+
+
+def _repository(at: str, value: object) -> None:
+    _line(at, value, MAP_LINE_MAX)
+    _match(at, value, MAP_REPOSITORY_RE)
 
 
 def _selection(at: str, selection: dict[str, Any]) -> None:
@@ -1036,12 +1321,15 @@ def _evidence(at: str, value: object) -> None:
     _distinct(at, cast("list[str]", value))
 
 
-def _paged(records: list[Record], next_before: int | None) -> None:
-    revs = [record["rev"] for record in records]
-    for place in range(1, len(revs)):
-        if revs[place] >= revs[place - 1]:
+def _newest_first(records: list[Record]) -> None:
+    for place in range(1, len(records)):
+        if records[place]["rev"] >= records[place - 1]["rev"]:
             raise MapInvalid(f"reply.records.{place}.rev", "is newest first")
-    if next_before is not None and (not revs or next_before != revs[-1]):
+
+
+def _paged(records: list[Record], next_before: int | None) -> None:
+    _newest_first(records)
+    if next_before is not None and (not records or next_before != records[-1]["rev"]):
         raise MapInvalid("reply.next_before", "is the revision of the last record")
 
 

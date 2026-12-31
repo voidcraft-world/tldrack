@@ -425,9 +425,11 @@ describe('the Python twins', () => {
     assert.equal(pattern(python('bridge/tldrack/plan_doc.py'), 'PLAN_ID'), PLAN_ID.source);
     assert.equal(pattern(wire, '_PLAN_KEY_RE'), PLAN_KEY.source);
     assert.equal(pattern(python('bridge/tldrack/inbox.py'), 'KEY_RE'), project_map.MAP_DECISION_KEY_RE.source);
+    assert.equal(project_map.MAP_REPOSITORY_RE.source, lessons.LESSON_REPOSITORY_RE.source);
     // Every other constant the wire exports is pinned by its kind, so a new one fails here until its twin is written.
     for (const [name, value] of Object.entries(own).filter(([name]) => /^MAP_[A-Z_]+$/.test(name))) {
       if (typeof value === 'number') assert.equal(integer(wire, name), value, name);
+      else if (typeof value === 'string') assert.equal(string(wire, name), value, name);
       else if (value instanceof RegExp) assert.equal(pattern(wire, name), value.source.replaceAll('\\/', '/'), name);
       else if (Array.isArray(value)) assert.deepEqual(tuple(wire, name), [...value], name);
       else if (name === 'MAP_REFUSALS') assert.deepEqual(numbers(wire, name), value, name);
@@ -435,6 +437,8 @@ describe('the Python twins', () => {
     }
     const shapes = {
       ProjectRef: project_map.map_project_schema,
+      Enrolled: project_map.map_enrolled_schema,
+      Repository: project_map.map_repository_schema,
       Scope: project_map.map_scope_schema,
       SessionActor: project_map.map_session_actor_schema,
       Coverage: project_map.map_coverage_schema,
@@ -448,18 +452,30 @@ describe('the Python twins', () => {
       Edge: project_map.map_edge_schema,
       Selection: project_map.map_selection_schema,
       ProjectsRequest: project_map.map_projects_request_schema,
+      EnrolledRequest: project_map.map_enrolled_request_schema,
+      EnrollRequest: project_map.map_enroll_request_schema,
+      ConfigureRequest: project_map.map_configure_request_schema,
+      ReconcileRequest: project_map.map_reconcile_request_schema,
+      RunsRequest: project_map.map_runs_request_schema,
       SelectRequest: project_map.map_select_request_schema,
       SourceRequest: project_map.map_source_request_schema,
       HistoryRequest: project_map.map_history_request_schema,
+      SearchRequest: project_map.map_search_request_schema,
       KeepRequest: project_map.map_keep_request_schema,
       DecideRequest: project_map.map_decide_request_schema,
       Absent: project_map.map_absent_schema,
       Area: project_map.map_area_schema,
       ProjectsReply: project_map.map_projects_reply_schema,
+      EnrolledReply: project_map.map_enrolled_reply_schema,
+      SettingsReply: project_map.map_settings_reply_schema,
+      RunRecord: project_map.map_run_schema.shape.record.unwrap(),
+      Run: project_map.map_run_schema,
+      RunsReply: project_map.map_runs_reply_schema,
       SelectReply: project_map.map_select_reply_schema,
       Excerpt: project_map.map_source_reply_schema.shape.excerpt.unwrap(),
       SourceReply: project_map.map_source_reply_schema,
       HistoryReply: project_map.map_history_reply_schema,
+      SearchReply: project_map.map_search_reply_schema,
       IdeaReply: project_map.map_idea_reply_schema,
       ErrorReply: project_map.map_error_reply_schema,
     };

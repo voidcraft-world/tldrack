@@ -6,9 +6,16 @@ import { LocalAccessBlocked } from '../../src/engine/terminal/local-network-gate
 import { map_hash, PICK_PROJECT, type MapAddress } from '../../src/project-map/address.ts';
 import ProjectMapPage from '../../src/project-map/ProjectMapPage.vue';
 
-const { projects } = map_projects_reply_schema.parse(fixture.exchange[0].reply);
-const { records } = map_select_reply_schema.parse(fixture.exchange[2].reply);
+/** The replies the exchange has to an op, whatever steps stand before them. */
+function replies(op: string): unknown[] {
+    return fixture.exchange.filter(({ request, status }) => request.op === op && status === 200).map(({ reply }) => reply);
+}
+
+// Two projects to go between, and two records of the first one.
+const { projects } = replies('projects').map((reply) => map_projects_reply_schema.parse(reply)).find((reply) => reply.projects.length > 1)!;
 const project = projects[0].id;
+const { records } = replies('select').map((reply) => map_select_reply_schema.parse(reply))
+    .find((reply) => reply.project.id === project && reply.records.length > 1)!;
 const first = { project, ref: records[0].id, known_at: 1001000 };
 const second = { ...first, ref: records[1].id };
 

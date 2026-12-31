@@ -162,6 +162,7 @@
       "/lessons/comparison",
       "/playbooks",
       "/playbooks/skills",
+      "/map",
       "/settings",
       "/settings/requests"
     ],
@@ -256,6 +257,7 @@
       "/script-runs/end",
       "/script-runs/trace",
       "/turn/quiet",
+      "/map",
       "/playbook/draft",
       "/playbook/step",
       "/findings",

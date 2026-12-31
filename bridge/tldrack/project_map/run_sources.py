@@ -154,6 +154,11 @@ def run_records(
     )
 
 
+def has_result(step: Mapping[str, Any]) -> bool:
+    """Whether a run's step has a result (module note)."""
+    return step["state"] == "closed" or merge_proof(step) is not None
+
+
 def area_of(coverages: Iterable[Coverage]) -> Coverage:
     """What a look at one kind of source came to. One that could not be read leaves the whole of it unknown."""
     seen = list(coverages)
@@ -197,8 +202,13 @@ def shown_line(text: object, otherwise: str) -> str:
 
 def shown_words(text: object) -> str | None:
     """`text` as any other text of the wire, or None when nothing is left."""
-    words = clean(_UNSHOWN.sub(" ", str(text or "")))[0].strip()
+    words = cleaned(text)
     return (words if len(words) <= MAP_TEXT_MAX else words[: MAP_TEXT_MAX - 1] + "…") or None
+
+
+def cleaned(text: object) -> str:
+    """`text` with no secret and no character that the wire refuses, however long it is."""
+    return clean(_UNSHOWN.sub(" ", str(text or "")))[0].strip()
 
 
 # ── The run, source by source ─────────────────────────────────────────────────────────────────────────────────────
@@ -234,8 +244,8 @@ def plan_step_source(read: RunRead, plan: str, step: str, title: object, coverag
     return _source(read.project, locator, shown_line(title, f"Plan step {step}"), read.read_at, None, coverage)
 
 
-def _record_id(kind: str, project: str, *named: str) -> str:
-    """The same record has the same id each time a run is read."""
+def record_id(kind: str, project: str, *named: str) -> str:
+    """The id of a result, named by its run and its step, or of a decision, named by its key: the same each time a run is read."""
     return f"{kind}-{hashlib.sha256(compact_json([project, kind, *named]).encode('utf-8')).hexdigest()[:12]}"
 
 
@@ -323,9 +333,9 @@ class _Reader:
             self._result(step, source, proof, None if proven else limits, saved if proven else self._second(step["closed_at"]))
 
     def _change(self, step: Mapping[str, Any]) -> None:
-        closed, proof = step["state"] == "closed", merge_proof(step)
-        if not closed and proof is None:
+        if not has_result(step):
             return
+        closed, proof = step["state"] == "closed", merge_proof(step)
         facts: Mapping[str, Any] = (step["close_facts"] or {}) if closed else {}
         closed_on = _commit(facts.get("claim")) or _commit(facts.get("merged_head"))
         if proof is None:
@@ -352,7 +362,7 @@ class _Reader:
     ) -> None:
         self.records.append(
             {
-                "id": _record_id("result", self.project, self.run["id"], step["step_id"]),
+                "id": record_id("result", self.project, self.run["id"], step["step_id"]),
                 "kind": "result",
                 "project": self.project,
                 "title": self._title(step),
@@ -378,7 +388,7 @@ class _Reader:
         steps = [source_id(self.project, {"kind": "step", "run": self.run["id"], "step": step}) for step in row["steps"]]
         self.records.append(
             {
-                "id": _record_id("decision", self.project, key),
+                "id": record_id("decision", self.project, key),
                 "kind": "decision",
                 "project": self.project,
                 "title": title,
