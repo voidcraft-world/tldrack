@@ -3,6 +3,7 @@
         AFTER
         <input
             type="number"
+            data-setting="worktree.auto_cleanup_wait_hours"
             min="1"
             step="1"
             inputmode="numeric"

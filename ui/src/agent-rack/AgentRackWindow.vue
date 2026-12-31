@@ -74,6 +74,7 @@ import {
     LEAD_DECISIONS_SLOT_ID,
     NEXT_STEP_SLOT_ID,
     PLAN_SLOT_ID,
+    SETTINGS_REQUESTS_SLOT_ID,
     canvas_column_range_px,
     canvas_page_url,
     canvas_under_range_px,
@@ -1072,6 +1073,7 @@ onBeforeUnmount(() => {
                         :render_options="render_options"
                         :next_step_target="canvas_shown ? `#${NEXT_STEP_SLOT_ID}` : null"
                         :lead_decisions_target="canvas_shown ? `#${LEAD_DECISIONS_SLOT_ID}` : null"
+                        :settings_requests_target="canvas_shown ? `#${SETTINGS_REQUESTS_SLOT_ID}` : null"
                         :plan_target="canvas_shown ? `#${PLAN_SLOT_ID}` : null"
                         @inspect="inspect_session = $event"
                         @update:render_options="apply_render"

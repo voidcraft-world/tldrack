@@ -1,11 +1,11 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { CANVAS_LAYOUT_KEY, parse_canvas_layout } from './agent-canvas.ts';
+import { RACK_LAYOUT, type LayoutChoice } from './rack-layout.ts';
 
 /** Only an operator edit writes. A storage event refreshes the local copy without echoing it back. */
 export function use_rack_layout() {
     const stored = ref(true);
     const refresh = new Map<string, () => void>();
-    function choice<T extends string>(key: string, parse: (value: string | null) => T) {
+    function choice<T extends string>({ storage_key: key, parse }: LayoutChoice<T>) {
         const current = ref<string>(parse(null));
         function read(): void {
             try {
@@ -36,9 +36,9 @@ export function use_rack_layout() {
     onBeforeUnmount(() => window.removeEventListener('storage', sync));
     return {
         stored,
-        session_view: choice('tldrack:rack-view', (value) => (value === 'graph' ? 'graph' : 'list')),
-        session_stats: choice('tldrack:rack-session-stats', (value) => (value === 'on' ? 'on' : 'off')),
-        density: choice('tldrack:rack-density', (value) => (value === 'comfortable' || value === 'compact' ? value : 'dense')),
-        canvas_layout: choice(CANVAS_LAYOUT_KEY, parse_canvas_layout),
+        session_view: choice(RACK_LAYOUT.session_view),
+        session_stats: choice(RACK_LAYOUT.session_stats),
+        density: choice(RACK_LAYOUT.density),
+        canvas_layout: choice(RACK_LAYOUT.canvas_layout),
     };
 }

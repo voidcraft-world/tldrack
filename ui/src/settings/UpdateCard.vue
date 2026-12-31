@@ -99,6 +99,7 @@
                         <SettingSwitch
                             :on="auto_on"
                             :label="switches.auto?.title ?? 'Auto-update'"
+                            data-setting="auto_update"
                             :disabled="saving.has(AUTO_UPDATE_KEY)"
                             describedby="st-update-auto-text"
                             @set="(on) => void set_switch(AUTO_UPDATE_KEY, on)"
@@ -126,6 +127,7 @@
                             v-if="switches.check"
                             :on="switches.check.on"
                             :label="switches.check.title"
+                            data-setting="update_check"
                             :disabled="saving.has(UPDATE_CHECK_KEY)"
                             describedby="st-update-timed-text"
                             @set="(on) => void set_switch(UPDATE_CHECK_KEY, on)"

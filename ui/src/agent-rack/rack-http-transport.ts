@@ -34,7 +34,7 @@ import {
     type WorktreeRow,
 } from '../engine/terminal/rack-view.ts';
 import { create_rename_tracker } from '../engine/terminal/rename-tracker.ts';
-import { is_live } from '../engine/terminal/terminal-status-logic.ts';
+import { is_live, type PortSnapshot } from '../engine/terminal/terminal-status-logic.ts';
 import { MULTI_TERMINAL_FLAGS } from '../config/multi-terminal-flags.ts';
 import { TERMINAL_STATUS_FLAGS } from '../config/terminal-status-flags.ts';
 import { augment_rack_sessions } from './rack-ingest.ts';
@@ -67,6 +67,7 @@ import type { CloudRefusal } from '../engine/terminal/cloud-readout.ts';
 import type { DevicesState } from '../engine/terminal/device-readout.ts';
 import type { ReviewOwner } from './review-client.ts';
 import type { ReviewCountsOwner } from './review-counts.ts';
+import type { SettingsRequestsOwner } from './settings-requests-client.ts';
 import type { VotesOwner } from './votes-client.ts';
 import { has_unread_answer, open_work_answer, read_answer } from './open-work-client.ts';
 import { parse_star_value, set_star } from './star-client.ts';
@@ -287,6 +288,11 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
     let reviews: ReviewOwner | null = null;
     /** The votes' switches in the header, the same way: owned by `votes-client.ts` — see the note there. */
     let votes: VotesOwner | null = null;
+    /** What agents ask to change in the settings, the same way: owned by `settings-requests-client.ts` — see the note there. */
+    let settings_requests: SettingsRequestsOwner | null = null;
+    const open_settings_requests = (snapshot: PortSnapshot): string[] => (snapshot.settings_requests ?? []).map(({ id }) => id);
+    /** The bridge process that answered last: a new one holds no report of this browser's settings. */
+    let bridge_process = '';
     const missions = create_missions_poller({
         base_url: url,
         on_change: () => emit(),
@@ -414,6 +420,8 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
             review_counts: review_counts?.view(),
             reviews: reviews?.view(),
             votes: votes?.view(),
+            settings_requests: settings_requests?.view(),
+            settings_asking: ingestor.last_snapshot()?.settings_requests?.map((request) => request.session),
             script_runner: review_counts?.runner_on(),
             for_you_rev: ingestor.last_snapshot()?.for_you_rev,
             playbooks_heard,
@@ -497,6 +505,12 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
                 void devices_vitals.tick();
                 void devices_history.tick();
                 votes?.refresh();
+            }
+            if (snapshot.reachable) {
+                const next_process = snapshot.bridge ? `${snapshot.bridge.pid} ${snapshot.bridge.started_at}` : '';
+                if (bridge_process && next_process !== bridge_process) settings_requests?.renewed();
+                bridge_process = next_process;
+                settings_requests?.observe(open_settings_requests(snapshot));
             }
             // Owned by `worktree_timer_wanted` — see the note there.
             const next_live_key = live.join('\n');
@@ -757,6 +771,10 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
                 votes?.act(value);
                 return;
             }
+            if (action === 'settings_request') {
+                settings_requests?.act(value);
+                return;
+            }
             // Session-less actions with their own owner (↺ CLOSED, the search box).
             if (session_less_owners.some((owner) => owner.handle_action(action, value))) return;
             if (action === 'connect') {
@@ -883,6 +901,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
             review_counts?.dispose();
             reviews?.dispose();
             votes?.dispose();
+            settings_requests?.dispose();
             missions.stop();
             lead.stop();
             plans.stop();
@@ -918,6 +937,9 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
             on_change: () => emit(),
             on_failure: (message) => launch_notice.show(message),
         });
+        settings_requests = module.create_settings_requests_owner({ base_url: url, on_change: () => emit(), told: true });
+        const seen = ingestor.last_snapshot();
+        if (seen?.reachable) settings_requests.observe(open_settings_requests(seen));
     });
     missions.start();
     lead.start();

@@ -107,9 +107,10 @@ export function row_asks(row: RackRow, groups: readonly TaskGroup[] | undefined)
 }
 
 export function request_reason(
-    row: Pick<RackRow, 'state' | 'session' | 'open_work' | 'work_done' | 'pause_seen'>,
+    row: Pick<RackRow, 'state' | 'session' | 'open_work' | 'work_done' | 'pause_seen' | 'asks_settings'>,
     groups: readonly TaskGroup[] | undefined
 ): string | null {
+    if (row.asks_settings) return 'Settings request';
     if (session_asks(row)) return row.state === 'attention' ? 'Request' : row.work_done?.answer ? 'Answer ready' : 'Open work';
     return worker_blocked(row, groups) ? 'Worker blocked' : null;
 }
@@ -132,7 +133,10 @@ export function fold_asks(rows: readonly RackRow[], groups: readonly TaskGroup[]
     );
     return (row) =>
         row_asks(row, groups) &&
-        (row.state === 'attention' || worker_blocked(row, groups) || !row.ancestors?.some((id) => coordinators.has(id)));
+        (row.state === 'attention' ||
+            row.asks_settings === true ||
+            worker_blocked(row, groups) ||
+            !row.ancestors?.some((id) => coordinators.has(id)));
 }
 
 /** Every worker free and every task group of the parent complete (step 6.5's landed lanes count). */

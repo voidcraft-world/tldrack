@@ -47,6 +47,7 @@
                     <label>
                         Model
                         <select
+                            :data-setting="`profile.${row.profile.id}.model`"
                             :value="row.custom ? '@custom' : row.model"
                             @change="choose_model(row, ($event.target as HTMLSelectElement).value)"
                         >
@@ -59,11 +60,19 @@
                     </label>
                     <label v-if="row.custom">
                         Model ID
-                        <input v-model="row.model" type="text" required maxlength="128" autocomplete="off" spellcheck="false" />
+                        <input
+                            v-model="row.model"
+                            :data-setting="`profile.${row.profile.id}.model`"
+                            type="text"
+                            required
+                            maxlength="128"
+                            autocomplete="off"
+                            spellcheck="false"
+                        />
                     </label>
                     <label v-if="efforts(row).length">
                         {{ row.profile.kind === 'codex' ? 'Reasoning effort' : 'Effort' }}
-                        <select v-model="row.effort">
+                        <select v-model="row.effort" :data-setting="`profile.${row.profile.id}.effort`">
                             <option value="">
                                 Profile default{{ row.profile.default_effort ? ' · ' + row.profile.default_effort : '' }}
                             </option>

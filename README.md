@@ -74,6 +74,8 @@ Settings is also at `http://127.0.0.1:7682/settings.html`. **SETUP** installs mi
 **FEATURES → LITE** reduces resource use. **PLUGINS** shows each plugin's load state and switch.
 **Directories** stores project paths and the default across devices. Worktree and coordinator launches use the
 bridge’s startup repository; their buttons explain limits.
+An agent can ask for a change with [`tldrack settings`](bridge/README.md#settings-an-agent-asks-for). It shows as a card, and only
+your press applies it.
 
 **SETUP → UPDATE** pulls `main`, rebuilds the page and restarts the bridge; agent sessions keep running.
 Optional **Auto-update** checks every five minutes. **Update check** only adds a notification dot.

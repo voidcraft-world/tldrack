@@ -40,11 +40,12 @@ export function lead_wait_mark(row: WaitRow) {
  *
  *  Decisions waiting wear the mark of `attention`: both mean "it asked you something". Only a
  *  row that carries the count draws it, which today is a 3D bot's (`agent-office-link.ts`
- *  `waiting_decisions`). A cut-off lead keeps its cut-off mark: it cannot act on any answer. */
+ *  `waiting_decisions`). So does an open request to change settings, on every surface. A cut-off lead keeps its cut-off mark: it cannot act on any answer. */
 export function session_status_emoji(
     row: WaitRow &
         Partial<Pick<RackRow, 'session' | 'dim' | 'stop_failure' | 'fresh' | 'inferred_job' | 'exited' | 'work_done'>> & {
             waiting_decisions?: number;
+            asks_settings?: true;
         },
     now_s: number
 ): string {
@@ -53,7 +54,7 @@ export function session_status_emoji(
     if (row.stop_failure && stop_failure_shown(row.state, row.stop_failure, dead)) {
         return STOP_FAILURE_EMOJI[stop_failure_phase(row.stop_failure, now_s)];
     }
-    if (row.waiting_decisions) return display_state_emoji('attention');
+    if (row.waiting_decisions || row.asks_settings) return display_state_emoji('attention');
     if (fresh_session_shown(row.state, row.fresh, dead)) return FRESH_SESSION_EMOJI;
     if (row.exited || shows_service_mark(row)) return SERVICE_SESSION_EMOJI;
     if (answer_to_read_shown(row.state, row.work_done, dead)) return ANSWER_TO_READ_EMOJI;

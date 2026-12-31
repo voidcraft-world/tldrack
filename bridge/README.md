@@ -145,7 +145,13 @@ own settings are listed once its page has reported them. Secrets are never liste
   doesn't stop the others.
 - **Nothing restarts by itself.** The answer says when a change waits for the next start of the bridge.
 
-The bridge has no card for this on the page yet. Until it has, a request waits, and you can change the setting yourself.
+The request is a card on the rack, beside what else waits for you, and at the top of the Settings page, and the session is
+marked as waiting for you. The card shows each setting's old and new value and marks what needs a restart, spends, sends text
+out or acts alone. One change has a button that names it. Several have a tick each, and those that spend, send out or act
+alone start unticked. After your press each line says how it went.
+
+A setting that one browser keeps for itself, such as the density or the terminal's look, says `THIS BROWSER` and is applied in
+the browser where you press. In another browser the line says where to accept it.
 
 ### Playbooks
 

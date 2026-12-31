@@ -103,6 +103,7 @@ function save(): void {
                         >Display name<input
                             ref="name_input"
                             v-model="draft.label"
+                            data-setting="launch_folder.*"
                             required
                             maxlength="40"
                             :disabled="view?.saving"
@@ -111,6 +112,7 @@ function save(): void {
                     <label
                         >Path on the bridge<input
                             v-model="draft.path"
+                            data-setting="launch_folder.*"
                             required
                             maxlength="4096"
                             placeholder="~/code/project"
@@ -141,6 +143,7 @@ function save(): void {
                         <svg v-if="row.path === state.default_path" viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiStar" /></svg>
                         <button
                             v-else
+                            data-setting="launch_folder.*"
                             :disabled="blocked || !!draft"
                             :aria-label="'Set default to ' + row.label"
                             @click="submit(state.directories, row.path)"

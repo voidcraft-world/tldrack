@@ -94,6 +94,10 @@ export type RackAction =
      *  toggle, or `'read'` when the panel is opened; the payload owner reads it itself and posts it (`votes-client.ts`,
      *  `POST /plugin/laya/votes`). */
     | 'votes'
+    /** The operator's press on an agent's request to change settings. Session-less; `value` is a JSON `SettingsPress`, which
+     *  names the request and the lines, never a toggle; the payload owner reads it itself and adds the decision secret
+     *  (`settings-requests-client.ts`, `POST /settings/decide`). */
+    | 'settings_request'
     /** One press in the REPO view. Session-less; `value` is the JSON request
      *  `{verb, repo?, branch?, plan?}`, which the host's owner validates itself
      *  (`repo-owner.ts`, `repo-payload.ts::parse_repo_request`), so no hop reads it. It crosses

@@ -159,6 +159,7 @@ export const settings_request_reply_schema = z.object({ request: settings_reques
 export const settings_open_requests_schema = z.array(
   z.object({ id: z.string(), session: z.string(), lines: z.int(), created_at: z.number() }),
 );
+export type SettingsOpenRequest = z.infer<typeof settings_open_requests_schema>[number];
 
 /** `POST /settings/request`, from a session's pane. A value may be the text a command carried: `on`, `48`. */
 export const settings_ask_schema = z.strictObject({

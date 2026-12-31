@@ -43,15 +43,17 @@ export interface PauseFacts {
     dim?: boolean;
     paused?: boolean;
     pause_seen?: true;
+    asks_settings?: true;
     open_work?: OpenWorkMarkInput;
     work_done?: { answer?: true } | null;
 }
 
 /** Does this session's own row want the operator: a question or dialog, a ⚠️, or an answer to read,
- *  that no pause has seen (rule 3)? */
+ *  that no pause has seen (rule 3)? Or its request to change settings: a pause does not know of one, so it always asks. */
 export function session_asks(entry: PauseFacts): boolean {
-    if (entry.pause_seen) return false;
     const dead = entry.dim === true;
+    if (entry.asks_settings && !dead) return true;
+    if (entry.pause_seen) return false;
     if (entry.state === 'attention') return true;
     if (open_work_badge_shown(entry.state, entry.open_work ? true : null, dead, entry.open_work ?? {})) return true;
     return answer_to_read_shown(entry.state, entry.work_done, dead);

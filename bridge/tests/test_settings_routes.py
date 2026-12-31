@@ -7,7 +7,9 @@ from the pane (`test_memory_routes.build_rack`) and who decides from the decisio
 from __future__ import annotations
 
 import json
+import re
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -270,3 +272,25 @@ def test_a_disk_that_refuses_fails_the_line_and_changes_nothing(bridge, monkeypa
     first, second = answer["request"]["lines"]
     assert (first["outcome"], first["note"]) == ("failed", "it could not be saved to disk")
     assert second["outcome"] == "applied" and not bridge.rack.switches.on(SHARED_MEMORY)
+
+
+# ── the keys the page's controls name ───────────────────────────────────────────────────────────────────────
+
+KEYS = json.loads((Path(__file__).resolve().parents[2] / "schemas/tests/fixtures/settings-keys.json").read_text(encoding="utf-8"))
+#: What a machine's own profiles, folders and plugins fill in.
+VARIES = re.compile(r"^(plugin:|enabled:|profile\.|launch_folder\.)[^.]+")
+
+
+def test_the_list_holds_the_keys_that_the_pages_completeness_test_reads(bridge):
+    """`ui/tests/unit/settings-complete.test.ts` holds each control of the Settings page to these. A plugin's own are held to
+    the same file by its tests."""
+    bridge.rack.switches.offer_plugins(["worktree"], ["devices"])
+    listed = {VARIES.sub(r"\1*", key) for key in bridge.settings() if not key.startswith("shelf.")}
+    assert sorted(listed) == KEYS["bridge"]
+
+
+def test_every_switch_that_the_features_route_sends_is_in_the_list(bridge):
+    bridge.rack.switches.offer_plugins(["worktree"], ["devices"])
+    rows = bridge.call("GET", "/features")[1]["features"]
+    sent = {row["key"] for row in rows} | {row["enable_key"] for row in rows if row.get("enable_key")}
+    assert sent and sent <= set(bridge.settings())

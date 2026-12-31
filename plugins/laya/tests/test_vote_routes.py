@@ -487,6 +487,8 @@ def test_both_voters_are_offered_and_a_setting_is_pressed_as_the_route_presses(t
         ("votes.kev", False, False),
         ("votes.opus", False, False),
     ]
+    listed = json.loads((SCHEMAS / "tests/fixtures/settings-keys.json").read_text(encoding="utf-8"))["plugins"]
+    assert {f"laya.{row['key']}" for row in (kev, opus_entry)} == {key for key in listed if key.startswith("laya.")}
     assert (kev["marks"], opus_entry["marks"]) == ([], ["spends", "sends", "acts"])
     opus_entry["apply"](True, {})
     assert votes.switch_of(tree.base, "opus").on and not votes.switch_of(tree.base, "kev").on

@@ -67,6 +67,7 @@ function close(): void {
             <SettingSwitch
                 :on="row.on"
                 :label="row.name"
+                :data-setting="`laya.votes.${row.voter}`"
                 :describedby="`rack-votes-${row.voter}`"
                 :disabled="disabled"
                 @set="(on) => emit('press', votes_press(row.voter, on))"

@@ -25,6 +25,8 @@ async function open_settings(tab: string, handlers: Record<string, () => Respons
     vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
         const path = new URL(url).pathname;
         const method = options.method ?? 'GET';
+        // The page's own report of this browser's settings is no write of the operator's.
+        if (path === '/settings/browser') return Response.json({ ok: true, settings: 1 });
         if (method === 'POST') writes.push([path, JSON.parse(String(options.body))]);
         const reply = handlers[method + ' ' + path];
         if (reply) return reply();
