@@ -99,8 +99,9 @@ INDEX_VERSION = 1
 #: is closed by it.
 QUOTED: Mapping[str, tuple[str, ...]] = MappingProxyType({"result": ("outcome", "limits"), "decision": ("detail",)})
 #: The same of an idea that a session drafted, for it may quote what it read. The operator who accepts a draft does not write it, so
-#: each of these stays a quote for as long as it is handed on unchanged. What the operator writes is never one.
-DRAFTED = ("detail", "test", "owner", "revisit")
+#: each of these stays a quote for as long as it is handed on unchanged. What the operator writes is never one, and neither is the
+#: scope of a settled idea: the operator says it with `settle`, and the wire rests on it. A title cannot be null, so it is none.
+DRAFTED = ("detail", "test", "owner", "revisit", "scope")
 
 _RECORD_KINDS = MAP_NODE_KINDS[1:]
 _OPERATOR = "operator"
@@ -874,7 +875,8 @@ def _quoted(kind: str, producer: str, body: Mapping[str, Any], current: sqlite3.
     if producer != _OPERATOR:
         return DRAFTED
     before = json.loads(current["quotes"]) if current is not None and current["quotes"] is not None else {}
-    return tuple(name for name in DRAFTED if name in before and before[name] == body[name])
+    handed_on = (name for name in DRAFTED if name in before and before[name] == body[name])
+    return tuple(name for name in handed_on if name != "scope" or body["state"] != "settled")
 
 
 def _may_change(producer: str, before: str) -> bool:

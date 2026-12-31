@@ -341,6 +341,7 @@ def test_a_purge_takes_a_drafts_words_at_every_version_and_none_of_the_operators
     origin, other = world.ref(boats, "report", step="S1"), world.run_ref(boats)
     mine = world.pin(boats, "Is the walrus right?", origin=origin, detail="A walrus told me.", revisit="Ask the walrus.")["idea"]
     quoted = {"detail": "walrus-draft says no.", "test": "Ask walrus-draft again.", "owner": "walrus-draft"}
+    quoted["scope"] = {"paths": ["src/walrus-draft.py"], "revision": None, "conditions": "As walrus-draft says."}
     draft = world.propose(boats, "Ask again?", origin=origin, **quoted)["idea"]
     parked = world.decide(world.decide(draft, "accept", "press-0601"), "park", "press-0602", revisit="In my own time.")
     settled = world.decide(parked, "settle", "press-0603", evidence=[other])
@@ -362,6 +363,21 @@ def test_a_purge_takes_a_drafts_words_at_every_version_and_none_of_the_operators
     assert {each["id"]: each for each in world.ideas(boats)}[mine["id"]] == mine
 
 
+def test_a_drafts_scope_is_purged_until_the_operator_settles_with_it(world, boats):
+    world.report("S1")
+    origin = world.ref(boats, "report", step="S1")
+    first, second = (world.propose(boats, press=f"press-065{n}", origin=origin, scope=SCOPE)["idea"] for n in range(2))
+    first = world.decide(first, "accept", "press-0660")
+    settled = world.decide(world.decide(second, "accept", "press-0661"), "settle", "press-0662", scope=SCOPE)
+    world.map.store.purge_quotes(boats, origin)
+    by_id = {each["id"]: each for each in world.ideas(boats)}
+    assert by_id[first["id"]] == {**first, "scope": None}
+    assert by_id[settled["id"]] == settled, "the same scope, and the operator said it"
+    assert [each["scope"] for each in world.history(settled)] == [SCOPE, None, None]
+    world.map.store.purge_quotes(boats)
+    assert world.decide(settled, "reopen", "press-0663")["scope"] == SCOPE
+
+
 def test_a_secret_in_a_draft_is_taken_out_and_the_operators_words_are_left_alone(world, boats):
     token = "ghp_" + "a1B2" * 9
     said = {"detail": f"It printed {token}.", "test": f"Use {token}", "scope": {**SCOPE, "conditions": f"With {token}"}}
@@ -369,6 +385,10 @@ def test_a_secret_in_a_draft_is_taken_out_and_the_operators_words_are_left_alone
     draft = world.propose(boats, press="press-0701", **asked)["idea"]
     assert token not in json.dumps(draft) and token not in kept_words(world)
     assert world.propose(boats, press="press-0701", **asked) == {"ok": True, "idea": draft, "replayed": True}
+    named = {"scope": {**SCOPE, "paths": ["src/fold.py", f"out/{token}.txt"]}}
+    before = world.events()
+    refused = world.refused("invalid", world.keep(boats, op="propose", press="press-0703", **named), session="rs-dev-a")
+    assert token not in json.dumps(refused) and world.events() == before
     assert world.pin(boats, press="press-0702", **asked)["idea"]["detail"] == said["detail"]
 
 
