@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Any, NotRequired, TypedDict, cast
 
@@ -22,6 +22,7 @@ from tldrack.findings import FINDING_ID_RE, FINDING_STANDINGS, compact_json, is_
 from tldrack.lead.runs import KINDS, RUN_ID_RE, STATES, STEP_ID_RE
 from tldrack.review_wire import REVIEW_DIGEST_RE, digest_of
 from tldrack.shared_memory import MEMORY_REV_MAX, query_fields
+from tldrack.wire_checks import Checks, WireInvalid
 
 LESSON_PACKET_MAX_BYTES = 256 * 1024
 LESSON_TITLE_MAX = 200
@@ -500,13 +501,14 @@ class ComparisonRead(TypedDict, total=False):
     repo: str
 
 
-class LessonInvalid(ValueError):
-    """Not what the wire takes. `at` is the place, such as `answer.lesson.cue`. The message adds the rule, and never
-    quotes the value: it is a run's text, or a model's."""
+class LessonInvalid(WireInvalid):
+    """Not what the wire of lessons takes."""
 
-    def __init__(self, at: str, rule: str) -> None:
-        super().__init__(f"{at} {rule}")
-        self.at = at
+
+# The checks of any value: owned by `tldrack/wire_checks.py`, see the notes there.
+_CHECKS = Checks(LessonInvalid)
+_fields, _items, _distinct, _match = _CHECKS.fields, _CHECKS.items, _CHECKS.distinct, _CHECKS.match
+_whole, _one_of, _text = _CHECKS.whole, _CHECKS.one_of, _CHECKS.text
 
 
 # ── The checks ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -857,62 +859,7 @@ def _of_step(at: str, value: object) -> None:
         _match(at, value, STEP_ID_RE)
 
 
-# ── Any value ─────────────────────────────────────────────────────────────────────────────────────────────────────
-
-
-def _fields(at: str, value: object, shape: type, optional: tuple[str, ...] = ()) -> dict[str, Any]:
-    """`value` as an object with exactly the fields of `shape`, those of `optional` present or not."""
-    if not isinstance(value, dict):
-        raise LessonInvalid(at, "is an object")
-    names = shape.__annotations__
-    for name in names:
-        if name not in value and name not in optional:
-            raise LessonInvalid(f"{at}.{name}", "is missing")
-    if not names.keys() >= value.keys():
-        raise LessonInvalid(at, f"has no field but {', '.join(names)}")
-    return value
-
-
-def _items(at: str, value: object, *, least: int = 0, most: int | None = None) -> list[tuple[str, Any]]:
-    """A list's items, each with its place."""
-    if not isinstance(value, list) or len(value) < least or (most is not None and len(value) > most):
-        raise LessonInvalid(at, f"is a list of {least} or more" if most is None else f"is a list of {least} to {most}")
-    return [(f"{at}.{place}", item) for place, item in enumerate(value)]
-
-
-def _distinct(at: str, values: Iterable[str]) -> None:
-    seen = list(values)
-    if len(set(seen)) != len(seen):
-        raise LessonInvalid(at, "names something twice")
-
-
-def _match(at: str, value: object, shape: re.Pattern[str]) -> None:
-    if not isinstance(value, str) or not shape.fullmatch(value):
-        raise LessonInvalid(at, "is malformed")
-
-
-def _whole(at: str, value: object, low: int, high: int) -> None:
-    if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
-        raise LessonInvalid(at, f"is a whole number from {low} to {high}")
-
-
-def _one_of(at: str, value: object, allowed: tuple[str, ...]) -> None:
-    if not isinstance(value, str) or value not in allowed:
-        raise LessonInvalid(at, f"is one of {', '.join(allowed)}")
-
-
-def _text(at: str, value: object, most: int) -> None:
-    if not isinstance(value, str) or not value.strip(_BLANK):
-        raise LessonInvalid(at, "is text, and not blank")
-    if len(value) > most:
-        raise LessonInvalid(at, f"is at most {most} characters")
-    try:
-        utf8_bytes(value)
-    except UnicodeEncodeError:
-        raise LessonInvalid(at, "is valid Unicode (no lone surrogates)") from None
-
-
 def _line(at: str, value: object, most: int) -> None:
-    _text(at, value, most)
-    if not isinstance(value, str) or not LESSON_LINE_RE.fullmatch(value) or value != value.strip():
+    text = _text(at, value, most)
+    if not LESSON_LINE_RE.fullmatch(text) or text != text.strip():
         raise LessonInvalid(at, "is one line, trimmed")

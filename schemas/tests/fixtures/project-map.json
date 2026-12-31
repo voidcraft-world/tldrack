@@ -1,0 +1,3556 @@
+{
+  "about": [
+    "The one exchange of the project map. schemas/tests/project-map.test.ts and bridge/tests/test_map_wire.py both replay all of it. Every name, id and number is invented.",
+    "exchange: a request, its status and the reply. A 200 is read as the reply to its op, anything else as a refusal.",
+    "standings: what a reply lets a reader say of one record in it. standing is null for a result, which is no question.",
+    "accepted and refused: the request or the reply of a step (`of`) with the value at `at` changed: set to `value`, removed (`absent`), or `repeat`: a text, that many times. `refused_at` is the place that both sides name. `digest`: only the side that can hash refuses it.",
+    "bodies: a request's bytes before anything reads them. `pad`: filled with spaces to that many bytes. A body in four parts has the second one repeated."
+  ],
+  "exchange": [
+    {
+      "note": "The projects",
+      "request": {"op": "projects"},
+      "status": 200,
+      "reply": {"projects": [{"id": "prj-0a0a0a0a0a0a", "label": "Paper boats"}, {"id": "prj-0b0b0b0b0b0b", "label": "Kite shop"}]}
+    },
+    {"note": "No project is enrolled", "request": {"op": "projects"}, "status": 200, "reply": {"projects": []}},
+    {
+      "note": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "request": {"op": "select", "project": "prj-0a0a0a0a0a0a", "ref": "src-078e6cdc9b50628f", "known_at": null, "limit": 6},
+      "status": 200,
+      "reply": {
+        "project": {"id": "prj-0a0a0a0a0a0a", "label": "Paper boats"},
+        "selection": {"project": "prj-0a0a0a0a0a0a", "ref": "src-078e6cdc9b50628f", "known_at": null},
+        "rev": 12,
+        "read_at": 1001000,
+        "records": [
+          {
+            "id": "decision-000000000002",
+            "kind": "decision",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 9,
+            "title": "May a torn sheet be thrown away?",
+            "observed_at": 1000310,
+            "effective_at": null,
+            "actor": {"kind": "session", "lineage": "22222222-2222-4222-8222-222222222222", "name": "folder-queue"},
+            "scope": null,
+            "reason": null,
+            "revisit": null,
+            "evidence": ["src-2ddebe61a9640449"],
+            "state": "asked",
+            "detail": "It is tried again now.\nEach try takes a minute.",
+            "answer": null
+          },
+          {
+            "id": "result-000000000003",
+            "kind": "result",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 8,
+            "title": "A torn sheet is tried again",
+            "observed_at": 1000300,
+            "effective_at": null,
+            "actor": {"kind": "session", "lineage": "22222222-2222-4222-8222-222222222222", "name": "folder-queue"},
+            "scope": null,
+            "reason": null,
+            "revisit": null,
+            "evidence": ["src-674d458b5adda543", "src-076cebb4762341f5"],
+            "proof": {"kind": "claim", "pr": "https://github.com/example/paper-boats/pull/13"},
+            "outcome": "It is tried again, and nothing is folded twice.",
+            "limits": null
+          },
+          {
+            "id": "idea-000000000002",
+            "kind": "idea",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 7,
+            "title": "Can a fold be skipped when the sheet did not change?",
+            "observed_at": 1000250,
+            "effective_at": null,
+            "actor": {"kind": "operator"},
+            "scope": null,
+            "reason": null,
+            "revisit": null,
+            "evidence": ["result-000000000002"],
+            "state": "open",
+            "detail": "Two presses of one sheet look the same.",
+            "test": "Press one sheet twice and compare the two folds.",
+            "owner": "The night shift",
+            "origin": "src-72d051c5b7aa903b"
+          },
+          {
+            "id": "result-000000000002",
+            "kind": "result",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 6,
+            "title": "Fold two sheets at once",
+            "observed_at": 1000200,
+            "effective_at": 1000190,
+            "actor": {"kind": "session", "lineage": "22222222-2222-4222-8222-222222222222", "name": "folder-queue"},
+            "scope": null,
+            "reason": null,
+            "revisit": null,
+            "evidence": ["src-4f7aa385f142232e"],
+            "proof": {
+              "kind": "merge",
+              "head": "2222222222222222222222222222222222222222",
+              "commit": "3333333333333333333333333333333333333333",
+              "pr": "https://github.com/example/paper-boats/pull/12",
+              "by_hand": false
+            },
+            "outcome": null,
+            "limits": null
+          },
+          {
+            "id": "decision-000000000001",
+            "kind": "decision",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 5,
+            "title": "Is one press at a time enough?",
+            "observed_at": 1000150,
+            "effective_at": 1000140,
+            "actor": {"kind": "operator"},
+            "scope": {"paths": [], "revision": null, "conditions": "Until there is a second machine."},
+            "reason": "There is one machine.",
+            "revisit": "A second machine.",
+            "evidence": ["src-edf1fdc142f2e6dd"],
+            "state": "answered",
+            "detail": null,
+            "answer": "Yes, one press."
+          },
+          {
+            "id": "result-000000000001",
+            "kind": "result",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 3,
+            "title": "What the folding queue waits for",
+            "observed_at": 1000100,
+            "effective_at": 1000090,
+            "actor": {"kind": "session", "lineage": "11111111-1111-4111-8111-111111111111", "name": "folder-tests"},
+            "scope": {
+              "paths": ["src/queue.ts"],
+              "revision": "1111111111111111111111111111111111111111",
+              "conditions": "One press, forty sheets, a warm machine."
+            },
+            "reason": "In 39 of 40 folds there was nothing left to batch.",
+            "revisit": "A press that takes more than one sheet.",
+            "evidence": ["src-0c261bbfc9d80ea5", "src-0d5349ab5ad60956"],
+            "proof": {"kind": "report", "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "commit": null},
+            "outcome": "Batching the folds saves nothing here.",
+            "limits": "Only one press was measured."
+          }
+        ],
+        "sources": [
+          {
+            "id": "src-078e6cdc9b50628f",
+            "project": "prj-0a0a0a0a0a0a",
+            "locator": {"kind": "run", "run": "R0402-0a1b"},
+            "title": "Folding queue",
+            "revision": null,
+            "latest": null,
+            "observed_at": 1000000,
+            "effective_at": null,
+            "coverage": {"state": "covered", "reason": null}
+          },
+          {
+            "id": "src-7e72ce5c25853cfc",
+            "project": "prj-0a0a0a0a0a0a",
+            "locator": {"kind": "step", "run": "R0402-0a1b", "step": "S1"},
+            "title": "Measure the folding queue",
+            "revision": null,
+            "latest": null,
+            "observed_at": 1000010,
+            "effective_at": null,
+            "coverage": {"state": "covered", "reason": null}
+          },
+          {
+            "id": "src-72d051c5b7aa903b",
+            "project": "prj-0a0a0a0a0a0a",
+            "locator": {"kind": "step", "run": "R0402-0a1b", "step": "S2"},
+            "title": "1.2. Fold two sheets at once",
+            "revision": null,
+            "latest": null,
+            "observed_at": 1000020,
+            "effective_at": null,
+            "coverage": {"state": "covered", "reason": null}
+          },
+          {
+            "id": "src-2ddebe61a9640449",
+            "project": "prj-0a0a0a0a0a0a",
+            "locator": {"kind": "step", "run": "R0402-0a1b", "step": "S3"},
+            "title": "Retry a torn sheet",
+            "revision": null,
+            "latest": null,
+            "observed_at": 1000030,
+            "effective_at": null,
+            "coverage": {"state": "covered", "reason": null}
+          },
+          {
+            "id": "src-0c261bbfc9d80ea5",
+            "project": "prj-0a0a0a0a0a0a",
+            "locator": {"kind": "report", "run": "R0402-0a1b", "step": "S1"},
+            "title": "What the queue waits for",
+            "revision": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "latest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "observed_at": 1000100,
+            "effective_at": 1000090,
+            "coverage": {"state": "covered", "reason": null}
+          },
+          {
+            "id": "src-4f7aa385f142232e",
+            "project": "prj-0a0a0a0a0a0a",
+            "locator": {"kind": "merge", "run": "R0402-0a1b", "step": "S2"},
+            "title": "Fold two sheets at once",
+            "revision": "2222222222222222222222222222222222222222",
+            "latest": "2222222222222222222222222222222222222222",
+            "observed_at": 1000200,
+            "effective_at": 1000190,
+            "coverage": {"state": "covered", "reason": null}
+          },
+          {
+            "id": "src-edf1fdc142f2e6dd",
+            "project": "prj-0a0a0a0a0a0a",
+            "locator": {"kind": "decision", "decision": "D-0a0b0c0d"},
+            "title": "Is one press at a time enough?",
+            "revision": null,
+            "latest": null,
+            "observed_at": 1000150,
+            "effective_at": 1000140,
+            "coverage": {"state": "covered", "reason": null}
+          },
+          {
+            "id": "src-77d6997917511dd6",
+            "project": "prj-0a0a0a0a0a0a",
+            "locator": {"kind": "plan_step", "plan": "0123456789abcdef", "step": "1.2"},
+            "title": "1.2 \u00b7 Fold two sheets",
+            "revision": null,
+            "latest": null,
+            "observed_at": 1000005,
+            "effective_at": null,
+            "coverage": {"state": "partial", "reason": "limit"}
+          },
+          {
+            "id": "src-674d458b5adda543",
+            "project": "prj-0a0a0a0a0a0a",
+            "locator": {"kind": "turn", "conversation": "22222222-2222-4222-8222-222222222222", "turn": "turn-7"},
+            "title": "The torn sheet comes back twice",
+            "revision": null,
+            "latest": null,
+            "observed_at": 1000300,
+            "effective_at": null,
+            "coverage": {"state": "unavailable", "reason": "off"}
+          },
+          {
+            "id": "src-0d5349ab5ad60956",
+            "project": "prj-0a0a0a0a0a0a",
+            "locator": {"kind": "file", "path": "src/queue.ts"},
+            "title": "src/queue.ts",
+            "revision": "1111111111111111111111111111111111111111",
+            "latest": "2222222222222222222222222222222222222222",
+            "observed_at": 1000100,
+            "effective_at": null,
+            "coverage": {"state": "covered", "reason": null}
+          },
+          {
+            "id": "src-076cebb4762341f5",
+            "project": "prj-0a0a0a0a0a0a",
+            "locator": {"kind": "report", "run": "R0402-0a1b", "step": "S0"},
+            "title": "An older look at the queue",
+            "revision": null,
+            "latest": null,
+            "observed_at": 1000040,
+            "effective_at": null,
+            "coverage": {"state": "missing", "reason": "removed"}
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge-000000000001",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 1,
+            "from_id": "src-7e72ce5c25853cfc",
+            "to_id": "src-078e6cdc9b50628f",
+            "relation": "part_of",
+            "standing": "exact",
+            "basis": "stored_id",
+            "observed_at": 1000010,
+            "effective_at": null,
+            "actor": {"kind": "bridge"},
+            "reason": null,
+            "evidence": []
+          },
+          {
+            "id": "edge-000000000002",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 1,
+            "from_id": "src-0c261bbfc9d80ea5",
+            "to_id": "src-7e72ce5c25853cfc",
+            "relation": "part_of",
+            "standing": "exact",
+            "basis": "report_digest",
+            "observed_at": 1000100,
+            "effective_at": 1000090,
+            "actor": {"kind": "bridge"},
+            "reason": null,
+            "evidence": []
+          },
+          {
+            "id": "edge-000000000003",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 6,
+            "from_id": "src-4f7aa385f142232e",
+            "to_id": "src-72d051c5b7aa903b",
+            "relation": "part_of",
+            "standing": "exact",
+            "basis": "verified_merge",
+            "observed_at": 1000200,
+            "effective_at": null,
+            "actor": {"kind": "bridge"},
+            "reason": null,
+            "evidence": []
+          },
+          {
+            "id": "edge-000000000004",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 1,
+            "from_id": "src-72d051c5b7aa903b",
+            "to_id": "src-77d6997917511dd6",
+            "relation": "delivers",
+            "standing": "suggested",
+            "basis": "title_id",
+            "observed_at": 1000020,
+            "effective_at": null,
+            "actor": {"kind": "bridge"},
+            "reason": "The step's title starts with 1.2.",
+            "evidence": []
+          },
+          {
+            "id": "edge-000000000005",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 4,
+            "from_id": "result-000000000001",
+            "to_id": "decision-000000000002",
+            "relation": "settles",
+            "standing": "suggested",
+            "basis": "shared_terms",
+            "observed_at": 1000320,
+            "effective_at": null,
+            "actor": {"kind": "bridge"},
+            "reason": "Both say: fold, sheet.",
+            "evidence": []
+          },
+          {
+            "id": "edge-000000000006",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 10,
+            "from_id": "result-000000000002",
+            "to_id": "result-000000000001",
+            "relation": "follows",
+            "standing": "confirmed",
+            "basis": "operator",
+            "observed_at": 1000400,
+            "effective_at": null,
+            "actor": {"kind": "operator"},
+            "reason": null,
+            "evidence": ["src-0c261bbfc9d80ea5"]
+          },
+          {
+            "id": "edge-000000000007",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 11,
+            "from_id": "result-000000000001",
+            "to_id": "idea-000000000002",
+            "relation": "follows",
+            "standing": "exact",
+            "basis": "stored_id",
+            "observed_at": 1000100,
+            "effective_at": null,
+            "actor": {"kind": "bridge"},
+            "reason": null,
+            "evidence": []
+          },
+          {
+            "id": "edge-000000000008",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 11,
+            "from_id": "idea-000000000002",
+            "to_id": "result-000000000002",
+            "relation": "follows",
+            "standing": "exact",
+            "basis": "stored_id",
+            "observed_at": 1000250,
+            "effective_at": null,
+            "actor": {"kind": "bridge"},
+            "reason": null,
+            "evidence": []
+          },
+          {
+            "id": "edge-000000000009",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 7,
+            "from_id": "result-000000000002",
+            "to_id": "idea-000000000002",
+            "relation": "raises",
+            "standing": "exact",
+            "basis": "stored_id",
+            "observed_at": 1000250,
+            "effective_at": null,
+            "actor": {"kind": "bridge"},
+            "reason": null,
+            "evidence": []
+          },
+          {
+            "id": "edge-00000000000a",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 12,
+            "from_id": "result-000000000003",
+            "to_id": "result-000000000001",
+            "relation": "contradicts",
+            "standing": "suggested",
+            "basis": "proposed",
+            "observed_at": 1000320,
+            "effective_at": null,
+            "actor": {"kind": "session", "lineage": "22222222-2222-4222-8222-222222222222", "name": "folder-queue"},
+            "reason": "A torn sheet waits, so there is something to batch.",
+            "evidence": []
+          }
+        ],
+        "absent": [],
+        "coverage": [
+          {"kind": "run", "state": "covered", "reason": null},
+          {"kind": "step", "state": "covered", "reason": null},
+          {"kind": "report", "state": "covered", "reason": null},
+          {"kind": "merge", "state": "covered", "reason": null},
+          {"kind": "decision", "state": "partial", "reason": "older_unread"},
+          {"kind": "plan_step", "state": "partial", "reason": "limit"},
+          {"kind": "turn", "state": "unavailable", "reason": "off"},
+          {"kind": "file", "state": "covered", "reason": null}
+        ],
+        "next_before": 3
+      }
+    },
+    {
+      "note": "Its older page, of the same revision",
+      "request": {"op": "select", "project": "prj-0a0a0a0a0a0a", "ref": "src-078e6cdc9b50628f", "known_at": null, "limit": 6, "rev": 12, "before": 3},
+      "status": 200,
+      "reply": {
+        "project": {"id": "prj-0a0a0a0a0a0a", "label": "Paper boats"},
+        "selection": {"project": "prj-0a0a0a0a0a0a", "ref": "src-078e6cdc9b50628f", "known_at": null},
+        "rev": 12,
+        "read_at": 1001000,
+        "records": [
+          {
+            "id": "result-000000000004",
+            "kind": "result",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 2,
+            "title": "Name the press in its log",
+            "observed_at": 1000060,
+            "effective_at": null,
+            "actor": {"kind": "unknown"},
+            "scope": null,
+            "reason": null,
+            "revisit": null,
+            "evidence": ["src-7e72ce5c25853cfc"],
+            "proof": {"kind": "merge", "head": "4444444444444444444444444444444444444444", "commit": null, "pr": null, "by_hand": true},
+            "outcome": null,
+            "limits": null
+          }
+        ],
+        "sources": [
+          {
+            "id": "src-078e6cdc9b50628f",
+            "project": "prj-0a0a0a0a0a0a",
+            "locator": {"kind": "run", "run": "R0402-0a1b"},
+            "title": "Folding queue",
+            "revision": null,
+            "latest": null,
+            "observed_at": 1000000,
+            "effective_at": null,
+            "coverage": {"state": "covered", "reason": null}
+          },
+          {
+            "id": "src-7e72ce5c25853cfc",
+            "project": "prj-0a0a0a0a0a0a",
+            "locator": {"kind": "step", "run": "R0402-0a1b", "step": "S1"},
+            "title": "Measure the folding queue",
+            "revision": null,
+            "latest": null,
+            "observed_at": 1000010,
+            "effective_at": null,
+            "coverage": {"state": "covered", "reason": null}
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge-00000000000b",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 5,
+            "from_id": "idea-000000000001",
+            "to_id": "result-000000000004",
+            "relation": "follows",
+            "standing": "confirmed",
+            "basis": "operator",
+            "observed_at": 1000130,
+            "effective_at": null,
+            "actor": {"kind": "operator"},
+            "reason": null,
+            "evidence": []
+          }
+        ],
+        "absent": [{"id": "idea-000000000001", "state": "elsewhere", "reason": null}],
+        "coverage": [
+          {"kind": "run", "state": "covered", "reason": null},
+          {"kind": "step", "state": "covered", "reason": null},
+          {"kind": "report", "state": "covered", "reason": null},
+          {"kind": "merge", "state": "covered", "reason": null},
+          {"kind": "decision", "state": "covered", "reason": null},
+          {"kind": "plan_step", "state": "covered", "reason": null},
+          {"kind": "turn", "state": "unavailable", "reason": "off"},
+          {"kind": "file", "state": "covered", "reason": null}
+        ],
+        "next_before": null
+      }
+    },
+    {
+      "note": "An idea as it stood before the merge was known",
+      "request": {"op": "select", "project": "prj-0a0a0a0a0a0a", "ref": "idea-000000000001", "known_at": 1000160},
+      "status": 200,
+      "reply": {
+        "project": {"id": "prj-0a0a0a0a0a0a", "label": "Paper boats"},
+        "selection": {"project": "prj-0a0a0a0a0a0a", "ref": "idea-000000000001", "known_at": 1000160},
+        "rev": 12,
+        "read_at": 1001000,
+        "records": [
+          {
+            "id": "idea-000000000001",
+            "kind": "idea",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 4,
+            "title": "Batch the folds before the press",
+            "observed_at": 1000120,
+            "effective_at": null,
+            "actor": {"kind": "operator"},
+            "scope": {
+              "paths": ["src/queue.ts"],
+              "revision": "1111111111111111111111111111111111111111",
+              "conditions": "One press, forty sheets, a warm machine."
+            },
+            "reason": "The report found nothing to batch.",
+            "revisit": "A press that takes more than one sheet.",
+            "evidence": ["src-7e72ce5c25853cfc"],
+            "state": "parked",
+            "detail": null,
+            "test": "Count the folds that wait at each press.",
+            "owner": null,
+            "origin": "src-7e72ce5c25853cfc"
+          },
+          {
+            "id": "result-000000000001",
+            "kind": "result",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 3,
+            "title": "What the folding queue waits for",
+            "observed_at": 1000100,
+            "effective_at": 1000090,
+            "actor": {"kind": "session", "lineage": "11111111-1111-4111-8111-111111111111", "name": "folder-tests"},
+            "scope": {
+              "paths": ["src/queue.ts"],
+              "revision": "1111111111111111111111111111111111111111",
+              "conditions": "One press, forty sheets, a warm machine."
+            },
+            "reason": "In 39 of 40 folds there was nothing left to batch.",
+            "revisit": "A press that takes more than one sheet.",
+            "evidence": ["src-0c261bbfc9d80ea5", "src-0d5349ab5ad60956"],
+            "proof": {"kind": "report", "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "commit": null},
+            "outcome": "Batching the folds saves nothing here.",
+            "limits": "Only one press was measured."
+          }
+        ],
+        "sources": [
+          {
+            "id": "src-7e72ce5c25853cfc",
+            "project": "prj-0a0a0a0a0a0a",
+            "locator": {"kind": "step", "run": "R0402-0a1b", "step": "S1"},
+            "title": "Measure the folding queue",
+            "revision": null,
+            "latest": null,
+            "observed_at": 1000010,
+            "effective_at": null,
+            "coverage": {"state": "covered", "reason": null}
+          },
+          {
+            "id": "src-0c261bbfc9d80ea5",
+            "project": "prj-0a0a0a0a0a0a",
+            "locator": {"kind": "report", "run": "R0402-0a1b", "step": "S1"},
+            "title": "What the queue waits for",
+            "revision": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "latest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "observed_at": 1000100,
+            "effective_at": 1000090,
+            "coverage": {"state": "covered", "reason": null}
+          },
+          {
+            "id": "src-0d5349ab5ad60956",
+            "project": "prj-0a0a0a0a0a0a",
+            "locator": {"kind": "file", "path": "src/queue.ts"},
+            "title": "src/queue.ts",
+            "revision": "1111111111111111111111111111111111111111",
+            "latest": "2222222222222222222222222222222222222222",
+            "observed_at": 1000100,
+            "effective_at": null,
+            "coverage": {"state": "covered", "reason": null}
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge-00000000000c",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 4,
+            "from_id": "result-000000000001",
+            "to_id": "idea-000000000001",
+            "relation": "settles",
+            "standing": "confirmed",
+            "basis": "operator",
+            "observed_at": 1000120,
+            "effective_at": null,
+            "actor": {"kind": "operator"},
+            "reason": null,
+            "evidence": []
+          }
+        ],
+        "absent": [],
+        "coverage": [
+          {"kind": "run", "state": "covered", "reason": null},
+          {"kind": "step", "state": "covered", "reason": null},
+          {"kind": "report", "state": "covered", "reason": null},
+          {"kind": "merge", "state": "missing", "reason": "none_recorded"},
+          {"kind": "decision", "state": "covered", "reason": null},
+          {"kind": "plan_step", "state": "covered", "reason": null},
+          {"kind": "turn", "state": "covered", "reason": null},
+          {"kind": "file", "state": "covered", "reason": null}
+        ],
+        "next_before": null
+      }
+    },
+    {
+      "note": "The whole project, with every place for an answer read",
+      "request": {"op": "select", "project": "prj-0a0a0a0a0a0a", "ref": null, "known_at": null},
+      "status": 200,
+      "reply": {
+        "project": {"id": "prj-0a0a0a0a0a0a", "label": "Paper boats"},
+        "selection": {"project": "prj-0a0a0a0a0a0a", "ref": null, "known_at": null},
+        "rev": 12,
+        "read_at": 1001000,
+        "records": [
+          {
+            "id": "decision-000000000002",
+            "kind": "decision",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 9,
+            "title": "May a torn sheet be thrown away?",
+            "observed_at": 1000310,
+            "effective_at": null,
+            "actor": {"kind": "session", "lineage": "22222222-2222-4222-8222-222222222222", "name": "folder-queue"},
+            "scope": null,
+            "reason": null,
+            "revisit": null,
+            "evidence": ["src-2ddebe61a9640449"],
+            "state": "asked",
+            "detail": "It is tried again now.\nEach try takes a minute.",
+            "answer": null
+          },
+          {
+            "id": "idea-000000000002",
+            "kind": "idea",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 7,
+            "title": "Can a fold be skipped when the sheet did not change?",
+            "observed_at": 1000250,
+            "effective_at": null,
+            "actor": {"kind": "operator"},
+            "scope": null,
+            "reason": null,
+            "revisit": null,
+            "evidence": ["result-000000000002"],
+            "state": "open",
+            "detail": "Two presses of one sheet look the same.",
+            "test": "Press one sheet twice and compare the two folds.",
+            "owner": "The night shift",
+            "origin": "src-72d051c5b7aa903b"
+          },
+          {
+            "id": "result-000000000001",
+            "kind": "result",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 3,
+            "title": "What the folding queue waits for",
+            "observed_at": 1000100,
+            "effective_at": 1000090,
+            "actor": {"kind": "session", "lineage": "11111111-1111-4111-8111-111111111111", "name": "folder-tests"},
+            "scope": {
+              "paths": ["src/queue.ts"],
+              "revision": "1111111111111111111111111111111111111111",
+              "conditions": "One press, forty sheets, a warm machine."
+            },
+            "reason": "In 39 of 40 folds there was nothing left to batch.",
+            "revisit": "A press that takes more than one sheet.",
+            "evidence": ["src-0c261bbfc9d80ea5", "src-0d5349ab5ad60956"],
+            "proof": {"kind": "report", "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "commit": null},
+            "outcome": "Batching the folds saves nothing here.",
+            "limits": "Only one press was measured."
+          }
+        ],
+        "sources": [
+          {
+            "id": "src-72d051c5b7aa903b",
+            "project": "prj-0a0a0a0a0a0a",
+            "locator": {"kind": "step", "run": "R0402-0a1b", "step": "S2"},
+            "title": "1.2. Fold two sheets at once",
+            "revision": null,
+            "latest": null,
+            "observed_at": 1000020,
+            "effective_at": null,
+            "coverage": {"state": "covered", "reason": null}
+          },
+          {
+            "id": "src-2ddebe61a9640449",
+            "project": "prj-0a0a0a0a0a0a",
+            "locator": {"kind": "step", "run": "R0402-0a1b", "step": "S3"},
+            "title": "Retry a torn sheet",
+            "revision": null,
+            "latest": null,
+            "observed_at": 1000030,
+            "effective_at": null,
+            "coverage": {"state": "covered", "reason": null}
+          },
+          {
+            "id": "src-0c261bbfc9d80ea5",
+            "project": "prj-0a0a0a0a0a0a",
+            "locator": {"kind": "report", "run": "R0402-0a1b", "step": "S1"},
+            "title": "What the queue waits for",
+            "revision": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "latest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "observed_at": 1000100,
+            "effective_at": 1000090,
+            "coverage": {"state": "covered", "reason": null}
+          },
+          {
+            "id": "src-0d5349ab5ad60956",
+            "project": "prj-0a0a0a0a0a0a",
+            "locator": {"kind": "file", "path": "src/queue.ts"},
+            "title": "src/queue.ts",
+            "revision": "1111111111111111111111111111111111111111",
+            "latest": "2222222222222222222222222222222222222222",
+            "observed_at": 1000100,
+            "effective_at": null,
+            "coverage": {"state": "covered", "reason": null}
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge-00000000000d",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 11,
+            "from_id": "result-000000000001",
+            "to_id": "decision-000000000002",
+            "relation": "settles",
+            "standing": "confirmed",
+            "basis": "operator",
+            "observed_at": 1000500,
+            "effective_at": null,
+            "actor": {"kind": "operator"},
+            "reason": null,
+            "evidence": []
+          }
+        ],
+        "absent": [{"id": "result-000000000002", "state": "missing", "reason": "removed"}],
+        "coverage": [
+          {"kind": "run", "state": "covered", "reason": null},
+          {"kind": "step", "state": "covered", "reason": null},
+          {"kind": "report", "state": "covered", "reason": null},
+          {"kind": "merge", "state": "missing", "reason": "none_recorded"},
+          {"kind": "decision", "state": "covered", "reason": null},
+          {"kind": "plan_step", "state": "covered", "reason": null},
+          {"kind": "turn", "state": "covered", "reason": null},
+          {"kind": "file", "state": "covered", "reason": null}
+        ],
+        "next_before": null
+      }
+    },
+    {
+      "note": "The other project has a file at the same path",
+      "request": {"op": "select", "project": "prj-0b0b0b0b0b0b", "ref": null, "known_at": null},
+      "status": 200,
+      "reply": {
+        "project": {"id": "prj-0b0b0b0b0b0b", "label": "Kite shop"},
+        "selection": {"project": "prj-0b0b0b0b0b0b", "ref": null, "known_at": null},
+        "rev": 2,
+        "read_at": 1001000,
+        "records": [
+          {
+            "id": "decision-000000000009",
+            "kind": "decision",
+            "project": "prj-0b0b0b0b0b0b",
+            "rev": 2,
+            "title": "Is a kite sold with its string?",
+            "observed_at": 1000100,
+            "effective_at": null,
+            "actor": {"kind": "session", "lineage": "11111111-1111-4111-8111-111111111111", "name": "folder-tests"},
+            "scope": null,
+            "reason": null,
+            "revisit": null,
+            "evidence": ["src-8d5c2a67527453e2", "src-00000000000000ff"],
+            "state": "asked",
+            "detail": null,
+            "answer": null
+          },
+          {
+            "id": "idea-000000000009",
+            "kind": "idea",
+            "project": "prj-0b0b0b0b0b0b",
+            "rev": 1,
+            "title": "Do striped kites sell in the rain?",
+            "observed_at": 1000090,
+            "effective_at": null,
+            "actor": {"kind": "operator"},
+            "scope": null,
+            "reason": null,
+            "revisit": null,
+            "evidence": [],
+            "state": "open",
+            "detail": null,
+            "test": null,
+            "owner": null,
+            "origin": null
+          }
+        ],
+        "sources": [
+          {
+            "id": "src-8d5c2a67527453e2",
+            "project": "prj-0b0b0b0b0b0b",
+            "locator": {"kind": "file", "path": "src/queue.ts"},
+            "title": "src/queue.ts",
+            "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "latest": null,
+            "observed_at": 1000100,
+            "effective_at": null,
+            "coverage": {"state": "covered", "reason": null}
+          },
+          {
+            "id": "src-4a937044f1e1adf3",
+            "project": "prj-0b0b0b0b0b0b",
+            "locator": {"kind": "run", "run": "R0402-0c2d"},
+            "title": "Kite orders",
+            "revision": null,
+            "latest": null,
+            "observed_at": 1000000,
+            "effective_at": null,
+            "coverage": {"state": "covered", "reason": null}
+          }
+        ],
+        "edges": [],
+        "absent": [{"id": "src-00000000000000ff", "state": "unavailable", "reason": "no_scoped_read"}],
+        "coverage": [
+          {"kind": "run", "state": "covered", "reason": null},
+          {"kind": "step", "state": "unavailable", "reason": "no_scoped_read"},
+          {"kind": "report", "state": "unavailable", "reason": "no_scoped_read"},
+          {"kind": "merge", "state": "unavailable", "reason": "no_scoped_read"},
+          {"kind": "decision", "state": "unavailable", "reason": "not_checked"},
+          {"kind": "plan_step", "state": "covered", "reason": null},
+          {"kind": "turn", "state": "covered", "reason": null},
+          {"kind": "file", "state": "covered", "reason": null}
+        ],
+        "next_before": null
+      }
+    },
+    {
+      "note": "What was set aside",
+      "request": {"op": "select", "project": "prj-0a0a0a0a0a0a", "ref": "idea-000000000004", "known_at": null},
+      "status": 200,
+      "reply": {
+        "project": {"id": "prj-0a0a0a0a0a0a", "label": "Paper boats"},
+        "selection": {"project": "prj-0a0a0a0a0a0a", "ref": "idea-000000000004", "known_at": null},
+        "rev": 19,
+        "read_at": 1002000,
+        "records": [
+          {
+            "id": "idea-000000000004",
+            "kind": "idea",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 19,
+            "title": "Dry the sheet first",
+            "observed_at": 1001119,
+            "effective_at": null,
+            "actor": {"kind": "operator"},
+            "scope": {
+              "paths": ["src/queue.ts"],
+              "revision": "1111111111111111111111111111111111111111",
+              "conditions": "One press, forty sheets, a warm machine."
+            },
+            "reason": "Nobody folds wet sheets.",
+            "revisit": null,
+            "evidence": ["result-000000000001"],
+            "state": "declined",
+            "detail": "It tears less.",
+            "test": "Fold ten dry ones.",
+            "owner": null,
+            "origin": "src-674d458b5adda543"
+          }
+        ],
+        "sources": [
+          {
+            "id": "src-674d458b5adda543",
+            "project": "prj-0a0a0a0a0a0a",
+            "locator": {"kind": "turn", "conversation": "22222222-2222-4222-8222-222222222222", "turn": "turn-7"},
+            "title": "The torn sheet comes back twice",
+            "revision": null,
+            "latest": null,
+            "observed_at": 1000300,
+            "effective_at": null,
+            "coverage": {"state": "unavailable", "reason": "off"}
+          }
+        ],
+        "edges": [],
+        "absent": [{"id": "result-000000000001", "state": "elsewhere", "reason": null}],
+        "coverage": [
+          {"kind": "run", "state": "covered", "reason": null},
+          {"kind": "step", "state": "covered", "reason": null},
+          {"kind": "report", "state": "covered", "reason": null},
+          {"kind": "merge", "state": "covered", "reason": null},
+          {"kind": "decision", "state": "covered", "reason": null},
+          {"kind": "plan_step", "state": "covered", "reason": null},
+          {"kind": "turn", "state": "covered", "reason": null},
+          {"kind": "file", "state": "covered", "reason": null}
+        ],
+        "next_before": null
+      }
+    },
+    {
+      "note": "A project where nothing was ever recorded",
+      "request": {"op": "select", "project": "prj-0b0b0b0b0b0b", "ref": null, "known_at": 1000000},
+      "status": 200,
+      "reply": {
+        "project": {"id": "prj-0b0b0b0b0b0b", "label": "Kite shop"},
+        "selection": {"project": "prj-0b0b0b0b0b0b", "ref": null, "known_at": 1000000},
+        "rev": 0,
+        "read_at": 1000000,
+        "records": [],
+        "sources": [],
+        "edges": [],
+        "absent": [],
+        "coverage": [
+          {"kind": "run", "state": "missing", "reason": "none_recorded"},
+          {"kind": "step", "state": "missing", "reason": "none_recorded"},
+          {"kind": "report", "state": "missing", "reason": "none_recorded"},
+          {"kind": "merge", "state": "missing", "reason": "none_recorded"},
+          {"kind": "decision", "state": "missing", "reason": "none_recorded"},
+          {"kind": "plan_step", "state": "missing", "reason": "none_recorded"},
+          {"kind": "turn", "state": "missing", "reason": "none_recorded"},
+          {"kind": "file", "state": "missing", "reason": "none_recorded"}
+        ],
+        "next_before": null
+      }
+    },
+    {
+      "note": "A file that has changed since",
+      "request": {"op": "source", "project": "prj-0a0a0a0a0a0a", "source": "src-0d5349ab5ad60956"},
+      "status": 200,
+      "reply": {
+        "project": {"id": "prj-0a0a0a0a0a0a", "label": "Paper boats"},
+        "source": {
+          "id": "src-0d5349ab5ad60956",
+          "project": "prj-0a0a0a0a0a0a",
+          "locator": {"kind": "file", "path": "src/queue.ts"},
+          "title": "src/queue.ts",
+          "revision": "1111111111111111111111111111111111111111",
+          "latest": "2222222222222222222222222222222222222222",
+          "observed_at": 1000100,
+          "effective_at": null,
+          "coverage": {"state": "covered", "reason": null}
+        },
+        "excerpt": {"text": "export const queue = [];\n\tqueue.push(sheet);", "cut": true}
+      }
+    },
+    {
+      "note": "The file at the same path of the other project",
+      "request": {"op": "source", "project": "prj-0b0b0b0b0b0b", "source": "src-8d5c2a67527453e2"},
+      "status": 200,
+      "reply": {
+        "project": {"id": "prj-0b0b0b0b0b0b", "label": "Kite shop"},
+        "source": {
+          "id": "src-8d5c2a67527453e2",
+          "project": "prj-0b0b0b0b0b0b",
+          "locator": {"kind": "file", "path": "src/queue.ts"},
+          "title": "src/queue.ts",
+          "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "latest": null,
+          "observed_at": 1000100,
+          "effective_at": null,
+          "coverage": {"state": "covered", "reason": null}
+        },
+        "excerpt": {"text": "export const orders = [];", "cut": false}
+      }
+    },
+    {
+      "note": "A report that was removed",
+      "request": {"op": "source", "project": "prj-0a0a0a0a0a0a", "source": "src-076cebb4762341f5"},
+      "status": 200,
+      "reply": {
+        "project": {"id": "prj-0a0a0a0a0a0a", "label": "Paper boats"},
+        "source": {
+          "id": "src-076cebb4762341f5",
+          "project": "prj-0a0a0a0a0a0a",
+          "locator": {"kind": "report", "run": "R0402-0a1b", "step": "S0"},
+          "title": "An older look at the queue",
+          "revision": null,
+          "latest": null,
+          "observed_at": 1000040,
+          "effective_at": null,
+          "coverage": {"state": "missing", "reason": "removed"}
+        },
+        "excerpt": null
+      }
+    },
+    {
+      "note": "The history of an idea",
+      "request": {"op": "history", "project": "prj-0a0a0a0a0a0a", "record": "idea-000000000001", "limit": 3},
+      "status": 200,
+      "reply": {
+        "project": {"id": "prj-0a0a0a0a0a0a", "label": "Paper boats"},
+        "records": [
+          {
+            "id": "idea-000000000001",
+            "kind": "idea",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 4,
+            "title": "Batch the folds before the press",
+            "observed_at": 1000120,
+            "effective_at": null,
+            "actor": {"kind": "operator"},
+            "scope": {
+              "paths": ["src/queue.ts"],
+              "revision": "1111111111111111111111111111111111111111",
+              "conditions": "One press, forty sheets, a warm machine."
+            },
+            "reason": "The report found nothing to batch.",
+            "revisit": "A press that takes more than one sheet.",
+            "evidence": ["src-7e72ce5c25853cfc"],
+            "state": "parked",
+            "detail": null,
+            "test": "Count the folds that wait at each press.",
+            "owner": null,
+            "origin": "src-7e72ce5c25853cfc"
+          },
+          {
+            "id": "idea-000000000001",
+            "kind": "idea",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 2,
+            "title": "Batch the folds before the press",
+            "observed_at": 1000060,
+            "effective_at": null,
+            "actor": {"kind": "operator"},
+            "scope": null,
+            "reason": null,
+            "revisit": null,
+            "evidence": ["src-7e72ce5c25853cfc"],
+            "state": "open",
+            "detail": null,
+            "test": "Count the folds that wait at each press.",
+            "owner": null,
+            "origin": "src-7e72ce5c25853cfc"
+          },
+          {
+            "id": "idea-000000000001",
+            "kind": "idea",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 1,
+            "title": "Batch the folds before the press",
+            "observed_at": 1000050,
+            "effective_at": null,
+            "actor": {"kind": "session", "lineage": "11111111-1111-4111-8111-111111111111", "name": "folder-tests"},
+            "scope": null,
+            "reason": null,
+            "revisit": null,
+            "evidence": ["src-7e72ce5c25853cfc"],
+            "state": "proposed",
+            "detail": null,
+            "test": "Count the folds that wait at each press.",
+            "owner": null,
+            "origin": "src-7e72ce5c25853cfc"
+          }
+        ],
+        "next_before": 1
+      }
+    },
+    {
+      "note": "Its end",
+      "request": {"op": "history", "project": "prj-0a0a0a0a0a0a", "record": "idea-000000000001", "before": 1},
+      "status": 200,
+      "reply": {"project": {"id": "prj-0a0a0a0a0a0a", "label": "Paper boats"}, "records": [], "next_before": null}
+    },
+    {
+      "note": "The operator pins an idea",
+      "request": {
+        "op": "pin",
+        "press": "press-0001",
+        "project": "prj-0a0a0a0a0a0a",
+        "title": "Fold by weight?",
+        "detail": null,
+        "test": null,
+        "owner": null,
+        "origin": "src-078e6cdc9b50628f",
+        "scope": null,
+        "revisit": null,
+        "evidence": []
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "idea": {
+          "id": "idea-000000000003",
+          "kind": "idea",
+          "project": "prj-0a0a0a0a0a0a",
+          "rev": 13,
+          "title": "Fold by weight?",
+          "observed_at": 1001100,
+          "effective_at": null,
+          "actor": {"kind": "operator"},
+          "scope": null,
+          "reason": null,
+          "revisit": null,
+          "evidence": [],
+          "state": "open",
+          "detail": null,
+          "test": null,
+          "owner": null,
+          "origin": "src-078e6cdc9b50628f"
+        },
+        "replayed": false
+      }
+    },
+    {
+      "note": "The same press again keeps nothing twice",
+      "request": {
+        "op": "pin",
+        "press": "press-0001",
+        "project": "prj-0a0a0a0a0a0a",
+        "title": "Fold by weight?",
+        "detail": null,
+        "test": null,
+        "owner": null,
+        "origin": "src-078e6cdc9b50628f",
+        "scope": null,
+        "revisit": null,
+        "evidence": []
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "idea": {
+          "id": "idea-000000000003",
+          "kind": "idea",
+          "project": "prj-0a0a0a0a0a0a",
+          "rev": 13,
+          "title": "Fold by weight?",
+          "observed_at": 1001100,
+          "effective_at": null,
+          "actor": {"kind": "operator"},
+          "scope": null,
+          "reason": null,
+          "revisit": null,
+          "evidence": [],
+          "state": "open",
+          "detail": null,
+          "test": null,
+          "owner": null,
+          "origin": "src-078e6cdc9b50628f"
+        },
+        "replayed": true
+      }
+    },
+    {
+      "note": "A session proposes one",
+      "request": {
+        "op": "propose",
+        "press": "press-0002",
+        "project": "prj-0a0a0a0a0a0a",
+        "title": "Dry the sheet first",
+        "detail": "It tears less.",
+        "test": "Fold ten dry ones.",
+        "owner": null,
+        "origin": "src-674d458b5adda543",
+        "scope": null,
+        "revisit": null,
+        "evidence": ["src-674d458b5adda543"]
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "idea": {
+          "id": "idea-000000000004",
+          "kind": "idea",
+          "project": "prj-0a0a0a0a0a0a",
+          "rev": 14,
+          "title": "Dry the sheet first",
+          "observed_at": 1001110,
+          "effective_at": null,
+          "actor": {"kind": "session", "lineage": "22222222-2222-4222-8222-222222222222", "name": "folder-queue"},
+          "scope": null,
+          "reason": null,
+          "revisit": null,
+          "evidence": ["src-674d458b5adda543"],
+          "state": "proposed",
+          "detail": "It tears less.",
+          "test": "Fold ten dry ones.",
+          "owner": null,
+          "origin": "src-674d458b5adda543"
+        },
+        "replayed": false
+      }
+    },
+    {
+      "note": "The operator accepts it",
+      "request": {
+        "op": "decide",
+        "press": "press-0003",
+        "project": "prj-0a0a0a0a0a0a",
+        "idea": "idea-000000000004",
+        "if_rev": 14,
+        "decision": "accept",
+        "reason": null,
+        "scope": null,
+        "revisit": null,
+        "evidence": []
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "idea": {
+          "id": "idea-000000000004",
+          "kind": "idea",
+          "project": "prj-0a0a0a0a0a0a",
+          "rev": 15,
+          "title": "Dry the sheet first",
+          "observed_at": 1001115,
+          "effective_at": null,
+          "actor": {"kind": "operator"},
+          "scope": null,
+          "reason": null,
+          "revisit": null,
+          "evidence": ["src-674d458b5adda543"],
+          "state": "open",
+          "detail": "It tears less.",
+          "test": "Fold ten dry ones.",
+          "owner": null,
+          "origin": "src-674d458b5adda543"
+        },
+        "replayed": false
+      }
+    },
+    {
+      "note": "Parks it",
+      "request": {
+        "op": "decide",
+        "press": "press-0004",
+        "project": "prj-0a0a0a0a0a0a",
+        "idea": "idea-000000000004",
+        "if_rev": 15,
+        "decision": "park",
+        "reason": "The dryer is broken.",
+        "scope": null,
+        "revisit": "A new dryer.",
+        "evidence": []
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "idea": {
+          "id": "idea-000000000004",
+          "kind": "idea",
+          "project": "prj-0a0a0a0a0a0a",
+          "rev": 16,
+          "title": "Dry the sheet first",
+          "observed_at": 1001116,
+          "effective_at": null,
+          "actor": {"kind": "operator"},
+          "scope": null,
+          "reason": "The dryer is broken.",
+          "revisit": "A new dryer.",
+          "evidence": ["src-674d458b5adda543"],
+          "state": "parked",
+          "detail": "It tears less.",
+          "test": "Fold ten dry ones.",
+          "owner": null,
+          "origin": "src-674d458b5adda543"
+        },
+        "replayed": false
+      }
+    },
+    {
+      "note": "Settles it, on what a report found",
+      "request": {
+        "op": "decide",
+        "press": "press-0005",
+        "project": "prj-0a0a0a0a0a0a",
+        "idea": "idea-000000000004",
+        "if_rev": 16,
+        "decision": "settle",
+        "reason": "Dry sheets tear as often.",
+        "scope": {"paths": ["src/queue.ts"], "revision": "1111111111111111111111111111111111111111", "conditions": "One press, forty sheets, a warm machine."},
+        "revisit": null,
+        "evidence": ["result-000000000001"]
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "idea": {
+          "id": "idea-000000000004",
+          "kind": "idea",
+          "project": "prj-0a0a0a0a0a0a",
+          "rev": 17,
+          "title": "Dry the sheet first",
+          "observed_at": 1001117,
+          "effective_at": null,
+          "actor": {"kind": "operator"},
+          "scope": {
+            "paths": ["src/queue.ts"],
+            "revision": "1111111111111111111111111111111111111111",
+            "conditions": "One press, forty sheets, a warm machine."
+          },
+          "reason": "Dry sheets tear as often.",
+          "revisit": null,
+          "evidence": ["result-000000000001"],
+          "state": "settled",
+          "detail": "It tears less.",
+          "test": "Fold ten dry ones.",
+          "owner": null,
+          "origin": "src-674d458b5adda543"
+        },
+        "replayed": false
+      }
+    },
+    {
+      "note": "Opens it again",
+      "request": {
+        "op": "decide",
+        "press": "press-0006",
+        "project": "prj-0a0a0a0a0a0a",
+        "idea": "idea-000000000004",
+        "if_rev": 17,
+        "decision": "reopen",
+        "reason": null,
+        "scope": null,
+        "revisit": null,
+        "evidence": []
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "idea": {
+          "id": "idea-000000000004",
+          "kind": "idea",
+          "project": "prj-0a0a0a0a0a0a",
+          "rev": 18,
+          "title": "Dry the sheet first",
+          "observed_at": 1001118,
+          "effective_at": null,
+          "actor": {"kind": "operator"},
+          "scope": {
+            "paths": ["src/queue.ts"],
+            "revision": "1111111111111111111111111111111111111111",
+            "conditions": "One press, forty sheets, a warm machine."
+          },
+          "reason": null,
+          "revisit": null,
+          "evidence": ["result-000000000001"],
+          "state": "open",
+          "detail": "It tears less.",
+          "test": "Fold ten dry ones.",
+          "owner": null,
+          "origin": "src-674d458b5adda543"
+        },
+        "replayed": false
+      }
+    },
+    {
+      "note": "Declines it",
+      "request": {
+        "op": "decide",
+        "press": "press-0007",
+        "project": "prj-0a0a0a0a0a0a",
+        "idea": "idea-000000000004",
+        "if_rev": 18,
+        "decision": "decline",
+        "reason": "Nobody folds wet sheets.",
+        "scope": null,
+        "revisit": null,
+        "evidence": []
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "idea": {
+          "id": "idea-000000000004",
+          "kind": "idea",
+          "project": "prj-0a0a0a0a0a0a",
+          "rev": 19,
+          "title": "Dry the sheet first",
+          "observed_at": 1001119,
+          "effective_at": null,
+          "actor": {"kind": "operator"},
+          "scope": {
+            "paths": ["src/queue.ts"],
+            "revision": "1111111111111111111111111111111111111111",
+            "conditions": "One press, forty sheets, a warm machine."
+          },
+          "reason": "Nobody folds wet sheets.",
+          "revisit": null,
+          "evidence": ["result-000000000001"],
+          "state": "declined",
+          "detail": "It tears less.",
+          "test": "Fold ten dry ones.",
+          "owner": null,
+          "origin": "src-674d458b5adda543"
+        },
+        "replayed": false
+      }
+    },
+    {
+      "note": "Another page was faster",
+      "request": {
+        "op": "decide",
+        "press": "press-0008",
+        "project": "prj-0a0a0a0a0a0a",
+        "idea": "idea-000000000004",
+        "if_rev": 16,
+        "decision": "decline",
+        "reason": "Too slow.",
+        "scope": null,
+        "revisit": null,
+        "evidence": []
+      },
+      "status": 409,
+      "reply": {
+        "ok": false,
+        "code": "stale_rev",
+        "error": "The idea has changed since it was read.",
+        "current": {
+          "id": "idea-000000000004",
+          "kind": "idea",
+          "project": "prj-0a0a0a0a0a0a",
+          "rev": 19,
+          "title": "Dry the sheet first",
+          "observed_at": 1001119,
+          "effective_at": null,
+          "actor": {"kind": "operator"},
+          "scope": {
+            "paths": ["src/queue.ts"],
+            "revision": "1111111111111111111111111111111111111111",
+            "conditions": "One press, forty sheets, a warm machine."
+          },
+          "reason": "Nobody folds wet sheets.",
+          "revisit": null,
+          "evidence": ["result-000000000001"],
+          "state": "declined",
+          "detail": "It tears less.",
+          "test": "Fold ten dry ones.",
+          "owner": null,
+          "origin": "src-674d458b5adda543"
+        }
+      }
+    },
+    {
+      "note": "A decision that does not apply",
+      "request": {
+        "op": "decide",
+        "press": "press-0009",
+        "project": "prj-0a0a0a0a0a0a",
+        "idea": "idea-000000000004",
+        "if_rev": 19,
+        "decision": "accept",
+        "reason": null,
+        "scope": null,
+        "revisit": null,
+        "evidence": []
+      },
+      "status": 422,
+      "reply": {"ok": false, "code": "bad_transition", "error": "A declined idea cannot be accepted."}
+    },
+    {
+      "note": "A press used for something else",
+      "request": {
+        "op": "pin",
+        "press": "press-0001",
+        "project": "prj-0a0a0a0a0a0a",
+        "title": "Fold by size?",
+        "detail": null,
+        "test": null,
+        "owner": null,
+        "origin": "src-078e6cdc9b50628f",
+        "scope": null,
+        "revisit": null,
+        "evidence": []
+      },
+      "status": 409,
+      "reply": {"ok": false, "code": "press_conflict", "error": "This press was used for something else."}
+    },
+    {
+      "note": "A revision that is still to come",
+      "request": {"op": "select", "project": "prj-0a0a0a0a0a0a", "ref": null, "known_at": null, "rev": 900, "before": 3},
+      "status": 409,
+      "reply": {"ok": false, "code": "ahead", "error": "The project has no such revision yet."}
+    },
+    {
+      "note": "A time that is still to come",
+      "request": {"op": "select", "project": "prj-0a0a0a0a0a0a", "ref": null, "known_at": 9000000},
+      "status": 409,
+      "reply": {"ok": false, "code": "ahead", "error": "That time is still to come."}
+    },
+    {
+      "note": "A source of the other project is no source of this one",
+      "request": {"op": "source", "project": "prj-0a0a0a0a0a0a", "source": "src-8d5c2a67527453e2"},
+      "status": 422,
+      "reply": {"ok": false, "code": "unknown_ref", "error": "This project has no such source."}
+    },
+    {
+      "note": "A project that is not enrolled",
+      "request": {"op": "source", "project": "prj-0c0c0c0c0c0c", "source": "src-8d5c2a67527453e2"},
+      "status": 422,
+      "reply": {"ok": false, "code": "unknown_project", "error": "No such project."}
+    },
+    {
+      "note": "A pin with no decision secret",
+      "request": {
+        "op": "pin",
+        "press": "press-0010",
+        "project": "prj-0a0a0a0a0a0a",
+        "title": "Fold by weight?",
+        "detail": null,
+        "test": null,
+        "owner": null,
+        "origin": "src-078e6cdc9b50628f",
+        "scope": null,
+        "revisit": null,
+        "evidence": []
+      },
+      "status": 403,
+      "reply": {"ok": false, "code": "not_operator", "error": "Only the operator pins an idea."}
+    },
+    {
+      "note": "A proposal from no session's pane",
+      "request": {
+        "op": "propose",
+        "press": "press-0011",
+        "project": "prj-0a0a0a0a0a0a",
+        "title": "Fold by weight?",
+        "detail": null,
+        "test": null,
+        "owner": null,
+        "origin": "src-078e6cdc9b50628f",
+        "scope": null,
+        "revisit": null,
+        "evidence": []
+      },
+      "status": 403,
+      "reply": {"ok": false, "code": "no_session", "error": "No session asks this."}
+    },
+    {"note": "The switch is off", "request": {"op": "projects"}, "status": 503, "reply": {"ok": false, "code": "off", "error": "PROJECT MAP is off."}},
+    {
+      "note": "There is no room",
+      "request": {
+        "op": "pin",
+        "press": "press-0012",
+        "project": "prj-0a0a0a0a0a0a",
+        "title": "Fold by weight?",
+        "detail": null,
+        "test": null,
+        "owner": null,
+        "origin": "src-078e6cdc9b50628f",
+        "scope": null,
+        "revisit": null,
+        "evidence": []
+      },
+      "status": 507,
+      "reply": {"ok": false, "code": "full", "error": "The project holds all it can."}
+    }
+  ],
+  "standings": [
+    {
+      "why": "A declined idea waits for nobody",
+      "reply": "What was set aside",
+      "record": "idea-000000000004",
+      "standing": "dropped",
+      "gaps": [{"id": "result-000000000001", "state": "elsewhere", "reason": null}],
+      "can_settle": false
+    },
+    {
+      "why": "The inbox was read in part, so nobody can say that it is open",
+      "reply": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "record": "decision-000000000002",
+      "standing": "unknown",
+      "gaps": [],
+      "can_settle": false
+    },
+    {
+      "why": "An idea is not known to be open either",
+      "reply": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "record": "idea-000000000002",
+      "standing": "unknown",
+      "gaps": [],
+      "can_settle": false
+    },
+    {
+      "why": "Answered by the operator, with a scope and a reason",
+      "reply": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "record": "decision-000000000001",
+      "standing": "settled",
+      "gaps": [],
+      "can_settle": true
+    },
+    {
+      "why": "A report with no commit can settle",
+      "reply": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "record": "result-000000000001",
+      "standing": null,
+      "gaps": [],
+      "can_settle": true
+    },
+    {
+      "why": "A merge alone settles nothing",
+      "reply": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "record": "result-000000000002",
+      "standing": null,
+      "gaps": [],
+      "can_settle": false
+    },
+    {
+      "why": "A claim with one source that is off and one that is gone",
+      "reply": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "record": "result-000000000003",
+      "standing": null,
+      "gaps": [
+        {"id": "src-674d458b5adda543", "state": "unavailable", "reason": "off"},
+        {"id": "src-076cebb4762341f5", "state": "missing", "reason": "removed"}
+      ],
+      "can_settle": false
+    },
+    {
+      "why": "An asked decision that a scoped result settles",
+      "reply": "The whole project, with every place for an answer read",
+      "record": "decision-000000000002",
+      "standing": "settled",
+      "gaps": [],
+      "can_settle": false
+    },
+    {
+      "why": "An open question with a piece of evidence missing: the two are said apart",
+      "reply": "The whole project, with every place for an answer read",
+      "record": "idea-000000000002",
+      "standing": "open",
+      "gaps": [{"id": "result-000000000002", "state": "missing", "reason": "removed"}],
+      "can_settle": false
+    },
+    {
+      "why": "No link settles an idea, but a parked one still waits",
+      "reply": "An idea as it stood before the merge was known",
+      "record": "idea-000000000001",
+      "standing": "open",
+      "gaps": [],
+      "can_settle": false
+    },
+    {
+      "why": "Nobody could look for an answer",
+      "reply": "The other project has a file at the same path",
+      "record": "decision-000000000009",
+      "standing": "unknown",
+      "gaps": [{"id": "src-00000000000000ff", "state": "unavailable", "reason": "no_scoped_read"}],
+      "can_settle": false
+    }
+  ],
+  "accepted": [
+    {
+      "why": "The largest page",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "request",
+      "at": ["limit"],
+      "value": 100
+    },
+    {"why": "Parked until nobody knows when", "step": "Parks it", "of": "request", "at": ["revisit"], "value": null},
+    {"why": "Accepted with a reason", "step": "The operator accepts it", "of": "request", "at": ["reason"], "value": "It is cheap to try."},
+    {
+      "why": "A title at its length, in characters of four bytes",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["title"],
+      "repeat": ["\ud83d\udea2", 200]
+    },
+    {
+      "why": "Text at its length, with line breaks and tabs",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["detail"],
+      "repeat": ["a\t\r\n", 500]
+    },
+    {
+      "why": "Text from right to left",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["detail"],
+      "value": "\u05e1\u05d9\u05e8\u05ea \u05e0\u05d9\u05d9\u05e8"
+    },
+    {
+      "why": "A path: README.md",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "value": {"paths": ["README.md"], "revision": "1111111111111111111111111111111111111111", "conditions": "One press, forty sheets, a warm machine."}
+    },
+    {
+      "why": "A path: .github/ci.yml",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "value": {"paths": [".github/ci.yml"], "revision": "1111111111111111111111111111111111111111", "conditions": "One press, forty sheets, a warm machine."}
+    },
+    {
+      "why": "A path: src/a..b/[id].ts",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "value": {
+        "paths": ["src/a..b/[id].ts"],
+        "revision": "1111111111111111111111111111111111111111",
+        "conditions": "One press, forty sheets, a warm machine."
+      }
+    },
+    {
+      "why": "A path: src/a b.ts",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "value": {"paths": ["src/a b.ts"], "revision": "1111111111111111111111111111111111111111", "conditions": "One press, forty sheets, a warm machine."}
+    },
+    {
+      "why": "A path: src/...",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "value": {"paths": ["src/..."], "revision": "1111111111111111111111111111111111111111", "conditions": "One press, forty sheets, a warm machine."}
+    },
+    {
+      "why": "A path: docs/\u00fc.md",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "value": {"paths": ["docs/\u00fc.md"], "revision": "1111111111111111111111111111111111111111", "conditions": "One press, forty sheets, a warm machine."}
+    },
+    {
+      "why": "A report with its commit",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 5, "proof", "commit"],
+      "value": "1111111111111111111111111111111111111111"
+    },
+    {
+      "why": "A claim with no pull request",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 1, "proof", "pr"],
+      "value": null
+    },
+    {
+      "why": "A claim that names none",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 1, "evidence"],
+      "value": []
+    },
+    {
+      "why": "Known as it happened",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 3, "effective_at"],
+      "value": 1000200
+    },
+    {
+      "why": "The last page",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["next_before"],
+      "value": null
+    },
+    {
+      "why": "What a removed report was when it was cited",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["sources", 10, "revision"],
+      "value": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    {
+      "why": "Nobody can tell what it is at now",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["sources", 4, "latest"],
+      "value": null
+    },
+    {"why": "A source with no words to show", "step": "A file that has changed since", "of": "reply", "at": ["excerpt"], "value": null},
+    {
+      "why": "Missing where it was unavailable",
+      "step": "The other project has a file at the same path",
+      "of": "reply",
+      "at": ["absent", 0],
+      "value": {"id": "src-00000000000000ff", "state": "missing", "reason": "removed"}
+    },
+    {
+      "why": "A guess that goes round",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 2],
+      "value": {
+        "id": "edge-0000000000aa",
+        "project": "prj-0a0a0a0a0a0a",
+        "rev": 1,
+        "from_id": "src-078e6cdc9b50628f",
+        "to_id": "src-7e72ce5c25853cfc",
+        "relation": "part_of",
+        "standing": "suggested",
+        "basis": "ambiguous",
+        "observed_at": 1000010,
+        "effective_at": null,
+        "actor": {"kind": "bridge"},
+        "reason": null,
+        "evidence": []
+      }
+    },
+    {
+      "why": "Three results, each newer than the last",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges"],
+      "value": [
+        {
+          "id": "edge-000000000001",
+          "project": "prj-0a0a0a0a0a0a",
+          "rev": 10,
+          "from_id": "result-000000000002",
+          "to_id": "result-000000000001",
+          "relation": "replaces",
+          "standing": "confirmed",
+          "basis": "operator",
+          "observed_at": 1000400,
+          "effective_at": null,
+          "actor": {"kind": "operator"},
+          "reason": null,
+          "evidence": ["src-0c261bbfc9d80ea5"]
+        },
+        {
+          "id": "edge-000000000002",
+          "project": "prj-0a0a0a0a0a0a",
+          "rev": 10,
+          "from_id": "result-000000000001",
+          "to_id": "result-000000000003",
+          "relation": "replaces",
+          "standing": "confirmed",
+          "basis": "operator",
+          "observed_at": 1000400,
+          "effective_at": null,
+          "actor": {"kind": "operator"},
+          "reason": null,
+          "evidence": ["src-0c261bbfc9d80ea5"]
+        },
+        {
+          "id": "edge-000000000003",
+          "project": "prj-0a0a0a0a0a0a",
+          "rev": 10,
+          "from_id": "result-000000000002",
+          "to_id": "result-000000000003",
+          "relation": "replaces",
+          "standing": "confirmed",
+          "basis": "operator",
+          "observed_at": 1000400,
+          "effective_at": null,
+          "actor": {"kind": "operator"},
+          "reason": null,
+          "evidence": ["src-0c261bbfc9d80ea5"]
+        }
+      ]
+    },
+    {
+      "why": "A branch that an answer closes",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 5],
+      "value": {
+        "id": "edge-000000000006",
+        "project": "prj-0a0a0a0a0a0a",
+        "rev": 10,
+        "from_id": "decision-000000000001",
+        "to_id": "idea-000000000002",
+        "relation": "settles",
+        "standing": "confirmed",
+        "basis": "operator",
+        "observed_at": 1000400,
+        "effective_at": null,
+        "actor": {"kind": "operator"},
+        "reason": null,
+        "evidence": ["src-0c261bbfc9d80ea5"]
+      }
+    }
+  ],
+  "refused": [
+    {
+      "why": "A pin that says its own actor",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["actor"],
+      "refused_at": "request",
+      "value": {"kind": "operator"}
+    },
+    {
+      "why": "A pin that says its own author",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["author"],
+      "refused_at": "request",
+      "value": {"kind": "session", "lineage": "11111111-1111-4111-8111-111111111111", "name": "folder-tests"}
+    },
+    {
+      "why": "A pin that says its own lineage",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["lineage"],
+      "refused_at": "request",
+      "value": "11111111-1111-4111-8111-111111111111"
+    },
+    {
+      "why": "A pin that says its own state",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["state"],
+      "refused_at": "request",
+      "value": "settled"
+    },
+    {
+      "why": "A pin that says its own id",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["id"],
+      "refused_at": "request",
+      "value": "idea-000000000003"
+    },
+    {
+      "why": "A decision that says who decided",
+      "step": "Settles it, on what a report found",
+      "of": "request",
+      "at": ["actor"],
+      "refused_at": "request",
+      "value": {"kind": "operator"}
+    },
+    {
+      "why": "A read for somebody else's eyes",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "request",
+      "at": ["session"],
+      "refused_at": "request",
+      "value": "folder-tests"
+    },
+    {
+      "why": "No such op",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "request",
+      "at": ["op"],
+      "refused_at": "request.op",
+      "value": "merge"
+    },
+    {
+      "why": "No op",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "request",
+      "at": ["op"],
+      "refused_at": "request.op",
+      "absent": true
+    },
+    {
+      "why": "A project by its name",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "request",
+      "at": ["project"],
+      "refused_at": "request.project",
+      "value": "Paper boats"
+    },
+    {
+      "why": "No project",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "request",
+      "at": ["project"],
+      "refused_at": "request.project",
+      "absent": true
+    },
+    {
+      "why": "A selection that leaves its time out",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "request",
+      "at": ["known_at"],
+      "refused_at": "request.known_at",
+      "absent": true
+    },
+    {
+      "why": "A selection by a path",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "request",
+      "at": ["ref"],
+      "refused_at": "request.ref",
+      "value": "src/queue.ts"
+    },
+    {
+      "why": "A page of none",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "request",
+      "at": ["limit"],
+      "refused_at": "request.limit",
+      "value": 0
+    },
+    {
+      "why": "A page past the bound",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "request",
+      "at": ["limit"],
+      "refused_at": "request.limit",
+      "value": 101
+    },
+    {
+      "why": "A further page of no revision",
+      "step": "Its older page, of the same revision",
+      "of": "request",
+      "at": ["rev"],
+      "refused_at": "request.before",
+      "absent": true
+    },
+    {
+      "why": "A page from after its revision",
+      "step": "Its older page, of the same revision",
+      "of": "request",
+      "at": ["before"],
+      "refused_at": "request.before",
+      "value": 13
+    },
+    {
+      "why": "A revision past what a number holds",
+      "step": "Its older page, of the same revision",
+      "of": "request",
+      "at": ["rev"],
+      "refused_at": "request.rev",
+      "value": 9007199254740992
+    },
+    {"why": "Revision 0", "step": "Its older page, of the same revision", "of": "request", "at": ["rev"], "refused_at": "request.rev", "value": 0},
+    {
+      "why": "A revision that is true",
+      "step": "Its older page, of the same revision",
+      "of": "request",
+      "at": ["rev"],
+      "refused_at": "request.rev",
+      "value": true
+    },
+    {
+      "why": "Half a second",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "request",
+      "at": ["known_at"],
+      "refused_at": "request.known_at",
+      "value": 1.5
+    },
+    {
+      "why": "A time before time",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "request",
+      "at": ["known_at"],
+      "refused_at": "request.known_at",
+      "value": -1
+    },
+    {
+      "why": "The history of a source",
+      "step": "The history of an idea",
+      "of": "request",
+      "at": ["record"],
+      "refused_at": "request.record",
+      "value": "src-078e6cdc9b50628f"
+    },
+    {
+      "why": "A decision about a result",
+      "step": "Settles it, on what a report found",
+      "of": "request",
+      "at": ["idea"],
+      "refused_at": "request.idea",
+      "value": "result-000000000001"
+    },
+    {"why": "A short press", "step": "The operator pins an idea", "of": "request", "at": ["press"], "refused_at": "request.press", "value": "p-1"},
+    {
+      "why": "Settled with no reason",
+      "step": "Settles it, on what a report found",
+      "of": "request",
+      "at": ["reason"],
+      "refused_at": "request.reason",
+      "value": null
+    },
+    {
+      "why": "Settled nowhere",
+      "step": "Settles it, on what a report found",
+      "of": "request",
+      "at": ["scope"],
+      "refused_at": "request.scope",
+      "value": null
+    },
+    {"why": "Parked with no reason", "step": "Parks it", "of": "request", "at": ["reason"], "refused_at": "request.reason", "value": null},
+    {
+      "why": "Accepted, with something to wait for",
+      "step": "The operator accepts it",
+      "of": "request",
+      "at": ["revisit"],
+      "refused_at": "request.decision",
+      "value": "A new dryer."
+    },
+    {
+      "why": "Accepted, with new evidence",
+      "step": "The operator accepts it",
+      "of": "request",
+      "at": ["evidence"],
+      "refused_at": "request.decision",
+      "value": ["src-078e6cdc9b50628f"]
+    },
+    {
+      "why": "No such decision",
+      "step": "The operator accepts it",
+      "of": "request",
+      "at": ["decision"],
+      "refused_at": "request.decision",
+      "value": "merge"
+    },
+    {
+      "why": "Found in a record",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["origin"],
+      "refused_at": "request.origin",
+      "value": "result-000000000001"
+    },
+    {"why": "A blank title", "step": "The operator pins an idea", "of": "request", "at": ["title"], "refused_at": "request.title", "value": " \t"},
+    {
+      "why": "A title of two lines",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["title"],
+      "refused_at": "request.title",
+      "value": "Fold\nby weight?"
+    },
+    {
+      "why": "A title with room around it",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["title"],
+      "refused_at": "request.title",
+      "value": " Fold by weight?"
+    },
+    {
+      "why": "A title that is a number",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["title"],
+      "refused_at": "request.title",
+      "value": 7
+    },
+    {
+      "why": "A title past its length",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["title"],
+      "refused_at": "request.title",
+      "repeat": ["x", 201]
+    },
+    {
+      "why": "One more of them",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["title"],
+      "refused_at": "request.title",
+      "repeat": ["\ud83d\udea2", 201]
+    },
+    {
+      "why": "Text past its length",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["detail"],
+      "refused_at": "request.detail",
+      "repeat": ["\u00e9", 2001]
+    },
+    {
+      "why": "A terminal's escape",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["detail"],
+      "refused_at": "request.detail",
+      "value": "\u001b[2J"
+    },
+    {
+      "why": "A null character",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["detail"],
+      "refused_at": "request.detail",
+      "value": "a\u0000b"
+    },
+    {
+      "why": "Text that turns around",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["detail"],
+      "refused_at": "request.detail",
+      "value": "\u202egnihton sevorp tI"
+    },
+    {
+      "why": "Text in an isolate",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["detail"],
+      "refused_at": "request.detail",
+      "value": "a \u2066b\u2069"
+    },
+    {
+      "why": "Half a character",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["detail"],
+      "refused_at": "request.detail",
+      "value": "\ud83d"
+    },
+    {
+      "why": "A line separator in a title",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["title"],
+      "refused_at": "request.title",
+      "value": "a\u2028b"
+    },
+    {
+      "why": "A scope that says nothing",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "refused_at": "request.scope",
+      "value": {"paths": [], "revision": null, "conditions": null}
+    },
+    {
+      "why": "A path from elsewhere: \"/src/queue.ts\"",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "refused_at": "request.scope.paths.0",
+      "value": {"paths": ["/src/queue.ts"], "revision": "1111111111111111111111111111111111111111", "conditions": "One press, forty sheets, a warm machine."}
+    },
+    {
+      "why": "A path from elsewhere: \"~/queue.ts\"",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "refused_at": "request.scope.paths.0",
+      "value": {"paths": ["~/queue.ts"], "revision": "1111111111111111111111111111111111111111", "conditions": "One press, forty sheets, a warm machine."}
+    },
+    {
+      "why": "A path from elsewhere: \"C:/queue.ts\"",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "refused_at": "request.scope.paths.0",
+      "value": {"paths": ["C:/queue.ts"], "revision": "1111111111111111111111111111111111111111", "conditions": "One press, forty sheets, a warm machine."}
+    },
+    {
+      "why": "A path from elsewhere: \"../queue.ts\"",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "refused_at": "request.scope.paths.0",
+      "value": {"paths": ["../queue.ts"], "revision": "1111111111111111111111111111111111111111", "conditions": "One press, forty sheets, a warm machine."}
+    },
+    {
+      "why": "A path from elsewhere: \"src/../queue.ts\"",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "refused_at": "request.scope.paths.0",
+      "value": {"paths": ["src/../queue.ts"], "revision": "1111111111111111111111111111111111111111", "conditions": "One press, forty sheets, a warm machine."}
+    },
+    {
+      "why": "A path from elsewhere: \"src//queue.ts\"",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "refused_at": "request.scope.paths.0",
+      "value": {"paths": ["src//queue.ts"], "revision": "1111111111111111111111111111111111111111", "conditions": "One press, forty sheets, a warm machine."}
+    },
+    {
+      "why": "A path from elsewhere: \"src/\"",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "refused_at": "request.scope.paths.0",
+      "value": {"paths": ["src/"], "revision": "1111111111111111111111111111111111111111", "conditions": "One press, forty sheets, a warm machine."}
+    },
+    {
+      "why": "A path from elsewhere: \"./src\"",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "refused_at": "request.scope.paths.0",
+      "value": {"paths": ["./src"], "revision": "1111111111111111111111111111111111111111", "conditions": "One press, forty sheets, a warm machine."}
+    },
+    {
+      "why": "A path from elsewhere: \".\"",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "refused_at": "request.scope.paths.0",
+      "value": {"paths": ["."], "revision": "1111111111111111111111111111111111111111", "conditions": "One press, forty sheets, a warm machine."}
+    },
+    {
+      "why": "A path from elsewhere: \"src\\\\queue.ts\"",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "refused_at": "request.scope.paths.0",
+      "value": {"paths": ["src\\queue.ts"], "revision": "1111111111111111111111111111111111111111", "conditions": "One press, forty sheets, a warm machine."}
+    },
+    {
+      "why": "A path from elsewhere: \"src/queue.ts\\n\"",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "refused_at": "request.scope.paths.0",
+      "value": {"paths": ["src/queue.ts\n"], "revision": "1111111111111111111111111111111111111111", "conditions": "One press, forty sheets, a warm machine."}
+    },
+    {
+      "why": "A path from elsewhere: \"\"",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "refused_at": "request.scope.paths.0",
+      "value": {"paths": [""], "revision": "1111111111111111111111111111111111111111", "conditions": "One press, forty sheets, a warm machine."}
+    },
+    {
+      "why": "A path twice",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "refused_at": "request.scope.paths",
+      "value": {"paths": ["a", "a"], "revision": "1111111111111111111111111111111111111111", "conditions": "One press, forty sheets, a warm machine."}
+    },
+    {
+      "why": "Too many paths",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "refused_at": "request.scope.paths",
+      "value": {
+        "paths": ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10", "p11", "p12", "p13", "p14", "p15", "p16", "p17", "p18", "p19", "p20"],
+        "revision": "1111111111111111111111111111111111111111",
+        "conditions": "One press, forty sheets, a warm machine."
+      }
+    },
+    {
+      "why": "A branch for a commit",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "refused_at": "request.scope.revision",
+      "value": {"paths": ["src/queue.ts"], "revision": "main", "conditions": "One press, forty sheets, a warm machine."}
+    },
+    {
+      "why": "A scope of another shape",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["scope"],
+      "refused_at": "request.scope",
+      "value": {
+        "paths": ["src/queue.ts"],
+        "revision": "1111111111111111111111111111111111111111",
+        "conditions": "One press, forty sheets, a warm machine.",
+        "project": "prj-0b0b0b0b0b0b"
+      }
+    },
+    {
+      "why": "Too much evidence",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["evidence"],
+      "refused_at": "request.evidence",
+      "value": [
+        "src-0000000000000000",
+        "src-0000000000000001",
+        "src-0000000000000002",
+        "src-0000000000000003",
+        "src-0000000000000004",
+        "src-0000000000000005",
+        "src-0000000000000006",
+        "src-0000000000000007",
+        "src-0000000000000008",
+        "src-0000000000000009",
+        "src-000000000000000a",
+        "src-000000000000000b",
+        "src-000000000000000c",
+        "src-000000000000000d",
+        "src-000000000000000e",
+        "src-000000000000000f",
+        "src-0000000000000010",
+        "src-0000000000000011",
+        "src-0000000000000012",
+        "src-0000000000000013",
+        "src-0000000000000014"
+      ]
+    },
+    {
+      "why": "Evidence twice",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["evidence"],
+      "refused_at": "request.evidence",
+      "value": ["src-078e6cdc9b50628f", "src-078e6cdc9b50628f"]
+    },
+    {
+      "why": "Evidence that is an edge",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["evidence"],
+      "refused_at": "request.evidence.0",
+      "value": ["edge-000000000001"]
+    },
+    {
+      "why": "Evidence that is not a list",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["evidence"],
+      "refused_at": "request.evidence",
+      "value": "src-078e6cdc9b50628f"
+    },
+    {
+      "why": "A field from an object's prototype",
+      "step": "The operator pins an idea",
+      "of": "request",
+      "at": ["constructor"],
+      "refused_at": "request",
+      "value": 1
+    },
+    {
+      "why": "An answer that a session gave",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 4, "actor"],
+      "refused_at": "reply.records.4.actor",
+      "value": {"kind": "session", "lineage": "11111111-1111-4111-8111-111111111111", "name": "folder-tests"}
+    },
+    {
+      "why": "An answer that nobody is known to have given",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 4, "actor"],
+      "refused_at": "reply.records.4.actor",
+      "value": {"kind": "unknown"}
+    },
+    {
+      "why": "A saved idea that a session opened",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 2, "actor"],
+      "refused_at": "reply.records.2.actor",
+      "value": {"kind": "session", "lineage": "22222222-2222-4222-8222-222222222222", "name": "folder-queue"}
+    },
+    {
+      "why": "An idea that the bridge parked",
+      "step": "An idea as it stood before the merge was known",
+      "of": "reply",
+      "at": ["records", 0, "actor"],
+      "refused_at": "reply.records.0.actor",
+      "value": {"kind": "bridge"}
+    },
+    {
+      "why": "A link that a session confirmed",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 5, "actor"],
+      "refused_at": "reply.edges.5.actor",
+      "value": {"kind": "session", "lineage": "22222222-2222-4222-8222-222222222222", "name": "folder-queue"}
+    },
+    {
+      "why": "A link that a session calls exact",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 0, "actor"],
+      "refused_at": "reply.edges.0.actor",
+      "value": {"kind": "session", "lineage": "11111111-1111-4111-8111-111111111111", "name": "folder-tests"}
+    },
+    {
+      "why": "A guess of the operator's",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 3, "actor"],
+      "refused_at": "reply.edges.3.actor",
+      "value": {"kind": "operator"}
+    },
+    {
+      "why": "A session with no lineage",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 1, "actor"],
+      "refused_at": "reply.records.1.actor.lineage",
+      "value": {"kind": "session", "name": "folder-queue"}
+    },
+    {
+      "why": "A lineage that is a name",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 1, "actor", "lineage"],
+      "refused_at": "reply.records.1.actor.lineage",
+      "value": "folder-queue"
+    },
+    {
+      "why": "A nameless actor with a name",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 1, "actor"],
+      "refused_at": "reply.records.1.actor",
+      "value": {"kind": "unknown", "name": "folder-queue"}
+    },
+    {
+      "why": "An actor of no kind there is",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 1, "actor", "kind"],
+      "refused_at": "reply.records.1.actor.kind",
+      "value": "reviewer"
+    },
+    {
+      "why": "A report with no digest",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 5, "proof", "digest"],
+      "refused_at": "reply.records.5.proof.digest",
+      "value": null
+    },
+    {
+      "why": "A report that leaves out that it has no commit",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 5, "proof", "commit"],
+      "refused_at": "reply.records.5.proof.commit",
+      "absent": true
+    },
+    {
+      "why": "A merge with no head",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 3, "proof", "head"],
+      "refused_at": "reply.records.3.proof.head",
+      "value": null
+    },
+    {
+      "why": "A merge by a short hash",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 3, "proof", "head"],
+      "refused_at": "reply.records.3.proof.head",
+      "value": "2222222"
+    },
+    {
+      "why": "A merge with no pull request",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 3, "proof", "pr"],
+      "refused_at": "reply.records.3.proof.pr",
+      "value": null
+    },
+    {
+      "why": "A link that is not https",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 3, "proof", "pr"],
+      "refused_at": "reply.records.3.proof.pr",
+      "value": "http://github.com/example/paper-boats/pull/12"
+    },
+    {
+      "why": "A link that runs something",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 1, "proof", "pr"],
+      "refused_at": "reply.records.1.proof.pr",
+      "value": "javascript:alert(1)"
+    },
+    {
+      "why": "A claim that names a head",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 1, "proof"],
+      "refused_at": "reply.records.1.proof",
+      "value": {"kind": "claim", "pr": null, "head": "5555555555555555555555555555555555555555"}
+    },
+    {
+      "why": "A proof of no kind there is",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 1, "proof", "kind"],
+      "refused_at": "reply.records.1.proof.kind",
+      "value": "verified"
+    },
+    {
+      "why": "A report that names no source",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 5, "evidence"],
+      "refused_at": "reply.records.5.evidence",
+      "value": []
+    },
+    {
+      "why": "An answered decision with no answer",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 4, "answer"],
+      "refused_at": "reply.records.4.answer",
+      "value": null
+    },
+    {
+      "why": "An asked one with an answer",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 0, "answer"],
+      "refused_at": "reply.records.0.answer",
+      "value": "Yes."
+    },
+    {
+      "why": "An idea that is parked for no reason",
+      "step": "An idea as it stood before the merge was known",
+      "of": "reply",
+      "at": ["records", 0, "reason"],
+      "refused_at": "reply.records.0.reason",
+      "value": null
+    },
+    {
+      "why": "An idea that is settled nowhere",
+      "step": "Settles it, on what a report found",
+      "of": "reply",
+      "at": ["idea", "scope"],
+      "refused_at": "reply.idea.scope",
+      "value": null
+    },
+    {
+      "why": "A state there is not",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 2, "state"],
+      "refused_at": "reply.records.2.state",
+      "value": "done"
+    },
+    {
+      "why": "A result with an idea's id",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 3, "id"],
+      "refused_at": "reply.records.3.id",
+      "value": "idea-000000000002"
+    },
+    {
+      "why": "A record of no kind there is",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 3, "kind"],
+      "refused_at": "reply.records.3.kind",
+      "value": "lesson"
+    },
+    {
+      "why": "A record that is its own evidence",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 1, "evidence"],
+      "refused_at": "reply.records.1.evidence",
+      "value": ["result-000000000003"]
+    },
+    {
+      "why": "A field nobody knows",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 3, "verified"],
+      "refused_at": "reply.records.3",
+      "value": true
+    },
+    {
+      "why": "A record with no scope field",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 3, "scope"],
+      "refused_at": "reply.records.3.scope",
+      "absent": true
+    },
+    {
+      "why": "Known before it happened",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 3, "effective_at"],
+      "refused_at": "reply.records.3.effective_at",
+      "value": 1000201
+    },
+    {
+      "why": "Known after it was read",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 3, "observed_at"],
+      "refused_at": "reply.records.3.observed_at",
+      "value": 1001001
+    },
+    {
+      "why": "Not known yet at that time",
+      "step": "An idea as it stood before the merge was known",
+      "of": "reply",
+      "at": ["records", 1, "observed_at"],
+      "refused_at": "reply.records.1.observed_at",
+      "value": 1000161
+    },
+    {
+      "why": "A time from the future of the read",
+      "step": "An idea as it stood before the merge was known",
+      "of": "reply",
+      "at": ["selection", "known_at"],
+      "refused_at": "reply.selection.known_at",
+      "value": 1001001
+    },
+    {
+      "why": "A record from a revision that is still to come",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 0, "rev"],
+      "refused_at": "reply.records.0.rev",
+      "value": 13
+    },
+    {
+      "why": "An edge from one",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 3, "rev"],
+      "refused_at": "reply.edges.3.rev",
+      "value": 13
+    },
+    {
+      "why": "Two records of one revision",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 1, "rev"],
+      "refused_at": "reply.records.1.rev",
+      "value": 9
+    },
+    {
+      "why": "A page that is oldest first",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 1, "rev"],
+      "refused_at": "reply.records.1.rev",
+      "value": 10
+    },
+    {
+      "why": "A cursor into the page",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["next_before"],
+      "refused_at": "reply.next_before",
+      "value": 5
+    },
+    {
+      "why": "A cursor on an empty page",
+      "step": "A project where nothing was ever recorded",
+      "of": "reply",
+      "at": ["next_before"],
+      "refused_at": "reply.next_before",
+      "value": 1
+    },
+    {
+      "why": "A selection of the other project",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["selection", "project"],
+      "refused_at": "reply.selection.project",
+      "value": "prj-0b0b0b0b0b0b"
+    },
+    {
+      "why": "A record of the other project",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 3, "project"],
+      "refused_at": "reply.records.3.project",
+      "value": "prj-0b0b0b0b0b0b"
+    },
+    {
+      "why": "An edge of the other project",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 0, "project"],
+      "refused_at": "reply.edges.0.project",
+      "value": "prj-0b0b0b0b0b0b"
+    },
+    {
+      "why": "A source of the other project at the same path",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["sources", 9],
+      "refused_at": "reply.sources.9.project",
+      "value": {
+        "id": "src-8d5c2a67527453e2",
+        "project": "prj-0b0b0b0b0b0b",
+        "locator": {"kind": "file", "path": "src/queue.ts"},
+        "title": "src/queue.ts",
+        "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "latest": null,
+        "observed_at": 1000100,
+        "effective_at": null,
+        "coverage": {"state": "covered", "reason": null}
+      }
+    },
+    {
+      "why": "A source that only says it is of this project",
+      "step": "A file that has changed since",
+      "of": "reply",
+      "at": ["source"],
+      "refused_at": "reply.source.id",
+      "digest": true,
+      "value": {
+        "id": "src-8d5c2a67527453e2",
+        "project": "prj-0a0a0a0a0a0a",
+        "locator": {"kind": "file", "path": "src/queue.ts"},
+        "title": "src/queue.ts",
+        "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "latest": null,
+        "observed_at": 1000100,
+        "effective_at": null,
+        "coverage": {"state": "covered", "reason": null}
+      }
+    },
+    {
+      "why": "An id that is not of its locator",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["sources", 9, "locator", "path"],
+      "refused_at": "reply.sources.9.id",
+      "digest": true,
+      "value": "src/press.ts"
+    },
+    {
+      "why": "A history with a record of the other project",
+      "step": "The history of an idea",
+      "of": "reply",
+      "at": ["records", 1, "project"],
+      "refused_at": "reply.records.1.project",
+      "value": "prj-0b0b0b0b0b0b"
+    },
+    {
+      "why": "A history of two records",
+      "step": "The history of an idea",
+      "of": "reply",
+      "at": ["records", 1, "id"],
+      "refused_at": "reply.records.1.id",
+      "value": "idea-000000000002"
+    },
+    {
+      "why": "A source of the other project, asked for in this one",
+      "step": "A file that has changed since",
+      "of": "reply",
+      "at": ["source"],
+      "refused_at": "reply.source.project",
+      "value": {
+        "id": "src-8d5c2a67527453e2",
+        "project": "prj-0b0b0b0b0b0b",
+        "locator": {"kind": "file", "path": "src/queue.ts"},
+        "title": "src/queue.ts",
+        "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "latest": null,
+        "observed_at": 1000100,
+        "effective_at": null,
+        "coverage": {"state": "covered", "reason": null}
+      }
+    },
+    {
+      "why": "One project twice",
+      "step": "The projects",
+      "of": "reply",
+      "at": ["projects", 1],
+      "refused_at": "reply.projects",
+      "value": {"id": "prj-0a0a0a0a0a0a", "label": "Paper boats"}
+    },
+    {
+      "why": "A report that was read, with no digest",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["sources", 4, "revision"],
+      "refused_at": "reply.sources.4.revision",
+      "value": null
+    },
+    {
+      "why": "A report by its commit",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["sources", 4, "revision"],
+      "refused_at": "reply.sources.4.revision",
+      "value": "1111111111111111111111111111111111111111"
+    },
+    {
+      "why": "A merge by a digest",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["sources", 5, "revision"],
+      "refused_at": "reply.sources.5.revision",
+      "value": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    {
+      "why": "A report that is now at a commit",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["sources", 4, "latest"],
+      "refused_at": "reply.sources.4.latest",
+      "value": "1111111111111111111111111111111111111111"
+    },
+    {
+      "why": "What a removed report is at now",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["sources", 10, "latest"],
+      "refused_at": "reply.sources.10.latest",
+      "value": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    {
+      "why": "Covered, for a reason",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["sources", 0, "coverage", "reason"],
+      "refused_at": "reply.sources.0.coverage.reason",
+      "value": "limit"
+    },
+    {
+      "why": "Missing, for no reason",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["sources", 10, "coverage", "reason"],
+      "refused_at": "reply.sources.10.coverage.reason",
+      "value": null
+    },
+    {
+      "why": "Missing, because it could not be read",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["sources", 10, "coverage", "reason"],
+      "refused_at": "reply.sources.10.coverage.reason",
+      "value": "unreadable"
+    },
+    {
+      "why": "Unavailable, because there is none",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["sources", 8, "coverage", "reason"],
+      "refused_at": "reply.sources.8.coverage.reason",
+      "value": "none_recorded"
+    },
+    {
+      "why": "A state of coverage there is not",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["sources", 8, "coverage", "state"],
+      "refused_at": "reply.sources.8.coverage.state",
+      "value": "unknown"
+    },
+    {
+      "why": "A locator of another kind's fields",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["sources", 1, "locator"],
+      "refused_at": "reply.sources.1.locator.step",
+      "value": {"kind": "step", "run": "R0402-0a1b"}
+    },
+    {
+      "why": "A run with a step",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["sources", 0, "locator"],
+      "refused_at": "reply.sources.0.locator",
+      "value": {"kind": "run", "run": "R0402-0a1b", "step": "S1"}
+    },
+    {
+      "why": "A locator of no kind there is",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["sources", 0, "locator", "kind"],
+      "refused_at": "reply.sources.0.locator.kind",
+      "value": "lesson"
+    },
+    {
+      "why": "A file outside the repository",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["sources", 9, "locator", "path"],
+      "refused_at": "reply.sources.9.locator.path",
+      "value": "../queue.ts"
+    },
+    {
+      "why": "A plan by its path",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["sources", 7, "locator", "plan"],
+      "refused_at": "reply.sources.7.locator.plan",
+      "value": "docs/plan.html"
+    },
+    {
+      "why": "Words of a source that was not read",
+      "step": "A report that was removed",
+      "of": "reply",
+      "at": ["excerpt"],
+      "refused_at": "reply.excerpt",
+      "value": {"text": "It was here.", "cut": false}
+    },
+    {
+      "why": "Words past their length",
+      "step": "A file that has changed since",
+      "of": "reply",
+      "at": ["excerpt", "text"],
+      "refused_at": "reply.excerpt.text",
+      "repeat": ["x", 8001]
+    },
+    {
+      "why": "Evidence that is nowhere",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 1, "evidence", 1],
+      "refused_at": "reply.records.1.evidence.1",
+      "value": "src-00000000000000aa"
+    },
+    {
+      "why": "Evidence that nobody says is absent",
+      "step": "The other project has a file at the same path",
+      "of": "reply",
+      "at": ["absent"],
+      "refused_at": "reply.records.0.evidence.1",
+      "value": []
+    },
+    {
+      "why": "An idea from nowhere",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 2, "origin"],
+      "refused_at": "reply.records.2.origin",
+      "value": "src-00000000000000aa"
+    },
+    {
+      "why": "A selection that is nowhere",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["selection", "ref"],
+      "refused_at": "reply.selection.ref",
+      "value": "src-00000000000000aa"
+    },
+    {
+      "why": "An edge from nowhere",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 0, "from_id"],
+      "refused_at": "reply.edges.0.from_id",
+      "value": "src-00000000000000aa"
+    },
+    {
+      "why": "An edge to nowhere",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 0, "to_id"],
+      "refused_at": "reply.edges.0.to_id",
+      "value": "src-00000000000000aa"
+    },
+    {
+      "why": "An edge with evidence that is nowhere",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 5, "evidence", 0],
+      "refused_at": "reply.edges.5.evidence.0",
+      "value": "src-00000000000000aa"
+    },
+    {
+      "why": "Absent, and there",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["absent"],
+      "refused_at": "reply.absent.0.id",
+      "value": [{"id": "src-078e6cdc9b50628f", "state": "missing", "reason": "removed"}]
+    },
+    {
+      "why": "Elsewhere, for a reason",
+      "step": "Its older page, of the same revision",
+      "of": "reply",
+      "at": ["absent", 0, "reason"],
+      "refused_at": "reply.absent.0.reason",
+      "value": "removed"
+    },
+    {
+      "why": "Absent for no reason",
+      "step": "The other project has a file at the same path",
+      "of": "reply",
+      "at": ["absent", 0, "reason"],
+      "refused_at": "reply.absent.0.reason",
+      "value": null
+    },
+    {
+      "why": "Missing, for a reason that is no such thing",
+      "step": "The other project has a file at the same path",
+      "of": "reply",
+      "at": ["absent", 0, "state"],
+      "refused_at": "reply.absent.0.reason",
+      "value": "missing"
+    },
+    {
+      "why": "A kind of source that nobody speaks of",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["coverage", 7],
+      "refused_at": "reply.coverage",
+      "value": {"kind": "run", "state": "covered", "reason": null}
+    },
+    {
+      "why": "Coverage of a kind there is not",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["coverage", 0, "kind"],
+      "refused_at": "reply.coverage.0.kind",
+      "value": "lesson"
+    },
+    {
+      "why": "Too little coverage",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["coverage"],
+      "refused_at": "reply.coverage",
+      "value": []
+    },
+    {
+      "why": "An edge to itself",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 5, "to_id"],
+      "refused_at": "reply.edges.5.to_id",
+      "value": "result-000000000002"
+    },
+    {
+      "why": "The same id twice",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 1, "id"],
+      "refused_at": "reply.edges.1.id",
+      "value": "edge-000000000001"
+    },
+    {
+      "why": "The same link twice",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 2],
+      "refused_at": "reply.edges.2",
+      "value": {
+        "id": "edge-0000000000aa",
+        "project": "prj-0a0a0a0a0a0a",
+        "rev": 1,
+        "from_id": "src-7e72ce5c25853cfc",
+        "to_id": "src-078e6cdc9b50628f",
+        "relation": "part_of",
+        "standing": "exact",
+        "basis": "stored_id",
+        "observed_at": 1000010,
+        "effective_at": null,
+        "actor": {"kind": "bridge"},
+        "reason": null,
+        "evidence": []
+      }
+    },
+    {
+      "why": "A step that is part of a result",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 0, "to_id"],
+      "refused_at": "reply.edges.0.to_id",
+      "value": "result-000000000002"
+    },
+    {
+      "why": "A source that follows a result",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 6, "from_id"],
+      "refused_at": "reply.edges.6.from_id",
+      "value": "src-078e6cdc9b50628f"
+    },
+    {
+      "why": "An idea that settles something",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 8],
+      "refused_at": "reply.edges.8.from_id",
+      "value": {
+        "id": "edge-000000000009",
+        "project": "prj-0a0a0a0a0a0a",
+        "rev": 7,
+        "from_id": "idea-000000000002",
+        "to_id": "decision-000000000002",
+        "relation": "settles",
+        "standing": "exact",
+        "basis": "stored_id",
+        "observed_at": 1000250,
+        "effective_at": null,
+        "actor": {"kind": "bridge"},
+        "reason": null,
+        "evidence": []
+      }
+    },
+    {
+      "why": "A guess that calls itself exact",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 3, "standing"],
+      "refused_at": "reply.edges.3.basis",
+      "value": "exact"
+    },
+    {
+      "why": "A stored id that is only suggested",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 0, "standing"],
+      "refused_at": "reply.edges.0.basis",
+      "value": "suggested"
+    },
+    {
+      "why": "A relation there is not",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 0, "relation"],
+      "refused_at": "reply.edges.0.relation",
+      "value": "near"
+    },
+    {
+      "why": "A run that is part of its own step",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 2],
+      "refused_at": "reply.edges",
+      "value": {
+        "id": "edge-0000000000aa",
+        "project": "prj-0a0a0a0a0a0a",
+        "rev": 1,
+        "from_id": "src-078e6cdc9b50628f",
+        "to_id": "src-7e72ce5c25853cfc",
+        "relation": "part_of",
+        "standing": "exact",
+        "basis": "stored_id",
+        "observed_at": 1000010,
+        "effective_at": null,
+        "actor": {"kind": "bridge"},
+        "reason": null,
+        "evidence": []
+      }
+    },
+    {
+      "why": "Three results that replace each other in turn",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges"],
+      "refused_at": "reply.edges",
+      "value": [
+        {
+          "id": "edge-000000000001",
+          "project": "prj-0a0a0a0a0a0a",
+          "rev": 10,
+          "from_id": "result-000000000002",
+          "to_id": "result-000000000001",
+          "relation": "replaces",
+          "standing": "confirmed",
+          "basis": "operator",
+          "observed_at": 1000400,
+          "effective_at": null,
+          "actor": {"kind": "operator"},
+          "reason": null,
+          "evidence": ["src-0c261bbfc9d80ea5"]
+        },
+        {
+          "id": "edge-000000000002",
+          "project": "prj-0a0a0a0a0a0a",
+          "rev": 10,
+          "from_id": "result-000000000001",
+          "to_id": "result-000000000003",
+          "relation": "replaces",
+          "standing": "confirmed",
+          "basis": "operator",
+          "observed_at": 1000400,
+          "effective_at": null,
+          "actor": {"kind": "operator"},
+          "reason": null,
+          "evidence": ["src-0c261bbfc9d80ea5"]
+        },
+        {
+          "id": "edge-000000000003",
+          "project": "prj-0a0a0a0a0a0a",
+          "rev": 10,
+          "from_id": "result-000000000003",
+          "to_id": "result-000000000002",
+          "relation": "replaces",
+          "standing": "confirmed",
+          "basis": "operator",
+          "observed_at": 1000400,
+          "effective_at": null,
+          "actor": {"kind": "operator"},
+          "reason": null,
+          "evidence": ["src-0c261bbfc9d80ea5"]
+        }
+      ]
+    },
+    {
+      "why": "A result that replaces an idea",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 5],
+      "refused_at": "reply.edges.5.to_id",
+      "value": {
+        "id": "edge-000000000001",
+        "project": "prj-0a0a0a0a0a0a",
+        "rev": 10,
+        "from_id": "result-000000000002",
+        "to_id": "idea-000000000002",
+        "relation": "replaces",
+        "standing": "confirmed",
+        "basis": "operator",
+        "observed_at": 1000400,
+        "effective_at": null,
+        "actor": {"kind": "operator"},
+        "reason": null,
+        "evidence": ["src-0c261bbfc9d80ea5"]
+      }
+    },
+    {
+      "why": "A branch that a merge alone closes",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 5],
+      "refused_at": "reply.edges.5.from_id",
+      "value": {
+        "id": "edge-000000000006",
+        "project": "prj-0a0a0a0a0a0a",
+        "rev": 10,
+        "from_id": "result-000000000002",
+        "to_id": "idea-000000000002",
+        "relation": "settles",
+        "standing": "confirmed",
+        "basis": "operator",
+        "observed_at": 1000400,
+        "effective_at": null,
+        "actor": {"kind": "operator"},
+        "reason": null,
+        "evidence": ["src-0c261bbfc9d80ea5"]
+      }
+    },
+    {
+      "why": "A branch that a claim closes",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 5],
+      "refused_at": "reply.edges.5.from_id",
+      "value": {
+        "id": "edge-000000000006",
+        "project": "prj-0a0a0a0a0a0a",
+        "rev": 10,
+        "from_id": "result-000000000003",
+        "to_id": "idea-000000000002",
+        "relation": "settles",
+        "standing": "confirmed",
+        "basis": "operator",
+        "observed_at": 1000400,
+        "effective_at": null,
+        "actor": {"kind": "operator"},
+        "reason": null,
+        "evidence": ["src-0c261bbfc9d80ea5"]
+      }
+    },
+    {
+      "why": "A branch that a question closes",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["edges", 5],
+      "refused_at": "reply.edges.5.from_id",
+      "value": {
+        "id": "edge-000000000006",
+        "project": "prj-0a0a0a0a0a0a",
+        "rev": 10,
+        "from_id": "decision-000000000002",
+        "to_id": "idea-000000000002",
+        "relation": "settles",
+        "standing": "confirmed",
+        "basis": "operator",
+        "observed_at": 1000400,
+        "effective_at": null,
+        "actor": {"kind": "operator"},
+        "reason": null,
+        "evidence": ["src-0c261bbfc9d80ea5"]
+      }
+    },
+    {
+      "why": "A result that closes with no reason",
+      "step": "An idea as it stood before the merge was known",
+      "of": "reply",
+      "at": ["records", 1, "reason"],
+      "refused_at": "reply.edges.0.from_id",
+      "value": null
+    },
+    {
+      "why": "A result that closes with no scope",
+      "step": "An idea as it stood before the merge was known",
+      "of": "reply",
+      "at": ["records", 1, "scope"],
+      "refused_at": "reply.edges.0.from_id",
+      "value": null
+    },
+    {
+      "why": "A project with no label",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["project", "label"],
+      "refused_at": "reply.project.label",
+      "value": ""
+    },
+    {
+      "why": "A reply with more than it says",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["error"],
+      "refused_at": "reply",
+      "value": "x"
+    },
+    {
+      "why": "A stale revision with no idea",
+      "step": "Another page was faster",
+      "of": "reply",
+      "at": ["current"],
+      "refused_at": "reply.current",
+      "absent": true
+    },
+    {
+      "why": "Another refusal with one",
+      "step": "The switch is off",
+      "of": "reply",
+      "at": ["current"],
+      "refused_at": "reply.current",
+      "value": {
+        "id": "idea-000000000003",
+        "kind": "idea",
+        "project": "prj-0a0a0a0a0a0a",
+        "rev": 13,
+        "title": "Fold by weight?",
+        "observed_at": 1001100,
+        "effective_at": null,
+        "actor": {"kind": "operator"},
+        "scope": null,
+        "reason": null,
+        "revisit": null,
+        "evidence": [],
+        "state": "open",
+        "detail": null,
+        "test": null,
+        "owner": null,
+        "origin": "src-078e6cdc9b50628f"
+      }
+    },
+    {
+      "why": "A stale revision with a result",
+      "step": "Another page was faster",
+      "of": "reply",
+      "at": ["current", "kind"],
+      "refused_at": "reply.current.kind",
+      "value": "result"
+    },
+    {"why": "A refusal there is not", "step": "The switch is off", "of": "reply", "at": ["code"], "refused_at": "reply.code", "value": "busy"},
+    {"why": "A refusal that is fine", "step": "The switch is off", "of": "reply", "at": ["ok"], "refused_at": "reply.ok", "value": true},
+    {
+      "why": "A result whose actor is a word",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 3, "actor"],
+      "refused_at": "reply.records.3.actor",
+      "value": "operator"
+    },
+    {
+      "why": "A result whose proof is a word",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 3, "proof"],
+      "refused_at": "reply.records.3.proof",
+      "value": "operator"
+    },
+    {
+      "why": "A locator that is a path",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["sources", 9, "locator"],
+      "refused_at": "reply.sources.9.locator",
+      "value": "src/queue.ts"
+    },
+    {
+      "why": "A record that is an id",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 3],
+      "refused_at": "reply.records.3",
+      "value": "result-000000000002"
+    },
+    {
+      "why": "Delivered by whom",
+      "step": "A run: a report with no commit, a merge, a claim, and links that go round",
+      "of": "reply",
+      "at": ["records", 3, "proof", "by_hand"],
+      "refused_at": "reply.records.3.proof.by_hand",
+      "value": "yes"
+    },
+    {"why": "Kept, and not", "step": "The operator pins an idea", "of": "reply", "at": ["ok"], "refused_at": "reply.ok", "value": false}
+  ],
+  "bodies": {
+    "accepted": [
+      {
+        "why": "A number as another program writes it",
+        "body": "{\"op\":\"select\",\"project\":\"prj-0a0a0a0a0a0a\",\"ref\":null,\"known_at\":1e6,\"limit\":5.0}",
+        "request": {"op": "select", "project": "prj-0a0a0a0a0a0a", "ref": null, "known_at": 1000000, "limit": 5}
+      },
+      {"why": "Room around it, and an escape", "body": " {\"op\":\t\"pro\\u006aects\"}\n", "request": {"op": "projects"}},
+      {"why": "The last of two fields with one name", "body": "{\"op\":\"select\",\"op\":\"projects\"}", "request": {"op": "projects"}},
+      {"why": "The largest body", "body": "{\"op\":\"projects\"}", "pad": 65536, "request": {"op": "projects"}}
+    ],
+    "refused": [
+      {"why": "A body past its size", "body": "{\"op\":\"projects\"}", "pad": 65537, "refused_at": "request"},
+      {
+        "why": "Fewer characters than that, and more bytes",
+        "body": [
+          "{\"op\":\"pin\",\"press\":\"press-0001\",\"project\":\"prj-0a0a0a0a0a0a\",\"title\":\"Fold by weight?\",\"detail\":\"\",\"test\":null,\"owner\":null,\"origin\":\"src-078e6cdc9b50628f\",\"scope\":null,\"revisit\":null,\"evidence\":[],\"x\":\"",
+          "\u20ac",
+          22000,
+          "\"}"
+        ],
+        "refused_at": "request"
+      },
+      {"why": "Nothing", "body": "", "refused_at": "request"},
+      {"why": "Half of one", "body": "{\"op\":\"projects\"", "refused_at": "request"},
+      {"why": "Two of them", "body": "{\"op\":\"projects\"}{\"op\":\"projects\"}", "refused_at": "request"},
+      {"why": "Not a number", "body": "{\"op\":\"select\",\"project\":\"prj-0a0a0a0a0a0a\",\"ref\":null,\"known_at\":NaN}", "refused_at": "request"},
+      {
+        "why": "A number past every number",
+        "body": "{\"op\":\"select\",\"project\":\"prj-0a0a0a0a0a0a\",\"ref\":null,\"known_at\":1e999}",
+        "refused_at": "request.known_at"
+      },
+      {
+        "why": "A number that rounds past the last one",
+        "body": "{\"op\":\"select\",\"project\":\"prj-0a0a0a0a0a0a\",\"ref\":null,\"known_at\":9007199254740993}",
+        "refused_at": "request.known_at"
+      },
+      {"why": "A byte order mark", "body": "\ufeff{\"op\":\"projects\"}", "refused_at": "request"},
+      {"why": "Text in single quotes", "body": "{'op':'projects'}", "refused_at": "request"},
+      {"why": "A list", "body": "[{\"op\":\"projects\"}]", "refused_at": "request"},
+      {"why": "Null", "body": "null", "refused_at": "request"},
+      {"why": "A prototype", "body": "{\"op\":\"projects\",\"__proto__\":{\"op\":\"pin\"}}", "refused_at": "request"},
+      {"why": "Lists in lists", "body": ["", "[", 30000, ""], "refused_at": "request"}
+    ]
+  }
+}

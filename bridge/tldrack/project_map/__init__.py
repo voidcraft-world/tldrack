@@ -1,0 +1,13 @@
+"""The project map: what a project's work led to, who decided what about it, and which questions are open.
+
+The rule this package follows: the map says only what a source shows. What is missing, what could not be read and what
+nobody has answered are three different things, and each is said.
+
+Who owns what here:
+
+- `wire.py`: the sources, the records, the edges between them, every request and every reply, checked, with the rules of
+  what may be said of them. The Python twin of `schemas/src/project-map.ts`, which owns the shapes, the bounds and the why.
+  It reads no file and no database.
+
+A new module adds its line here.
+"""
