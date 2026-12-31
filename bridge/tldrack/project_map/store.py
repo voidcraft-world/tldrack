@@ -6,7 +6,7 @@ FOUR KINDS OF ROWS, KEPT APART (rack_db.py V40):
   is and was. They have a revision of their own.
 - `map_events` is what was said: one row for each version of a source, a record or an edge. Nothing edits or removes one. What
   the operator said is an event like any other, that only the operator can follow with another.
-- `map_quotes` is the part of an event that only quotes its source (QUOTED). `purge_quotes` removes it, and the event stands
+- `map_quotes` is the part of an event that only quotes its source (QUOTED, DRAFTED). `purge_quotes` removes it, and the event stands
   with that field null. No rule of the wire rests on a quoted field, so nothing else changes.
 - `map_index`, `map_index_cites` and `map_index_state` are made of the events. `rebuild_index` makes them again.
 
@@ -31,7 +31,8 @@ THREE WAYS TO SAY THE SAME THING TWICE, none of which stores anything:
 - the bridge may leave both out, because it says what a source says now. If that is what was said last, nothing is new.
 
 WHO MAY SAY IT ANEW. The operator anything, the bridge all but what the operator said, a session only what it said itself. Only
-the bridge says what a source is and what proves a result: anyone else's result is a claim.
+the bridge says what a source is and what proves a result: anyone else's result is a claim. It says no idea: what it reads can answer
+one, and closes none.
 
 FULL IS A REFUSAL, NEVER AN EVICTION. The last MAP_OPERATOR_BYTES of a project, and its last MAP_OPERATOR_EVENTS, are only
 the operator's, so no agent can take the room for a decision. A disk with no room is the same refusal. Either way the whole
@@ -97,6 +98,9 @@ INDEX_VERSION = 1
 #: The fields that only quote the source, by kind. Each may be null whatever the rest says. `reason` is none of them: a branch
 #: is closed by it.
 QUOTED: Mapping[str, tuple[str, ...]] = MappingProxyType({"result": ("outcome", "limits"), "decision": ("detail",)})
+#: The same of an idea that a session drafted, for it may quote what it read. The operator who accepts a draft does not write it, so
+#: each of these stays a quote for as long as it is handed on unchanged. What the operator writes is never one.
+DRAFTED = ("detail", "test", "owner", "revisit")
 
 _RECORD_KINDS = MAP_NODE_KINDS[1:]
 _OPERATOR = "operator"
@@ -340,16 +344,22 @@ class MapStore:
             return kept
 
     def purge_quotes(self, project: str, source: str | None = None) -> int:
-        """Remove what the events of a project quote, or only those that cite `source`. How many had a quote. It works in a
-        project that is off or that moved: removing private text waits for nothing."""
+        """Remove what the events of a project quote, or only those that cite `source`. How many had a quote. A draft goes at every
+        version, when any of them rests on `source`, by way of other records too. It works in a project that is off or that
+        moved: removing private text waits for nothing."""
         with self._writing() as conn:
             _known(conn, project)
             if source is None:
                 return conn.execute("DELETE FROM map_quotes WHERE project = ?", (project,)).rowcount
             _indexed(conn, project)
             return conn.execute(
-                "DELETE FROM map_quotes WHERE project = ? AND rev IN (SELECT rev FROM map_index_cites WHERE project = ? AND ref = ?)",
-                (project, project, source),
+                "DELETE FROM map_quotes WHERE project = ? AND rev IN (WITH RECURSIVE resting(ref) AS (SELECT ? UNION"
+                " SELECT i.subject FROM resting CROSS JOIN map_index_cites c ON c.project = ? AND c.ref = resting.ref"
+                " CROSS JOIN map_index i ON i.project = c.project AND i.rev = c.rev)"
+                " SELECT rev FROM map_index_cites WHERE project = ? AND ref = ? UNION"
+                " SELECT i.rev FROM resting CROSS JOIN map_index i ON i.project = ? AND i.subject = resting.ref"
+                " WHERE i.kind = 'idea')",
+                (project, source, project, project, source, project),
             ).rowcount
 
     # ── Reads ──
@@ -748,6 +758,8 @@ class _Append:
     def _check_actor(self, kind: str, item: Mapping[str, Any], producer: str) -> None:
         """The bridge says who did what it read. Anyone else speaks for themselves alone."""
         if producer == _BRIDGE:
+            if kind == "idea":
+                raise MapInvalid("record.actor", "is the operator or a session, for the bridge has no ideas")
             return
         if kind == "source":
             raise MapInvalid("source", "is what the bridge read, and nobody else's to say")
@@ -801,7 +813,7 @@ class _Append:
         self._check_actor(event.kind, item, producer)
         self._check_beside(event.kind, item)
         body = {name: value for name, value in item.items() if name != "rev" or event.kind == "source"}
-        quotes = {name: body[name] for name in QUOTED.get(event.kind, ()) if body[name] is not None}
+        quotes = {name: body[name] for name in _quoted(event.kind, producer, body, current) if body[name] is not None}
         body.update(dict.fromkeys(quotes))
         text, quoted = compact_json(body), compact_json(quotes) if quotes else None
         size, quoted_size = utf8_bytes(text), utf8_bytes(quoted) if quoted is not None else 0
@@ -853,6 +865,16 @@ def what_was_read(item: Item) -> MapEvent:
     """An item off a source, such as one of `links.to_store`, as the event with which the bridge says it."""
     kind = "source" if "locator" in item else "edge" if "relation" in item else item["kind"]
     return MapEvent(kind, item, {"kind": _BRIDGE})
+
+
+def _quoted(kind: str, producer: str, body: Mapping[str, Any], current: sqlite3.Row | None) -> tuple[str, ...]:
+    """The fields of an event that only quote (QUOTED, DRAFTED)."""
+    if kind != "idea":
+        return QUOTED.get(kind, ())
+    if producer != _OPERATOR:
+        return DRAFTED
+    before = json.loads(current["quotes"]) if current is not None and current["quotes"] is not None else {}
+    return tuple(name for name in DRAFTED if name in before and before[name] == body[name])
 
 
 def _may_change(producer: str, before: str) -> bool:

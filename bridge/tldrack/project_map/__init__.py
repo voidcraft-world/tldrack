@@ -15,7 +15,8 @@ Who owns what here:
 - `tree.py`: a selection as a tree of decisions, with where each branch stands.
 - `run_index.py`: which LEAD runs are a project's, and which of them an id is of.
 - `access.py`: who may ask, and what of a project one selection shows.
-- `ops.py`: what an op is. `enrollment.py` and `reads.py`: the ops there are.
+- `ideas.py`: an idea that the operator or a session keeps, and each decision about it.
+- `ops.py`: what an op is. `enrollment.py`, `reads.py` and `idea_routes.py`: the ops there are.
 - `routes.py`: `/map`, what is asked of every request, and the table of all parts, those still to come too.
 
 A new module adds its line here.

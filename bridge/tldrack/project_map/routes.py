@@ -26,7 +26,7 @@ from types import MappingProxyType
 from typing import Any
 
 from tldrack.lead.runs import LeadError
-from tldrack.project_map import enrollment, reads, wire
+from tldrack.project_map import enrollment, idea_routes, reads, wire
 from tldrack.project_map.access import Caller, check_caller, open_project
 from tldrack.project_map.enrollment import enrolled
 from tldrack.project_map.ops import MapCall, MapRack, Op
@@ -50,7 +50,7 @@ MODULES: Mapping[str, Mapping[str, Op]] = MappingProxyType(
         # One thing on a card.
         "card": _NONE,
         # Pinning, proposing and deciding ideas.
-        "idea": _NONE,
+        "idea": idea_routes.OPS,
         # What changed, in short.
         "digest": _NONE,
         # Where the operator left a project.

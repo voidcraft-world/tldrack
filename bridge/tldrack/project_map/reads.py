@@ -3,7 +3,8 @@
 A RUN IS READ WHEN SOMEBODY OPENS IT, and by nothing else: no timer, no poll and no end of a run leads here. The first page of a
 `select`, and a `source`, read the run that the selected thing is of, as it is now, and put what is new in the project's store.
 A run that was read before and has not changed adds nothing. A further page, a view of the past, a history and a search read what
-the store holds. So does everything about a thing that no run holds.
+the store holds. So does everything about a thing that no run holds. An idea is of no run, but where it was found is: that one is read,
+so that an idea whose proof is gone says so.
 
 WHAT WAS LOOKED AT is said for each page. A selection of a run has that run's coverage. One of the whole project cannot say that all
 of it was read, so nothing in it is `covered`: it is `partial`, for older runs may be unread. A page that a reply cannot hold in full
@@ -50,7 +51,7 @@ LIMITED = wire.Coverage(state="partial", reason="limit")
 
 
 @dataclass(frozen=True)
-class _Opened:
+class Opened:
     """A run that was just read. `full`: the store had no room for what is new of it, and how it said so."""
 
     read: RunRead
@@ -58,10 +59,17 @@ class _Opened:
     full: MapRefused | None
 
 
-def _open_run(call: MapCall, ref: str) -> _Opened | None:
-    """Read the run that `ref` is of and keep it, or None when no run of the project has it."""
+def open_run(call: MapCall, ref: str) -> Opened | None:
+    """Read the run that `ref` is of and keep it, or None when no run of the project has it. Of an idea: the run it was found in."""
     rack, project = call.rack, call.project.id
-    run = rack.index.run_of(project, ref)
+    found = ref
+    if wire.node_kind(ref) == "idea":
+        idea = rack.store.read_as_of(project).items([ref]).get(ref)
+        origin = cast(wire.Idea, idea)["origin"] if idea is not None else None
+        if origin is None:
+            return None
+        found = origin
+    run = rack.index.run_of(project, found)
     if run is None:
         return None
     with rack.reading:
@@ -77,8 +85,8 @@ def _open_run(call: MapCall, ref: str) -> _Opened | None:
         except MapRefused as refused:
             if refused.code != "full":
                 raise
-            return _Opened(read, links, refused)
-    return _Opened(read, links, None)
+            return Opened(read, links, refused)
+    return Opened(read, links, None)
 
 
 # ── The runs ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -117,7 +125,7 @@ def _runs(call: MapCall, asked: wire.RunsRequest) -> wire.RunsReply:
 def _select(call: MapCall, asked: wire.SelectRequest) -> wire.SelectReply:
     project, ref, known_at = call.project, asked["ref"], asked["known_at"]
     first = ref is not None and known_at is None and "rev" not in asked
-    opened = _open_run(call, cast(str, ref)) if first else None
+    opened = open_run(call, cast(str, ref)) if first else None
     view = call.rack.store.read_as_of(project.id, known_at=known_at, rev=asked.get("rev"))
     try:
         seen = visible_records(view, ref, limit=asked["limit"], before=asked.get("before"))
@@ -139,7 +147,7 @@ def _select(call: MapCall, asked: wire.SelectRequest) -> wire.SelectReply:
     }
 
 
-def _as_it_is_now(source: wire.SourceRef, opened: _Opened | None) -> wire.SourceRef:
+def _as_it_is_now(source: wire.SourceRef, opened: Opened | None) -> wire.SourceRef:
     """A stored source with what it is at now, when its run was just read."""
     read = opened.read.sources.get(source["id"]) if opened is not None else None
     if read is None or read["revision"] != source["revision"] or read["coverage"] != source["coverage"]:
@@ -147,7 +155,7 @@ def _as_it_is_now(source: wire.SourceRef, opened: _Opened | None) -> wire.Source
     return cast(wire.SourceRef, {**source, "latest": read["latest"]})
 
 
-def _looked_at(seen: Visible, opened: _Opened | None, *, of_a_run: bool) -> list[wire.Area]:
+def _looked_at(seen: Visible, opened: Opened | None, *, of_a_run: bool) -> list[wire.Area]:
     """What was looked at for a page, every kind of source once (module note)."""
     by_kind: dict[str, list[wire.Coverage]] = {}
     for source in seen.sources:
@@ -175,7 +183,7 @@ def _stored_area(kind: str, coverages: list[wire.Coverage]) -> wire.Coverage:
 
 def _source(call: MapCall, asked: wire.SourceRequest) -> wire.SourceReply:
     project = call.project
-    opened = _open_run(call, asked["source"])
+    opened = open_run(call, asked["source"])
     view = call.rack.store.read_as_of(project.id)
     held = view.items([asked["source"]]).get(asked["source"])
     if held is None:
@@ -192,7 +200,7 @@ def _source(call: MapCall, asked: wire.SourceRequest) -> wire.SourceReply:
     return {"project": view.project, "source": source, "excerpt": excerpt}
 
 
-def _run_words(source: wire.SourceRef, opened: _Opened | None) -> tuple[wire.SourceRef, str | None]:
+def _run_words(source: wire.SourceRef, opened: Opened | None) -> tuple[wire.SourceRef, str | None]:
     """What a source of a run says, off the rows that were just read. A report's words are its bytes as they are now."""
     if opened is None or opened.read.run is None:
         return source, None
