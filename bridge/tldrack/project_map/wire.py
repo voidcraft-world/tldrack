@@ -139,6 +139,7 @@ MAP_OPS: Mapping[str, str] = MappingProxyType(
         "reconcile": "operator",
         "runs": "reader",
         "select": "reader",
+        "tree": "reader",
         "source": "reader",
         "history": "reader",
         "search": "reader",
@@ -369,6 +370,14 @@ class SelectRequest(TypedDict, total=False):
     before: int
 
 
+class TreeRequest(TypedDict, total=False):
+    op: str
+    project: str
+    ref: str
+    known_at: int | None
+    rev: int
+
+
 class SourceRequest(TypedDict):
     op: str
     project: str
@@ -428,6 +437,7 @@ Request = (
     | ReconcileRequest
     | RunsRequest
     | SelectRequest
+    | TreeRequest
     | SourceRequest
     | HistoryRequest
     | SearchRequest
@@ -495,6 +505,17 @@ class SelectReply(TypedDict):
     absent: list[Absent]
     coverage: list[Area]
     next_before: int | None
+
+
+class TreeBranch(TypedDict):
+    id: str
+    status: str
+    grounds: list[str]
+
+
+class TreeReply(TypedDict):
+    page: SelectReply
+    branches: list[TreeBranch]
 
 
 class Excerpt(TypedDict):
@@ -620,6 +641,13 @@ def check_request(value: object) -> Request:
         if "before" in asked:
             _match(f"{at}.before", asked["before"], MAP_SOURCE_ID_RE)
         return cast(RunsRequest, asked)
+    if op == "tree":
+        asked = _fields(at, said, TreeRequest, optional=("rev",))
+        _selection(at, asked)
+        _record_id("request.ref", asked["ref"], "result")
+        if "rev" in asked:
+            _rev("request.rev", asked["rev"])
+        return cast(TreeRequest, asked)
     if op == "select":
         asked = _fields(at, {"limit": MAP_PAGE_DEFAULT, **said}, SelectRequest, optional=("rev", "before"))
         _selection(at, asked)
@@ -903,14 +931,14 @@ def check_runs_reply(value: object) -> RunsReply:
     return cast(RunsReply, reply)
 
 
-def check_select_reply(value: object) -> SelectReply:
+def check_select_reply(value: object, *, most: int = MAP_PAGE_MAX) -> SelectReply:
     """A page: each part alone, then what they may not say together, in the order the owner asks."""
     reply = _fields("reply", value, SelectReply)
     check_project(reply["project"], "reply.project")
     _selection("reply.selection", _fields("reply.selection", reply["selection"], Selection))
     _whole("reply.rev", reply["rev"], 0, MAP_REV_MAX)
     _at("reply.read_at", reply["read_at"])
-    for at, item in _items("reply.records", reply["records"], most=MAP_PAGE_MAX):
+    for at, item in _items("reply.records", reply["records"], most=most):
         check_record(item, at)
     for at, item in _items("reply.sources", reply["sources"], most=MAP_REPLY_MAX):
         check_source(item, at)
@@ -926,6 +954,74 @@ def check_select_reply(value: object) -> SelectReply:
     _maybe("reply.next_before", reply["next_before"], _rev)
     _together(cast(SelectReply, reply))
     return cast(SelectReply, reply)
+
+
+def event_time(record: Record) -> tuple[bool, int, int]:
+    when = record["effective_at"]
+    return when is None, when or 0, record["rev"]
+
+
+def _settlements(question: Decision | Idea, reply: SelectReply) -> set[str]:
+    return {
+        edge["from_id"]
+        for edge in reply["edges"]
+        if edge["to_id"] == question["id"] and edge["relation"] == "settles" and edge["standing"] != "suggested"
+    }
+
+
+def branch_status(question: Decision | Idea, reply: SelectReply) -> str:
+    """How a question on the checked page can be shown. An inbox answer can be a fact on the path without closing a branch."""
+    state = question["state"]
+    if state == "answered" and not can_settle(question):
+        return "answered"
+    if state in ("parked", "declined"):
+        return state
+    standing = question_standing(question, reply)
+    if standing == "open" and question["kind"] == "decision":
+        # An explicit answer off this page cannot be checked here.
+        closing = _settlements(question, reply)
+        if any(item["id"] in closing for item in reply["absent"]):
+            return "unknown"
+    return standing
+
+
+def branch_grounds(question: Decision | Idea, status: str, reply: SelectReply) -> tuple[str, ...]:
+    if status == "settled" and question["state"] == "asked":
+        closing = _settlements(question, reply)
+        return tuple(record["id"] for record in sorted(reply["records"], key=event_time) if record["id"] in closing)
+    return (question["id"],) if status in ("settled", "parked", "declined") else ()
+
+
+def check_tree_reply(value: object) -> TreeReply:
+    reply = _fields("reply", value, TreeReply)
+    try:
+        page = check_select_reply(reply["page"], most=MAP_REPLY_MAX)
+    except MapInvalid as wrong:
+        raise MapInvalid("reply.page" + wrong.at.removeprefix("reply"), "is not a valid selection") from None
+    anchor = page["selection"]["ref"]
+    if not any(row["kind"] == "result" and row["id"] == anchor for row in page["records"]):
+        raise MapInvalid("reply.page.selection.ref", "names a result on the path")
+    if page["next_before"] is not None:
+        raise MapInvalid("reply.page.next_before", "is null for a tree")
+    expected = {}
+    for row in page["records"]:
+        if row["kind"] != "result":
+            question = cast(Decision | Idea, row)
+            status = branch_status(question, page)
+            grounds = branch_grounds(question, status, page)
+            if grounds or status in ("open", "unknown"):
+                expected[row["id"]] = TreeBranch(id=row["id"], status=status, grounds=list(grounds))
+    for at, branch in _items("reply.branches", reply["branches"], most=MAP_REPLY_MAX):
+        item = _fields(at, branch, TreeBranch)
+        _match(f"{at}.id", item["id"], MAP_RECORD_ID_RE)
+        _one_of(f"{at}.status", item["status"], ("settled", "parked", "declined", "open", "unknown"))
+        for place, ref in _items(f"{at}.grounds", item["grounds"], most=MAP_REPLY_MAX):
+            _match(place, ref, MAP_RECORD_ID_RE)
+        if item != expected.pop(item["id"], None):
+            raise MapInvalid(at, "is a unique branch with its checked standing and grounds")
+    if expected:
+        raise MapInvalid("reply.branches", "accounts for every branch")
+    return cast(TreeReply, reply)
 
 
 def _together(reply: SelectReply) -> None:
@@ -1093,6 +1189,7 @@ _REPLIES: Mapping[str, Callable[[object], object]] = MappingProxyType(
         "reconcile": check_settings_reply,
         "runs": check_runs_reply,
         "select": check_select_reply,
+        "tree": check_tree_reply,
         "source": check_source_reply,
         "history": check_history_reply,
         "search": check_search_reply,

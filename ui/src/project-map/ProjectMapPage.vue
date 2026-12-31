@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
-import type { MapEnrolled, MapEnrolledReply, MapRequestInput, SourceRef } from '@tldrack/schemas/project-map.ts';
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import type { MapEnrolled, MapEnrolledReply, MapRequestInput, MapRecord, SourceRef } from '@tldrack/schemas/project-map.ts';
 import { is_local_access_blocked, LOCAL_ACCESS_DENIED_HINT, LOCAL_ACCESS_LOCKED_HINT } from '../engine/terminal/local-network-gate.ts';
 import { map_hash, parse_map_address, PICK_PROJECT, type MapAddress } from './address.ts';
 import { take_map_run } from '../agent-rack/map-open.ts';
 import { map_call, MapFailure } from './client.ts';
 import { load_map, load_rack_run, same_selection, type MapView, type RunRow } from './selection.ts';
 import ResultCard from './ResultCard.vue';
-import SourceDrawer from './SourceDrawer.vue';
+
+const SourceDrawer = defineAsyncComponent(() => import('./SourceDrawer.vue'));
+const DecisionTree = defineAsyncComponent(() => import('./DecisionTree.vue'));
 
 type Failure = 'disabled' | 'offline' | 'removed';
 const props = defineProps<{ load?: (address: MapAddress, signal: AbortSignal) => Promise<MapView | Failure> }>();
@@ -45,7 +47,10 @@ const settings = shallowRef<MapEnrolledReply>();
 const repository = ref('');
 const managing = ref(false);
 const detail = ref('');
-const drawer = shallowRef<{ id: string; cited?: SourceRef; opener: HTMLElement }>();
+const drawer = shallowRef<{ id: string; cited?: SourceRef; record: MapRecord | null; opener: HTMLElement }>();
+const trace = ref(false);
+const trace_button = ref<HTMLButtonElement>();
+let return_scroll = 0;
 const checked = ref(new Map<string, SourceRef>());
 let pages = 1;
 let rack_run = take_map_run();
@@ -121,25 +126,38 @@ function configure(project: MapEnrolled): void {
     void manage({ op: 'configure', project: project.id, if_rev: project.rev, label: null, enabled: !project.enabled });
 }
 
-function inspect(id: string, event: MouseEvent, cited?: SourceRef): void {
+function inspect(id: string, event: MouseEvent, cited?: SourceRef, record: MapRecord | null = null): void {
     if (!address.value.project || status.value || drawer.value) return;
     history.pushState({ ...history.state, proof: true }, '');
-    drawer.value = { id, cited, opener: event.currentTarget as HTMLElement };
+    drawer.value = { id, cited, record, opener: event.currentTarget as HTMLElement };
 }
 
 function close_drawer(): void {
     if (drawer.value && history.state?.proof) history.back();
 }
 
+function trace_result(): void {
+    return_scroll = window.scrollY;
+    history.pushState({ ...history.state, trace: true }, '');
+    trace.value = true;
+}
+
 function popped(): void {
+    if (trace.value && !history.state?.trace) {
+        trace.value = false;
+        void nextTick(() => {
+            window.scrollTo(0, return_scroll);
+            trace_button.value?.focus({ preventScroll: true });
+        });
+    }
     if (!drawer.value) return;
     const { opener } = drawer.value;
     drawer.value = undefined;
     void nextTick(() => (opener.isConnected ? opener : picker.value)?.focus({ preventScroll: true }));
 }
 
-function inspect_citation(source: SourceRef, event: MouseEvent): void {
-    inspect(source.id, event, source);
+function inspect_citation(source: SourceRef, event: MouseEvent, record = view.value?.record ?? null): void {
+    inspect(source.id, event, source, record);
 }
 
 function row_id(row: RunRow): string {
@@ -157,11 +175,12 @@ function more_runs(): void {
 }
 
 function back(): void {
-    if (can_go_back.value) history.back();
+    if (trace.value || can_go_back.value) history.back();
 }
 
 function reset_details(): void {
-    if (history.state?.proof) history.replaceState({ map_back: can_go_back.value }, '');
+    trace.value = false;
+    if (history.state?.proof || history.state?.trace) history.replaceState({ map_back: can_go_back.value }, '');
     drawer.value = undefined;
     checked.value.clear();
     focused_record.value = 0;
@@ -329,7 +348,7 @@ onUnmounted(() => {
     <main class="project-map" @keydown.esc="back">
         <header>
             <h1>PROJECT MAP</h1>
-            <button v-if="can_go_back" @click="back">← Back</button>
+            <button v-if="can_go_back || trace" @click="back">← Back{{ trace ? ' to result' : '' }}</button>
             <template v-if="view">
                 <select ref="picker" aria-label="Project" @keydown.esc.stop :value="address.project ?? ''" @change="choose_project">
                     <option value="">Choose a project</option>
@@ -427,10 +446,21 @@ onUnmounted(() => {
                         </div>
                         <button v-if="!folded && view.more" :disabled="!!status" @click="more_runs">More runs</button>
                     </section>
-                    <div class="map-selection" aria-live="polite">
+                    <DecisionTree
+                        v-if="trace && view.record && view.page"
+                        :card="view.record"
+                        :page="view.page"
+                        @failed="fail"
+                        :checked="checked"
+                        @inspect="inspect_citation"
+                    />
+                    <div v-else class="map-selection" aria-live="polite">
                         <section ref="card" aria-label="Selection" tabindex="-1">
                             <p v-if="status === 'loading'">Loading selection…</p>
                             <slot v-else name="main" :view="view" :select="select_record">
+                                <button v-if="view.record?.kind === 'result' && view.page" ref="trace_button" @click="trace_result">
+                                    Trace result →
+                                </button>
                                 <ResultCard
                                     v-if="view.record && view.page"
                                     :record="view.record"
@@ -494,7 +524,7 @@ onUnmounted(() => {
                 :id="drawer.id"
                 :project="address.project"
                 :cited="drawer.cited"
-                :record="drawer.cited ? view.record : null"
+                :record="drawer.record"
                 @checked="checked.set($event.id, $event)"
                 @access_lost="fail"
                 @close="close_drawer"
