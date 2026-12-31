@@ -3,6 +3,7 @@ through the stores that a real one is kept in, and holds every page of it to the
 
 import json
 import os
+import subprocess
 
 import pytest
 from lead_fakes import H1, H2, build, launch_and_start, ok, publish, worker_appears
@@ -12,6 +13,7 @@ from tldrack.plans import PlanStore, plan_key
 from tldrack.project_map import run_sources, wire
 from tldrack.project_map.links import areas, exact_links, step_view, to_store
 from tldrack.project_map.run_sources import run_records
+from tldrack.project_map.store import MapEvent, MapStore, what_was_read
 
 PROJECT = "prj-0123456789ab"
 REPO = "repo-1"
@@ -92,8 +94,8 @@ class World:
         asked = {"project": PROJECT, "repo": REPO, "run_id": run_id or self.run_id, "clock": self.clock, **more}
         return run_records(self.runs, self.plans, **asked)
 
-    def look(self, run_id=None):
-        read = self.read(run_id)
+    def look(self, run_id=None, **more):
+        read = self.read(run_id, **more)
         links = exact_links(read)
         return Look(read, links)
 
@@ -231,7 +233,73 @@ def test_what_the_store_says_is_a_placeholder_made_in_one_place(world, monkeypat
     items = to_store(look.read, look.links)
     assert {item["observed_at"] for item in items} == {look.read.read_at}
     assert [item["rev"] for item in items if "rev" in item] == list(range(1, len(look.read.records) + len(look.links.edges) + 1))
-    assert all(edge["id"] == f"edge-{edge['rev']:012x}" for edge in look.links.edges)
+
+
+# ── What the project's store makes of a read ──────────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def kept(world, tmp_path):
+    """The store of the same file as the run's, and the one project in it."""
+    repository = tmp_path / "app"
+    subprocess.run(["git", "init", "-q", str(repository)], check=True, capture_output=True, timeout=30)
+    store = MapStore(world.runs.db, lambda: [{"key": REPO, "path": str(repository)}], clock=world.clock)
+    return store, store.enroll_project(str(repository), "Demo").id
+
+
+def whole_run(world):
+    """A run with each kind of source, each basis but the ambiguous, and a step that only its title joins to the plan."""
+    world.plans.put(PLAN, plan_with("1.1", "1.2"))
+    world.report("S1", plan_step="1.1")
+    world.step("S2", "1.2 Demo")
+    world.close("S2", MERGED)
+    world.ask("Which way?", "S1", "S2", answer="Left")
+    world.ask("How far?")
+
+
+def test_the_store_keeps_a_whole_run_and_a_second_read_of_it_adds_nothing(world, kept):
+    store, project = kept
+    whole_run(world)
+    look = world.look(project=project)
+    items = to_store(look.read, look.links)
+    stored = store.append_events(project, [what_was_read(item) for item in items])
+    assert [(each.item["id"], each.rev, each.replayed) for each in stored] == [
+        (item["id"], place, False) for place, item in enumerate(items, 1)
+    ]
+    learned = {each.item["id"]: each.item for each in stored}
+    assert {item["observed_at"] for item in learned.values()} == {int(world.clock.now)}
+    world.clock.now += 3600
+    later = world.look(project=project)
+    again = store.append_events(project, [what_was_read(item) for item in to_store(later.read, later.links)])
+    assert all(each.replayed for each in again)
+    assert {each.item["id"]: each.item for each in again} == learned
+    store.rebuild_index(project)
+    view = store.read_as_of(project)
+    joins, cut = view.edges(list(learned))
+    held = view.items(list(learned)) | {edge["id"]: edge for edge in joins}
+    assert held == learned and not cut, "each with the time it was learned, and not the rebuild's"
+
+
+def test_a_guess_that_the_operator_confirmed_is_not_one_again(world, kept):
+    store, project = kept
+    whole_run(world)
+    look = world.look(project=project)
+    store.append_events(project, [what_was_read(item) for item in to_store(look.read, look.links)])
+    guess = next(edge for edge in look.links.edges if edge["basis"] == "title_id")
+    (asked_of,) = [edge for edge in store.read_as_of(project).edges([guess["to_id"]])[0] if edge["id"] == guess["id"]]
+    sure = {**asked_of, "standing": "confirmed", "basis": "operator", "actor": {"kind": "operator"}}
+    said = store.append_event(
+        project, MapEvent("edge", sure, sure["actor"], if_rev=asked_of["rev"], press="press-0001", asked="yes")
+    )
+    assert said.item["id"] == guess["id"] and not said.replayed
+    world.clock.now += 3600
+    later = world.look(project=project)
+    assert guess["id"] in {edge["id"] for edge in later.links.edges if edge["standing"] == "suggested"}, "it still reads as one"
+    again = store.append_events(project, [what_was_read(item) for item in to_store(later.read, later.links)])
+    assert all(each.replayed for each in again)
+    store.rebuild_index(project)
+    view = store.read_as_of(project)
+    assert view.rev == said.rev and said.item in view.edges([guess["to_id"]])[0]
 
 
 # ── Stored ids and guesses ────────────────────────────────────────────────────────────────────────────────────────

@@ -39,7 +39,7 @@ from tldrack.project_map.run_sources import (
     plan_step_source,
     unstored,
 )
-from tldrack.project_map.wire import MAP_SOURCE_KINDS, Area, Coverage, Edge, Record, SourceRef, check_edge
+from tldrack.project_map.wire import MAP_SOURCE_KINDS, Area, Coverage, Edge, Record, SourceRef, check_edge, edge_id
 
 FROM_TITLE = "No plan step was stored. The title of the run's step opens with this id."
 STALE_AND_TITLE = "The stored plan step is not in the plan. The title of the run's step opens with this id."
@@ -193,6 +193,7 @@ class _Joiner:
 
     def _edge(self, relation: str, start: str, end: str, basis: str, reason: str | None = None) -> None:
         edge: dict[str, Any] = {
+            "id": edge_id(self.read.project, relation, start, end),
             "project": self.read.project,
             "from_id": start,
             "to_id": end,

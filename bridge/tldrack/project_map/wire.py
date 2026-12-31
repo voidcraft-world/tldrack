@@ -424,6 +424,16 @@ def source_id(project: str, locator: Mapping[str, str]) -> str:
     return f"src-{hashlib.sha256(source_key(project, locator).encode('utf-8')).hexdigest()[:16]}"
 
 
+def edge_key(project: str, relation: str, from_id: str, to_id: str) -> str:
+    """What an edge's id is the digest of: its project and what it joins, and never how that is known."""
+    return compact_json([project, relation, from_id, to_id])
+
+
+def edge_id(project: str, relation: str, from_id: str, to_id: str) -> str:
+    """The id of the one edge that joins two things in one way, so that a guess and what the operator makes of it are one."""
+    return f"edge-{hashlib.sha256(edge_key(project, relation, from_id, to_id).encode('utf-8')).hexdigest()[:12]}"
+
+
 # ── A request ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -627,7 +637,7 @@ def check_reply(op: str, value: object) -> object:
 
 def check_projects_reply(value: object) -> ProjectsReply:
     reply = _fields("reply", value, ProjectsReply)
-    projects = [_project(at, item) for at, item in _items("reply.projects", reply["projects"], most=MAP_PROJECTS_MAX)]
+    projects = [check_project(item, at) for at, item in _items("reply.projects", reply["projects"], most=MAP_PROJECTS_MAX)]
     _distinct("reply.projects", (project["id"] for project in projects))
     return cast(ProjectsReply, reply)
 
@@ -635,7 +645,7 @@ def check_projects_reply(value: object) -> ProjectsReply:
 def check_select_reply(value: object) -> SelectReply:
     """A page: each part alone, then what they may not say together, in the order the owner asks."""
     reply = _fields("reply", value, SelectReply)
-    _project("reply.project", reply["project"])
+    check_project(reply["project"], "reply.project")
     _selection("reply.selection", _fields("reply.selection", reply["selection"], Selection))
     _whole("reply.rev", reply["rev"], 0, MAP_REV_MAX)
     _at("reply.read_at", reply["read_at"])
@@ -732,7 +742,7 @@ def _named(reply: SelectReply) -> Iterable[tuple[str, str | None]]:
 
 def check_source_reply(value: object) -> SourceReply:
     reply = _fields("reply", value, SourceReply)
-    project = _project("reply.project", reply["project"])
+    project = check_project(reply["project"], "reply.project")
     source = check_source(reply["source"], "reply.source")
     if reply["excerpt"] is not None:
         excerpt = _fields("reply.excerpt", reply["excerpt"], Excerpt)
@@ -747,7 +757,7 @@ def check_source_reply(value: object) -> SourceReply:
 
 def check_history_reply(value: object) -> HistoryReply:
     reply = _fields("reply", value, HistoryReply)
-    project = _project("reply.project", reply["project"])
+    project = check_project(reply["project"], "reply.project")
     records = [check_record(item, at) for at, item in _items("reply.records", reply["records"], most=MAP_PAGE_MAX)]
     _maybe("reply.next_before", reply["next_before"], _rev)
     for place, record in enumerate(records):
@@ -880,7 +890,7 @@ def _kind(at: str, value: object, kinds: tuple[str, ...]) -> str:
     return _one_of(f"{at}.kind", _object(at, value).get("kind"), kinds)
 
 
-def _project(at: str, value: object) -> ProjectRef:
+def check_project(value: object, at: str = "project") -> ProjectRef:
     project = _fields(at, value, ProjectRef)
     _match(f"{at}.id", project["id"], MAP_PROJECT_ID_RE)
     _line(f"{at}.label", project["label"], MAP_LINE_MAX)

@@ -20,6 +20,9 @@
  *   verified as merged. Everything else is a `claim`: a turn that says it is done, a closed step whose pull request is still open.
  * - **Only the operator answers a question.** An agent's words are a question, a claim or a `proposed` idea. The same holds
  *   for a `confirmed` edge, and for each state of an idea after `proposed`.
+ * - **An edge is what it joins** (`map_edge_key`). Its id is made of the project, the relation and the two ends, in that order, and
+ *   of nothing else. So two things are joined once in each way, a guess and what the operator makes of it are one edge at two
+ *   revisions, and a run that is read again finds the edge it made. The store refuses another id. A reader does not check it.
  * - **How a link is known is part of it.** `exact` was stored by whoever made it. `suggested` was guessed, and one of several
  *   candidates is a guess too. `confirmed` is a suggestion that the operator accepted.
  * - **A branch closes with a scope and a reason** (`map_can_settle`): a proven result or the operator's answer that says where
@@ -78,6 +81,7 @@ export const MAP_BODY_MAX_BYTES = 64 * 1024;
 export { MAP_PROJECT_ID_RE, MAP_RECORD_ID_RE };
 /** The start of the SHA-256 of `map_source_key`, so an index that is built again gives a source the same id. */
 export const MAP_SOURCE_ID_RE = /^src-[0-9a-f]{16}$/;
+/** The start of the SHA-256 of `map_edge_key`. */
 export const MAP_EDGE_ID_RE = /^edge-[0-9a-f]{12}$/;
 export const MAP_COMMIT_RE = /^[0-9a-f]{40}$/;
 export const MAP_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
@@ -460,6 +464,11 @@ export const map_edge_schema = z
   .refine(({ standing, basis }) => is_one_of(MAP_BASES[standing], basis), { path: ['basis'], message: 'a basis of its standing' })
   .refine(({ standing, actor }) => is_one_of(MAP_STANDING_ACTORS[standing], actor.kind), { path: ['actor'], message: 'the bridge finds an exact link, and only the operator confirms one' });
 export type Edge = z.infer<typeof map_edge_schema>;
+
+/** What an edge's id is the digest of: its project and what it joins, and never how that is known. The bridge makes the digest. */
+export function map_edge_key(project: string, { relation, from_id, to_id }: Pick<Edge, 'relation' | 'from_id' | 'to_id'>): string {
+  return JSON.stringify([project, relation, from_id, to_id]);
+}
 
 /** Whether edges of one kind go round. Walked without recursion: a long chain is no reason to fail. */
 export function map_goes_round(edges: ReadonlyArray<Pick<Edge, 'from_id' | 'to_id'>>): boolean {

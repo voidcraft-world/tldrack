@@ -133,6 +133,16 @@ describe('the exchange of the project map', () => {
   });
 });
 
+describe('an edge', () => {
+  it('has the id that its project, its relation and its ends give it, however it is known', () => {
+    const edges = exchange.flatMap(({ reply }) => (reply.edges ?? []) as map.Edge[]);
+    assert.ok(edges.length > 0);
+    for (const edge of edges) {
+      assert.equal(edge.id, `edge-${createHash('sha256').update(map.map_edge_key(edge.project, edge), 'utf8').digest('hex').slice(0, 12)}`);
+    }
+  });
+});
+
 describe('what is taken and what is refused', () => {
   for (const one of accepted) it(`takes: ${one.why}`, () => assert.equal(checked(one), null));
   for (const one of refused) it(`refuses: ${one.why}`, () => assert.equal(checked(one), one.digest ? null : one.refused_at));
