@@ -18,9 +18,10 @@ import * as lead from '../src/lead.ts';
 import * as fixes from '../src/fixes.ts';
 import * as lessons from '../src/lessons.ts';
 import { NEXT_STEP_ACTIONS } from '../src/next-step.ts';
-import { PLAN_ASK_ABOUT_MAX } from '../src/plan.ts';
+import { PLAN_ASK_ABOUT_MAX, PLAN_ID, PLAN_KEY } from '../src/plan.ts';
 import { ENV_PREFIX, LEASE_SCHEDULED_ENV, LEGACY_ENV_PREFIX } from '../src/resource-lease.ts';
 import * as playbooks from '../src/playbooks.ts';
+import * as project_map from '../src/project-map.ts';
 import { CHANGE_DOMAINS } from '../src/rack-events.ts';
 import * as reviews from '../src/reviews.ts';
 import * as settings from '../src/settings.ts';
@@ -76,11 +77,12 @@ function table(source: string, name: string): unknown {
   return JSON.parse(match[1]!.replaceAll('(', '[').replaceAll(')', ']').replace(/,(\s*[\]}])/g, '$1'));
 }
 
-/** `class Name(TypedDict):` → the names of its fields, in order. */
+/** `class Name(TypedDict):` → the names of its fields, in order. Of `class Name(Base):`, those of `Base` first. */
 function fields(source: string, name: string): string[] {
-  const match = new RegExp(`^class ${name}\\(TypedDict[^)]*\\):\\n((?:(?: {4}.*)?\\n)*)`, 'm').exec(source);
+  const match = new RegExp(`^class ${name}\\((\\w+)[^)]*\\):\\n((?:(?: {4}.*)?\\n)*)`, 'm').exec(source);
   assert.ok(match, `${name} is not a TypedDict any more: update this pin`);
-  return [...match[1]!.matchAll(/^ {4}(\w+): /gm)].map((m) => m[1]!);
+  const own = [...match[2]!.matchAll(/^ {4}(\w+): /gm)].map((m) => m[1]!);
+  return match[1] === 'TypedDict' ? own : [...fields(source, match[1]!), ...own];
 }
 
 describe('the Python twins', () => {
@@ -411,6 +413,65 @@ describe('the Python twins', () => {
       else if (name === 'FIX_REFUSALS') assert.deepEqual(numbers(wire, name), value, name);
       else assert.deepEqual(table(wire, name), value, name);
     }
+  });
+
+  it('project map: bridge/tldrack/project_map/wire.py bounds, patterns, words, tables and fields', () => {
+    const wire = python('bridge/tldrack/project_map/wire.py');
+    // The ids a run gives itself and its steps, and a plan its own, are the bridge's own patterns, read from where it makes them.
+    const { MAP_RUN_RE, MAP_STEP_RE, ...own } = project_map;
+    const runs = python('bridge/tldrack/lead/runs.py');
+    assert.equal(pattern(runs, 'RUN_ID_RE'), MAP_RUN_RE.source);
+    assert.equal(pattern(runs, 'STEP_ID_RE'), MAP_STEP_RE.source);
+    assert.equal(pattern(python('bridge/tldrack/plan_doc.py'), 'PLAN_ID'), PLAN_ID.source);
+    assert.equal(pattern(wire, '_PLAN_KEY_RE'), PLAN_KEY.source);
+    assert.equal(pattern(python('bridge/tldrack/inbox.py'), 'KEY_RE'), project_map.MAP_DECISION_KEY_RE.source);
+    // Every other constant the wire exports is pinned by its kind, so a new one fails here until its twin is written.
+    for (const [name, value] of Object.entries(own).filter(([name]) => /^MAP_[A-Z_]+$/.test(name))) {
+      if (typeof value === 'number') assert.equal(integer(wire, name), value, name);
+      else if (value instanceof RegExp) assert.equal(pattern(wire, name), value.source.replaceAll('\\/', '/'), name);
+      else if (Array.isArray(value)) assert.deepEqual(tuple(wire, name), [...value], name);
+      else if (name === 'MAP_REFUSALS') assert.deepEqual(numbers(wire, name), value, name);
+      else assert.deepEqual(table(wire, name), value, name);
+    }
+    const shapes = {
+      ProjectRef: project_map.map_project_schema,
+      Scope: project_map.map_scope_schema,
+      SessionActor: project_map.map_session_actor_schema,
+      Coverage: project_map.map_coverage_schema,
+      SourceRef: project_map.map_source_schema,
+      ReportProof: project_map.map_report_proof_schema,
+      MergeProof: project_map.map_merge_proof_schema,
+      ClaimProof: project_map.map_claim_proof_schema,
+      Result: project_map.map_result_schema,
+      Decision: project_map.map_decision_schema,
+      Idea: project_map.map_idea_schema,
+      Edge: project_map.map_edge_schema,
+      Selection: project_map.map_selection_schema,
+      ProjectsRequest: project_map.map_projects_request_schema,
+      SelectRequest: project_map.map_select_request_schema,
+      SourceRequest: project_map.map_source_request_schema,
+      HistoryRequest: project_map.map_history_request_schema,
+      KeepRequest: project_map.map_keep_request_schema,
+      DecideRequest: project_map.map_decide_request_schema,
+      Absent: project_map.map_absent_schema,
+      Area: project_map.map_area_schema,
+      ProjectsReply: project_map.map_projects_reply_schema,
+      SelectReply: project_map.map_select_reply_schema,
+      Excerpt: project_map.map_source_reply_schema.shape.excerpt.unwrap(),
+      SourceReply: project_map.map_source_reply_schema,
+      HistoryReply: project_map.map_history_reply_schema,
+      IdeaReply: project_map.map_idea_reply_schema,
+      ErrorReply: project_map.map_error_reply_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+    // A locator's fields are a table, which `map_source_key` writes an id from.
+    for (const { shape } of project_map.map_locator_schema.options) {
+      const { kind, ...rest } = shape;
+      assert.deepEqual(Object.keys(rest), [...project_map.MAP_LOCATOR_FIELDS[kind.value]], kind.value);
+    }
+    assert.deepEqual(project_map.map_locator_schema.options.map(({ shape }) => shape.kind.value), [...project_map.MAP_SOURCE_KINDS]);
+    assert.deepEqual(project_map.map_actor_schema.options.map(({ shape }) => shape.kind.value), [...project_map.MAP_ACTOR_KINDS]);
+    assert.deepEqual(project_map.map_proof_schema.options.map(({ shape }) => shape.kind.value), [...project_map.MAP_PROOF_KINDS]);
   });
 
   it('playbooks: bridge/tldrack/playbooks/wire.py bounds, patterns, words, tables and fields', () => {
