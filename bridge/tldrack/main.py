@@ -83,6 +83,7 @@ from tldrack.ledger.store import ledger_dir
 from tldrack.icons import ICON_TOKEN_RE, SessionIconStore, resolve_icons_path
 from tldrack.stars import SessionStarStore, resolve_stars_path
 from tldrack.pauses import SessionPauseStore, resolve_pauses_path, stirs
+from tldrack.scheduled_prompts import ScheduledPromptStore, resolve_scheduled_prompts_path
 from tldrack import quiet_turns
 from tldrack.status_server import StatusServer
 from tldrack.subscription_calls import SubscriptionCalls
@@ -1400,6 +1401,7 @@ def build_status_handler(
     pane_sessions: PaneSessionCache | None = None,
     stars: SessionStarStore | None = None,
     pauses: SessionPauseStore | None = None,
+    scheduled: ScheduledPromptStore | None = None,
     missions: MissionStore | None = None,
     costs: SessionCostStore | None = None,
     decisions: DecisionLedger | None = None,
@@ -2394,10 +2396,12 @@ def build_status_handler(
         lineage = ((pane or {}).get("lineage") or {}).get("id")
         return lead_service is None or not lead_service.is_worker(session, lineage)
 
-    def fold_ask_event(session: str, event: str, payload: dict, state: str, ask: asks.Ask | None) -> asks.Ask | None:
+    def fold_ask_event(
+        session: str, event: str, payload: dict, state: str, ask: asks.Ask | None, origin: str | None = None
+    ) -> asks.Ask | None:
         """asks.py `after` for one main-thread hook."""
         reads = event == "Stop" and reads_closing(session)
-        return asks.after(ask, event, payload, state, time.monotonic(), wall=time.time(), reads_closing=reads)
+        return asks.after(ask, event, payload, state, time.monotonic(), wall=time.time(), reads_closing=reads, origin=origin)
 
     def settled_in_inbox(pane: dict | None) -> list[asks.Settled]:
         lineage = ((pane or {}).get("lineage") or {}).get("id")
@@ -2838,6 +2842,8 @@ def build_status_handler(
             stars.forget(session)
         if pauses is not None:
             pauses.forget(session)
+        if scheduled is not None:
+            scheduled.forget(session)
         if killed and missions is not None:
             missions.forget(session)
         if killed and next_steps is not None:  # held for the press that killed it (next_step.py `forget`)
@@ -2990,6 +2996,8 @@ def build_status_handler(
             stars.forget(name)
         if pauses is not None:  # and so is a pause (pauses.py)
             pauses.forget(name)
+        if scheduled is not None:
+            scheduled.forget(name)
         if missions is not None:
             missions.forget(name)
         if records is not None:
@@ -4537,6 +4545,8 @@ def build_status_handler(
                 stars.rename(old, new)
             if pauses is not None:
                 pauses.rename(old, new)
+            if scheduled is not None:
+                scheduled.rename(old, new)
             if missions is not None:
                 missions.rename(old, new)
             if costs is not None:
@@ -6706,7 +6716,13 @@ def build_status_handler(
             if state == "busy" and is_subagent_hook(payload):
                 self._record_subagent_work(session, event, payload, activity, model, usage, answer=lead_answer)
                 return
+            if scheduled is not None and event == "Stop" and not is_subagent_hook(payload):
+                scheduled.note_stop(session, payload)
+            # Who wrote this prompt, said once for every reader below (scheduled_prompts.py).
+            origin = None
             if event == "UserPromptSubmit":
+                prompt = payload.get("prompt")
+                origin = scheduled.origin(session, prompt) if scheduled is not None else prompt_origin(prompt)
                 note_prompt(session, payload.get("prompt"))
                 prompt_images.clear_drafts(session)  # sent with this prompt, or taken out of it (session_images.py)
                 # The agent's own word that a typed line was sent settles it (pane_typist.py § SUBMITTED).
@@ -6721,9 +6737,9 @@ def build_status_handler(
                 stuck.note_turn(session)
                 # A human prompt closes the open-work loop; a self-woken turn keeps it (attention.py § 2).
                 if loops is not None:
-                    loops.note_prompt(session, payload.get("prompt"))
+                    loops.note_prompt(session, origin)
                 # And resumes a paused session (pauses.py § HOW A PAUSE ENDS). The hook's own snapshot repaints it.
-                if pauses is not None and prompt_origin(payload.get("prompt")) == "human":
+                if pauses is not None and origin == "human":
                     pauses.resume_on_prompt(session)
             elif event == "SessionStart" and fresh_for_event(event, payload) is True:
                 if loops is not None:
@@ -6776,7 +6792,7 @@ def build_status_handler(
                 # read here is the one logged for this conversation (rack_script/trial_arms.py).
                 # The quiet-turn command, named only on a prompt the operator did not type and only while its
                 # switch is on (quiet_turns.py § WHO IS TOLD).
-                if answerable and switches.on(QUIET_TURNS) and prompt_origin(payload.get("prompt")) != "human":
+                if answerable and switches.on(QUIET_TURNS) and origin != "human":
                     hook_contexts.append(quiet_turns.HINT)
                 arm = runs.access.arm(session) if answerable and pane_resolved and not antigravity else None
                 if arm is not None and trial_arms is not None:
@@ -6831,8 +6847,10 @@ def build_status_handler(
                 fresh=fresh_for_event(event, payload),
                 event=event,
                 reported=reported,
-                origin=prompt_origin(payload.get("prompt")) if event == "UserPromptSubmit" else None,
-                fold_ask=None if is_subagent_hook(payload) else lambda ask: fold_ask_event(session, event, payload, state, ask),
+                origin=origin,
+                fold_ask=None
+                if is_subagent_hook(payload)
+                else lambda ask: fold_ask_event(session, event, payload, state, ask, origin),
             )
             if permissions is not None:
                 self._note_permission(session, event, payload, profile_hint, transcript_path)
@@ -7200,6 +7218,7 @@ def start_status_server(
         auto_names=SessionNameStore(resolve_names_path()),
         stars=SessionStarStore(resolve_stars_path()),
         pauses=SessionPauseStore(resolve_pauses_path()),
+        scheduled=ScheduledPromptStore(resolve_scheduled_prompts_path()),
         missions=seeded_missions(MissionStore(resolve_missions_path()), settings),
         costs=SessionCostStore(resolve_costs_path()),
         trial_arms=TrialArmLog(resolve_arms_path()),

@@ -31,6 +31,7 @@ Read it before writing a plan. This skill is the method around it. The why of ea
      rest guessed, is the failure this step exists for.
 3. `tldrack plan new docs/plans/<name>.html --title "What it delivers"`, then fill in the block,
    its `decided` section first.
+   The branch it lands on and the most sessions at once go in `run`, which a lead starts with, never only in `rules`.
 4. **Steps are one session each**, sized `XS` to `L`; split anything larger. A step names its files,
    the exact change by function, the test, and one `done_when` line an observer can check. Whoever
    runs it has only its brief.

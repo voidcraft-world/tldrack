@@ -486,6 +486,7 @@ the names `ledger`, `decisions`, `rack` and `laya`.
 | `TLDRACK_PERMISSIONS_PATH` | `state/permission-ledger.jsonl` | Permission requests and outcomes |
 | `TLDRACK_PLANS_DIR` | `state/plans/` | Bridge copies of plans pushed by the CLI. Original files stay in place. |
 | `TLDRACK_RECORDS_PATH` | `state/session-records.json` | Session records for recovery after a reboot |
+| `TLDRACK_SCHEDULED_PROMPTS_PATH` | `state/session-scheduled-prompts.json` | Digests of the prompts each session has scheduled for itself |
 | `TLDRACK_STANDING_PATH` | `state/account-standing.json` | Account failures by launch profile |
 | `TLDRACK_STARS_PATH` | `state/session-stars.json` | Starred conversations |
 | `TLDRACK_STATS_PATH` | `state/rack-stats.sqlite` | What TLDRack itself uses: its model calls, CPU and memory, kept 90 days |

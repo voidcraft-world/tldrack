@@ -43,6 +43,10 @@ SETTLED = ("done", "dropped")
 PLAN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,15}")
 MODEL_ID = re.compile(r"[a-z][a-z0-9-]{0,31}")
 SECTION_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+#: `run.base`: a branch name's safe shape. Whether git takes it and origin has it: `lead/base.py`.
+BASE_BRANCH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._/+#@-]{0,199}")
+#: The most workers one LEAD run may have live at once, whoever sets it.
+MAX_PARALLEL = 8
 
 ISLAND_OPEN = '<script type="application/json" id="tldrack-plan">'
 ISLAND_CLOSE = "</script>"
@@ -91,7 +95,7 @@ def write_island(html: str, plan: Mapping) -> str:
 
 # ── canonical JSON ──────────────────────────────────────────────────────────
 
-_PLAN_KEYS = ("format", "title", "summary", "imported_from", "models", "rules", "phases", "steps", "sections")
+_PLAN_KEYS = ("format", "title", "summary", "imported_from", "run", "models", "rules", "phases", "steps", "sections")
 _STEP_KEYS = (
     "id",
     "phase",
@@ -192,6 +196,14 @@ def _one_of(*values: str) -> Check:
     return check
 
 
+def _whole(low: int, high: int) -> Check:
+    def check(value: object, path: str, problems: list[str]) -> None:
+        if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+            problems.append(f"{path}: must be a whole number from {low} to {high}")
+
+    return check
+
+
 def _or_null(inner: Check) -> Check:
     def check(value: object, path: str, problems: list[str]) -> None:
         if value is not None:
@@ -273,6 +285,13 @@ _PLAN = _record(
     },
     {
         "summary": _text(0, 1200),
+        "run": _record(
+            {},
+            {
+                "base": _matching(BASE_BRANCH, "a branch name on origin, such as main or feat/new-inbox"),
+                "parallel": _whole(1, MAX_PARALLEL),
+            },
+        ),
         "rules": _text(0, 12_000),
         "imported_from": _text(0, 4096),
         "sections": _listing(
@@ -384,6 +403,12 @@ def step_of(plan: Mapping, step_id: str) -> dict:
             return step
     known = ", ".join(step["id"] for step in plan["steps"])
     raise PlanError(f"no step {step_id} in this plan. Its steps: {known}")
+
+
+def run_settings(plan: Mapping) -> dict:
+    """What a run of this plan starts with, as far as the plan says: `base`, `parallel`, both or neither. The reader:
+    `lead start` (`lead/base.py` owns why the plan says it as data)."""
+    return dict(plan.get("run") or {})
 
 
 def waves(plan: Mapping) -> dict[str, int]:
@@ -640,6 +665,9 @@ def brief_text(plan: Mapping, step_id: str, plan_path: str, *, led: bool = False
         f"Phase {phase['id']} · {phase['title']}   {'   '.join(facts)}",
         f"After: {after}   Unblocks: {', '.join(unblocks(plan, step_id)) or 'nothing'}",
     ]
+    base = run_settings(plan).get("base")
+    if base and not led:  # a LEAD worker's base is its run's, which may differ: `lead brief` says it
+        lines.append(f"Base: branch from origin/{base}, and open the pull request against {base}")
     if step.get("files"):
         lines += ["", "Files:", *(f"  {path}" for path in step["files"])]
     for key, title in (("change", "Change"), ("test", "Test"), ("done_when", "Done when")):
@@ -695,6 +723,7 @@ def empty_plan(title: str) -> dict:
         "format": FORMAT,
         "title": title,
         "summary": "Two or three sentences: the pain, what is true today, and what the plan changes.",
+        "run": {"base": "main"},
         "models": [
             {"id": "strong", "label": "Strong", "use": "designs a contract other steps build on, or changes a shared core file"},
             {"id": "fast", "label": "Fast", "use": "follows a contract that is already written"},

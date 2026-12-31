@@ -24,7 +24,8 @@ Three ways, and only these:
   session is resuming it: a session that is working again is not set aside, and
   leaving the mark on would drop it back into PAUSED the moment its turn ends.
   A machine-typed line (a rack wake, a task notification: `attention.py`
-  `prompt_origin`) is not the operator, and leaves the pause alone.
+  `prompt_origin`) is not the operator, and leaves the pause alone. Nor is a
+  prompt the session scheduled for itself (`scheduled_prompts.py`).
 
 ── A PAUSE FOLLOWS THE CONVERSATION, NOT THE NAME ─────────────────────────────
 Like a star (`stars.py`): a rename moves it, a spawn under a free name forgets
@@ -64,7 +65,7 @@ from pathlib import Path
 from typing import TypedDict
 
 from tldrack import paths
-from tldrack.session_state_file import SessionStateFile, parse_session_map, serialize_session_map
+from tldrack.session_state_file import CleanedStateFile
 from tldrack.snapshot import SESSION_NAME_RE
 
 PAUSES_FILE_VERSION = 1
@@ -136,14 +137,14 @@ def is_active(pause: Pause, now: float) -> bool:
     return until is None or now < until
 
 
-class SessionPauseStore(SessionStateFile[Pause]):
+class SessionPauseStore(CleanedStateFile[Pause]):
     """`session -> Pause`, persisted. Every method is thread-safe."""
 
     def __init__(self, path: Path, *, clock: Callable[[], float] = time.time) -> None:
         super().__init__(
             path,
-            parse=lambda text: parse_session_map(text, clean_pause),
-            serialize=lambda entries: serialize_session_map(entries, PAUSES_FILE_VERSION),
+            clean=clean_pause,
+            version=PAUSES_FILE_VERSION,
             noun="pause",
             plural="pauses",
             file_stem="session-pauses",

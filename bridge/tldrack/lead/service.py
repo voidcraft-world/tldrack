@@ -73,7 +73,7 @@ import math
 import re
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -84,6 +84,7 @@ from tldrack import plan_ask
 from tldrack.plan_doc import PlanError
 from tldrack.inbox import MAX_REASON, Inbox, InboxError, flat
 from tldrack.lead import brief, plan_link
+from tldrack.lead.base import DEFAULT_BASE, is_branch_name, stray
 from tldrack.lead.keys import BIND_VERB, LEAD_VERBS as KEYED_VERBS, NO_KEY, OPERATOR_VERBS, KeyHeldError, KeyWriteError
 from tldrack.lead.keys import ADOPTED, LeadKeys
 from tldrack.lead.keys import conversation_ok, new_conversation
@@ -256,6 +257,7 @@ LEAD_VERBS = (
     "end",
     "adopt",
     "cap",
+    "base",
     "brief",
     "ask",
     "progress",
@@ -467,6 +469,9 @@ class LeadService:
         # neither lands inside the other (§ A TELL WHILE ITS WORKER SPAWNS). Taken before `_typing`, never after it.
         self._spawns: dict[tuple[str, str], threading.Lock] = {}
         self._group_locks: dict[str, threading.Lock] = {}
+        # run → its spawns in flight, and the runs whose base is moving: never both (`_base_settled`, `_base_moving`).
+        self._spawning: dict[str, int] = {}
+        self._rebasing: set[str] = set()
         # run → (the armed waiter's token, when it last asked), and the tokens it replaced (§ THE BACKGROUND WAIT).
         self._waiters: dict[str, tuple[str, float]] = {}
         self._superseded: dict[str, list[str]] = {}
@@ -1672,16 +1677,7 @@ class LeadService:
             raise LeadError("the plan text is required (the CLI reads --plan for you)")
         if len(text.encode()) > MAX_PLAN_BYTES:
             raise LeadError("a plan is at most 256 KiB; split it, or point steps at sections")
-        base = payload.get("base", "main")
-        if (
-            not isinstance(base, str)
-            or not 1 <= len(base) <= 255
-            or base.startswith("-")
-            or base in ("HEAD", "@")
-            or "\x00" in base
-            or self.bridge.git(["git", "check-ref-format", f"refs/heads/{base}"])[0]
-        ):
-            raise LeadError("--base must be a branch name on origin")
+        base = self._base_name(payload.get("base", DEFAULT_BASE), "--base")
         repo = self._resolve_repo(payload.get("repo"), row)
         mirrored = self.bridge.plan_for_path(plan_path)
         run = self.runs.start(
@@ -1712,7 +1708,12 @@ class LeadService:
             "base": run["base"],
             "repo": run.get("repo"),
             "scope": run["scope"],
-            "text": " ".join([f"Started {run['id']}. {brief.scope_line(run['scope'])}", *self._reviews_line(run)]),
+            "text": " ".join(
+                [
+                    f"Started {run['id']}. {brief.start_line(run)} {brief.scope_line(run['scope'])}",
+                    *self._reviews_line(run),
+                ]
+            ),
             "parallel": run["parallel_max"],
             **({"clamped_from": run["clamped_from"]} if run.get("clamped_from") else {}),
             **({"label": label} if label else {}),
@@ -1791,8 +1792,100 @@ class LeadService:
 
     def verb_spawn(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         lock = self._step_lock(caller, payload)
-        with lock if lock is not None else contextlib.nullcontext():  # a tell to this step waits for its brief
+        _, run = self._lead(caller, self._live())
+        with (
+            lock if lock is not None else contextlib.nullcontext(),  # a tell to this step waits for its brief
+            self._base_settled(run["id"]),
+        ):
             return self._spawn(payload, caller)
+
+    @contextlib.contextmanager
+    def _base_settled(self, run_id: str) -> Iterator[None]:
+        """Held by a spawn from before it reads the run's base until its worker is made (lead/base.py § WHEN IT MAY MOVE)."""
+        with self._lock:
+            if run_id in self._rebasing:
+                raise LeadError("the run's base is changing right now: spawn again in a moment", 409)
+            self._spawning[run_id] = self._spawning.get(run_id, 0) + 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._spawning[run_id] -= 1
+                if not self._spawning[run_id]:
+                    del self._spawning[run_id]
+
+    @contextlib.contextmanager
+    def _base_moving(self, run_id: str) -> Iterator[None]:
+        with self._lock:
+            if run_id in self._spawning:
+                raise LeadError("a worker of this run is being spawned right now: try again in a moment", 409)
+            if run_id in self._rebasing:
+                raise LeadError("the run's base is already changing", 409)
+            self._rebasing.add(run_id)
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._rebasing.discard(run_id)
+
+    def _base_name(self, value: object, said: str) -> str:
+        if not isinstance(value, str) or not is_branch_name(self.bridge.git, value):
+            raise LeadError(f"{said} must be a branch name on origin")
+        return value
+
+    def verb_base(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        """`lead base <branch>`: move the run's base before its first pull request. When it may, and why the group moves
+        first: owned by lead/base.py — see the note there."""
+        base = self._base_name(payload.get("base"), "the base")
+        _, asked = self._lead(caller, self._live())
+        with self._base_moving(asked["id"]):
+            run = self.runs.run(asked["id"])
+            root = self._repo_root(run)
+            tip = fetched_tip(self.bridge.git, root, base)
+            if tip is None:
+                raise LeadError(f"could not fetch origin/{base}: is the branch pushed?", 409)
+            kept = self._kept_branches(run, root, base, tip)
+            if run.get("group_id"):
+                move = {"id": run["group_id"], "action": "base", "base": base}
+                status, body = self._wt("POST", "/group-control", move, repo=run.get("repo"))
+                if status >= 400:
+                    why = body.get("error") or f"the task group answered {status}"
+                    rule = ". A run's base is fixed by its first pull request" if status == 409 else ""
+                    raise LeadError(f"{run['id']} stays on {run['base']}: {why}{rule}", status if status in (400, 409) else 503)
+            moved = self.runs.set_base(run["id"], base)
+        return 200, {
+            "ok": True,
+            "run": moved["id"],
+            "base": base,
+            "from": run["base"],
+            "kept": kept,
+            "text": brief.base_line(moved["id"], run["base"], base, tip, kept),
+        }
+
+    def _kept_branches(self, run: Mapping, root: str, base: str, tip: str) -> list[str]:
+        """The steps whose branches are cut already and go on under the new base, or a refusal naming the one that cannot."""
+        if not run.get("group_id"):
+            return []
+        group = self._groups(run.get("repo")).get(run["group_id"])
+        if group is None:
+            raise LeadError("the run's task group cannot be read right now: try again", 503)
+        cut = {w["branch"]: w for w in group.get("workers", []) if isinstance(w, dict)}
+        kept = []
+        for step in self.runs.steps(run["id"]):
+            branch = str(step.get("branch") or "")
+            if step["state"] == "abandoned" or branch not in cut:
+                continue
+            start = cut[branch].get("start_sha") or run.get("start_sha")
+            sha = stray(self.bridge.git, root, branch=branch, start=start, old=run["base"], tip=tip)
+            if sha is not None:
+                raise LeadError(
+                    f"{run['id']} stays on {run['base']}: {step['step_id']}'s branch holds {sha[:10]} of {run['base']}, which "
+                    f"origin/{base} does not have, so its pull request would carry it. Bring {base} up to {sha[:10]} on "
+                    f"origin first, then run this again",
+                    409,
+                )
+            kept.append(step["step_id"])
+        return kept
 
     def _spawn(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         live = self._live()

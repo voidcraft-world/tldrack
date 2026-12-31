@@ -141,8 +141,8 @@ def _used_tool(ask: Ask | None, tool: str) -> Ask | None:
     return replace(ask, worked=True)
 
 
-def _prompted(ask: Ask | None, prompt: object) -> Ask | None:
-    if ask is None or (ask.by == CLOSING and prompt_origin(prompt) != "human"):
+def _prompted(ask: Ask | None, prompt: object, origin: str) -> Ask | None:
+    if ask is None or (ask.by == CLOSING and origin != "human"):
         return ask  # a background task, a wake or another session wrote it: the operator has not answered
     answered = _answered(prompt)
     if ask.by == TOOL and answered:
@@ -176,17 +176,20 @@ def after(
     *,
     wall: float = 0.0,
     reads_closing: bool = True,
+    origin: str | None = None,
 ) -> Ask | None:
     """The session's ask after one main-thread hook. Pure.
 
     `state` is what the hook makes of the session: a `Stop` that is answered with more work is `busy` and ends no turn.
-    `now` and `wall` are the two clocks at this moment."""
+    `now` and `wall` are the two clocks at this moment. `origin` is who wrote the prompt, where the caller knows more
+    than its text says (scheduled_prompts.py)."""
     if event in _ENDS:
         return None
     if event == "SessionStart":
         return ask if payload.get("source") == "compact" else None
     if event == "UserPromptSubmit":
-        return _prompted(ask, payload.get("prompt"))
+        prompt = payload.get("prompt")
+        return _prompted(ask, prompt, origin or prompt_origin(prompt))
     if event == "Stop":
         if state == "busy":
             return ask
@@ -284,7 +287,7 @@ def codex_ask(
                 ask = _turn_over(ask, payload.get("last_agent_message"), at, written, reads_closing=reads_closing)
                 running = False
             elif kind == "item_completed" and (text := _user_text(payload.get("item"))) is not None:
-                ask = _prompted(ask, text)
+                ask = _prompted(ask, text, prompt_origin(text))
         elif record.get("type") == "response_item" and kind in ("function_call", "custom_tool_call", "local_shell_call"):
             tool, call = _name(payload.get("name")), payload.get("call_id")
             if tool in ASK_TOOLS:
