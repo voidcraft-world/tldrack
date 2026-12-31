@@ -1,5 +1,10 @@
 import { map_event_order, type MapRecord, type MapTreeReply, type SourceRef } from '@tldrack/schemas/project-map.ts';
 
+export interface TracePosition {
+    focus?: string;
+    expanded: string[];
+}
+
 export interface TraceLink {
     id: string;
     source: string;

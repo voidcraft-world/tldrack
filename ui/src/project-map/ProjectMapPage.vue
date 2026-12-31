@@ -6,6 +6,7 @@ import { map_hash, parse_map_address, PICK_PROJECT, type MapAddress } from './ad
 import { take_map_run } from '../agent-rack/map-open.ts';
 import { map_call, MapFailure } from './client.ts';
 import { load_map, load_rack_run, same_selection, type MapView, type RunRow } from './selection.ts';
+import type { TracePosition } from './tree-layout.ts';
 import ResultCard from './ResultCard.vue';
 
 const SourceDrawer = defineAsyncComponent(() => import('./SourceDrawer.vue'));
@@ -48,7 +49,8 @@ const repository = ref('');
 const managing = ref(false);
 const detail = ref('');
 const drawer = shallowRef<{ id: string; cited?: SourceRef; record: MapRecord | null; opener: HTMLElement }>();
-const trace = ref(false);
+const trace = shallowRef<{ selection: MapAddress; position?: TracePosition }>();
+const tree = ref<{ position(): TracePosition }>();
 const trace_button = ref<HTMLButtonElement>();
 let return_scroll = 0;
 const checked = ref(new Map<string, SourceRef>());
@@ -139,12 +141,12 @@ function close_drawer(): void {
 function trace_result(): void {
     return_scroll = window.scrollY;
     history.pushState({ ...history.state, trace: true }, '');
-    trace.value = true;
+    trace.value = { selection: address.value };
 }
 
 function popped(): void {
     if (trace.value && !history.state?.trace) {
-        trace.value = false;
+        trace.value = undefined;
         void nextTick(() => {
             window.scrollTo(0, return_scroll);
             trace_button.value?.focus({ preventScroll: true });
@@ -178,9 +180,15 @@ function back(): void {
     if (trace.value || can_go_back.value) history.back();
 }
 
-function reset_details(): void {
-    trace.value = false;
-    if (history.state?.proof || history.state?.trace) history.replaceState({ map_back: can_go_back.value }, '');
+function reset_details(reloading?: MapAddress | null): void {
+    // Across a hidden tab keep only opaque ids. Both the selection and the path
+    // have to pass their own fresh read before the event can be shown again.
+    if (trace.value && history.state?.trace && reloading && same_selection(trace.value.selection, reloading)) {
+        if (tree.value) trace.value.position = tree.value.position();
+    } else {
+        trace.value = undefined;
+        if (history.state?.proof || history.state?.trace) history.replaceState({ map_back: can_go_back.value }, '');
+    }
     drawer.value = undefined;
     checked.value.clear();
     focused_record.value = 0;
@@ -190,8 +198,8 @@ function reset_details(): void {
     managing.value = false;
 }
 
-function clear(reason: keyof typeof messages): void {
-    reset_details();
+function clear(reason: keyof typeof messages, reloading?: MapAddress | null): void {
+    reset_details(reloading);
     pending?.abort();
     const { project } = address.value;
     if (project) {
@@ -239,11 +247,11 @@ async function refresh(): Promise<void> {
     const from_card = document.activeElement?.closest('.map-selection');
     if (keep_index && view.value) {
         pending?.abort();
-        reset_details();
+        reset_details(requested);
         status.value = 'loading';
         view.value = { ...view.value, selection: requested, record: null, page: undefined, records: undefined };
     } else {
-        clear('loading');
+        clear('loading', requested);
         if (place?.project !== requested?.project) {
             place = undefined;
             folded.value = false;
@@ -272,6 +280,9 @@ async function refresh(): Promise<void> {
         const row = result.runs.find((run) => row_id(run) === preferred) ?? result.runs[0];
         focus_id.value = row ? row_id(row) : null;
         const restore_row = resume?.focus === 'row' || rows.value?.contains(document.activeElement);
+        // The drawer was discarded while hidden. Consume its history entry so
+        // Back on the restored path still reaches the card in one step.
+        if (trace.value && history.state?.proof) history.back();
         view.value = result;
         status.value = null;
         await nextTick();
@@ -448,6 +459,8 @@ onUnmounted(() => {
                     </section>
                     <DecisionTree
                         v-if="trace && view.record && view.page"
+                        ref="tree"
+                        :resume="trace.position"
                         :card="view.record"
                         :page="view.page"
                         @failed="fail"

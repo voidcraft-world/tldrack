@@ -3,11 +3,11 @@ import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue
 import { VueFlow, Handle, Position, type Node } from '@vue-flow/core';
 import '@vue-flow/core/dist/style.css';
 import type { MapRecord, MapSelectReply, MapTreeReply, SourceRef } from '@tldrack/schemas/project-map.ts';
-import { layout_branches, source_label, summary } from './tree-layout.ts';
+import { layout_branches, source_label, summary, type TracePosition } from './tree-layout.ts';
 import { map_call, MapFailure } from './client.ts';
 import { same_selection, revision_status } from './selection.ts';
 
-const props = defineProps<{ card: MapRecord; page: MapSelectReply; checked: ReadonlyMap<string, SourceRef> }>();
+const props = defineProps<{ card: MapRecord; page: MapSelectReply; resume?: TracePosition; checked: ReadonlyMap<string, SourceRef> }>();
 const emit = defineEmits<{ failed: [error: unknown]; inspect: [source: SourceRef, event: MouseEvent, record: MapRecord] }>();
 const pending = new AbortController();
 const tree = shallowRef<MapTreeReply>();
@@ -29,6 +29,12 @@ const edges = computed(() =>
 );
 const buttons = new Map<string, HTMLButtonElement>();
 const lanes = ['Alternatives', 'Path', 'Questions'];
+
+function position(): TracePosition {
+    if (!tree.value && props.resume) return props.resume;
+    return { focus: focus_id.value, expanded: [...expanded.value] };
+}
+defineExpose({ position });
 
 // The list owns the controls and dimensions. Vue Flow draws links underneath
 // at fixed positions, including after a fold, a font change or a resize.
@@ -68,9 +74,11 @@ onMounted(async () => {
         if (!signal.aborted) emit('failed', error);
         return;
     }
-    const first = model.value?.rows[0];
-    if (!first) return;
-    focus_id.value = first.id;
+    const path = model.value;
+    if (!path) return;
+    const saved = props.resume;
+    focus_id.value = saved?.focus && path.by_id.has(saved.focus) ? saved.focus : path.rows[0].id;
+    if (saved) expanded.value = new Set(saved.expanded.filter((id) => path.by_id.has(id)));
     await nextTick();
     if (!board.value) return;
     observer.observe(board.value);
@@ -166,6 +174,7 @@ function show_record(id: string) {
                     :style="{ gridRow: item.row, gridColumn: item.column }"
                     :class="['lane-' + item.column, { selected: item.selected }]"
                     @focusin="focus_id = item.id"
+                    @click.capture="focus_id = item.id"
                     @keydown="move($event, index)"
                 >
                     <button
