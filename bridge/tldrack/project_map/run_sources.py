@@ -26,8 +26,8 @@ WHEN. `effective_at` is a stamp of the rack's store, or null: when a run started
 the bridge merged. The merge of anyone else has none, because only the look that verified it was stamped. A result has the time its step
 came to it: when its report was saved, its merge made or verified, or, for a claim, when it closed. The same run reads the same twice.
 
-WHAT THE PROJECT'S STORE SAYS, and not this: an item's `rev`, when the project learned of it, and an edge's id. Until then `unstored`
-fills them in, so that each item is one the wire takes. The records are as they stand now, the oldest first.
+WHAT THE PROJECT'S STORE SAYS, and not this: an item's `rev`, and when the project learned of it. Until then `unstored` fills them in,
+so that each item is one the wire takes. The records are as they stand now, the oldest first.
 """
 
 from __future__ import annotations
@@ -182,10 +182,9 @@ def _unproven(project: str, run_id: str, now: int) -> RunRead:
 
 def unstored(item: Mapping[str, Any], read_at: int, place: int | None = None) -> dict[str, Any]:
     """`item` with a placeholder for each thing that the project's store will say of it (module note). `place` numbers the records and
-    the edges of one read, and a source has none. An edge's id is that number too, and never the id it will have."""
+    the edges of one read, and a source has none."""
     numbered = {} if place is None else {"rev": place}
-    named = {"id": f"edge-{place:012x}"} if "relation" in item else {}
-    return {**item, **named, **numbered, "observed_at": read_at}
+    return {**item, **numbered, "observed_at": read_at}
 
 
 # ── Text ──────────────────────────────────────────────────────────────────────────────────────────────────────────

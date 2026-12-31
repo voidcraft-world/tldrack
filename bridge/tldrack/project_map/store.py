@@ -401,27 +401,21 @@ class MapView:
 
     def items(self, ids: Collection[str]) -> dict[str, SourceRef | Record]:
         """What it holds of these sources and records, by id."""
-        wanted = list(dict.fromkeys(ids))
-        if len(wanted) > MAP_REPLY_MAX:
-            raise ValueError(f"at most {MAP_REPLY_MAX} ids at once")
         with self.db.read() as conn:
             # `+`: SQLite would else walk every revision up to this one, and not the index on `subject`.
             rows = conn.execute(
                 f"{_ITEMS} WHERE i.project = ? AND +i.rev <= ? AND i.subject IN {_LISTED} AND i.kind <> 'edge' AND {_SEEN}",
-                (self.project["id"], self.rev, compact_json(wanted), self.rev),
+                (self.project["id"], self.rev, _listed(ids), self.rev),
             ).fetchall()
         return {row["subject"]: cast("SourceRef | Record", _item(row)) for row in rows}
 
     def edges(self, ids: Collection[str]) -> tuple[list[Edge], bool]:
         """The edges with an end in these ids, newest first, and whether there are more than MAP_REPLY_MAX."""
-        wanted = list(dict.fromkeys(ids))
-        if len(wanted) > MAP_REPLY_MAX:
-            raise ValueError(f"at most {MAP_REPLY_MAX} ids at once")
         joined = " UNION ".join(
             f"SELECT m.rev FROM json_each(?) j CROSS JOIN map_index m ON m.project = ? AND m.{end} = j.value"
             for end in ("from_id", "to_id")
         )
-        project, listed = self.project["id"], compact_json(wanted)
+        project, listed = self.project["id"], _listed(ids)
         with self.db.read() as conn:
             rows = conn.execute(
                 f"{_ITEMS} WHERE i.project = ? AND i.rev <= ? AND i.rev IN ({joined}) AND {_SEEN} ORDER BY i.rev DESC LIMIT ?",
@@ -461,6 +455,13 @@ _SEEN = "(i.until IS NULL OR i.until > ?)"
 _A_RECORD = "i.kind NOT IN ('source', 'edge')"
 #: Any number of ids as one argument, a JSON list: an older SQLite takes no more than 999 arguments.
 _LISTED = "(SELECT value FROM json_each(?))"
+
+
+def _listed(ids: Collection[str]) -> str:
+    wanted = list(dict.fromkeys(ids))
+    if len(wanted) > MAP_REPLY_MAX:
+        raise ValueError(f"at most {MAP_REPLY_MAX} ids at once")
+    return compact_json(wanted)
 
 
 def _item(row: sqlite3.Row) -> Item:
@@ -804,6 +805,12 @@ class _Append:
         return sum(
             self.conn.execute(f"SELECT COALESCE(SUM(bytes), 0) FROM {table}{among}", args).fetchone()[0] for table in tables
         )
+
+
+def what_was_read(item: Item) -> MapEvent:
+    """An item off a source, such as one of `links.to_store`, as the event with which the bridge says it."""
+    kind = "source" if "locator" in item else "edge" if "relation" in item else item["kind"]
+    return MapEvent(kind, item, {"kind": _BRIDGE})
 
 
 def _may_change(producer: str, before: str) -> bool:

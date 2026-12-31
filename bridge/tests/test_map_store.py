@@ -585,6 +585,13 @@ def test_a_disk_with_no_room_is_a_refusal_that_stores_nothing(world, store, boat
     assert len(fresh.append_events(boats, wordy)) == 200
 
 
+def test_only_a_disk_with_no_room_is_called_full(world, store, boats):
+    with RackDb(world.path).write() as conn:
+        conn.execute("DROP TABLE map_index_cites")
+    with pytest.raises(sqlite3.OperationalError, match="no such table"):
+        store.append_event(boats, read("source", source(boats)))
+
+
 # ── Projects ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
