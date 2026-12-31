@@ -23,6 +23,7 @@ import { ENV_PREFIX, LEASE_SCHEDULED_ENV, LEGACY_ENV_PREFIX } from '../src/resou
 import * as playbooks from '../src/playbooks.ts';
 import { CHANGE_DOMAINS } from '../src/rack-events.ts';
 import * as reviews from '../src/reviews.ts';
+import * as settings from '../src/settings.ts';
 import * as memory from '../src/shared-memory.ts';
 
 /**
@@ -498,5 +499,40 @@ describe('the Python twins', () => {
     const again = /^Again = TypedDict\("Again", \{([^}]*)\}\)$/m.exec(wire);
     assert.ok(again, 'Again is not a TypedDict call any more: update this pin');
     assert.deepEqual([...again[1]!.matchAll(/"(\w+)": /g)].map((m) => m[1]), Object.keys(playbooks.playbook_again_schema.shape));
+  });
+});
+
+describe('settings.ts and the bridge that sends it', () => {
+  const catalogue = python('bridge/tldrack/settings_catalogue.py');
+  const requests = python('bridge/tldrack/settings_requests.py');
+
+  it('share their words', () => {
+    for (const name of ['SETTING_KINDS', 'SETTING_SCOPES', 'SETTING_MARKS', 'SETTING_TABS', 'BROWSER_TABS'] as const) {
+      assert.deepEqual(tuple(catalogue, name), [...settings[name]], name);
+    }
+    for (const name of ['REQUEST_STATES', 'LINE_OUTCOMES'] as const) assert.deepEqual(tuple(requests, name), [...settings[name]], name);
+    assert.deepEqual(numbers(requests, 'SETTING_REFUSALS'), settings.SETTING_REFUSALS);
+    assert.equal(string(catalogue, 'BROWSER_PREFIX'), settings.BROWSER_PREFIX);
+    assert.equal(pattern(catalogue, 'SETTING_KEY_RE'), settings.SETTING_KEY_RE.source);
+    assert.equal(pattern(catalogue, 'CLIENT_RE'), settings.CLIENT_RE.source);
+  });
+
+  it('share their bounds and their routes', () => {
+    for (const name of ['SETTING_TEXT_MAX', 'SETTING_TITLE_MAX', 'SETTING_VALUE_MAX', 'SETTING_CHOICES_MAX', 'REPORT_SETTINGS_MAX', 'DEVICE_MAX'] as const) {
+      assert.equal(integer(catalogue, name), settings[name], name);
+    }
+    for (const name of ['REQUEST_LINES_MAX', 'REQUEST_REASON_MAX', 'REQUEST_SECONDS', 'PAGE_SECONDS', 'NOTE_MAX'] as const) {
+      assert.equal(integer(requests, name), settings[name], name);
+    }
+    for (const name of [
+      'SETTINGS_ROUTE',
+      'SETTINGS_REQUESTS_ROUTE',
+      'SETTINGS_REQUEST_ROUTE',
+      'SETTINGS_WITHDRAW_ROUTE',
+      'SETTINGS_DECIDE_ROUTE',
+      'SETTINGS_BROWSER_ROUTE',
+    ] as const) {
+      assert.equal(string(requests, name), settings[name], name);
+    }
   });
 });

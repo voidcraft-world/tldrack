@@ -152,7 +152,8 @@ file, `data/<stem>-votes.jsonl`.
 
 **The settings** are `kev_live` and `opus_votes` in `<data>/laya/lab-settings.json`, `true` or `false`; absent or unreadable is
 off. `kev_live_since` and `opus_votes_since` say when each was switched on: a voter answers only turns that finished since
-then, and off and on again starts afresh. That file has other keys, and one writer that keeps them:
+then, and off and on again starts afresh. The bridge lists both switches as `laya.votes.kev` and `laya.votes.opus`
+(`tldrack settings`), where an agent may ask for one and only the operator's press applies it. That file has other keys, and one writer that keeps them:
 `laya_bridge/lab_settings.py`.
 
 **What each is doing** is in `shadow/kev-live-status.json` and `shadow/opus-votes-status.json` (`lab_files.voter_status`), the

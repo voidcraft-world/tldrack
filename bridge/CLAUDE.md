@@ -24,6 +24,7 @@ tldrack inspect SESSION [--json]           # explain live state and list retaine
 tldrack replay INCIDENT [--json]           # recheck an incident without running the work
 tldrack memory --help                      # shared notes, off by default
 tldrack review --help                      # the login reviews run on: the operator's to add, never an agent's
+tldrack settings --help                    # read the settings, and ask the operator to change some
 tldrack repo --help                        # worktree plugin commands
 tldrack mission --help                     # session groups and shared context
 tldrack lead --help                        # steps, workers and decisions
@@ -91,6 +92,10 @@ it checks each tick and a `tick()` a test can call.
   rows for `ui/src/settings/PluginsTab.vue` after `switches.mounted` receives the registry.
   A gated plugin's `enable_key` is separate from its mount switch. An explicit
   `plugins.<name>.enabled` in `settings.json` wins. The page never writes that file or `plugins.json`.
+- **An agent asks for a setting, the operator applies it.** `GET /settings` lists every one, `POST /settings/request` files what
+  a session wants (its pane says who) and changes nothing. Only `POST /settings/decide` applies a line, behind the decision
+  secret and through the setting's own save. A new setting needs an entry: `tldrack/settings_catalogue.py` says how, for a
+  plugin's too. The request and its rules: `tldrack/settings_requests.py`. Never give an agent's door a way to decide.
 
 **Start directory**: the startup directory (`DEFAULT_START_DIR`, or `TLDRACK_START_DIR`) seeds the saved launch default. `GET/POST /launch-directories` and `/spawn`’s optional `cwd`: owned by `tldrack/launch_directories.py`. Worktree and LEAD keep their own repository configuration.
 
@@ -284,7 +289,7 @@ Nine things that must not be simplified:
 **LEAD**: a session that runs a planned feature through worker sessions and keeps one decision inbox for the operator. Package map: `tldrack/lead/__init__.py`.
 
 - **One store, one file**: `rack.sqlite` in the `rack` store holds the inbox (`inbox.py`) and the runs (`lead/runs.py`); `rack_db.py` owns why.
-- **Operator actions** (`decision_secret.py`). `GET /decision-secret` is browser-only. `POST /inbox/answer|defer|dismiss|reveal`, `POST /lead/launch|models|merge-mode|ceiling|rekey`, `POST /features` and `POST /update` need `X-VC-Decision-Secret` and an allowed Origin, except `restart` from a local shell. No CLI verb answers.
+- **Operator actions** (`decision_secret.py`). `GET /decision-secret` is browser-only. `POST /inbox/answer|defer|dismiss|reveal`, `POST /lead/launch|models|merge-mode|ceiling|rekey`, `POST /features`, `POST /settings/decide|browser` and `POST /update` need `X-VC-Decision-Secret` and an allowed Origin, except `restart` from a local shell. No CLI verb answers.
 - **`POST /lead/<verb>`** is one handler (`LEAD_VERBS` in `lead/service.py`); the caller is the CLI's pane (`X-VC-Pane`). `tldrack lead …` (`lead/cli.py`) is the agents' only door.
 - **A LEAD verb is authorized by the lead's key, never by a pane name** (`X-VC-Lead-Key`). The launch starts Claude with a `--session-id` it minted and leaves the key in a 0600 file named by that conversation under `<state>/lead-keys/`, so the lead's CLI finds it in tmux or in any host its conversation moves to. Codex names its own thread, so its first LEAD call binds the key through the pane relay. RESUME and `adopt` rotate it, `lead end` revokes it. `lead bind` (the CLI runs it when a verb answers `no_key`) takes its pane ONLY from a resolved `X-VC-Pane` and needs a conversation that pane's own relay named (`/hook` via the pane, never `?session=`); it answers with the key, which the CLI stores in its own state directory. A lead Claude parked in its background host has no pane and a new conversation id: its bind names only that conversation, and the bridge finds the pane that parked it in Claude's own session index (`agent_index.py` § A PARKED CONVERSATION). When that proof cannot be made, the operator's REKEY on the lead's pane (`POST /lead/rekey`, behind the decision secret, in `OPERATOR_LEAD_VERBS`) grants the pane. A pane-less hook from a lead outside tmux still gets the lead's guards, found by its key's conversation. Worker verbs stay on the worker's pane; the operator's verbs refuse a key. Owned by `lead/keys.py` — see the note there.
 - **`/hook`**: a lead's `Edit` / `Write` / `apply_patch` is denied (subagents too), a worker's `AskUserQuestion` becomes a question for its lead, and `UserPromptSubmit` restates either role. Claude uses HTTP and Codex returns these two replies through command hooks.

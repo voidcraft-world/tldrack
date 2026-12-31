@@ -1320,6 +1320,22 @@ WHEN EXISTS (SELECT 1 FROM playbook_run_steps WHERE run = OLD.run AND ord = OLD.
 BEGIN SELECT RAISE(ABORT, 'a caveat goes only with its step, or once its round is kept'); END;
 """
 
+#: An agent's request to change settings (settings_requests.py): one open one per session, and what became of its lines.
+_SCHEMA_V39 = """
+CREATE TABLE settings_requests (
+    id TEXT PRIMARY KEY,
+    lineage TEXT NOT NULL,
+    session TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    lines TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    state TEXT NOT NULL,
+    closed_at REAL
+);
+CREATE UNIQUE INDEX settings_requests_one_open ON settings_requests(lineage) WHERE state = 'open';
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1359,6 +1375,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V36,
     _SCHEMA_V37,
     _SCHEMA_V38,
+    _SCHEMA_V39,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

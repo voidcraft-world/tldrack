@@ -60,6 +60,9 @@ WARMING_RETRY_MS = 1_500
 
 INSTALL_HINT = "tldrack laya install (or POST /plugin/laya/install): uv sync --project plugins/laya/runtime"
 
+#: What a refused agent may do instead, which changes nothing (`bridge/tldrack/decision_secret.py`).
+ASK_HINT = "an agent may ask: tldrack settings request laya.votes.opus=on --why REASON"
+
 #: A `/decide` state may be a long hand-off; the host's 4 KB default refused every one past it.
 MAX_BODY_BYTES = 256 * 1024
 
@@ -297,6 +300,9 @@ class LayaPlugin:
             "opus": opus or OpusVotes(self._params_dir, getattr(context, "subscription_calls", None), self._log),
         }
         self._mount_voters()
+        offer = getattr(context, "offer_settings", None)
+        if callable(offer):
+            offer(self.name, self._settings)
 
     def _store(self) -> Path | None:
         """The laya store (paths.py owns where). None only while its mapping is unusable, which every route then
@@ -598,10 +604,7 @@ class LayaPlugin:
             return self._kev_reply()
         if subpath == "/votes":
             try:
-                voter, on = voters.clean_switch(body)
-                if on and voter in voters.OPERATORS:
-                    self._require_operator(headers)
-                self._voters[voter].press(on)
+                self._press_voter(*voters.clean_switch(body), headers)
             except Refusal as refusal:
                 return refusal_response(refusal, **review.NO_VOTES)
             return self._votes_reply()
@@ -624,6 +627,45 @@ class LayaPlugin:
             return review.signoff(base, body, loaded=loaded)
         return review.undo(base, body, loaded=loaded, on_labels=self._labels_changed)
 
+    def _press_voter(self, voter: str, on: bool, headers: Mapping[str, str] | None) -> None:
+        if on and voter in voters.OPERATORS:
+            self._require_operator(headers)
+        self._voters[voter].press(on)
+
+    def _settings(self) -> list[dict]:
+        """The voters' switches, for the bridge's list of settings (`bridge/tldrack/settings_catalogue.py`). One is applied as
+        its route applies a press, the operator's check included: `headers` are those of the operator's decision."""
+
+        def save(voter: str) -> Callable[[bool, Mapping[str, str]], None]:
+            def press(on: bool, headers: Mapping[str, str]) -> None:
+                try:
+                    self._press_voter(voter, on, headers)
+                except Refusal as refusal:
+                    raise ValueError(refusal.message) from None
+
+            return press
+
+        found = []
+        for name, voter in self._voters.items():
+            state = voter.voter_status(None)["state"]
+            title, does, cost, marks = voters.SETTING_WORDS[name]
+            found.append(
+                {
+                    "key": f"votes.{name}",
+                    "title": title,
+                    "tab": "votes",
+                    "kind": "switch",
+                    "value": state not in ("off", "unavailable"),
+                    "default": False,
+                    "does": does,
+                    "cost": cost,
+                    "marks": list(marks),
+                    "read_only": "it cannot run here now: the rack's Votes panel says why" if state == "unavailable" else None,
+                    "apply": save(name),
+                }
+            )
+        return found
+
     def _kev_reply(self) -> tuple:
         """`kevStatusResultSchema`, for the read and the switch. It starts neither Kev nor laya-serve,
         and builds no deck: every open page asks it (`vote_count.py`)."""
@@ -636,7 +678,7 @@ class LayaPlugin:
         is refused too. How it tells: owned by `bridge/tldrack/decision_secret.py` — see the note there."""
         refusal = getattr(self._context, "operator_refusal", None)
         if not callable(refusal) or refusal(headers or {}) is not None:
-            raise Refusal(403, "not_operator", "Only the operator can switch this on, on the rack's own page")
+            raise Refusal(403, "not_operator", "Only the operator can switch this on, on the rack's own page", ASK_HINT)
 
     def _votes_reply(self) -> tuple:
         """`votesStatusResultSchema`, for the read and the switch, under the same promise as `_kev_reply`."""

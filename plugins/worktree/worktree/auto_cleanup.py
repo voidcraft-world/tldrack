@@ -559,6 +559,27 @@ def valid_wait(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= WAIT_HOURS_MAX
 
 
+def wait_setting(wait: WaitHours, save: Callable[[object, object], None]) -> dict:
+    """The wait as an entry of the bridge's list of settings (`bridge/tldrack/settings_catalogue.py`)."""
+    return {
+        "key": "auto_cleanup_wait_hours",
+        "title": "Automatic cleanup: hours a finished worktree waits",
+        "tab": "features",
+        "kind": "number",
+        "min": 1,
+        "max": WAIT_HOURS_MAX,
+        "value": wait.get(),
+        "default": WAIT_HOURS_DEFAULT,
+        "does": "How long a finished worktree stays idle before the automatic cleanup may take it, in every repository. It "
+        "counts only while Automatic cleanup is on.",
+        "cost": "A shorter wait removes finished worktrees sooner. The branch tip is kept, and `tldrack repo restore` brings "
+        "it back.",
+        "marks": ["acts"],
+        "apply": save,
+        "ordinary": lambda now, asked: asked >= now,
+    }
+
+
 class WaitHours:
     """The operator's wait, one for every repository. Written by a page, so it is a number in a range and nothing else."""
 

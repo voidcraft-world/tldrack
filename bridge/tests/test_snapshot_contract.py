@@ -33,6 +33,7 @@ from tldrack.playbooks.store import PlaybookStore
 from tldrack.playbooks.wire import PLAYBOOK_FORMAT, check_body
 from tldrack.rack_db import RackDb, resolve_rack_db_path
 from tldrack.session_records import SessionRecordStore, resolve_records_path
+from tldrack.settings_requests import Asker, Line, SettingsRequestStore
 
 PINNED = json.loads(
     (Path(__file__).resolve().parents[2] / "schemas/tests/fixtures/snapshot-keys.json").read_text(encoding="utf-8")
@@ -233,6 +234,10 @@ def primed_snapshot(tmp_path_factory) -> dict:
             [{"session": "vc-3", "live": True, "cwd": str(tmp), "profile": "shell"}], lambda _profile: "shell"
         )
         start_playbook_runs(tmp)
+        # A session asks for a change of a setting, and nobody decides: `settings_requests`.
+        SettingsRequestStore(RackDb(resolve_rack_db_path())).file(
+            Asker("fixture-lineage", "vc-1"), "an invented reason", (Line("auto_cleanup", False, True),)
+        )
     finally:
         os.environ.clear()
         os.environ.update(previous)

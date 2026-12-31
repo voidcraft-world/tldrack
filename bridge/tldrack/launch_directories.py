@@ -19,6 +19,11 @@ from voidcraft_world_bridge.shape import typed
 from tldrack import paths
 
 
+#: A saved folder in words, for `settings_catalogue.py`.
+SETTING_DOES = "A saved folder that a new session can start in."
+SETTING_READ_ONLY = "the operator edits the saved folders on Settings, Directories"
+
+
 def directory_path(value: object) -> str:
     if not isinstance(value, str) or not value.strip() or len(value) > 4096 or any(ord(c) < 32 or ord(c) == 127 for c in value):
         raise ValueError("Directory must be a non-empty absolute path")

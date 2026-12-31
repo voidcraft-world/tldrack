@@ -16,7 +16,8 @@
     "restorable": "when a recorded session could be restored (session_records.py); omitted at 0",
     "for_you_rev": "with rack.sqlite, the revision of the operator checklist and the local day",
     "closed": "when a recent close could be reopened (closed_sessions.py); omitted at 0",
-    "next_step": "when the next-step suggester's mode is not `off` (next_step.py)"
+    "next_step": "when the next-step suggester's mode is not `off` (next_step.py)",
+    "settings_requests": "while a session's request to change settings waits for the operator (settings_requests.py): id, session, count of lines and time"
   },
   "bridge": {
     "name": "always",
@@ -160,7 +161,9 @@
       "/lessons/counts",
       "/lessons/comparison",
       "/playbooks",
-      "/playbooks/skills"
+      "/playbooks/skills",
+      "/settings",
+      "/settings/requests"
     ],
     "POST": [
       "/profile-availability",
@@ -266,7 +269,11 @@
       "/playbooks/action",
       "/fixes/landed",
       "/fixes/action",
-      "/fixes/session"
+      "/fixes/session",
+      "/settings/request",
+      "/settings/withdraw",
+      "/settings/decide",
+      "/settings/browser"
     ]
   }
 }

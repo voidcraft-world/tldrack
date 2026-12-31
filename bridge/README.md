@@ -121,6 +121,32 @@ Adversarial review, LEAD lessons and Playbooks start off. The [plugin list](../p
 Each browser keeps its own display preferences. Rack metrics start on and store their recording
 preference in the [metrics database](#individual-path-overrides).
 
+### Settings an agent asks for
+
+A session can read the rack's settings and ask you to change some. It can't change one.
+
+```bash
+tldrack settings                      # every setting by tab. * marks what differs from its default
+tldrack settings push                 # the ones that mention a word
+tldrack settings get next_step        # what one takes, does and costs
+tldrack settings request next_step=shadow auto_cleanup=on --why "compare suggestions this week"
+tldrack settings wait S-1a2b3c4d5e    # returns once you decided. status and withdraw take the id too
+```
+
+The list covers the feature and plugin switches, the next step mode, phone pushes, rack metrics, the wait of the automatic
+cleanup, each profile's pause, launch model and effort, and the votes beside Laya. Launch folders are read-only. A browser's
+own settings are listed once its page has reported them. Secrets are never listed: phone pushes say only that no topic is set.
+
+- **A request changes nothing.** It keeps the session, its reason and, for each line, the value now and the value asked. A
+  session has one open request, of at most 40 lines. A new one replaces it, and it expires after 24 hours. A LEAD's worker is
+  told to ask its lead.
+- **You decide per line**, from the rack's page only: `POST /settings/decide` needs the page's decision secret. An accepted
+  line is saved the way its own switch saves it. A line whose value moved since it was asked is not applied, and one that fails
+  doesn't stop the others.
+- **Nothing restarts by itself.** The answer says when a change waits for the next start of the bridge.
+
+The bridge has no card for this on the page yet. Until it has, a request waits, and you can change the setting yourself.
+
 ### Playbooks
 
 The [Playbooks diagram](../ui/src/agent-rack-diagram/rack-architecture.md#playbooks) traces the routes

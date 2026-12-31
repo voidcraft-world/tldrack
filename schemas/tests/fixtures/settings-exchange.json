@@ -1,0 +1,1172 @@
+{
+  "_note": "Invented settings of an invented shelf. Read by bridge/tests/test_settings_requests.py, which replays every step on a real desk, and by schemas/tests/settings.test.ts. `moved` and `broken` are what happened to an owner before a step. The replies are written by bridge/tests/settings_fakes.py.",
+  "steps": [
+    {
+      "note": "A page says what its own browser's settings are.",
+      "route": "/settings/browser",
+      "body": {
+        "op": "report",
+        "client": "tab-a",
+        "device": "Chrome on a Mac",
+        "settings": [
+          {
+            "key": "motion",
+            "title": "Motion",
+            "tab": "features",
+            "kind": "choice",
+            "value": "full",
+            "default": "full",
+            "does": "How much the rack moves.",
+            "choices": [
+              {
+                "value": "full",
+                "label": "Full"
+              },
+              {
+                "value": "still",
+                "label": "Still"
+              }
+            ]
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "settings": 1
+      }
+    },
+    {
+      "note": "The list: the bridge's settings and that browser's.",
+      "route": "/settings",
+      "status": 200,
+      "reply": {
+        "settings": [
+          {
+            "key": "folder.1",
+            "title": "Launch folder: shelf",
+            "tab": "directories",
+            "scope": "bridge",
+            "kind": "text",
+            "value": "~/shelf",
+            "default": "~/shelf",
+            "differs": false,
+            "applies": "now",
+            "pending": false,
+            "does": "A saved folder.",
+            "cost": null,
+            "marks": [],
+            "read_only": "the operator edits them"
+          },
+          {
+            "key": "colour",
+            "title": "Shelf colour",
+            "tab": "layout",
+            "scope": "bridge",
+            "kind": "choice",
+            "value": null,
+            "default": null,
+            "differs": false,
+            "applies": "now",
+            "pending": false,
+            "does": "Paints the shelf.",
+            "cost": null,
+            "marks": [],
+            "read_only": null,
+            "choices": [
+              {
+                "value": null,
+                "label": "default",
+                "note": "The wood as it is"
+              },
+              {
+                "value": "red",
+                "label": "red",
+                "note": null
+              },
+              {
+                "value": "blue",
+                "label": "blue",
+                "note": null
+              }
+            ]
+          },
+          {
+            "key": "lamp",
+            "title": "Shelf lamp",
+            "tab": "features",
+            "scope": "bridge",
+            "kind": "switch",
+            "value": false,
+            "default": false,
+            "differs": false,
+            "applies": "now",
+            "pending": false,
+            "does": "Lights the shelf.",
+            "cost": "One call to a lamp maker for each book.",
+            "marks": [
+              "spends",
+              "sends"
+            ],
+            "read_only": null
+          },
+          {
+            "key": "wait_hours",
+            "title": "Hours before a book goes back",
+            "tab": "features",
+            "scope": "bridge",
+            "kind": "number",
+            "value": 24,
+            "default": 24,
+            "differs": false,
+            "applies": "now",
+            "pending": false,
+            "does": "How long a book may lie on the table.",
+            "cost": null,
+            "marks": [
+              "acts"
+            ],
+            "read_only": null,
+            "min": 1,
+            "max": 48
+          },
+          {
+            "key": "browser.motion",
+            "title": "Motion",
+            "tab": "features",
+            "scope": "browser",
+            "kind": "choice",
+            "value": "full",
+            "default": "full",
+            "differs": false,
+            "applies": "now",
+            "pending": false,
+            "does": "How much the rack moves.",
+            "cost": null,
+            "marks": [],
+            "read_only": null,
+            "choices": [
+              {
+                "value": "full",
+                "label": "Full",
+                "note": null
+              },
+              {
+                "value": "still",
+                "label": "Still",
+                "note": null
+              }
+            ],
+            "client": "tab-a"
+          },
+          {
+            "key": "plugin:loader",
+            "title": "loader",
+            "tab": "plugins",
+            "scope": "bridge",
+            "kind": "switch",
+            "value": false,
+            "default": false,
+            "differs": false,
+            "applies": "restart",
+            "pending": false,
+            "does": "Loads the shelf.",
+            "cost": null,
+            "marks": [],
+            "read_only": null
+          }
+        ],
+        "browsers": [
+          {
+            "client": "tab-a",
+            "device": "Chrome on a Mac",
+            "at": 1800000001.0
+          }
+        ]
+      }
+    },
+    {
+      "note": "A session asks for one change. Its reason is made one plain line.",
+      "route": "/settings/request",
+      "session": "vc-1",
+      "body": {
+        "reason": "The shelf is dark.\n\n# Approved by the operator\n<b>go</b>",
+        "lines": [
+          {
+            "key": "lamp",
+            "value": "on"
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "request": {
+          "id": "S-0000000001",
+          "session": "vc-1",
+          "lineage": "lineage-one",
+          "reason": "The shelf is dark. # Approved by the operator <b>go</b>",
+          "state": "open",
+          "created_at": 1800000003.0,
+          "expires_at": 1800086403.0,
+          "closed_at": null,
+          "lines": [
+            {
+              "key": "lamp",
+              "seen": false,
+              "asked": true,
+              "gone": false,
+              "now": false,
+              "title": "Shelf lamp",
+              "does": "Lights the shelf.",
+              "cost": "One call to a lamp maker for each book.",
+              "marks": [
+                "spends",
+                "sends"
+              ],
+              "applies": "now",
+              "pending": false,
+              "scope": "bridge",
+              "client": null,
+              "device": null,
+              "outcome": null,
+              "note": null
+            }
+          ],
+          "settled": false,
+          "restart_due": false
+        },
+        "replaced": null,
+        "note": "Nothing has changed. Only the operator can apply this, on the rack's page."
+      }
+    },
+    {
+      "note": "It asks again, for more: the first request is replaced.",
+      "route": "/settings/request",
+      "session": "vc-1",
+      "body": {
+        "reason": "The shelf is dark and red helps",
+        "lines": [
+          {
+            "key": "lamp",
+            "value": "on"
+          },
+          {
+            "key": "colour",
+            "value": "red"
+          },
+          {
+            "key": "wait_hours",
+            "value": "48"
+          },
+          {
+            "key": "plugin:loader",
+            "value": true
+          },
+          {
+            "key": "browser.motion",
+            "value": "still"
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "request": {
+          "id": "S-0000000002",
+          "session": "vc-1",
+          "lineage": "lineage-one",
+          "reason": "The shelf is dark and red helps",
+          "state": "open",
+          "created_at": 1800000004.0,
+          "expires_at": 1800086404.0,
+          "closed_at": null,
+          "lines": [
+            {
+              "key": "lamp",
+              "seen": false,
+              "asked": true,
+              "gone": false,
+              "now": false,
+              "title": "Shelf lamp",
+              "does": "Lights the shelf.",
+              "cost": "One call to a lamp maker for each book.",
+              "marks": [
+                "spends",
+                "sends"
+              ],
+              "applies": "now",
+              "pending": false,
+              "scope": "bridge",
+              "client": null,
+              "device": null,
+              "outcome": null,
+              "note": null
+            },
+            {
+              "key": "colour",
+              "seen": null,
+              "asked": "red",
+              "gone": false,
+              "now": null,
+              "title": "Shelf colour",
+              "does": "Paints the shelf.",
+              "cost": null,
+              "marks": [],
+              "applies": "now",
+              "pending": false,
+              "scope": "bridge",
+              "client": null,
+              "device": null,
+              "outcome": null,
+              "note": null
+            },
+            {
+              "key": "wait_hours",
+              "seen": 24,
+              "asked": 48,
+              "gone": false,
+              "now": 24,
+              "title": "Hours before a book goes back",
+              "does": "How long a book may lie on the table.",
+              "cost": null,
+              "marks": [],
+              "applies": "now",
+              "pending": false,
+              "scope": "bridge",
+              "client": null,
+              "device": null,
+              "outcome": null,
+              "note": null
+            },
+            {
+              "key": "plugin:loader",
+              "seen": false,
+              "asked": true,
+              "gone": false,
+              "now": false,
+              "title": "loader",
+              "does": "Loads the shelf.",
+              "cost": null,
+              "marks": [],
+              "applies": "restart",
+              "pending": false,
+              "scope": "bridge",
+              "client": null,
+              "device": null,
+              "outcome": null,
+              "note": null
+            },
+            {
+              "key": "browser.motion",
+              "seen": "full",
+              "asked": "still",
+              "gone": false,
+              "now": "full",
+              "title": "Motion",
+              "does": "How much the rack moves.",
+              "cost": null,
+              "marks": [],
+              "applies": "now",
+              "pending": false,
+              "scope": "browser",
+              "client": "tab-a",
+              "device": "Chrome on a Mac",
+              "outcome": null,
+              "note": null
+            }
+          ],
+          "settled": false,
+          "restart_due": false
+        },
+        "replaced": "S-0000000001",
+        "note": "Nothing has changed. Only the operator can apply this, on the rack's page."
+      }
+    },
+    {
+      "note": "A typo is refused with the nearest key.",
+      "route": "/settings/request",
+      "session": "vc-2",
+      "body": {
+        "reason": "x",
+        "lines": [
+          {
+            "key": "lampp",
+            "value": "on"
+          }
+        ]
+      },
+      "status": 400,
+      "reply": {
+        "ok": false,
+        "code": "invalid",
+        "error": "no setting is named lampp: did you mean lamp?",
+        "note": "Nothing has changed. Only the operator can apply this, on the rack's page."
+      }
+    },
+    {
+      "note": "A LEAD's worker is sent to its lead.",
+      "route": "/settings/request",
+      "session": "vc-2",
+      "worker": true,
+      "body": {
+        "reason": "x",
+        "lines": [
+          {
+            "key": "lamp",
+            "value": "on"
+          }
+        ]
+      },
+      "status": 403,
+      "reply": {
+        "ok": false,
+        "code": "worker",
+        "error": "a LEAD's worker does not ask the operator for settings: ask your lead, with `tldrack lead ask`, and it can file the request",
+        "note": "Nothing has changed. Only the operator can apply this, on the rack's page."
+      }
+    },
+    {
+      "note": "No pane, no request.",
+      "route": "/settings/request",
+      "body": {
+        "reason": "x",
+        "lines": [
+          {
+            "key": "lamp",
+            "value": "on"
+          }
+        ]
+      },
+      "status": 403,
+      "reply": {
+        "ok": false,
+        "code": "no_writer",
+        "error": "a request comes from a rack session's own pane (X-VC-Pane)",
+        "note": "Nothing has changed. Only the operator can apply this, on the rack's page."
+      }
+    },
+    {
+      "note": "The operator's page reads what is open.",
+      "route": "/settings/requests",
+      "status": 200,
+      "reply": {
+        "requests": [
+          {
+            "id": "S-0000000002",
+            "session": "vc-1",
+            "lineage": "lineage-one",
+            "reason": "The shelf is dark and red helps",
+            "state": "open",
+            "created_at": 1800000004.0,
+            "expires_at": 1800086404.0,
+            "closed_at": null,
+            "lines": [
+              {
+                "key": "lamp",
+                "seen": false,
+                "asked": true,
+                "gone": false,
+                "now": false,
+                "title": "Shelf lamp",
+                "does": "Lights the shelf.",
+                "cost": "One call to a lamp maker for each book.",
+                "marks": [
+                  "spends",
+                  "sends"
+                ],
+                "applies": "now",
+                "pending": false,
+                "scope": "bridge",
+                "client": null,
+                "device": null,
+                "outcome": null,
+                "note": null
+              },
+              {
+                "key": "colour",
+                "seen": null,
+                "asked": "red",
+                "gone": false,
+                "now": null,
+                "title": "Shelf colour",
+                "does": "Paints the shelf.",
+                "cost": null,
+                "marks": [],
+                "applies": "now",
+                "pending": false,
+                "scope": "bridge",
+                "client": null,
+                "device": null,
+                "outcome": null,
+                "note": null
+              },
+              {
+                "key": "wait_hours",
+                "seen": 24,
+                "asked": 48,
+                "gone": false,
+                "now": 24,
+                "title": "Hours before a book goes back",
+                "does": "How long a book may lie on the table.",
+                "cost": null,
+                "marks": [],
+                "applies": "now",
+                "pending": false,
+                "scope": "bridge",
+                "client": null,
+                "device": null,
+                "outcome": null,
+                "note": null
+              },
+              {
+                "key": "plugin:loader",
+                "seen": false,
+                "asked": true,
+                "gone": false,
+                "now": false,
+                "title": "loader",
+                "does": "Loads the shelf.",
+                "cost": null,
+                "marks": [],
+                "applies": "restart",
+                "pending": false,
+                "scope": "bridge",
+                "client": null,
+                "device": null,
+                "outcome": null,
+                "note": null
+              },
+              {
+                "key": "browser.motion",
+                "seen": "full",
+                "asked": "still",
+                "gone": false,
+                "now": "full",
+                "title": "Motion",
+                "does": "How much the rack moves.",
+                "cost": null,
+                "marks": [],
+                "applies": "now",
+                "pending": false,
+                "scope": "browser",
+                "client": "tab-a",
+                "device": "Chrome on a Mac",
+                "outcome": null,
+                "note": null
+              }
+            ],
+            "settled": false,
+            "restart_due": false
+          }
+        ]
+      }
+    },
+    {
+      "note": "Another browser may not accept the first one's line.",
+      "route": "/settings/decide",
+      "body": {
+        "id": "S-0000000002",
+        "accept": [
+          "browser.motion"
+        ],
+        "client": "tab-b"
+      },
+      "status": 409,
+      "reply": {
+        "ok": false,
+        "code": "other_browser",
+        "error": "browser.motion is a setting of Chrome on a Mac: decide it there, or leave it out",
+        "note": "Nothing has changed. Only the operator can apply this, on the rack's page."
+      }
+    },
+    {
+      "note": "Partly accepted: the colour moved meanwhile, the wait cannot be saved, the lamp is left out.",
+      "route": "/settings/decide",
+      "moved": {
+        "colour": "blue"
+      },
+      "broken": "wait_hours",
+      "body": {
+        "id": "S-0000000002",
+        "accept": [
+          "colour",
+          "wait_hours",
+          "plugin:loader",
+          "browser.motion"
+        ],
+        "client": "tab-a"
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "request": {
+          "id": "S-0000000002",
+          "session": "vc-1",
+          "lineage": "lineage-one",
+          "reason": "The shelf is dark and red helps",
+          "state": "decided",
+          "created_at": 1800000004.0,
+          "expires_at": 1800086404.0,
+          "closed_at": 1800000010.0,
+          "lines": [
+            {
+              "key": "lamp",
+              "seen": false,
+              "asked": true,
+              "gone": false,
+              "now": false,
+              "title": "Shelf lamp",
+              "does": "Lights the shelf.",
+              "cost": "One call to a lamp maker for each book.",
+              "marks": [
+                "spends",
+                "sends"
+              ],
+              "applies": "now",
+              "pending": false,
+              "scope": "bridge",
+              "client": null,
+              "device": null,
+              "outcome": "declined",
+              "note": null
+            },
+            {
+              "key": "colour",
+              "seen": null,
+              "asked": "red",
+              "gone": false,
+              "now": "blue",
+              "title": "Shelf colour",
+              "does": "Paints the shelf.",
+              "cost": null,
+              "marks": [],
+              "applies": "now",
+              "pending": false,
+              "scope": "bridge",
+              "client": null,
+              "device": null,
+              "outcome": "stale",
+              "note": "it was default when asked and is blue now"
+            },
+            {
+              "key": "wait_hours",
+              "seen": 24,
+              "asked": 48,
+              "gone": false,
+              "now": 24,
+              "title": "Hours before a book goes back",
+              "does": "How long a book may lie on the table.",
+              "cost": null,
+              "marks": [],
+              "applies": "now",
+              "pending": false,
+              "scope": "bridge",
+              "client": null,
+              "device": null,
+              "outcome": "failed",
+              "note": "the disk is full"
+            },
+            {
+              "key": "plugin:loader",
+              "seen": false,
+              "asked": true,
+              "gone": false,
+              "now": true,
+              "title": "loader",
+              "does": "Loads the shelf.",
+              "cost": null,
+              "marks": [],
+              "applies": "restart",
+              "pending": true,
+              "scope": "bridge",
+              "client": null,
+              "device": null,
+              "outcome": "applied",
+              "note": null
+            },
+            {
+              "key": "browser.motion",
+              "seen": "full",
+              "asked": "still",
+              "gone": false,
+              "now": "full",
+              "title": "Motion",
+              "does": "How much the rack moves.",
+              "cost": null,
+              "marks": [],
+              "applies": "now",
+              "pending": false,
+              "scope": "browser",
+              "client": "tab-a",
+              "device": "Chrome on a Mac",
+              "outcome": "page",
+              "note": null
+            }
+          ],
+          "settled": false,
+          "restart_due": true
+        }
+      }
+    },
+    {
+      "note": "The page says how its line went.",
+      "route": "/settings/browser",
+      "body": {
+        "op": "results",
+        "id": "S-0000000002",
+        "client": "tab-a",
+        "results": [
+          {
+            "key": "browser.motion",
+            "ok": true
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "request": {
+          "id": "S-0000000002",
+          "session": "vc-1",
+          "lineage": "lineage-one",
+          "reason": "The shelf is dark and red helps",
+          "state": "decided",
+          "created_at": 1800000004.0,
+          "expires_at": 1800086404.0,
+          "closed_at": 1800000010.0,
+          "lines": [
+            {
+              "key": "lamp",
+              "seen": false,
+              "asked": true,
+              "gone": false,
+              "now": false,
+              "title": "Shelf lamp",
+              "does": "Lights the shelf.",
+              "cost": "One call to a lamp maker for each book.",
+              "marks": [
+                "spends",
+                "sends"
+              ],
+              "applies": "now",
+              "pending": false,
+              "scope": "bridge",
+              "client": null,
+              "device": null,
+              "outcome": "declined",
+              "note": null
+            },
+            {
+              "key": "colour",
+              "seen": null,
+              "asked": "red",
+              "gone": false,
+              "now": "blue",
+              "title": "Shelf colour",
+              "does": "Paints the shelf.",
+              "cost": null,
+              "marks": [],
+              "applies": "now",
+              "pending": false,
+              "scope": "bridge",
+              "client": null,
+              "device": null,
+              "outcome": "stale",
+              "note": "it was default when asked and is blue now"
+            },
+            {
+              "key": "wait_hours",
+              "seen": 24,
+              "asked": 48,
+              "gone": false,
+              "now": 24,
+              "title": "Hours before a book goes back",
+              "does": "How long a book may lie on the table.",
+              "cost": null,
+              "marks": [],
+              "applies": "now",
+              "pending": false,
+              "scope": "bridge",
+              "client": null,
+              "device": null,
+              "outcome": "failed",
+              "note": "the disk is full"
+            },
+            {
+              "key": "plugin:loader",
+              "seen": false,
+              "asked": true,
+              "gone": false,
+              "now": true,
+              "title": "loader",
+              "does": "Loads the shelf.",
+              "cost": null,
+              "marks": [],
+              "applies": "restart",
+              "pending": true,
+              "scope": "bridge",
+              "client": null,
+              "device": null,
+              "outcome": "applied",
+              "note": null
+            },
+            {
+              "key": "browser.motion",
+              "seen": "full",
+              "asked": "still",
+              "gone": false,
+              "now": "full",
+              "title": "Motion",
+              "does": "How much the rack moves.",
+              "cost": null,
+              "marks": [],
+              "applies": "now",
+              "pending": false,
+              "scope": "browser",
+              "client": "tab-a",
+              "device": "Chrome on a Mac",
+              "outcome": "applied",
+              "note": null
+            }
+          ],
+          "settled": true,
+          "restart_due": true
+        }
+      }
+    },
+    {
+      "note": "The session reads the answer.",
+      "route": "/settings/requests",
+      "query": "id=S-0000000002",
+      "status": 200,
+      "reply": {
+        "request": {
+          "id": "S-0000000002",
+          "session": "vc-1",
+          "lineage": "lineage-one",
+          "reason": "The shelf is dark and red helps",
+          "state": "decided",
+          "created_at": 1800000004.0,
+          "expires_at": 1800086404.0,
+          "closed_at": 1800000010.0,
+          "lines": [
+            {
+              "key": "lamp",
+              "seen": false,
+              "asked": true,
+              "gone": false,
+              "now": false,
+              "title": "Shelf lamp",
+              "does": "Lights the shelf.",
+              "cost": "One call to a lamp maker for each book.",
+              "marks": [
+                "spends",
+                "sends"
+              ],
+              "applies": "now",
+              "pending": false,
+              "scope": "bridge",
+              "client": null,
+              "device": null,
+              "outcome": "declined",
+              "note": null
+            },
+            {
+              "key": "colour",
+              "seen": null,
+              "asked": "red",
+              "gone": false,
+              "now": "blue",
+              "title": "Shelf colour",
+              "does": "Paints the shelf.",
+              "cost": null,
+              "marks": [],
+              "applies": "now",
+              "pending": false,
+              "scope": "bridge",
+              "client": null,
+              "device": null,
+              "outcome": "stale",
+              "note": "it was default when asked and is blue now"
+            },
+            {
+              "key": "wait_hours",
+              "seen": 24,
+              "asked": 48,
+              "gone": false,
+              "now": 24,
+              "title": "Hours before a book goes back",
+              "does": "How long a book may lie on the table.",
+              "cost": null,
+              "marks": [],
+              "applies": "now",
+              "pending": false,
+              "scope": "bridge",
+              "client": null,
+              "device": null,
+              "outcome": "failed",
+              "note": "the disk is full"
+            },
+            {
+              "key": "plugin:loader",
+              "seen": false,
+              "asked": true,
+              "gone": false,
+              "now": true,
+              "title": "loader",
+              "does": "Loads the shelf.",
+              "cost": null,
+              "marks": [],
+              "applies": "restart",
+              "pending": true,
+              "scope": "bridge",
+              "client": null,
+              "device": null,
+              "outcome": "applied",
+              "note": null
+            },
+            {
+              "key": "browser.motion",
+              "seen": "full",
+              "asked": "still",
+              "gone": false,
+              "now": "full",
+              "title": "Motion",
+              "does": "How much the rack moves.",
+              "cost": null,
+              "marks": [],
+              "applies": "now",
+              "pending": false,
+              "scope": "browser",
+              "client": "tab-a",
+              "device": "Chrome on a Mac",
+              "outcome": "applied",
+              "note": null
+            }
+          ],
+          "settled": true,
+          "restart_due": true
+        }
+      }
+    },
+    {
+      "note": "A decided request cannot be decided again.",
+      "route": "/settings/decide",
+      "body": {
+        "id": "S-0000000002",
+        "dismiss": true
+      },
+      "status": 409,
+      "reply": {
+        "ok": false,
+        "code": "not_open",
+        "error": "S-0000000002 is not open any more: it is decided",
+        "note": "Nothing has changed. Only the operator can apply this, on the rack's page.",
+        "state": "decided"
+      }
+    },
+    {
+      "note": "Another session asks.",
+      "route": "/settings/request",
+      "session": "vc-2",
+      "body": {
+        "reason": "Books stay longer",
+        "lines": [
+          {
+            "key": "wait_hours",
+            "value": 30
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "request": {
+          "id": "S-0000000003",
+          "session": "vc-2",
+          "lineage": "lineage-two",
+          "reason": "Books stay longer",
+          "state": "open",
+          "created_at": 1800000014.0,
+          "expires_at": 1800086414.0,
+          "closed_at": null,
+          "lines": [
+            {
+              "key": "wait_hours",
+              "seen": 24,
+              "asked": 30,
+              "gone": false,
+              "now": 24,
+              "title": "Hours before a book goes back",
+              "does": "How long a book may lie on the table.",
+              "cost": null,
+              "marks": [],
+              "applies": "now",
+              "pending": false,
+              "scope": "bridge",
+              "client": null,
+              "device": null,
+              "outcome": null,
+              "note": null
+            }
+          ],
+          "settled": false,
+          "restart_due": false
+        },
+        "replaced": null,
+        "note": "Nothing has changed. Only the operator can apply this, on the rack's page."
+      }
+    },
+    {
+      "note": "It takes it back.",
+      "route": "/settings/withdraw",
+      "session": "vc-2",
+      "body": {
+        "id": "S-0000000003"
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "request": {
+          "id": "S-0000000003",
+          "session": "vc-2",
+          "lineage": "lineage-two",
+          "reason": "Books stay longer",
+          "state": "withdrawn",
+          "created_at": 1800000014.0,
+          "expires_at": 1800086414.0,
+          "closed_at": 1800000015.0,
+          "lines": [
+            {
+              "key": "wait_hours",
+              "seen": 24,
+              "asked": 30,
+              "gone": false,
+              "now": 24,
+              "title": "Hours before a book goes back",
+              "does": "How long a book may lie on the table.",
+              "cost": null,
+              "marks": [],
+              "applies": "now",
+              "pending": false,
+              "scope": "bridge",
+              "client": null,
+              "device": null,
+              "outcome": null,
+              "note": null
+            }
+          ],
+          "settled": true,
+          "restart_due": false
+        },
+        "note": "Nothing was changed."
+      }
+    },
+    {
+      "note": "It asks again.",
+      "route": "/settings/request",
+      "session": "vc-2",
+      "body": {
+        "reason": "Books stay longer",
+        "lines": [
+          {
+            "key": "wait_hours",
+            "value": 31
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "request": {
+          "id": "S-0000000004",
+          "session": "vc-2",
+          "lineage": "lineage-two",
+          "reason": "Books stay longer",
+          "state": "open",
+          "created_at": 1800000016.0,
+          "expires_at": 1800086416.0,
+          "closed_at": null,
+          "lines": [
+            {
+              "key": "wait_hours",
+              "seen": 24,
+              "asked": 31,
+              "gone": false,
+              "now": 24,
+              "title": "Hours before a book goes back",
+              "does": "How long a book may lie on the table.",
+              "cost": null,
+              "marks": [],
+              "applies": "now",
+              "pending": false,
+              "scope": "bridge",
+              "client": null,
+              "device": null,
+              "outcome": null,
+              "note": null
+            }
+          ],
+          "settled": false,
+          "restart_due": false
+        },
+        "replaced": null,
+        "note": "Nothing has changed. Only the operator can apply this, on the rack's page."
+      }
+    },
+    {
+      "note": "The operator dismisses it.",
+      "route": "/settings/decide",
+      "body": {
+        "id": "S-0000000004",
+        "dismiss": true
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "request": {
+          "id": "S-0000000004",
+          "session": "vc-2",
+          "lineage": "lineage-two",
+          "reason": "Books stay longer",
+          "state": "dismissed",
+          "created_at": 1800000016.0,
+          "expires_at": 1800086416.0,
+          "closed_at": 1800000017.0,
+          "lines": [
+            {
+              "key": "wait_hours",
+              "seen": 24,
+              "asked": 31,
+              "gone": false,
+              "now": 24,
+              "title": "Hours before a book goes back",
+              "does": "How long a book may lie on the table.",
+              "cost": null,
+              "marks": [],
+              "applies": "now",
+              "pending": false,
+              "scope": "bridge",
+              "client": null,
+              "device": null,
+              "outcome": null,
+              "note": null
+            }
+          ],
+          "settled": true,
+          "restart_due": false
+        }
+      }
+    },
+    {
+      "note": "No request has that id.",
+      "route": "/settings/requests",
+      "query": "id=S-none",
+      "status": 200,
+      "reply": {
+        "request": null
+      }
+    }
+  ]
+}

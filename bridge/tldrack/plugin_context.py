@@ -27,6 +27,8 @@ plugins/README.md § What the context carries — see the note there.
   that was given no secret. What proves a press: owned by decision_secret.py — see the note there.
 - `subscription_calls`: how a plugin asks Claude something in the background, on the operator's subscription or not at all.
   None on a bridge that was given none. Owned by subscription_calls.py — see the note there.
+- `offer_settings(name, read)`: the plugin's own settings, for the list that agents read and may ask to change. Only the
+  operator's decision applies one. What an entry holds: owned by settings_catalogue.py `SettingOffers` — see the note there.
 - `changed(domain)`: what the plugin's answers say is not what it was, so the pages read it again now and not at their
   next poll. After the commit, and only for a real change. Owned by events.py `ChangeHints` — see the note there.
 """
@@ -55,6 +57,7 @@ class RackPluginContext(PluginContext):
     tree_use: TreeUse | None = field(default=None, repr=False)
     operator_refusal: Callable[[Mapping[str, str]], str | None] = field(default=lambda _headers: NO_OPERATOR_PROOF, repr=False)
     subscription_calls: SubscriptionCalls | None = field(default=None, repr=False)
+    offer_settings: Callable[[str, Callable[[], list[dict]]], None] = field(default=lambda _name, _read: None, repr=False)
     changed: Callable[[str], None] = field(default=lambda _domain: None, repr=False)
     #: The gated plugins switched on from the Settings page, read once when the context is built:
     #: a yes saved after this start waits for the next one, as the plugin's own setting does.

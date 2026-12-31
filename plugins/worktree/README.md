@@ -249,7 +249,7 @@ see the note there. The owner that acts on a press is `ui/src/agent-rack/repo-ow
 ### Automatic cleanup
 
 Off by default: **Settings → FEATURES → Automatic cleanup**, with the hours a worktree must be idle (24) beside the
-switch. It covers every repository the rack serves. Every 15 minutes it looks at one of them, at low priority, and
+switch. `tldrack settings` lists that wait as `worktree.auto_cleanup_wait_hours`. It covers every repository the rack serves. Every 15 minutes it looks at one of them, at low priority, and
 removes at most five worktrees, one at a time, oldest first, each with its sessions and its branch, through the code
 behind `POST /cleanup`. The tip is pinned first, so `tldrack repo restore <branch>` brings the branch back.
 
