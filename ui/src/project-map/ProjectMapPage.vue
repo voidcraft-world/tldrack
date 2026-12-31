@@ -1,17 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
-import type { MapRecord, ProjectRef } from '@tldrack/schemas/project-map.ts';
+import type { MapEnrolled, MapEnrolledReply, MapRequestInput, SourceRef } from '@tldrack/schemas/project-map.ts';
 import { is_local_access_blocked, LOCAL_ACCESS_DENIED_HINT, LOCAL_ACCESS_LOCKED_HINT } from '../engine/terminal/local-network-gate.ts';
 import { map_hash, parse_map_address, PICK_PROJECT, type MapAddress } from './address.ts';
-
-// The guarded client supplies only enabled projects and the run index for this selection.
-// Each row links to a landing record so the run name stays out of the URL.
-interface MapView {
-    projects: ProjectRef[];
-    selection: MapAddress;
-    runs: Array<{ run: string; record: Pick<MapRecord, 'id' | 'project' | 'title'> }>;
-    record: MapRecord | null;
-}
+import { map_call, MapFailure } from './client.ts';
+import { load_map, same_selection, type MapView, type RunRow } from './selection.ts';
+import ResultCard from './ResultCard.vue';
+import SourceDrawer from './SourceDrawer.vue';
 
 type Failure = 'disabled' | 'offline' | 'removed';
 const props = defineProps<{ load?: (address: MapAddress, signal: AbortSignal) => Promise<MapView | Failure> }>();
@@ -23,19 +18,35 @@ const messages = {
     denied: ['Local access denied', LOCAL_ACCESS_DENIED_HINT],
     locked: ['Local access unavailable', LOCAL_ACCESS_LOCKED_HINT],
     removed: ['Selection unavailable', 'The project or record was removed, or access has changed.'],
+    fault: ['Cannot read the map', 'The bridge returned an error or an invalid answer.'],
+    stale: ['Project settings changed', 'Reload the picker and check the current settings before trying again.'],
+    unplaced: ['Repository unavailable', 'Check the repository in Manage projects.'],
+    ahead: ['Time unavailable', 'This view is ahead of the bridge.'],
+    refused: ['Request refused', 'Check access and the project settings.'],
+    full: ['Map limit reached', 'The bridge could not provide the complete selection.'],
     invalid: ['Invalid map link', 'Choose a project to start a new view.'],
 } as const;
 
 const status = ref<keyof typeof messages | null>('loading');
 const view = shallowRef<MapView | null>(null);
+const others = computed(() => view.value?.records?.filter((item) => item.id !== view.value?.record?.id) ?? []);
 const address = computed(() => view.value?.selection ?? PICK_PROJECT);
 const picker = ref<HTMLSelectElement>();
 const rows = ref<HTMLElement>();
+const card = ref<HTMLElement>();
 const fold = ref<HTMLButtonElement>();
+const focused_record = ref(0);
 const focus_id = ref<string | null>(null);
 const folded = ref(false);
 const has_link = ref(false);
 const can_go_back = ref(false);
+const settings = shallowRef<MapEnrolledReply>();
+const repository = ref('');
+const managing = ref(false);
+const detail = ref('');
+const drawer = shallowRef<{ id: string; cited?: SourceRef; opener: HTMLElement }>();
+const checked = ref(new Map<string, SourceRef>());
+let pages = 1;
 let pending: AbortController | undefined;
 
 // Keep only a place in the index across a failed read or hidden window. The next
@@ -53,11 +64,112 @@ watch(folded, (closed) => {
     else void nextTick(restore_scroll);
 });
 
+function fail(error: unknown): void {
+    if (is_local_access_blocked(error)) return clear(error.state);
+    if (!(error instanceof MapFailure)) return clear('offline');
+    switch (error.code) {
+        case 'off':
+        case 'unsupported':
+            return clear('disabled');
+        case 'unknown_ref':
+        case 'unknown_project':
+            return clear('removed');
+        case 'unplaced':
+            clear('unplaced');
+            detail.value = error.message.replaceAll('_', ' ');
+            return;
+        case 'stale_rev':
+            return clear('stale');
+        case 'ahead':
+        case 'fault':
+        case 'full':
+            return clear(error.code);
+        default:
+            return clear('refused');
+    }
+}
+
+type SettingsRequest = Extract<MapRequestInput, { op: 'enrolled' | 'configure' | 'enroll' | 'reconcile' }>;
+async function manage(request: SettingsRequest): Promise<void> {
+    if (managing.value || !pending || address.value.project || location.hash) return;
+    const { signal } = pending;
+    managing.value = true;
+    try {
+        if (request.op === 'enrolled') {
+            const result = await map_call(request, signal);
+            if (!signal.aborted) settings.value = result;
+        } else {
+            await map_call(request, signal);
+            if (!signal.aborted) await refresh();
+        }
+    } catch (error) {
+        if (!signal.aborted) fail(error);
+    } finally {
+        if (!signal.aborted) managing.value = false;
+    }
+}
+
+function enroll(): void {
+    const repo = settings.value?.repositories.find(({ key }) => key === repository.value);
+    if (repo) void manage({ op: 'enroll', repository: repo.key, label: repo.label, anew: false });
+}
+
+function configure(project: MapEnrolled): void {
+    void manage({ op: 'configure', project: project.id, if_rev: project.rev, label: null, enabled: !project.enabled });
+}
+
+function inspect(id: string, event: MouseEvent, cited?: SourceRef): void {
+    if (!address.value.project || status.value || drawer.value) return;
+    history.pushState({ ...history.state, proof: true }, '');
+    drawer.value = { id, cited, opener: event.currentTarget as HTMLElement };
+}
+
+function close_drawer(): void {
+    if (drawer.value && history.state?.proof) history.back();
+}
+
+function popped(): void {
+    if (!drawer.value) return;
+    const { opener } = drawer.value;
+    drawer.value = undefined;
+    void nextTick(() => (opener.isConnected ? opener : picker.value)?.focus({ preventScroll: true }));
+}
+
+function inspect_citation(source: SourceRef, event: MouseEvent): void {
+    inspect(source.id, event, source);
+}
+
+function row_id(row: RunRow): string {
+    return row.record?.id ?? row.source ?? row.run;
+}
+
+function open_run(row: RunRow, event: MouseEvent): void {
+    if (row.record) select_record(row.record.id);
+    else if (row.source) inspect(row.source, event);
+}
+
+function more_runs(): void {
+    pages++;
+    void refresh();
+}
+
 function back(): void {
     if (can_go_back.value) history.back();
 }
 
+function reset_details(): void {
+    if (history.state?.proof) history.replaceState({ map_back: can_go_back.value }, '');
+    drawer.value = undefined;
+    checked.value.clear();
+    focused_record.value = 0;
+    detail.value = '';
+    settings.value = undefined;
+    repository.value = '';
+    managing.value = false;
+}
+
 function clear(reason: keyof typeof messages): void {
+    reset_details();
     pending?.abort();
     const { project } = address.value;
     if (project) {
@@ -71,13 +183,11 @@ function clear(reason: keyof typeof messages): void {
 }
 
 function matches(data: MapView, requested: MapAddress): boolean {
-    const { project, ref, known_at } = requested;
+    const { project, ref } = requested;
     return (
-        data.selection.project === project &&
-        data.selection.ref === ref &&
-        data.selection.known_at === known_at &&
+        same_selection(data.selection, requested) &&
         (project === null || data.projects.some((item) => item.id === project)) &&
-        data.runs.every(({ record }) => record.project === project) &&
+        data.runs.every(({ record }) => !record || record.project === project) &&
         (data.record === null ? ref === null : data.record.project === project && data.record.id === ref)
     );
 }
@@ -90,27 +200,29 @@ async function refresh(): Promise<void> {
     const keep_index = !!requested?.project && requested.project === address.value.project && !document.hidden;
     const picking = picker.value === document.activeElement;
     const initial_focus = focus_id.value;
+    const from_card = document.activeElement?.closest('.map-selection');
     if (keep_index && view.value) {
         pending?.abort();
+        reset_details();
         status.value = 'loading';
-        view.value = { ...view.value, selection: requested, record: null };
+        view.value = { ...view.value, selection: requested, record: null, page: undefined, records: undefined };
     } else {
         clear('loading');
         if (place?.project !== requested?.project) {
             place = undefined;
             folded.value = false;
             scroll = 0;
+            pages = 1;
             focus_id.value = null;
         }
     }
     if (document.hidden) return;
     if (!requested) return clear('invalid');
-    if (!props.load) return clear('disabled');
     if (!navigator.onLine) return clear('offline');
     pending = new AbortController();
     const { signal } = pending;
     try {
-        const result = await props.load(requested, signal);
+        const result = props.load ? await props.load(requested, signal) : await load_map(requested, signal, pages);
         if (signal.aborted || location.hash !== hash) return;
         if (typeof result === 'string') return clear(result);
         if (!matches(result, requested)) return clear('removed');
@@ -118,22 +230,23 @@ async function refresh(): Promise<void> {
         place = undefined;
         const moved = keep_index && initial_focus !== focus_id.value;
         const preferred = resume || moved ? focus_id.value : (requested.ref ?? focus_id.value);
-        const row = result.runs.find(({ record }) => record.id === preferred);
-        focus_id.value = row?.record.id ?? result.runs[0]?.record.id ?? null;
+        const row = result.runs.find((run) => row_id(run) === preferred) ?? result.runs[0];
+        focus_id.value = row ? row_id(row) : null;
         const restore_row = resume?.focus === 'row' || rows.value?.contains(document.activeElement);
         view.value = result;
         status.value = null;
         await nextTick();
         if (signal.aborted) return;
         if (resume) restore_scroll();
-        if (resume?.focus === 'picker' || (picking && !keep_index)) picker.value?.focus();
+        if (from_card && document.activeElement === document.body) card.value?.focus();
+        else if (resume?.focus === 'picker' || (picking && !keep_index)) picker.value?.focus();
         else if (resume?.focus === 'fold') fold.value?.focus();
         else if (restore_row && !folded.value) {
             const target = rows.value?.querySelector<HTMLButtonElement>('[tabindex="0"]');
             (target ?? picker.value)?.focus({ preventScroll: !!resume });
         }
     } catch (error) {
-        if (!signal.aborted) clear(is_local_access_blocked(error) ? error.state : 'offline');
+        if (!signal.aborted) fail(error);
     }
 }
 
@@ -159,7 +272,7 @@ function select_record(id: string): void {
 }
 
 function move(event: KeyboardEvent, index: number): void {
-    const buttons = rows.value?.querySelectorAll('button');
+    const buttons = (event.currentTarget as HTMLElement).parentElement?.querySelectorAll('button');
     if (!buttons) return;
     const last = buttons.length - 1;
     const targets: Record<string, number> = { ArrowUp: Math.max(index - 1, 0), ArrowDown: Math.min(index + 1, last), Home: 0, End: last };
@@ -173,6 +286,7 @@ function offline(): void {
 }
 
 onMounted(() => {
+    window.addEventListener('popstate', popped);
     window.addEventListener('hashchange', refresh);
     window.addEventListener('offline', offline);
     document.addEventListener('visibilitychange', refresh);
@@ -180,6 +294,7 @@ onMounted(() => {
 });
 onUnmounted(() => {
     pending?.abort();
+    window.removeEventListener('popstate', popped);
     window.removeEventListener('hashchange', refresh);
     window.removeEventListener('offline', offline);
     document.removeEventListener('visibilitychange', refresh);
@@ -194,24 +309,53 @@ onUnmounted(() => {
             <template v-if="view">
                 <select ref="picker" aria-label="Project" @keydown.esc.stop :value="address.project ?? ''" @change="choose_project">
                     <option value="">Choose a project</option>
-                    <option v-for="project in view.projects" :key="project.id" :value="project.id">{{ project.label }}</option>
+                    <option v-for="project in view.projects" :key="project.id" :value="project.id">
+                        {{ project.label }} · {{ project.id.slice(-6) }}
+                    </option>
                 </select>
                 <button v-if="address.known_at !== null" @click="navigate({ ...address, known_at: null })">
                     As of {{ new Date(address.known_at * 1000).toLocaleString() }} · Show latest
                 </button>
             </template>
-            <button v-else-if="has_link && status !== 'disabled'" @click="navigate(PICK_PROJECT)">Choose a project</button>
+            <button v-else-if="has_link" @click="navigate(PICK_PROJECT)">Choose a project</button>
         </header>
 
         <section v-if="status && !view" class="map-notice" role="status">
             <span class="fui-corner tl"></span><span class="fui-corner br"></span>
             <h2>{{ messages[status][0] }}</h2>
-            <p>{{ messages[status][1] }}</p>
+            <p>{{ messages[status][1] }} {{ detail }}</p>
             <button v-if="status !== 'loading' && status !== 'disabled' && status !== 'invalid'" @click="refresh">Retry</button>
         </section>
         <template v-else-if="view">
-            <p v-if="!view.projects.length" role="status">No projects are enabled.</p>
-            <p v-else-if="!address.project" role="status">Choose a project to see its indexed runs.</p>
+            <section v-if="!address.project" class="map-notice">
+                <p role="status">{{ view.projects.length ? 'Choose a project to see its indexed runs.' : 'No projects are enabled.' }}</p>
+                <button v-if="!settings" :disabled="managing" @click="manage({ op: 'enrolled' })">Manage projects</button>
+                <template v-else>
+                    <h2>Manage projects</h2>
+                    <label>
+                        <span>Repository</span>
+                        <select v-model="repository">
+                            <option value="">Choose a repository</option>
+                            <option v-for="repo in settings.repositories" :key="repo.key" :value="repo.key">
+                                {{ repo.label }} · {{ repo.key }}
+                            </option>
+                        </select>
+                    </label>
+                    <button :disabled="!repository || managing" @click="enroll">Enroll repository</button>
+                    <div v-for="item in settings.projects" :key="item.id" class="setting">
+                        <p>{{ item.label }} · {{ item.repository ?? item.id }} · {{ item.enabled ? 'Enabled' : 'Off' }}</p>
+                        <p v-if="item.standing">Repository · {{ item.standing.replaceAll('_', ' ') }}</p>
+                        <button :disabled="managing" @click="configure(item)">{{ item.enabled ? 'Turn off' : 'Enable' }}</button>
+                        <button
+                            v-if="item.standing"
+                            :disabled="managing || !repository"
+                            @click="manage({ op: 'reconcile', project: item.id, if_rev: item.rev, repository })"
+                        >
+                            Reconnect to selected repository
+                        </button>
+                    </div>
+                </template>
+            </section>
             <div v-else class="map-split">
                 <div class="map-flat">
                     <section aria-label="Indexed runs">
@@ -223,29 +367,44 @@ onUnmounted(() => {
                             @keydown.left.prevent="folded = true"
                             @keydown.right.prevent="folded = false"
                         >
-                            {{ folded ? '▸' : '▾' }} INDEXED RUNS · {{ view.runs.length }}
+                            {{ folded ? '▸' : '▾' }} {{ address.known_at === null ? 'INDEXED RUNS' : 'CURRENT RUN INDEX' }} ·
+                            {{ view.runs.length }}{{ view.more ? '+' : '' }}
                         </button>
                         <div v-show="!folded" id="map-runs" ref="rows">
-                            <p v-if="!view.runs.length">No runs indexed for this view.</p>
+                            <p v-if="!view.runs.length">No runs indexed for this project.</p>
                             <button
-                                v-for="({ run, record }, index) in view.runs"
-                                :key="record.id"
+                                v-for="(row, index) in view.runs"
+                                :key="row_id(row)"
                                 class="map-run"
-                                :tabindex="record.id === focus_id ? 0 : -1"
-                                :aria-current="record.id === address.ref"
-                                @focus="focus_id = record.id"
+                                :tabindex="row_id(row) === focus_id ? 0 : -1"
+                                :aria-current="row_id(row) === address.ref"
+                                @focus="focus_id = row_id(row)"
                                 @keydown="move($event, index)"
-                                @click="select_record(record.id)"
+                                @click="open_run(row, $event)"
                             >
-                                <span>{{ run }}</span><strong>{{ record.title }}</strong>
+                                <span>{{ row.run }}</span>
+                                <strong
+                                    >{{ row.record?.title ?? row.title
+                                    }}<template v-if="!row.record"> · No result or decision · Inspect run</template></strong
+                                >
                             </button>
                         </div>
+                        <button v-if="!folded && view.more" :disabled="!!status" @click="more_runs">More runs</button>
                     </section>
                     <div class="map-selection" aria-live="polite">
-                        <section aria-label="Selection">
+                        <section ref="card" aria-label="Selection" tabindex="-1">
                             <p v-if="status === 'loading'">Loading selection…</p>
                             <slot v-else name="main" :view="view" :select="select_record">
-                                <template v-if="view.record">
+                                <ResultCard
+                                    v-if="view.record && view.page"
+                                    :record="view.record"
+                                    :page="view.page"
+                                    :records="view.records"
+                                    :checked="checked"
+                                    @inspect="inspect_citation"
+                                    @select="select_record"
+                                />
+                                <template v-else-if="view.record">
                                     <strong>{{ view.record.kind === 'result' ? view.record.proof.kind : view.record.kind }}</strong>
                                     <h2>{{ view.record.title }}</h2>
                                     <p v-if="view.record.reason">{{ view.record.reason }}</p>
@@ -259,6 +418,32 @@ onUnmounted(() => {
                                 <template v-if="view.record">
                                     <strong>REVISION {{ view.record.rev }}</strong>
                                     <p>Observed {{ new Date(view.record.observed_at * 1000).toLocaleString() }}</p>
+                                    <p v-if="view.record.kind === 'result' && view.record.proof.kind === 'merge'">
+                                        Verified head · {{ view.record.proof.head }}
+                                    </p>
+                                    <p
+                                        v-if="
+                                            view.record.kind === 'result' && view.record.proof.kind !== 'claim' && view.record.proof.commit
+                                        "
+                                    >
+                                        Commit · {{ view.record.proof.commit }}
+                                    </p>
+                                    <template v-if="others.length">
+                                        <h3>Related records</h3>
+                                        <div>
+                                            <button
+                                                v-for="(item, index) in others"
+                                                :key="item.id"
+                                                class="related"
+                                                :tabindex="focused_record === index ? 0 : -1"
+                                                @focus="focused_record = index"
+                                                @keydown="move($event, index)"
+                                                @click="select_record(item.id)"
+                                            >
+                                                {{ item.kind === 'result' ? item.proof.kind : item.kind }} · {{ item.title }}
+                                            </button>
+                                        </div>
+                                    </template>
                                 </template>
                             </slot>
                         </aside>
@@ -268,6 +453,31 @@ onUnmounted(() => {
                     <slot name="split" :selection="address" :select="select_record" />
                 </aside>
             </div>
+            <SourceDrawer
+                v-if="drawer && address.project"
+                :id="drawer.id"
+                :project="address.project"
+                :cited="drawer.cited"
+                :record="drawer.cited ? view.record : null"
+                @checked="checked.set($event.id, $event)"
+                @failed="fail"
+                @close="close_drawer"
+            >
+                <template #actions="{ source, record }"><slot name="source-actions" :source="source" :record="record" /></template>
+            </SourceDrawer>
         </template>
     </main>
 </template>
+
+<style scoped>
+.setting {
+    margin-top: 12px;
+    padding: 8px 0;
+    border-top: 1px solid var(--line);
+}
+.related {
+    display: block;
+    text-align: left;
+    margin: 6px 0;
+}
+</style>

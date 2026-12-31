@@ -1,0 +1,70 @@
+import {
+    MAP_OPS,
+    MAP_REFUSALS,
+    MAP_ROUTE,
+    map_error_reply_schema,
+    map_reply_schemas,
+    parse_map_request,
+    type MapErrorReply,
+    type MapRequestInput,
+} from '@tldrack/schemas/project-map.ts';
+import { decision_secret_cache, decision_secret_headers, with_decision_secret } from '../agent-rack/decision-secret.ts';
+import { bridge_origin } from '../config/bridge-origin.ts';
+import { local_fetch } from '../engine/terminal/local-network-gate.ts';
+
+type Request = Extract<
+    MapRequestInput,
+    { op: 'projects' | 'runs' | 'select' | 'source' | 'enrolled' | 'enroll' | 'configure' | 'reconcile' }
+>;
+type Reply<Op extends Request['op']> = ReturnType<(typeof map_reply_schemas)[Op]['parse']>;
+const on_bridge = (path: string) => bridge_origin() + path;
+
+// Never carry server text, validation issues or the current value of a refused write into an error.
+export class MapFailure extends Error {
+    readonly code: MapErrorReply['code'] | 'fault';
+    constructor(code: MapFailure['code'], reason?: MapErrorReply['reason']) {
+        super(reason ?? code);
+        this.code = code;
+    }
+}
+
+export function map_call<R extends Request>(request: R, signal: AbortSignal): Promise<Reply<R['op']>>;
+export async function map_call(request: Request, signal: AbortSignal) {
+    const body = JSON.stringify(request);
+    if (!parse_map_request(body).success) throw new MapFailure('invalid');
+    const { op } = request;
+    const send = (secret?: string) => {
+        signal.throwIfAborted();
+        return local_fetch(on_bridge(MAP_ROUTE), {
+            method: 'POST',
+            body,
+            headers: { 'Content-Type': 'application/json', ...(secret && decision_secret_headers(secret)) },
+            signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+            cache: 'no-store',
+            redirect: 'error',
+        });
+    };
+    let response: Response;
+    if (MAP_OPS[op] === 'operator') {
+        const sent = await with_decision_secret(decision_secret_cache(on_bridge), send, (reply) => reply.status === 403);
+        if (!sent.ok) {
+            if (!sent.status) throw new Error('offline');
+            throw new MapFailure(sent.status === 403 ? 'not_operator' : 'fault');
+        }
+        response = sent.result;
+    } else response = await send();
+
+    signal.throwIfAborted();
+    if (response.status === 404 || response.status === 501) throw new MapFailure('unsupported');
+    const value: unknown = await response.json().catch(() => null);
+    signal.throwIfAborted();
+    if (response.status !== 200) {
+        const refused = map_error_reply_schema.safeParse(value);
+        if (refused.success && MAP_REFUSALS[refused.data.code] === response.status)
+            throw new MapFailure(refused.data.code, refused.data.reason);
+        throw new MapFailure('fault');
+    }
+    const parsed = map_reply_schemas[op].safeParse(value);
+    if (!parsed.success) throw new MapFailure('fault');
+    return parsed.data;
+}
