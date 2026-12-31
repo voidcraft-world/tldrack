@@ -743,7 +743,8 @@ test('tool changes exchange props in place and both motion overrides hold even a
     let disposed = 0;
     with_scene(scene => {
         const load = (tool: string | null, zone = 'codebase', state: 'busy' | 'attention' | 'free' | 'background' = 'busy') => {
-            const row = { ...rows[0], state, activity: { tool, zone, detail: null } };
+            const island = { path: '/worktrees/app/nav', label: 'fix/nav', title: 'Worktree: fix/nav' };
+            const row = { ...rows[0], island, state, activity: { tool, zone, detail: null } };
             const layout = floating_layout(build_office([row], row.session));
             scene.update(layout);
             return layout.rooms[0].desks[0].agent;
@@ -830,18 +831,18 @@ test('tool changes exchange props in place and both motion overrides hold even a
 test('terrain fits above each hex and changes in place: the PR picks the ground, the state its height', () => {
     const disposed: string[] = [];
     with_scene(scene => {
-        const load = (state: 'busy' | 'attention' | 'free', pr_state?: 'open' | 'merged') => {
-            const island = pr_state && { path: '/worktrees/app/nav', label: 'fix/nav', title: 'Worktree: fix/nav', pr_state };
-            scene.update(floating_layout(build_office(rows.map(row => ({ ...row, state, ...(island ? { island } : {}) })))));
+        const load = (state: 'busy' | 'attention' | 'free', pr_state: 'none' | 'open' | 'merged') => {
+            const island = { path: '/worktrees/app/nav', label: 'fix/nav', title: 'Worktree: fix/nav', pr_state };
+            scene.update(floating_layout(build_office(rows.map(row => ({ ...row, state, island })))));
             scene.group.updateMatrixWorld();
         };
-        load('busy');
+        load('busy', 'none');
         const islands = objects(scene, o => o.name === 'bot-island') as import('three').Mesh[];
         const tiles = objects(scene, o => o.name === 'agent-tile');
         assert.equal(islands.length, 2);
         const seen = new Set<string>();
         let raised = 0;
-        for (const [pr_state, ground] of [[undefined, 'sand'], ['open', 'grass'], ['merged', 'bloom']] as const)
+        for (const [pr_state, ground] of [['none', 'sand'], ['open', 'grass'], ['merged', 'bloom']] as const)
         for (const state of ['busy', 'attention', 'free'] as const) {
             load(state, pr_state);
             const first = islands[0];
@@ -871,6 +872,27 @@ test('terrain fits above each hex and changes in place: the PR picks the ground,
         assert.equal(disposed.length, 0);
     }, true);
     assert.deepEqual(disposed.sort(), ['bloom', 'bloom_low', 'grass', 'grass_low', 'sand', 'sand_low']);
+});
+
+test('an island means a worktree: without one the agent stands on its bare tile, shadow and all', () => {
+    with_scene(scene => {
+        const island = { path: '/worktrees/app/nav', label: 'fix/nav', title: 'Worktree: fix/nav' };
+        const load = (state: 'busy' | 'free', afloat: boolean) =>
+            scene.update(floating_layout(build_office([{ ...rows[0], state, ...(afloat ? { island } : {}) }])));
+        load('busy', false);
+        const ground = scene.group.getObjectByName('bot-island')!;
+        const shadow = scene.group.getObjectByName('contact-shadow')!;
+        for (const state of ['busy', 'free'] as const) {
+            load(state, false);
+            assert.equal(ground.visible, false);
+            const on_tile = shadow.position.y;
+            assert.ok(on_tile > 0.027 && on_tile < 0.05);
+            load(state, true);
+            assert.equal(ground.visible, true);
+            assert.ok(shadow.position.y > on_tile, 'the shadow lies on the island, not under it');
+        }
+        assert.ok(scene.group.getObjectByName('agent-tile'));
+    }, true);
 });
 
 test('Low Tide has actual land and water in the same world as the islands', () => {

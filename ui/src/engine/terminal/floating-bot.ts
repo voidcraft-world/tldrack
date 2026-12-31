@@ -56,6 +56,8 @@ function shell(...parts: Part[]) {
 
 const high_bank = 0.4;
 const low_bank = 0.105;
+/** The top of the bare tile's inner disc (`tile`), where an agent with no island casts its shadow. */
+const tile_top = 0.027;
 
 /** The cap, the lip round it and the soil under that. What each ground means: owned by `island-status.ts` — see
  *  the note at `island_ground`. */
@@ -377,11 +379,15 @@ export function floating_bot(parts: BotParts, solid: MeshBasicMaterial, lamp: Me
     part(signal, g.line, m.dark, 1.31, 2.755, 0.15).scale.set(0.27, 11, 1);
     part(signal, g.dot, m.dark, 1.31, 2.43, 0.15).scale.setScalar(1.35);
     let gesture: Gesture | undefined;
-    let ground: IslandGround = 'sand';
+    let ground: IslandGround | null = null;
     function lay_ground() {
-        island.geometry = g[gesture === 'rest' ? (`${ground}_low` as const) : ground];
+        const parked = gesture === 'rest';
+        island.visible = ground !== null;
+        if (ground) island.geometry = g[parked ? (`${ground}_low` as const) : ground];
+        shade.position.y = (ground ? (parked ? low_bank : high_bank) : tile_top) + 0.006;
     }
-    function show_ground(next: IslandGround) {
+    /** Null takes the island away: the agent stands on its bare tile. */
+    function show_ground(next: IslandGround | null) {
         ground = next;
         lay_ground();
     }
@@ -498,7 +504,6 @@ export function floating_bot(parts: BotParts, solid: MeshBasicMaterial, lamp: Me
             act = pose(next);
             signal.visible = next === 'alert';
             lay_ground();
-            shade.position.y = (parked ? low_bank : high_bank) + 0.006;
             head.scale.setScalar(parked ? 0.67 : 1);
         }
         const hover = drifts(next);

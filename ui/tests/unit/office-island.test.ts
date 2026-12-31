@@ -99,8 +99,8 @@ describe('worktree islands in the office', () => {
         assert.equal(island_status(island()).color, '#93ffd4');
     });
 
-    test('the ground is sand until a PR opens, grass while it is open and in bloom once it merged or landed', () => {
-        assert.equal(island_ground(undefined), 'sand');
+    test('no worktree is no island, and the ground is sand until a PR opens, grass while it is open and in bloom once it merged or landed', () => {
+        assert.equal(island_ground(undefined), null);
         for (const state of ['none', 'closed', undefined] as const) assert.equal(island_ground(island(state)), 'sand', `${state}`);
         assert.equal(island_ground(island('open')), 'grass');
         assert.equal(island_ground(island('merged')), 'bloom');
