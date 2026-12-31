@@ -20,18 +20,16 @@ A SEARCH LOOKS THROUGH THE RECORDS, page by page, and says how far it came and h
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator
 from dataclasses import dataclass
-from functools import partial
 from pathlib import Path
-from types import MappingProxyType
 from typing import Any, cast
 
 from tldrack.lessons.evidence import kept_bytes
 from tldrack.project_map import wire
 from tldrack.project_map.access import NO_REF, Visible, visible_records
 from tldrack.project_map.links import Links, areas, exact_links, to_store
-from tldrack.project_map.ops import MapCall, Op
+from tldrack.project_map.ops import MapCall, wire_ops
 from tldrack.project_map.run_index import IndexedRun
 from tldrack.project_map.run_sources import (
     COVERED,
@@ -304,12 +302,4 @@ def _unread(call: MapCall, view: MapView, runs: list[IndexedRun]) -> int:
     return len(sources) - sum(len(view.items(part)) for part in in_batches(sources, wire.MAP_REPLY_MAX))
 
 
-_ANSWERS: Mapping[str, Callable[[MapCall, Any], object]] = MappingProxyType(
-    {"runs": _runs, "select": _select, "source": _source, "history": _history, "search": _search}
-)
-OPS: Mapping[str, Op] = MappingProxyType(
-    {
-        name: Op(wire.MAP_OPS[name], wire.check_request, answer, partial(wire.check_reply, name))
-        for name, answer in _ANSWERS.items()
-    }
-)
+OPS = wire_ops({"runs": _runs, "select": _select, "source": _source, "history": _history, "search": _search})

@@ -2,7 +2,8 @@
 
 A module of the map has a table of these, `OPS`, by the name that a request's `op` has. `routes.py` lists the modules and asks
 everything that is the same for each op, so a handler starts with a request that parsed, a caller that may ask it and, when the op is
-of a project, that project open. A module with a wire of its own brings its own `parse` and `check`.
+of a project, that project open. `wire_ops` makes the table of ops that `wire.py` has. A module with a wire of its own brings its own
+`parse` and `check`.
 """
 
 from __future__ import annotations
@@ -10,10 +11,13 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from functools import partial
+from types import MappingProxyType
 from typing import Any
 
 from tldrack.lead.runs import LeadRuns
 from tldrack.plans import PlanStore
+from tldrack.project_map import wire
 from tldrack.project_map.access import Caller
 from tldrack.project_map.run_index import RunIndex
 from tldrack.project_map.store import MapProject, MapRefused, MapStore
@@ -72,3 +76,13 @@ class Op:
     answer: Callable[[MapCall, Any], object]
     check: Callable[[object], object]
     scoped: bool = True
+
+
+def wire_ops(answers: Mapping[str, Callable[[MapCall, Any], object]], *, scoped: bool = True) -> Mapping[str, Op]:
+    """The table of a module whose ops are the wire's (MAP_OPS): who asks each, and both its checks, are what `wire.py` says."""
+    return MappingProxyType(
+        {
+            name: Op(wire.MAP_OPS[name], wire.check_request, answer, partial(wire.check_reply, name), scoped)
+            for name, answer in answers.items()
+        }
+    )

@@ -7,15 +7,13 @@ origin or a piece of evidence is of is read then, like one that somebody opens (
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
-from functools import partial
-from types import MappingProxyType
-from typing import Any, cast
+from collections.abc import Iterable
+from typing import cast
 
 from tldrack.project_map import wire
 from tldrack.project_map.access import NO_REF
 from tldrack.project_map.ideas import decide_idea, pin_idea, propose_idea
-from tldrack.project_map.ops import MapCall, Op
+from tldrack.project_map.ops import MapCall, wire_ops
 from tldrack.project_map.reads import open_run
 from tldrack.project_map.store import Kept, MapRefused
 
@@ -53,10 +51,4 @@ def _have(call: MapCall, refs: Iterable[str | None]) -> None:
     call.check_on()
 
 
-_ANSWERS: Mapping[str, Callable[[MapCall, Any], object]] = MappingProxyType({"pin": _pin, "propose": _propose, "decide": _decide})
-OPS: Mapping[str, Op] = MappingProxyType(
-    {
-        name: Op(wire.MAP_OPS[name], wire.check_request, answer, partial(wire.check_reply, name))
-        for name, answer in _ANSWERS.items()
-    }
-)
+OPS = wire_ops({"pin": _pin, "propose": _propose, "decide": _decide})
