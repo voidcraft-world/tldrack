@@ -1,0 +1,189 @@
+.project-map {
+    --line: color-mix(in srgb, var(--rack-muted) 32%, var(--rack-surface));
+    --lit: color-mix(in srgb, var(--fui-accent) 14%, var(--rack-surface));
+    min-height: 100dvh;
+    color: var(--rack-text);
+    background: var(--rack-surface);
+    overflow-wrap: anywhere;
+    font:
+        16px/1.45 system-ui,
+        sans-serif;
+}
+
+@media (prefers-color-scheme: light) {
+    .project-map {
+        color-scheme: light;
+        --rack-surface: white;
+        --rack-base: #f1f3f8;
+        --rack-text: #1c2131;
+        --rack-muted: #475066;
+        --fui-accent: #573297;
+        --color-accent-green: #00654a;
+    }
+}
+
+.project-map header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+    background: var(--rack-base);
+}
+
+.project-map h1 {
+    margin: 0 auto 0 0;
+    color: var(--fui-accent);
+    font: 700 17px var(--fui-mono);
+}
+
+.project-map h2 {
+    margin: 4px 0;
+    font-size: 21px;
+}
+.project-map p {
+    margin: 6px 0;
+}
+.project-map > p,
+#map-runs p {
+    padding: 10px 14px;
+}
+.project-map :is(button, select) {
+    min-height: 36px;
+    max-width: 100%;
+    padding: 6px 10px;
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    color: inherit;
+    background: var(--rack-base);
+    font: 700 14px/1.35 var(--fui-mono);
+    cursor: pointer;
+    scroll-margin-top: 120px;
+}
+
+.project-map :is(button, select):hover {
+    color: var(--fui-accent);
+    border-color: currentColor;
+}
+.project-map :focus-visible {
+    outline: 3px solid var(--color-accent-green);
+    outline-offset: 2px;
+}
+
+.map-notice {
+    position: relative;
+    margin: 14px;
+    padding: 16px 20px;
+    max-width: 60ch;
+    background: var(--lit);
+    border: 1px solid var(--line);
+}
+
+.map-notice p,
+.map-selection aside {
+    color: var(--rack-muted);
+}
+.map-notice button {
+    margin-top: 8px;
+}
+.map-split {
+    display: flex;
+}
+.map-flat {
+    flex: 1;
+    min-width: 0;
+    container-type: inline-size;
+}
+.map-scene {
+    width: 312px;
+    background: var(--rack-base);
+}
+.map-flat button[aria-expanded] {
+    margin: 8px 14px;
+}
+#map-runs {
+    max-height: min(40dvh, 268px);
+    overflow: auto;
+}
+
+.project-map .map-run {
+    display: grid;
+    grid-template-columns: 10rem 1fr;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 9px 14px;
+    text-align: left;
+    background: var(--rack-surface);
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
+    outline-offset: -4px;
+}
+
+.map-run span {
+    color: var(--rack-muted);
+}
+.map-run strong {
+    font:
+        600 15px/1.4 system-ui,
+        sans-serif;
+}
+.map-run[aria-current='true'] {
+    border-left: 4px solid var(--fui-accent);
+    padding-left: 10px;
+    background: var(--lit);
+}
+.map-selection {
+    display: grid;
+    grid-template-columns: 1.35fr 1fr;
+}
+.map-selection > :not(:empty) {
+    padding: 16px;
+    min-width: 0;
+}
+.map-selection section:not(:empty) {
+    background: var(--lit);
+}
+.map-selection strong {
+    font: 700 14px var(--fui-mono);
+    text-transform: uppercase;
+}
+
+@media (max-width: 999px) {
+    .map-split {
+        flex-direction: column;
+    }
+    .map-scene {
+        order: -1;
+        width: auto;
+    }
+}
+@container (max-width: 779px) {
+    .map-selection {
+        grid-template-columns: 1fr;
+    }
+}
+@container (max-width: 669px) {
+    .project-map .map-run {
+        grid-template-columns: 1fr;
+        gap: 4px;
+    }
+}
+@media (pointer: coarse) {
+    .project-map :is(button, select) {
+        min-height: 40px;
+    }
+}
+@media (forced-colors: active) {
+    .map-run[aria-current='true'] {
+        border-left-color: Highlight;
+    }
+    .project-map :focus-visible {
+        outline: 3px dashed Highlight;
+    }
+}
