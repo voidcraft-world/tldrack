@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi, type Mock } from 'vitest';
 import { map_projects_reply_schema, map_select_reply_schema } from '@tldrack/schemas/project-map.ts';
 import fixture from '../../../schemas/tests/fixtures/project-map.json';
+import { open_project_map } from '../../src/agent-rack/map-open.ts';
 import { LocalAccessBlocked } from '../../src/engine/terminal/local-network-gate.ts';
 import { map_hash, PICK_PROJECT, type MapAddress } from '../../src/project-map/address.ts';
 import ResultCard from '../../src/project-map/ResultCard.vue';
@@ -268,7 +269,15 @@ async function open_card(record: typeof report) {
         const body = JSON.parse(String(init?.body));
         if (body.op === 'projects') return Response.json({ projects });
         if (body.op === 'runs') return Response.json({ project: projects.find((p) => p.id === body.project), runs: [], next_before: null });
-        if (body.op === 'select') return Response.json({ ...sample, selection, next_before: null });
+        const page = { ...sample, selection: { ...selection, ref: body.ref }, next_before: null };
+        if (body.op === 'select') return Response.json(page);
+        if (body.op === 'tree') {
+            const branches = sample.records.filter((r) => r.kind !== 'result').map((r) => {
+                const settled = r.kind === 'decision' && r.state === 'answered';
+                return { id: r.id, status: settled ? 'settled' : 'unknown', grounds: settled ? [r.id] : [] };
+            });
+            return Response.json({ page, branches });
+        }
         const source = sample.sources.find((item) => item.id === body.source)!;
         const missing = source.locator.kind === 'plan_step';
         return Response.json({
@@ -279,6 +288,7 @@ async function open_card(record: typeof report) {
     });
     const page = mount(ProjectMapPage, { attachTo: document.body, slots: { 'source-actions': 'Source actions' } });
     await flushPromises();
+    await vi.dynamicImportSettled();
     return page;
 }
 
@@ -290,6 +300,7 @@ test('a report has limits, a conflicting claim and inert selectable proof, and B
     const opener = card.get('.citation button');
     (opener.element as HTMLElement).focus();
     await opener.trigger('click');
+    await vi.dynamicImportSettled();
     await flushPromises();
     const drawer = page.get('dialog');
     expect(drawer.get('pre').text()).toBe(hostile);
@@ -307,6 +318,7 @@ test('a verified change links to the matching head, a missing plan stays missing
     expect(page.text()).toContain('effect was not recorded');
     const citations = page.findAll('.citation button');
     await citations[0].trigger('click');
+    await vi.dynamicImportSettled();
     await flushPromises();
     expect(page.get('dialog a').attributes('rel')).toBe('noopener noreferrer');
     expect(page.get('dialog a').attributes('href')).toBe(merge.kind === 'result' && merge.proof.kind === 'merge' && merge.proof.pr);
@@ -371,6 +383,7 @@ test('source failures keep the same card and index in place and Retry only reads
         .mockResolvedValueOnce(Response.json({ error: hostile }, { status: 500 }))
         .mockRejectedValueOnce(new DOMException(hostile, 'TimeoutError'));
     await opener.trigger('click');
+    await vi.dynamicImportSettled();
     await flushPromises();
     for (const message of ['could not be found', 'could not show this source', 'timed out']) {
         const drawer = page.get('dialog');
@@ -407,6 +420,7 @@ test.each([
             Response.json({ ok: false, code, error: hostile, ...(code === 'unplaced' && { reason: 'moved' }) }, { status })
         );
     await page.get('.citation button').trigger('click');
+    await vi.dynamicImportSettled();
     await flushPromises();
     expect(page.get('dialog [role=alert]').text()).toContain('Could not reach');
     await page.get('dialog [role=alert] + button').trigger('click');
@@ -414,4 +428,178 @@ test.each([
     expect(page.text()).toContain(message);
     expect(page.find('dialog, article, select, #map-runs').exists()).toBe(false);
     for (const word of [report.title, projects[0].label, hostile]) expect(page.text()).not.toContain(word);
+});
+
+test('the path keeps the card revision, distinguishes incomplete coverage and restores focus through both Back actions', async () => {
+    const page = await open_card(report);
+    const selection = { project, ref: report.id, known_at: null };
+    const fetches = vi.mocked(globalThis.fetch);
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    await page.get('[aria-label=Selection] > button').trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(JSON.parse(String(fetches.mock.calls.at(-1)![1]?.body))).toEqual({ op: 'tree', ...selection, rev: sample.rev });
+    const path = page.get('.trace');
+    expect(path.get('.coverage').text()).toContain('decision · partial older unread');
+    expect(path.get('.selected').text()).toContain(report.title);
+    expect(path.get('.lane-3').text()).toContain('Status unknown');
+    const rows = path.findAll('.event');
+    expect(document.activeElement).toBe(rows[0].element);
+    await rows[0].trigger('keydown', { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(rows[1].element);
+    await rows[1].trigger('keydown', { key: 'ArrowRight' });
+    expect(path.get('.details').text()).toContain('There is one machine.');
+    await rows[1].trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(page.get('dialog pre').text()).toBe(hostile);
+    await page.get('dialog').trigger('cancel');
+    await vi.waitFor(() => expect(page.find('dialog').exists()).toBe(false));
+    await vi.waitFor(() => expect(document.activeElement).toBe(rows[1].element));
+    expect(path.find('.details').exists()).toBe(true);
+    await rows[1].trigger('keydown', { key: 'Escape' });
+    expect(path.find('.details').exists()).toBe(false);
+    await rows[1].trigger('keydown', { key: 'Escape' });
+    await vi.waitFor(() => expect(page.find('article').exists()).toBe(true));
+    expect(scroll).toHaveBeenCalledWith(0, 0);
+    expect(document.activeElement).toBe(page.get('[aria-label=Selection] > button').element);
+    expect(location.hash).toBe(map_hash(selection));
+});
+
+test('a different time or revision cannot replace a card with an unrelated path', async () => {
+    const page = await open_card(report);
+    const fetches = vi.mocked(globalThis.fetch);
+    fetches.mockResolvedValueOnce(Response.json(replies('tree')[0]));
+    await page.get('[aria-label=Selection] > button').trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(page.text()).toContain('Cannot read the map');
+    expect(page.find('.trace, article, #map-runs').exists()).toBe(false);
+});
+
+test('a window returning to another result shows its card and drops the previous path', async () => {
+    const page = await open_card(report);
+    const hidden = vi.spyOn(document, 'hidden', 'get');
+    await page.get('[aria-label=Selection] > button').trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(page.get('.trace .selected').text()).toContain(report.title);
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    const fetches = vi.mocked(globalThis.fetch).mockClear();
+    history.replaceState(history.state, '', map_hash({ project, ref: merge.id, known_at: null }));
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(page.get('article h2').text()).toBe(merge.title);
+    expect(page.find('.trace').exists()).toBe(false);
+    expect(history.state?.trace).toBeUndefined();
+    expect(fetches.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).op)).toEqual(['projects', 'runs', 'select']);
+});
+
+test('a run opened from the rack over an open path shows its own card, and each Back goes one step', async () => {
+    const run = 'R0101-abcd';
+    const old_page = await open_card(report);
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    await old_page.get('[aria-label=Selection] > button').trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(old_page.get('.trace .selected').text()).toContain(report.title);
+    // The launch loads the named window again at an address with no hash: a new entry, a new page and the one-use hint.
+    vi.stubGlobal('open', vi.fn(() => ({ sessionStorage, location, focus: vi.fn() })));
+    expect(open_project_map(new MouseEvent('click'), run)).toBe(true);
+    old_page.unmount();
+    history.pushState(null, '', '/map.html');
+    const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
+    const record = { id: merge.id, project, title: merge.title };
+    const row = { source: merge.evidence[0], run, title: merge.title, started_at: 1, ended_at: null, read: true, record };
+    const fetches = vi.mocked(globalThis.fetch).mockClear().mockImplementation(async (url, init) => {
+        const { op } = JSON.parse(String(init?.body));
+        if (op === 'projects') return Response.json({ projects: projects.slice(0, 1) });
+        return op === 'runs' ? Response.json({ project: projects[0], runs: [row], next_before: null }) : answer(url, init);
+    });
+    const page = mount(ProjectMapPage, { attachTo: document.body });
+    await flushPromises();
+    await vi.dynamicImportSettled();
+    expect(page.get('article h2').text()).toBe(merge.title);
+    expect(page.find('.trace, header button').exists()).toBe(false);
+    expect(location.hash).toBe(map_hash({ project, ref: merge.id, known_at: null }));
+    expect(fetches.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).op)).toEqual(['projects', 'runs', 'select']);
+    await page.get('[aria-label=Selection] > button').trigger('click');
+    await flushPromises();
+    expect(page.get('.trace .selected').text()).toContain(merge.title);
+    expect(page.get('header button').text()).toBe('← Back to result');
+    await page.get('header button').trigger('click');
+    await vi.waitFor(() => expect(page.get('article h2').text()).toBe(merge.title));
+    expect(page.find('.trace').exists()).toBe(false);
+    expect(document.activeElement).toBe(page.get('[aria-label=Selection] > button').element);
+    // The browser's own Back leaves the new run for the old card, never for its path without the card.
+    history.back();
+    await vi.waitFor(() => expect(page.get('article h2').text()).toBe(report.title));
+    expect(page.find('.trace').exists()).toBe(false);
+    page.unmount();
+});
+
+test.each([false, true])('return restores a checked path and one Back reaches the card (drawer open %s)', async (drawer) => {
+    const page = await open_card(report);
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    const hidden = vi.spyOn(document, 'hidden', 'get');
+    await page.get('[aria-label=Selection] > button').trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    const rows = page.findAll('.event');
+    await rows[0].trigger('keydown', { key: 'ArrowRight' });
+    await rows[0].trigger('keydown', { key: 'ArrowDown' });
+    await rows[1].trigger('keydown', { key: 'ArrowDown' });
+    expect(rows[2].text()).toContain(merge.title);
+    if (drawer) {
+        await rows[2].trigger('click');
+        await vi.dynamicImportSettled();
+        await flushPromises();
+        expect(page.get('dialog a').text()).toContain('Open pull request');
+    }
+    const fetches = vi.mocked(globalThis.fetch).mockClear();
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(fetches).not.toHaveBeenCalled();
+    expect(page.find('dialog, .trace, article, #map-runs').exists()).toBe(false);
+    for (const word of [report.title, merge.title, hostile]) expect(page.text()).not.toContain(word);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.waitFor(() => {
+        expect(page.get('.trace .details').text()).toContain(report.reason);
+        expect(history.state).toMatchObject({ trace: true });
+        expect(history.state.proof).toBeUndefined();
+        expect(document.activeElement).toBe(page.findAll('.event')[2].element);
+    });
+    expect(fetches.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).op)).toEqual(['projects', 'runs', 'select', 'tree']);
+    expect(page.find('dialog').exists()).toBe(false);
+    await page.get('header button').trigger('click');
+    await vi.waitFor(() => expect(page.get('article').text()).toContain(report.title));
+    expect(document.activeElement).toBe(page.get('[aria-label=Selection] > button').element);
+});
+
+test('losing project access on return discards the trace and never reads it again on Retry', async () => {
+    const page = await open_card(report);
+    const hidden = vi.spyOn(document, 'hidden', 'get');
+    await page.get('[aria-label=Selection] > button').trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(page.get('.trace').text()).toContain(merge.title);
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    const fetches = vi.mocked(globalThis.fetch).mockClear().mockResolvedValueOnce(Response.json({ projects: [] }));
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(page.text()).toContain('Selection unavailable');
+    expect(page.text()).not.toContain(merge.title);
+    expect(history.state?.trace).toBeUndefined();
+    await page.get('.map-notice button').trigger('click');
+    await flushPromises();
+    expect(page.get('article').text()).toContain(report.title);
+    expect(fetches.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).op)).toEqual(['projects', 'projects', 'runs', 'select']);
 });

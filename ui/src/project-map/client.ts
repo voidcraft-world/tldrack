@@ -14,7 +14,7 @@ import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 
 type Request = Extract<
     MapRequestInput,
-    { op: 'projects' | 'runs' | 'select' | 'source' | 'enrolled' | 'enroll' | 'configure' | 'reconcile' }
+    { op: 'projects' | 'runs' | 'select' | 'tree' | 'source' | 'enrolled' | 'enroll' | 'configure' | 'reconcile' }
 >;
 type Reply<Op extends Request['op']> = ReturnType<(typeof map_reply_schemas)[Op]['parse']>;
 const on_bridge = (path: string) => bridge_origin() + path;
