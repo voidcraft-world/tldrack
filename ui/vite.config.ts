@@ -43,6 +43,7 @@ export default defineConfig({
                 settings: page('settings.html'),
                 training: page('training.html'),
                 plans: page('plans.html'),
+                map: page('map.html'),
                 playbooks: page('playbooks.html'),
                 findings: page('findings.html'),
                 decisions: page('decisions.html'),

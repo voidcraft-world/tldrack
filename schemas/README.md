@@ -25,6 +25,7 @@ and on-disk rows are strict. `project-map` is strict in its replies too: its hea
 | `playbook-session` | What a session's row says of the playbook step it holds: ids and the two titles |
 | `playbooks` | Procedures the operator repeats, as steps on a board (`/playbooks`): playbooks and their versions, playbook runs and the state changes of their steps, the operator's actions, the verbs of a step's agent, drafts, and what a run learned. No route serves it yet |
 | `project-map` | What a project's work led to: sources, results, decisions and ideas, the links between them and how each is known, a selection, the requests and replies about them, and the rules of what may be said. It keeps missing evidence, unavailable sources and open questions apart. No route serves it yet |
+| `project-map-ids` | The project and record ID patterns for links. `project-map` also exports both. |
 | `script-runs` | Recent script runs, call traces and source replies |
 | `agent-history` | The session ledger's search, conversations and REVIEW thread join |
 | `lead` | LEAD runs, steps, the reviews a run may use, and the decision inbox |

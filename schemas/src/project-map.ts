@@ -45,6 +45,7 @@ import { z } from 'zod';
 
 import { FINDING_ERROR_MAX, FINDING_REVISION_RE, FINDING_STAMP_RE, finding_link_schema, finding_paged, finding_submission_id_schema, finding_text_schema } from './findings.ts';
 import { PLAN_ID, PLAN_KEY } from './plan.ts';
+import { MAP_PROJECT_ID_RE, MAP_RECORD_ID_RE } from './project-map-ids.ts';
 import { session_lineage_schema } from './session-lineage.ts';
 import { MEMORY_REV_MAX } from './shared-memory.ts';
 
@@ -74,12 +75,9 @@ export const MAP_BODY_MAX_BYTES = 64 * 1024;
 
 // ── Ids and text ──────────────────────────────────────────────────────────────────────────────────────────────
 
-/** An opaque id, bound to one repository when it is enrolled. */
-export const MAP_PROJECT_ID_RE = /^prj-[0-9a-f]{12}$/;
+export { MAP_PROJECT_ID_RE, MAP_RECORD_ID_RE };
 /** The start of the SHA-256 of `map_source_key`, so an index that is built again gives a source the same id. */
 export const MAP_SOURCE_ID_RE = /^src-[0-9a-f]{16}$/;
-/** A record's id says its kind. */
-export const MAP_RECORD_ID_RE = /^(?:result|decision|idea)-[0-9a-f]{12}$/;
 export const MAP_EDGE_ID_RE = /^edge-[0-9a-f]{12}$/;
 export const MAP_COMMIT_RE = /^[0-9a-f]{40}$/;
 export const MAP_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
