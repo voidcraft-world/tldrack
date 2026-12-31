@@ -1,5 +1,5 @@
-"""rack.sqlite — the decision inbox, the LEAD runs, shared memory, findings, fix jobs, reviews, lessons and playbooks, in one
-file.
+"""rack.sqlite — the decision inbox, the LEAD runs, shared memory, findings, fix jobs, reviews, lessons, playbooks and the project
+map, in one file.
 
 ONE FILE ON PURPOSE. Answering a decision and reopening the steps built on its assumption must
 commit together (inbox.py `answer`): two files would leave a window where the operator's answer is
@@ -1336,6 +1336,109 @@ CREATE TABLE settings_requests (
 CREATE UNIQUE INDEX settings_requests_one_open ON settings_requests(lineage) WHERE state = 'open';
 """
 
+#: The project map: owned by project_map/store.py — see the note there. What was said (`map_projects`, `map_bindings`,
+#: `map_events`) is kept for good, and the triggers hold that. `map_quotes` is what an event quotes of its source, and may be
+#: removed. The three `map_index…` tables are made of the events and may be made again: nothing is only there. A `kind` of
+#: event names no words here: they are the wire's, and a new one needs no rung. `map_index` has a rowid on purpose: SQLite takes a
+#: project for ten rows, and WITHOUT ROWID it then reads all of them rather than ask the index on `subject`.
+_SCHEMA_V40 = """
+CREATE TABLE map_projects (
+    id TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    rev INTEGER NOT NULL CHECK (rev > 0),
+    repo_key TEXT UNIQUE,
+    root TEXT,
+    identity TEXT UNIQUE,
+    mark TEXT,
+    enrolled_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    CHECK ((repo_key IS NULL) = (root IS NULL) AND (repo_key IS NULL) = (identity IS NULL) AND (repo_key IS NULL) = (mark IS NULL))
+);
+CREATE TRIGGER map_projects_never_removed BEFORE DELETE ON map_projects
+BEGIN SELECT RAISE(ABORT, 'a project of the map is never removed'); END;
+CREATE TRIGGER map_projects_made_once BEFORE UPDATE OF id, enrolled_at ON map_projects
+BEGIN SELECT RAISE(ABORT, 'the id of a project never changes'); END;
+CREATE TABLE map_bindings (
+    seq INTEGER PRIMARY KEY,
+    project TEXT NOT NULL REFERENCES map_projects(id),
+    repo_key TEXT NOT NULL,
+    root TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    left_at INTEGER CHECK (left_at >= at)
+);
+CREATE INDEX map_bindings_key ON map_bindings(repo_key, seq);
+CREATE UNIQUE INDEX map_bindings_held ON map_bindings(project) WHERE left_at IS NULL;
+CREATE TRIGGER map_bindings_never_removed BEFORE DELETE ON map_bindings
+BEGIN SELECT RAISE(ABORT, 'which repository a project was is never removed'); END;
+CREATE TRIGGER map_bindings_never_edited BEFORE UPDATE ON map_bindings
+WHEN OLD.left_at IS NOT NULL OR NEW.left_at IS NULL OR NEW.seq <> OLD.seq OR NEW.project <> OLD.project
+    OR NEW.repo_key <> OLD.repo_key OR NEW.root <> OLD.root OR NEW.at <> OLD.at
+BEGIN SELECT RAISE(ABORT, 'which repository a project was is never edited'); END;
+CREATE TABLE map_events (
+    project TEXT NOT NULL REFERENCES map_projects(id),
+    rev INTEGER NOT NULL CHECK (rev > 0),
+    subject TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    observed_at INTEGER NOT NULL,
+    producer TEXT NOT NULL,
+    press TEXT,
+    asked TEXT,
+    said TEXT NOT NULL,
+    bytes INTEGER NOT NULL CHECK (bytes > 0),
+    body TEXT NOT NULL,
+    PRIMARY KEY (project, rev),
+    CHECK ((press IS NULL) = (asked IS NULL))
+);
+CREATE INDEX map_events_subject ON map_events(project, subject, rev);
+CREATE INDEX map_events_time ON map_events(project, observed_at, rev);
+CREATE INDEX map_events_producer ON map_events(project, producer);
+CREATE INDEX map_events_bytes ON map_events(project, bytes);
+CREATE UNIQUE INDEX map_events_press ON map_events(project, producer, press) WHERE press IS NOT NULL;
+CREATE TRIGGER map_events_never_removed BEFORE DELETE ON map_events
+BEGIN SELECT RAISE(ABORT, 'an event of the map is never removed'); END;
+CREATE TRIGGER map_events_never_edited BEFORE UPDATE ON map_events
+BEGIN SELECT RAISE(ABORT, 'an event of the map is never edited'); END;
+CREATE TABLE map_quotes (
+    project TEXT NOT NULL,
+    rev INTEGER NOT NULL,
+    bytes INTEGER NOT NULL CHECK (bytes > 0),
+    quotes TEXT NOT NULL,
+    PRIMARY KEY (project, rev),
+    FOREIGN KEY (project, rev) REFERENCES map_events(project, rev)
+);
+CREATE INDEX map_quotes_bytes ON map_quotes(project, bytes);
+CREATE TRIGGER map_quotes_never_edited BEFORE UPDATE ON map_quotes
+BEGIN SELECT RAISE(ABORT, 'a quote is removed, never edited'); END;
+CREATE TABLE map_index_state (
+    project TEXT PRIMARY KEY,
+    version INTEGER NOT NULL,
+    rev INTEGER NOT NULL
+);
+CREATE TABLE map_index (
+    project TEXT NOT NULL,
+    rev INTEGER NOT NULL,
+    subject TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    until INTEGER,
+    relation TEXT,
+    from_id TEXT,
+    to_id TEXT,
+    known INTEGER,
+    PRIMARY KEY (project, rev)
+);
+CREATE UNIQUE INDEX map_index_live ON map_index(project, subject) WHERE until IS NULL;
+CREATE INDEX map_index_subject ON map_index(project, subject, rev);
+CREATE INDEX map_index_from ON map_index(project, from_id) WHERE from_id IS NOT NULL;
+CREATE INDEX map_index_to ON map_index(project, to_id) WHERE to_id IS NOT NULL;
+CREATE TABLE map_index_cites (
+    project TEXT NOT NULL,
+    ref TEXT NOT NULL,
+    rev INTEGER NOT NULL,
+    PRIMARY KEY (project, ref, rev)
+) WITHOUT ROWID;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1376,6 +1479,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V37,
     _SCHEMA_V38,
     _SCHEMA_V39,
+    _SCHEMA_V40,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
@@ -1425,6 +1529,13 @@ def _statements(script: str) -> Iterator[str]:
         raise ValueError(f"an incomplete statement ends a migration: {pending.strip()[:60]!r}")
 
 
+def _roll_back(conn: sqlite3.Connection) -> None:
+    """End a transaction that failed. SQLite has ended some itself, one on a full disk above all, and a ROLLBACK of none would
+    be the error the caller sees in place of the real one."""
+    if conn.in_transaction:
+        conn.execute("ROLLBACK")
+
+
 def migrate(conn: sqlite3.Connection) -> None:
     """Every rung the file lacks, in ONE `BEGIN IMMEDIATE` transaction with the version bumps inside it.
 
@@ -1444,7 +1555,7 @@ def migrate(conn: sqlite3.Connection) -> None:
             conn.execute(f"PRAGMA user_version = {step + 1}")
         conn.execute("COMMIT")
     except BaseException:
-        conn.execute("ROLLBACK")
+        _roll_back(conn)
         raise
 
 
@@ -1608,7 +1719,7 @@ class RackDb:
                 yield conn
                 conn.execute("COMMIT")
             except BaseException:
-                conn.execute("ROLLBACK")
+                _roll_back(conn)
                 raise
             moved = isinstance(conn, _Kept) and conn.take_moved()
         if watch is not None and moved:
