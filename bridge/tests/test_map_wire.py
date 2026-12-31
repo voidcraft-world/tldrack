@@ -50,7 +50,7 @@ def body_of(case):
 @pytest.mark.parametrize("step", FIXTURE["exchange"], ids=lambda step: step["note"])
 def test_reads_the_exchange(step):
     asked = wire.parse_request(json.dumps(step["request"]).encode())
-    paged = step["request"]["op"] in ("select", "history")
+    paged = step["request"]["op"] in ("runs", "select", "history", "search")
     assert asked == ({"limit": wire.MAP_PAGE_DEFAULT} if paged else {}) | step["request"]
     reply = copy.deepcopy(step["reply"])
     assert check_reply(step, reply) is reply

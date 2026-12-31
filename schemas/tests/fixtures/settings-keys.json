@@ -20,6 +20,7 @@
     "profile.*.effort",
     "profile.*.model",
     "profile.*.paused",
+    "project_map",
     "public_status",
     "quiet_turns",
     "rack_metrics",

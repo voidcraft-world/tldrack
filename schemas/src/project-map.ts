@@ -41,8 +41,9 @@
  * show a claim without what qualifies it. Text is data someone else wrote: whoever draws it escapes it, and a refusal never quotes it.
  * A writer cleans and cuts a text before it stores it (MAP_TEXT_RE, MAP_TEXT_MAX).
  *
- * A request is a JSON body, reads included, so that no title or path is in a URL. It never says who asks: that is the pane's or
- * the decision secret's to prove. No route serves this yet. Every time is in whole seconds since the epoch, on the bridge's clock.
+ * A request is a JSON body, reads included, so that no title or path is in a URL: `POST /map` takes each of them, and `GET /map` is
+ * `projects` alone. It never says who asks: that is the pane's or the decision secret's to prove. Every time is in whole seconds
+ * since the epoch, on the bridge's clock.
  */
 import { z } from 'zod';
 
@@ -54,6 +55,8 @@ import { MEMORY_REV_MAX } from './shared-memory.ts';
 
 // ── Bounds ────────────────────────────────────────────────────────────────────────────────────────────────────
 
+/** Every op of the map, as its JSON body. */
+export const MAP_ROUTE = '/map';
 /** Characters in a title, a label or a name: one line. */
 export const MAP_LINE_MAX = 200;
 /** Characters in any other text. The inbox takes as many for a question and for its answer. */
@@ -73,6 +76,8 @@ export const MAP_PAGE_DEFAULT = 25;
 export const MAP_PAGE_MAX = 100;
 /** What comes with one page: sources, edges, and ids that are absent, each. */
 export const MAP_REPLY_MAX = 1000;
+/** Records that one page of a search looks through. */
+export const MAP_SEARCH_LOOK_MAX = 2000;
 /** A request's body, in UTF-8 bytes. */
 export const MAP_BODY_MAX_BYTES = 64 * 1024;
 
@@ -89,6 +94,8 @@ export const MAP_RUN_RE = /^R\d{4}-[0-9a-f]{4}$/;
 export const MAP_STEP_RE = /^[A-Za-z][A-Za-z0-9_-]{0,15}$/;
 /** A decision's key in the inbox. */
 export const MAP_DECISION_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
+/** A repository's key: a directory's name and a hash. `lessons.ts` has the same, and importing it would put that wire on the map's page. */
+export const MAP_REPOSITORY_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{8}$/;
 /** A path from the repository's root. Not absolute (`/`, `~`, a drive letter), no backslash, and no segment is empty, `.` or `..`. */
 export const MAP_PATH_RE = /^(?!~|[A-Za-z]:)(?!.*\\)(?!(?:.*\/)?\.{0,2}(?:\/|$)).+$/;
 /**
@@ -128,6 +135,33 @@ export function map_node_kind(ref: string): MapNodeKind {
 /** An enrolled project. The label is for the operator's eyes: two projects may share one. */
 export const map_project_schema = z.strictObject({ id: map_project_id_schema, label: title_schema });
 export type ProjectRef = z.infer<typeof map_project_schema>;
+
+/**
+ * Why nobody can say for sure which repository a project is. `unavailable`: the worktree plugin does not answer. `no_repository`:
+ * there is none at its path. `not_served`: the plugin does not serve it. `ambiguous`: several fit. `moved`: it is not where it was,
+ * or another one is there. `taken`: another project is this repository.
+ */
+export const MAP_SCOPE_REASONS = ['unavailable', 'no_repository', 'not_served', 'ambiguous', 'moved', 'taken'] as const;
+/** A repository as the worktree plugin names it. A request never has a path: the bridge looks it up by this. */
+const repository_schema = z.string().max(MAP_LINE_MAX).regex(MAP_REPOSITORY_RE);
+/**
+ * An enrolled project as only the operator sees it, also while it is off. `rev` is that of these settings, and of nothing that is
+ * recorded. `standing`: why it cannot be read now, or null. `repository` is null once another one took its place.
+ */
+export const map_enrolled_schema = z.strictObject({
+  kind: z.literal('project'),
+  id: map_project_id_schema,
+  label: title_schema,
+  enabled: z.boolean(),
+  rev: rev_schema,
+  repository: repository_schema.nullable(),
+  standing: z.enum(MAP_SCOPE_REASONS).nullable(),
+  enrolled_at: at_schema,
+});
+export type MapEnrolled = z.infer<typeof map_enrolled_schema>;
+/** A repository that can be enrolled. */
+export const map_repository_schema = z.strictObject({ key: repository_schema, label: title_schema });
+export type MapRepository = z.infer<typeof map_repository_schema>;
 
 /**
  * Who did it, as the bridge proved it, and never as a request said it. A session is its lineage; the name is what it was
@@ -501,11 +535,27 @@ export type MapSelection = z.infer<typeof map_selection_schema>;
 const project_of = { project: map_project_id_schema };
 const limit_schema = z.int().min(1).max(MAP_PAGE_MAX).default(MAP_PAGE_DEFAULT);
 
-/** The enrolled projects, by name. */
+/** The projects that are switched on, by name. A session is told of its own alone. */
 export const map_projects_request_schema = z.strictObject({ op: z.literal('projects') });
+/** Every enrolled project with its settings, and the repositories that could be one. */
+export const map_enrolled_request_schema = z.strictObject({ op: z.literal('enrolled') });
+/**
+ * Make a project of a repository, switched on. Asked again, it is the same one as it is. Where a project's repository was and
+ * another one is now, this is refused as `moved`: `anew` says that it is another project.
+ */
+export const map_enroll_request_schema = z.strictObject({ op: z.literal('enroll'), repository: repository_schema, label: title_schema, anew: z.boolean() });
+/** Rename a project or switch it, at the `rev` of its settings that was read. Null leaves a setting as it is. */
+export const map_configure_request_schema = z
+  .strictObject({ op: z.literal('configure'), ...project_of, if_rev: rev_schema, label: title_schema.nullable(), enabled: z.boolean().nullable() })
+  .refine(({ label, enabled }) => label !== null || enabled !== null, { path: ['enabled'], message: 'a change changes something' });
+/** Say which repository a project is now, wherever it was before. */
+export const map_reconcile_request_schema = z.strictObject({ op: z.literal('reconcile'), ...project_of, if_rev: rev_schema, repository: repository_schema });
+/** The project's LEAD runs, the newest first. `before` is the last one of the page before: a run that starts meanwhile moves no page. */
+export const map_runs_request_schema = z.strictObject({ op: z.literal('runs'), ...project_of, limit: limit_schema, before: map_source_id_schema.optional() });
 /**
  * What there is about a selection, newest first. A further page names the `rev` of the first one and its `next_before`, so it
- * is a page of the same view whatever has changed since.
+ * is a page of the same view whatever has changed since. Asking for the first page of something a run holds, as it is now, reads that
+ * run again first: nothing else does.
  */
 export const map_select_request_schema = z
   .strictObject({ op: z.literal('select'), ...map_selection_schema.shape, limit: limit_schema, rev: rev_schema.optional(), before: rev_schema.optional() })
@@ -514,6 +564,13 @@ export const map_select_request_schema = z
 export const map_source_request_schema = z.strictObject({ op: z.literal('source'), ...project_of, source: map_source_id_schema });
 /** One record as it stood at each revision, newest first. */
 export const map_history_request_schema = z.strictObject({ op: z.literal('history'), ...project_of, record: map_record_id_schema, limit: limit_schema, before: rev_schema.optional() });
+/**
+ * The records with every word of `text` in what they say, whatever the case, newest first. It looks through what the map has read
+ * and opens no run. A further page is asked for as one of `select` is.
+ */
+export const map_search_request_schema = z
+  .strictObject({ op: z.literal('search'), ...project_of, text: title_schema, known_at: at_schema.nullable(), limit: limit_schema, rev: rev_schema.optional(), before: rev_schema.optional() })
+  .refine(({ rev, before }) => before === undefined || (rev !== undefined && before <= rev), { path: ['before'], message: 'a further page is of the revision of the first' });
 /**
  * Keep an idea. `pin` is the operator's, and it is open at once. `propose` is a session's, and waits for the operator to accept it.
  * `press` is made once by the client, so the same request again keeps nothing twice.
@@ -553,13 +610,33 @@ export const map_decide_request_schema = z
   });
 
 /** What can be asked, and who may: anyone who may read the project, the operator, or a session. */
-export const MAP_OPS = { projects: 'reader', select: 'reader', source: 'reader', history: 'reader', pin: 'operator', propose: 'session', decide: 'operator' } as const;
+export const MAP_OPS = {
+  projects: 'reader',
+  enrolled: 'operator',
+  enroll: 'operator',
+  configure: 'operator',
+  reconcile: 'operator',
+  runs: 'reader',
+  select: 'reader',
+  source: 'reader',
+  history: 'reader',
+  search: 'reader',
+  pin: 'operator',
+  propose: 'session',
+  decide: 'operator',
+} as const;
 export type MapOp = keyof typeof MAP_OPS;
 export const map_request_schema = z.discriminatedUnion('op', [
   map_projects_request_schema,
+  map_enrolled_request_schema,
+  map_enroll_request_schema,
+  map_configure_request_schema,
+  map_reconcile_request_schema,
+  map_runs_request_schema,
   map_select_request_schema,
   map_source_request_schema,
   map_history_request_schema,
+  map_search_request_schema,
   map_keep_request_schema,
   map_decide_request_schema,
 ]);
@@ -598,6 +675,49 @@ export const map_projects_reply_schema = z.strictObject({
     .refine((projects) => distinct(projects.map(({ id }) => id)), 'a project is there once'),
 });
 export type MapProjectsReply = z.infer<typeof map_projects_reply_schema>;
+
+export const map_enrolled_reply_schema = z.strictObject({
+  projects: z
+    .array(map_enrolled_schema)
+    .max(MAP_PROJECTS_MAX)
+    .refine((projects) => distinct(projects.map(({ id }) => id)), 'a project is there once'),
+  repositories: z
+    .array(map_repository_schema)
+    .max(MAP_REPLY_MAX)
+    .refine((repositories) => distinct(repositories.map(({ key }) => key)), 'a repository is there once'),
+});
+export type MapEnrolledReply = z.infer<typeof map_enrolled_reply_schema>;
+
+/** 200 for `enroll`, `configure` and `reconcile`: the project as it is after it. */
+export const map_settings_reply_schema = z.strictObject({ ok: z.literal(true), project: map_enrolled_schema });
+export type MapSettingsReply = z.infer<typeof map_settings_reply_schema>;
+
+/**
+ * One LEAD run. `source` is its id, to `select`. `record` is the newest result of it, else its newest decision, or null: where a
+ * reader lands. `read`: the map holds the run, as it was when somebody last opened it. Else only its index is known.
+ */
+export const map_run_schema = z.strictObject({
+  source: map_source_id_schema,
+  run: z.string().regex(MAP_RUN_RE),
+  title: title_schema,
+  started_at: at_schema,
+  ended_at: at_schema.nullable(),
+  read: z.boolean(),
+  record: z.strictObject({ id: map_record_id_schema, project: map_project_id_schema, title: title_schema }).nullable(),
+});
+export type MapRun = z.infer<typeof map_run_schema>;
+/** 200 for `runs`. A run that recorded no repository is nobody's, so it is not here. */
+export const map_runs_reply_schema = z
+  .strictObject({ project: map_project_schema, runs: z.array(map_run_schema).max(MAP_PAGE_MAX), next_before: map_source_id_schema.nullable() })
+  .superRefine(({ project, runs, next_before }, ctx) => {
+    const issue = (path: Array<string | number>, message: string) => ctx.addIssue({ code: 'custom', path, message });
+    for (const [i, { record }] of runs.entries()) {
+      if (record !== null && record.project !== project.id) return issue(['runs', i, 'record', 'project'], 'one project at a time');
+    }
+    if (!distinct(runs.map(({ source }) => source))) return issue(['runs'], 'a run is there once');
+    if (next_before !== null && next_before !== runs.at(-1)?.source) return issue(['next_before'], 'the cursor is the last run');
+  });
+export type MapRunsReply = z.infer<typeof map_runs_reply_schema>;
 
 /**
  * What a reply names and does not hold. `elsewhere`: it is there, on another page. The other two are as MAP_COVERAGE_STATES has
@@ -721,6 +841,35 @@ export const map_history_reply_schema = z
   });
 export type MapHistoryReply = z.infer<typeof map_history_reply_schema>;
 
+/**
+ * 200 for `search`. What a record cites is not in it, as in a history. `next_before` can be older than the last record: that far the
+ * page looked, and there may be more. `unread` counts the runs, started by the time asked about, that this view holds nothing of.
+ */
+export const map_search_reply_schema = z
+  .strictObject({
+    project: map_project_schema,
+    known_at: at_schema.nullable(),
+    rev: z.int().min(0).max(MAP_REV_MAX),
+    read_at: at_schema,
+    records: z.array(map_record_schema).max(MAP_PAGE_MAX),
+    unread: z.int().min(0).max(MAP_REV_MAX),
+    next_before: rev_schema.nullable(),
+  })
+  .superRefine(({ project, known_at, rev, read_at, records, next_before }, ctx) => {
+    const issue = (path: Array<string | number>, message: string) => ctx.addIssue({ code: 'custom', path, message });
+    if (known_at !== null && known_at > read_at) return issue(['known_at'], 'no view of the future');
+    for (const [i, record] of records.entries()) {
+      if (record.project !== project.id) return issue(['records', i, 'project'], 'one project at a time');
+      if (record.rev > rev) return issue(['records', i, 'rev'], 'newer than the view');
+      if (record.observed_at > (known_at ?? read_at)) return issue(['records', i, 'observed_at'], 'not known at that time');
+    }
+    if (!distinct(records.map(({ id }) => id))) return issue(['records'], 'a record is there once');
+    const late = falls(records);
+    if (late !== -1) return issue(['records', late, 'rev'], 'newest first');
+    if (next_before !== null && next_before > (records.at(-1)?.rev ?? rev)) return issue(PAGED.path, 'the cursor is no newer than the last record');
+  });
+export type MapSearchReply = z.infer<typeof map_search_reply_schema>;
+
 /** 200 for `pin`, `propose` and `decide`: the idea as it stands after it. `replayed`: this press was here before. */
 export const map_idea_reply_schema = z.strictObject({ ok: z.literal(true), idea: map_idea_schema, replayed: z.boolean() });
 export type MapIdeaReply = z.infer<typeof map_idea_reply_schema>;
@@ -728,9 +877,15 @@ export type MapIdeaReply = z.infer<typeof map_idea_reply_schema>;
 /** The reply to each op, at 200. */
 export const map_reply_schemas = {
   projects: map_projects_reply_schema,
+  enrolled: map_enrolled_reply_schema,
+  enroll: map_settings_reply_schema,
+  configure: map_settings_reply_schema,
+  reconcile: map_settings_reply_schema,
+  runs: map_runs_reply_schema,
   select: map_select_reply_schema,
   source: map_source_reply_schema,
   history: map_history_reply_schema,
+  search: map_search_reply_schema,
   pin: map_idea_reply_schema,
   propose: map_idea_reply_schema,
   decide: map_idea_reply_schema,
@@ -741,11 +896,15 @@ export const map_reply_schemas = {
 /**
  * Every refusal, with its status. Each one stored nothing. A request that parses is asked in this order.
  *
- * - `invalid`: it does not parse. `off`: the switch, or this project's.
- * - `not_operator`: no decision secret with what is the operator's. `no_session`: a `propose` from a pane that is no session's.
- * - `unknown_project`: not enrolled. `unknown_ref`: no such id in this project. It never says that another project has it.
+ * - `invalid`: it does not parse. `off`: the switch, or this project's. `unsupported`: this bridge does not answer that yet.
+ * - `not_operator`: no decision secret with what is the operator's. `no_session`: a `propose` that no session's pane sends, or a read
+ *   that neither the rack's own page nor a session's pane sends.
+ * - `unknown_project`: not enrolled, or not the project that the session which asks works in. `unplaced`: which repository it is
+ *   cannot be told for sure, and `reason` says why.
+ * - `unknown_ref`: no such id in this project. It never says that another project has it.
  * - `ahead`: a `rev` or a `known_at` that is still to come. A view of it would be a guess.
- * - `press_conflict`: this press was used for something else. `stale_rev`: the idea moved past `if_rev`, and `current` has it.
+ * - `press_conflict`: this press was used for something else. `stale_rev`: the idea, or the project's settings, moved past `if_rev`,
+ *   and `current` has it.
  * - `bad_transition`: the decision does not apply to the state it is in. `full`: there is no room.
  */
 export const MAP_REFUSALS = {
@@ -755,23 +914,27 @@ export const MAP_REFUSALS = {
   ahead: 409,
   press_conflict: 409,
   stale_rev: 409,
+  unplaced: 409,
   unknown_project: 422,
   unknown_ref: 422,
   bad_transition: 422,
+  unsupported: 501,
   off: 503,
   full: 507,
 } as const;
 export type MapRefusal = keyof typeof MAP_REFUSALS;
 
-/** Any refusal. `current` comes with `stale_rev`, and with no other. */
+/** Any refusal. `current` comes with `stale_rev`, `reason` with `unplaced`, and neither with another. */
 export const map_error_reply_schema = z
   .strictObject({
     ok: z.literal(false),
     code: z.enum(Object.keys(MAP_REFUSALS) as [MapRefusal, ...MapRefusal[]]),
     error: line_schema(FINDING_ERROR_MAX),
-    current: map_idea_schema.optional(),
+    current: z.discriminatedUnion('kind', [map_idea_schema, map_enrolled_schema]).optional(),
+    reason: z.enum(MAP_SCOPE_REASONS).optional(),
   })
-  .refine(({ code, current }) => (code === 'stale_rev') === (current !== undefined), { path: ['current'], message: 'a stale revision, and no other refusal, comes with the idea as it is' });
+  .refine(({ code, current }) => (code === 'stale_rev') === (current !== undefined), { path: ['current'], message: 'a stale revision, and no other refusal, comes with what it is now' })
+  .refine(({ code, reason }) => (code === 'unplaced') === (reason !== undefined), { path: ['reason'], message: 'an unplaced project, and no other refusal, comes with why' });
 export type MapErrorReply = z.infer<typeof map_error_reply_schema>;
 
 // ── What a reply lets a reader say ────────────────────────────────────────────────────────────────────────────

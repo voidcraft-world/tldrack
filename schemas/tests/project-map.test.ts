@@ -78,7 +78,7 @@ describe('the exchange of the project map', () => {
     it(`reads: ${step.note}`, () => {
       const parsed = map.parse_map_request(JSON.stringify(step.request));
       assert.equal(refused_at('request', parsed), null);
-      assert.deepEqual(parsed.data, 'limit' in step.request || !['select', 'history'].includes(step.request.op) ? step.request : { ...step.request, limit: map.MAP_PAGE_DEFAULT });
+      assert.deepEqual(parsed.data, 'limit' in step.request || !['runs', 'select', 'history', 'search'].includes(step.request.op) ? step.request : { ...step.request, limit: map.MAP_PAGE_DEFAULT });
       assert.deepEqual(reply_schema(step).parse(step.reply), step.reply);
       if (step.status !== 200) assert.equal(step.status, map.MAP_REFUSALS[step.reply.code as map.MapRefusal]);
     });

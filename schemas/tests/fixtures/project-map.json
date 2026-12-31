@@ -16,6 +16,72 @@
     },
     {"note": "No project is enrolled", "request": {"op": "projects"}, "status": 200, "reply": {"projects": []}},
     {
+      "note": "The operator sees every project, one that is off and has lost its repository too",
+      "request": {"op": "enrolled"},
+      "status": 200,
+      "reply": {
+        "projects": [
+          {"kind": "project", "id": "prj-0b0b0b0b0b0b", "label": "Kite shop", "enabled": false, "rev": 4, "repository": null, "standing": "moved", "enrolled_at": 1000000},
+          {"kind": "project", "id": "prj-0a0a0a0a0a0a", "label": "Paper boats", "enabled": true, "rev": 1, "repository": "boats-0a0a0a0a", "standing": null, "enrolled_at": 1000000}
+        ],
+        "repositories": [{"key": "boats-0a0a0a0a", "label": "boats"}, {"key": "kite-shop-0b0b0b0b", "label": "kite shop"}]
+      }
+    },
+    {
+      "note": "A repository is made a project",
+      "request": {"op": "enroll", "repository": "boats-0a0a0a0a", "label": "Paper boats", "anew": false},
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "project": {"kind": "project", "id": "prj-0a0a0a0a0a0a", "label": "Paper boats", "enabled": true, "rev": 1, "repository": "boats-0a0a0a0a", "standing": null, "enrolled_at": 1000000}
+      }
+    },
+    {
+      "note": "A project is switched off",
+      "request": {"op": "configure", "project": "prj-0a0a0a0a0a0a", "if_rev": 1, "label": null, "enabled": false},
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "project": {"kind": "project", "id": "prj-0a0a0a0a0a0a", "label": "Paper boats", "enabled": false, "rev": 2, "repository": "boats-0a0a0a0a", "standing": null, "enrolled_at": 1000000}
+      }
+    },
+    {
+      "note": "A project gets the repository it is now",
+      "request": {"op": "reconcile", "project": "prj-0b0b0b0b0b0b", "if_rev": 4, "repository": "kite-shop-0b0b0b0b"},
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "project": {"kind": "project", "id": "prj-0b0b0b0b0b0b", "label": "Kite shop", "enabled": false, "rev": 5, "repository": "kite-shop-0b0b0b0b", "standing": null, "enrolled_at": 1000000}
+      }
+    },
+    {
+      "note": "The runs of a project: one that was read, and one that nobody opened",
+      "request": {"op": "runs", "project": "prj-0a0a0a0a0a0a", "limit": 2},
+      "status": 200,
+      "reply": {
+        "project": {"id": "prj-0a0a0a0a0a0a", "label": "Paper boats"},
+        "runs": [
+          {
+            "source": "src-078e6cdc9b50628f",
+            "run": "R0402-0a1b",
+            "title": "Folding queue",
+            "started_at": 1000090,
+            "ended_at": null,
+            "read": true,
+            "record": {"id": "result-000000000001", "project": "prj-0a0a0a0a0a0a", "title": "What the folding queue waits for"}
+          },
+          {"source": "src-0828b4288927ffed", "run": "R0329-0c0d", "title": "Which paper floats", "started_at": 990000, "ended_at": 995000, "read": false, "record": null}
+        ],
+        "next_before": "src-0828b4288927ffed"
+      }
+    },
+    {
+      "note": "The end of the runs",
+      "request": {"op": "runs", "project": "prj-0a0a0a0a0a0a", "before": "src-0828b4288927ffed"},
+      "status": 200,
+      "reply": {"project": {"id": "prj-0a0a0a0a0a0a", "label": "Paper boats"}, "runs": [], "next_before": null}
+    },
+    {
       "note": "A run: a report with no commit, a merge, a claim, and links that go round",
       "request": {"op": "select", "project": "prj-0a0a0a0a0a0a", "ref": "src-078e6cdc9b50628f", "known_at": null, "limit": 6},
       "status": 200,
@@ -1091,6 +1157,46 @@
       "reply": {"project": {"id": "prj-0a0a0a0a0a0a", "label": "Paper boats"}, "records": [], "next_before": null}
     },
     {
+      "note": "A search, with a run that nobody opened",
+      "request": {"op": "search", "project": "prj-0a0a0a0a0a0a", "text": "can", "known_at": null, "limit": 1},
+      "status": 200,
+      "reply": {
+        "project": {"id": "prj-0a0a0a0a0a0a", "label": "Paper boats"},
+        "known_at": null,
+        "rev": 12,
+        "read_at": 1001000,
+        "records": [
+          {
+            "id": "idea-000000000002",
+            "kind": "idea",
+            "project": "prj-0a0a0a0a0a0a",
+            "rev": 7,
+            "title": "Can a fold be skipped when the sheet did not change?",
+            "observed_at": 1000250,
+            "effective_at": null,
+            "actor": {"kind": "operator"},
+            "scope": null,
+            "reason": null,
+            "revisit": null,
+            "evidence": ["result-000000000002"],
+            "state": "open",
+            "detail": "Two presses of one sheet look the same.",
+            "test": "Press one sheet twice and compare the two folds.",
+            "owner": "The night shift",
+            "origin": "src-72d051c5b7aa903b"
+          }
+        ],
+        "unread": 1,
+        "next_before": 7
+      }
+    },
+    {
+      "note": "A search that looked through a page and found nothing in it",
+      "request": {"op": "search", "project": "prj-0a0a0a0a0a0a", "text": "glue", "known_at": null, "rev": 12, "before": 4},
+      "status": 200,
+      "reply": {"project": {"id": "prj-0a0a0a0a0a0a", "label": "Paper boats"}, "known_at": null, "rev": 12, "read_at": 1001000, "records": [], "unread": 1, "next_before": 2}
+    },
+    {
       "note": "The operator pins an idea",
       "request": {
         "op": "pin",
@@ -1558,6 +1664,41 @@
     },
     {"note": "The switch is off", "request": {"op": "projects"}, "status": 503, "reply": {"ok": false, "code": "off", "error": "PROJECT MAP is off."}},
     {
+      "note": "Another page changed the settings first",
+      "request": {"op": "configure", "project": "prj-0a0a0a0a0a0a", "if_rev": 1, "label": "Boats", "enabled": null},
+      "status": 409,
+      "reply": {
+        "ok": false,
+        "code": "stale_rev",
+        "error": "The settings have changed since they were read.",
+        "current": {"kind": "project", "id": "prj-0a0a0a0a0a0a", "label": "Paper boats", "enabled": false, "rev": 2, "repository": "boats-0a0a0a0a", "standing": null, "enrolled_at": 1000000}
+      }
+    },
+    {
+      "note": "A project whose repository is another one now",
+      "request": {"op": "select", "project": "prj-0b0b0b0b0b0b", "ref": null, "known_at": null},
+      "status": 409,
+      "reply": {"ok": false, "code": "unplaced", "error": "The project's repository is not where it was.", "reason": "moved"}
+    },
+    {
+      "note": "A bridge that does not keep ideas yet",
+      "request": {
+        "op": "pin",
+        "press": "press-0001",
+        "project": "prj-0a0a0a0a0a0a",
+        "title": "Fold by weight?",
+        "detail": null,
+        "test": null,
+        "owner": null,
+        "origin": "src-078e6cdc9b50628f",
+        "scope": null,
+        "revisit": null,
+        "evidence": []
+      },
+      "status": 501,
+      "reply": {"ok": false, "code": "unsupported", "error": "This bridge does not answer that yet."}
+    },
+    {
       "note": "There is no room",
       "request": {
         "op": "pin",
@@ -1900,6 +2041,97 @@
     }
   ],
   "refused": [
+    {"why": "An enrollment that names a path", "step": "A repository is made a project", "of": "request", "at": ["repository"], "refused_at": "request.repository", "value": "work/boats"},
+    {"why": "An enrollment that says its own id", "step": "A repository is made a project", "of": "request", "at": ["id"], "refused_at": "request", "value": "prj-0a0a0a0a0a0a"},
+    {"why": "An enrollment that does not say whether it is another project", "step": "A repository is made a project", "of": "request", "at": ["anew"], "refused_at": "request.anew", "absent": true},
+    {"why": "A change that changes nothing", "step": "A project is switched off", "of": "request", "at": ["enabled"], "refused_at": "request.enabled", "value": null},
+    {"why": "A switch that is a word", "step": "A project is switched off", "of": "request", "at": ["enabled"], "refused_at": "request.enabled", "value": "off"},
+    {"why": "A change of settings nobody read", "step": "A project is switched off", "of": "request", "at": ["if_rev"], "refused_at": "request.if_rev", "value": 0},
+    {"why": "A repository that is no key", "step": "A project gets the repository it is now", "of": "request", "at": ["repository"], "refused_at": "request.repository", "value": "kite shop"},
+    {"why": "Runs past the page", "step": "The runs of a project: one that was read, and one that nobody opened", "of": "request", "at": ["limit"], "refused_at": "request.limit", "value": 101},
+    {"why": "Runs after a run by its name", "step": "The end of the runs", "of": "request", "at": ["before"], "refused_at": "request.before", "value": "R0329-0c0d"},
+    {"why": "A search for nothing", "step": "A search, with a run that nobody opened", "of": "request", "at": ["text"], "refused_at": "request.text", "value": ""},
+    {"why": "A search on two lines", "step": "A search, with a run that nobody opened", "of": "request", "at": ["text"], "refused_at": "request.text", "value": "fold\nboat"},
+    {"why": "A page of a search with no revision", "step": "A search, with a run that nobody opened", "of": "request", "at": ["before"], "refused_at": "request.before", "value": 3},
+    {
+      "why": "A project that says where it is",
+      "step": "The operator sees every project, one that is off and has lost its repository too",
+      "of": "reply",
+      "at": ["projects", 0, "root"],
+      "refused_at": "reply.projects.0",
+      "value": "work/kites"
+    },
+    {
+      "why": "A project there twice",
+      "step": "The operator sees every project, one that is off and has lost its repository too",
+      "of": "reply",
+      "at": ["projects", 1, "id"],
+      "refused_at": "reply.projects",
+      "value": "prj-0b0b0b0b0b0b"
+    },
+    {
+      "why": "A reason nobody knows",
+      "step": "The operator sees every project, one that is off and has lost its repository too",
+      "of": "reply",
+      "at": ["projects", 0, "standing"],
+      "refused_at": "reply.projects.0.standing",
+      "value": "lost"
+    },
+    {
+      "why": "A repository there twice",
+      "step": "The operator sees every project, one that is off and has lost its repository too",
+      "of": "reply",
+      "at": ["repositories", 1, "key"],
+      "refused_at": "reply.repositories",
+      "value": "boats-0a0a0a0a"
+    },
+    {"why": "Settings that were not kept", "step": "A project is switched off", "of": "reply", "at": ["ok"], "refused_at": "reply.ok", "value": false},
+    {
+      "why": "Another project's run",
+      "step": "The runs of a project: one that was read, and one that nobody opened",
+      "of": "reply",
+      "at": ["runs", 0, "record", "project"],
+      "refused_at": "reply.runs.0.record.project",
+      "value": "prj-0b0b0b0b0b0b"
+    },
+    {
+      "why": "A run there twice",
+      "step": "The runs of a project: one that was read, and one that nobody opened",
+      "of": "reply",
+      "at": ["runs", 1, "source"],
+      "refused_at": "reply.runs",
+      "value": "src-078e6cdc9b50628f"
+    },
+    {
+      "why": "A cursor that is not the last run",
+      "step": "The runs of a project: one that was read, and one that nobody opened",
+      "of": "reply",
+      "at": ["next_before"],
+      "refused_at": "reply.next_before",
+      "value": "src-078e6cdc9b50628f"
+    },
+    {
+      "why": "Another project's record found",
+      "step": "A search, with a run that nobody opened",
+      "of": "reply",
+      "at": ["records", 0, "project"],
+      "refused_at": "reply.records.0.project",
+      "value": "prj-0b0b0b0b0b0b"
+    },
+    {"why": "A record found that is newer than the view", "step": "A search, with a run that nobody opened", "of": "reply", "at": ["rev"], "refused_at": "reply.records.0.rev", "value": 0},
+    {"why": "A record found before it was known", "step": "A search, with a run that nobody opened", "of": "reply", "at": ["known_at"], "refused_at": "reply.records.0.observed_at", "value": 1000249},
+    {"why": "A search in the future", "step": "A search, with a run that nobody opened", "of": "reply", "at": ["known_at"], "refused_at": "reply.known_at", "value": 9000000},
+    {"why": "A search that goes back over what it showed", "step": "A search, with a run that nobody opened", "of": "reply", "at": ["next_before"], "refused_at": "reply.next_before", "value": 8},
+    {
+      "why": "Settings that are neither an idea nor a project",
+      "step": "Another page changed the settings first",
+      "of": "reply",
+      "at": ["current", "kind"],
+      "refused_at": "reply.current.kind",
+      "value": "decision"
+    },
+    {"why": "An unplaced project with no reason", "step": "A project whose repository is another one now", "of": "reply", "at": ["reason"], "refused_at": "reply.reason", "absent": true},
+    {"why": "A reason with another refusal", "step": "The switch is off", "of": "reply", "at": ["reason"], "refused_at": "reply.reason", "value": "moved"},
     {
       "why": "A pin that says its own actor",
       "step": "The operator pins an idea",

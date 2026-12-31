@@ -12,7 +12,7 @@ A project's id is opaque: it says nothing of the repository. What binds the two 
   written tell them apart. Git writes that file when it makes a repository, and never again.
 
 NOTHING IS GUESSED. A path in no repository, one the plugin does not serve, two rows that fit, and a repository that is not
-what it was are each refused with their reason (SCOPE_REASONS). `moved` stays refused until the operator says which repository
+what it was are each refused with their reason (MAP_SCOPE_REASONS). `moved` stays refused until the operator says which repository
 the project is now (`MapStore.reconcile_project`). A restored backup reads as moved too: that costs one press, and the other
 error would show one project's history in another.
 
@@ -27,10 +27,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from tldrack.checkouts import checkout_root, repo_identity
-
-#: Why a path or a project is no repository that can be read. `unavailable`: no plugin says which ones are served. `taken`: it
-#: is another project's.
-SCOPE_REASONS = ("unavailable", "no_repository", "not_served", "ambiguous", "moved", "taken")
+from tldrack.project_map.wire import MAP_SCOPE_REASONS
 
 #: The worktree plugin's rows: each has its `key` and its `path`. None: there is no plugin to ask.
 Served = Iterable[Mapping[str, Any]] | None
@@ -40,7 +37,7 @@ class ScopeRefused(Exception):
     """No repository can be told for sure. The message names no path."""
 
     def __init__(self, reason: str, message: str) -> None:
-        if reason not in SCOPE_REASONS:
+        if reason not in MAP_SCOPE_REASONS:
             raise ValueError(f"unknown reason {reason!r}")
         super().__init__(message)
         self.reason = reason

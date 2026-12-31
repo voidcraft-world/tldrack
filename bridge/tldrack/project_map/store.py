@@ -51,7 +51,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 from tldrack.findings import FINDING_SUBMISSION_ID_RE, compact_json, utf8_bytes
 from tldrack.project_map.scope import Repository, ScopeRefused, Served, check_repository, repository_at
@@ -105,6 +105,15 @@ _BRIDGE = "bridge"
 Item = SourceRef | Record | Edge
 #: What is said of a thing: all its fields but those the store stamps, or a function that makes them of the thing as it is.
 Said = Mapping[str, Any] | Callable[[Item], Mapping[str, Any]]
+
+
+_Each = TypeVar("_Each")
+
+
+def in_batches(items: Sequence[_Each], most: int = MAP_BATCH_MAX) -> Iterator[Sequence[_Each]]:
+    """`items` in the same order, at most `most` at a time."""
+    for start in range(0, len(items), most):
+        yield items[start : start + most]
 
 
 class MapRefused(Exception):
@@ -201,6 +210,26 @@ class MapStore:
             return refused.reason
         return None
 
+    def opened(self, project: str) -> MapProject:
+        """The project once it may be read: it is enrolled, it is on, and its repository is what it was."""
+        found = self.switched_on(project)
+        self._check_place(found)
+        return found
+
+    def switched_on(self, project: str) -> MapProject:
+        """The same without a look at its repository, for a read that asks again half way."""
+        with self.db.read() as conn:
+            return _switched_on(_known(conn, project))
+
+    def project_at(self, path: str) -> MapProject | None:
+        """The project of the repository that holds `path`, one that is off too, or None when nobody can tell."""
+        try:
+            repository = repository_at(path, self.served())
+        except ScopeRefused:
+            return None
+        with self.db.read() as conn:
+            return next((held for held in _holding(conn, repository) if held.repository == repository), None)
+
     def enroll_project(self, path: str, label: str, *, anew: bool = False) -> MapProject:
         """The project of the repository that holds `path`, made when there is none. Asked again, the same one, as it is.
 
@@ -267,6 +296,12 @@ class MapStore:
             _bind(conn, project, repository, at)
             return _known(conn, project)
 
+    def keys_of(self, project: str) -> list[str]:
+        """Every repository key the project has or had. Whose a record with one of them is, `project_of_record` says."""
+        with self.db.read() as conn:
+            rows = conn.execute("SELECT DISTINCT repo_key FROM map_bindings WHERE project = ? ORDER BY repo_key", (project,))
+            return [row["repo_key"] for row in rows]
+
     def project_of_record(self, repo_key: str | None, at: int) -> str | None:
         """The project that a record of time `at` with this repository key is of, or None: nobody can tell (`unproven_scope`).
 
@@ -295,7 +330,7 @@ class MapStore:
         edges."""
         if len(events) > MAP_BATCH_MAX:
             raise MapRefused("full", f"one write takes at most {MAP_BATCH_MAX} events")
-        self._verified(project)
+        self.opened(project)
         with self._writing() as conn:
             _switched_on(_known(conn, project))
             _indexed(conn, project)
@@ -321,7 +356,7 @@ class MapStore:
 
     def read_as_of(self, project: str, *, known_at: int | None = None, rev: int | None = None) -> MapView:
         """The project as it was known at a time, at a revision, or now. Asking what is still to come is `ahead`."""
-        found = self._verified(project)
+        found = self.opened(project)
         with self.db.read() as conn:
             stale = not _is_indexed(conn, project)
         if stale:
@@ -352,12 +387,6 @@ class MapStore:
 
     def _now(self) -> int:
         return int(self.clock())
-
-    def _verified(self, project: str) -> MapProject:
-        with self.db.read() as conn:
-            found = _switched_on(_known(conn, project))
-        self._check_place(found)
-        return found
 
     def _check_place(self, project: MapProject) -> None:
         if project.repository is None:
@@ -427,6 +456,19 @@ class MapView:
         """The records whose evidence or origin is `ref`, newest first."""
         cites = "i.rev IN (SELECT rev FROM map_index_cites WHERE project = ? AND ref = ?)"
         return self._page(f"{_A_RECORD} AND {cites} AND {_SEEN}", (self.project["id"], ref, self.rev), limit, before)
+
+    def cited_by(self, refs: Collection[str]) -> tuple[list[str], bool]:
+        """The ids of the records whose evidence or origin is one of `refs`, the newest first, and whether there are more than
+        MAP_REPLY_MAX."""
+        cites = "SELECT m.rev FROM json_each(?) j CROSS JOIN map_index_cites m ON m.project = ? AND m.ref = j.value"
+        project = self.project["id"]
+        with self.db.read() as conn:
+            rows = conn.execute(
+                f"SELECT i.subject FROM map_index i WHERE i.project = ? AND i.rev <= ? AND i.rev IN ({cites}) AND {_A_RECORD}"
+                f" AND {_SEEN} ORDER BY i.rev DESC LIMIT ?",
+                (project, self.rev, _listed(refs), project, self.rev, MAP_REPLY_MAX + 1),
+            ).fetchall()
+        return [row["subject"] for row in rows[:MAP_REPLY_MAX]], len(rows) > MAP_REPLY_MAX
 
     def _page(self, among: str, args: tuple[object, ...], limit: int, before: int | None) -> tuple[list[Record], int | None]:
         if not 1 <= limit <= MAP_PAGE_MAX:

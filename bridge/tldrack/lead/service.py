@@ -740,6 +740,10 @@ class LeadService:
         rows = payload.get("worktrees") if status == 200 else None
         return {r["branch"]: r for r in rows if isinstance(r, dict) and r.get("branch")} if isinstance(rows, list) else {}
 
+    def served_repositories(self) -> list[dict] | None:
+        """The repositories that the worktree plugin serves, for the project map (project_map/scope.py)."""
+        return self._repos()
+
     def _repos(self) -> list[dict] | None:
         """The plugin's `/repos` rows (key, label, `~`-collapsed path and worktree root, default), or None
         when no plugin that names repositories is mounted (none at all, or one from before `/repos`)."""

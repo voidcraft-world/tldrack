@@ -112,12 +112,13 @@ quota floors still take precedence over AUTO.
 | LEAD lessons | no LESSONS on the findings page, no lesson in a worker's brief, and no reflection can start; one that is running is cancelled, and its session stays open. Stored lessons stay | at once |
 | [Playbooks](../README.md#playbooks) | hides the board and refuses playbook requests. Open runs wait, existing sessions continue | at once |
 | Close finished playbook steps | the session of a finished step stays until you close it | at once |
+| Project map | `/map` answers nothing, for you and for every session, and no run is read for it. What was kept stays | at once |
 | A plugin, by name | it is not mounted: its routes and its part of the page are gone | at the next start |
 | 3D office, office quality, motion | this browser stops drawing them | at once, per browser |
 
 The bridge stores changes to built-in and plugin switches in `features.json` in the config directory. They
 apply across devices. Update check, Auto-update, Shared memory, Incident capture, Script runner,
-Adversarial review, LEAD lessons and Playbooks start off. The [plugin list](../plugins/README.md) shows which plugins mount on a fresh checkout.
+Adversarial review, LEAD lessons, Playbooks and Project map start off. The [plugin list](../plugins/README.md) shows which plugins mount on a fresh checkout.
 Each browser keeps its own display preferences. Rack metrics start on and store their recording
 preference in the [metrics database](#individual-path-overrides).
 

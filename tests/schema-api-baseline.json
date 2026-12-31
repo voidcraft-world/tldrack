@@ -17,7 +17,7 @@
   "schemas/src/playbook-session.ts": "a87c1509dd754793c979c74432447eaaf8994176bd7c83526675c230806d7d3b",
   "schemas/src/playbooks.ts": "25b7604b662e04dcea5b8bd6ac6b25a6760838be38ccfdbf2b22840ec2ea69d4",
   "schemas/src/project-map-ids.ts": "0bf76deeed64534c3f055bf38a89a2e2fb7b6f410173f0e4afde0f86248b7706",
-  "schemas/src/project-map.ts": "78478f88166a9eb6086a422425329274d4161e409787d93ab6c3a17b875d91f9",
+  "schemas/src/project-map.ts": "b2e4685aeb0f1225ae2a1ec25e9fff4ee3265c4bf10b79434f608385875f88f0",
   "schemas/src/rack-metrics.ts": "22d072a615a0d63309d136a91c814ce5b0ac86020d89cff5e22e802d37cd9987",
   "schemas/src/resource-lease.ts": "1e94782847f88f3472e9213ee81a6a1ce9916194350e3cf3eaa338bc9d4b0518",
   "schemas/src/review-summary.ts": "35e6c4f3dc51f44728abd830b3b10a20a274e4981f75f152e312049528bc1716",

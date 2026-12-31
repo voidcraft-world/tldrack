@@ -394,6 +394,21 @@ flowchart LR
     reads --- questions
 ```
 
+## Project map
+
+What a project's LEAD runs led to, who decided what, and what is open. Off until the operator switches on Project map, and then only for the
+repositories they enroll. Nothing reads a run for it but a request that opens that run.
+
+```mermaid
+flowchart LR
+    page["The rack's page"] -->|"reads: its origin<br/>settings of a project: decision secret"| map["GET · POST /map<br/>parse → switch → caller → project"]
+    session["A rack session"] -->|"X-VC-Pane: the project<br/>it works in, and no other"| map
+    map --> table["One table of ops<br/>enrollment · reads<br/>a line for each part to come"]
+    table -->|"open a run"| runs[("LEAD runs · decisions<br/>reports · plan mirror")]
+    table <-->|"keep what is new of it<br/>one page at one revision"| store[("MapStore<br/>rack.sqlite")]
+    worktree["worktree plugin<br/>/repos"] -->|"which repository a project is"| map
+```
+
 ## Script runner
 
 An experimental way for an agent to make several rack calls in one Node script and keep only what they add up

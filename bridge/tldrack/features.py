@@ -18,7 +18,7 @@ it is), `incident_capture` (owned by `diagnostics.py`), `quiet_turns` (owned by 
 (`/reviews`; owned by `review_service.py`) and `lead_lessons` (`/lessons`; owned by `lessons/service.py`), the two parts that
 can use the operator's Claude plan, each with its own yes, `playbooks` (the PLAYBOOKS page and the buttons that open it, above the canvas and in a terminal;
 `ui/src/playbooks/`; `playbook_close`, which closes the session of a step that is done, is on, for it acts in a run the operator
-started and in no other place), `test_gate` (one line in DEVICES; owned by `plugins/devices/devices_plugin/gate_view.py`),
+started and in no other place), `project_map` (`/map`; owned by `project_map/`), `test_gate` (one line in DEVICES; owned by `plugins/devices/devices_plugin/gate_view.py`),
 `cloud_hosts` (the operator's rented machines in DEVICES, with START and STOP; owned by
 `plugins/devices/devices_plugin/cloud_view.py`),
 and `script_runner` (`tldrack run`; `rack_script/trial.py` owns who may use it, and why a
@@ -153,6 +153,7 @@ INCIDENT_CAPTURE = "incident_capture"
 ADVERSARIAL_REVIEW = "adversarial_review"
 LEAD_LESSONS = "lead_lessons"
 PLAYBOOKS, PLAYBOOK_CLOSE = "playbooks", "playbook_close"
+PROJECT_MAP = "project_map"
 TEST_GATE = "test_gate"
 CLOUD_HOSTS = "cloud_hosts"
 AUTO_CLEANUP = "auto_cleanup"
@@ -369,6 +370,19 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "nothing.",
         "The sessions of finished steps stay on the rack until you press CLOSE SESSIONS on the board.",
         marks=(ACTS,),
+    ),
+    Feature(
+        PROJECT_MAP,
+        BRIDGE,
+        "Project map",
+        "Experimental. What a project's finished LEAD runs led to, who decided what, and which questions are open. It covers only the "
+        "repositories that you enroll, each with a switch of its own.",
+        "Nothing until you open it. A run is read when somebody opens it on the map, and what it was read as is kept in the rack's "
+        "database.",
+        "The map says that it is off, for you and for every session, and no run is read for it. What was kept stays on disk for "
+        "when it is back on.",
+        lite=True,
+        default=False,
     ),
     Feature(
         TEST_GATE,
