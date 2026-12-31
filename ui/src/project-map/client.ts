@@ -8,14 +8,17 @@ import {
     type MapErrorReply,
     type MapRequestInput,
 } from '@tldrack/schemas/project-map.ts';
+import type { IdeaPress } from './idea-drafts.ts';
 import { decision_secret_cache, decision_secret_headers, with_decision_secret } from '../agent-rack/decision-secret.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 
-type Request = Extract<
-    MapRequestInput,
-    { op: 'projects' | 'runs' | 'select' | 'tree' | 'source' | 'enrolled' | 'enroll' | 'configure' | 'reconcile' }
->;
+type Request =
+    | Extract<
+          MapRequestInput,
+          { op: 'history' | 'projects' | 'runs' | 'select' | 'tree' | 'source' | 'enrolled' | 'enroll' | 'configure' | 'reconcile' }
+      >
+    | IdeaPress;
 type Reply<Op extends Request['op']> = ReturnType<(typeof map_reply_schemas)[Op]['parse']>;
 const on_bridge = (path: string) => bridge_origin() + path;
 

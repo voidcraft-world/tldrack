@@ -600,6 +600,18 @@ export const map_keep_request_schema = z.strictObject({
   revisit: words_schema.nullable(),
   evidence: evidence_schema,
 });
+/** The fields the operator changed. Omitted fields keep their current values, including after a purge. */
+export const map_edit_request_schema = z.strictObject({
+  op: z.literal('edit'),
+  press: finding_submission_id_schema,
+  ...project_of,
+  idea: map_idea_id_schema,
+  if_rev: rev_schema,
+  changes: z.strictObject({
+    title: title_schema, detail: idea_fields.detail, test: idea_fields.test, owner: idea_fields.owner, revisit: words_schema.nullable(),
+  }).partial().refine((fields) => Object.keys(fields).length > 0),
+});
+
 /**
  * The operator's decision about an idea, at the revision that was read. One that sets it aside or closes it says why, and may say
  * where that holds, what shows it and when to look again. `settle` always says where. The others leave all of that as it is.
@@ -639,6 +651,7 @@ export const MAP_OPS = {
   search: 'reader',
   pin: 'operator',
   propose: 'session',
+  edit: 'operator',
   decide: 'operator',
 } as const;
 export type MapOp = keyof typeof MAP_OPS;
@@ -655,6 +668,7 @@ export const map_request_schema = z.discriminatedUnion('op', [
   map_history_request_schema,
   map_search_request_schema,
   map_keep_request_schema,
+  map_edit_request_schema,
   map_decide_request_schema,
 ]);
 export type MapRequest = z.infer<typeof map_request_schema>;
@@ -936,7 +950,7 @@ export const map_search_reply_schema = z
   });
 export type MapSearchReply = z.infer<typeof map_search_reply_schema>;
 
-/** 200 for `pin`, `propose` and `decide`: the idea as it stands after it. `replayed`: this press was here before. */
+/** 200 for `pin`, `propose`, `edit` and `decide`: the idea as it stands after it. `replayed`: this press was here before. */
 export const map_idea_reply_schema = z.strictObject({ ok: z.literal(true), idea: map_idea_schema, replayed: z.boolean() });
 export type MapIdeaReply = z.infer<typeof map_idea_reply_schema>;
 
@@ -955,6 +969,7 @@ export const map_reply_schemas = {
   search: map_search_reply_schema,
   pin: map_idea_reply_schema,
   propose: map_idea_reply_schema,
+  edit: map_idea_reply_schema,
   decide: map_idea_reply_schema,
 } as const satisfies Readonly<Record<MapOp, z.ZodType>>;
 

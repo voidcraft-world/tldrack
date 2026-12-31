@@ -18,14 +18,16 @@ export interface SectionSwitch {
     key: string;
     title: string;
 }
+const PROJECT_MAP: SectionSwitch = { key: 'project_map', title: 'Project map' };
 const SHARED_MEMORY: SectionSwitch = { key: 'shared_memory', title: 'Shared memory' };
 const LEAD_LESSONS: SectionSwitch = { key: 'lead_lessons', title: 'LEAD lessons' };
 const ADVERSARIAL_REVIEW: SectionSwitch = { key: 'adversarial_review', title: 'Adversarial review' };
 const SCRIPT_RUNNER: SectionSwitch = { key: 'script_runner', title: 'Script runner' };
-export const SECTION_SWITCHES: readonly SectionSwitch[] = [SHARED_MEMORY, LEAD_LESSONS, ADVERSARIAL_REVIEW, SCRIPT_RUNNER];
+export const SECTION_SWITCHES: readonly SectionSwitch[] = [SHARED_MEMORY, PROJECT_MAP, LEAD_LESSONS, ADVERSARIAL_REVIEW, SCRIPT_RUNNER];
 
 export const PAGE_TABS = [
     { id: 'findings', label: 'FINDINGS', needs: SHARED_MEMORY, about: 'Bugs that agents found outside their own task, for you to decide.' },
+    { id: 'ideas', label: 'IDEAS', needs: PROJECT_MAP, about: 'Questions pinned on the project map and drafts waiting for your decision.' },
     {
         id: 'lessons',
         label: 'LESSONS',
@@ -55,6 +57,7 @@ export function review_in_hash(hash: string): ReviewAsk | null {
 
 /** `location.hash` → the tab it names, on or off, or null. */
 export function tab_in_hash(hash: string): PageTabId | null {
+    if (hash.startsWith('#ideas/')) return 'ideas';
     if (review_in_hash(hash) !== null) return 'reviews';
     const name = hash.replace(/^#/, '').toLowerCase();
     return PAGE_TABS.find((tab) => tab.id === name)?.id ?? null;

@@ -7,6 +7,7 @@ import { LESSONS_FEATURE } from '@tldrack/schemas/lessons.ts';
 import { SCRIPT_RUNNER_FEATURE } from '../../src/agent-rack/launch-fork.ts';
 import { parse_reviews_command } from '../../src/agent-rack/review-client.ts';
 import { SHARED_MEMORY_FEATURE } from '../../src/agent-rack/shared-memory-client.ts';
+import { idea_hash, idea_in_hash } from '../../src/project-map/address.ts';
 import { PAGE_TABS, SECTION_SWITCHES, page_view, review_in_hash, tab_in_hash, tabs_on } from '../../src/findings-page/page-tabs.ts';
 
 const ALL = SECTION_SWITCHES.map(({ key }) => key);
@@ -33,7 +34,7 @@ test('an address of one review, or of one session to review, is REVIEWS, and one
 
 test('a section whose switch is off has no tab', () => {
     const ids = (on: readonly string[]) => tabs_on(on).map((tab) => tab.id);
-    assert.deepEqual(ids(ALL), ['findings', 'lessons', 'reviews', 'memory', 'trial', 'script-runs']);
+    assert.deepEqual(ids(ALL), ['findings', 'ideas', 'lessons', 'reviews', 'memory', 'trial', 'script-runs']);
     assert.deepEqual(ids(['shared_memory']), ['findings', 'memory']);
     assert.deepEqual(ids(['script_runner', 'lead_lessons']), ['lessons', 'trial', 'script-runs']);
     assert.deepEqual(ids(['playbooks']), []);
@@ -52,11 +53,24 @@ test('the page shows what was asked for, says when that is off, and else opens t
 });
 
 test('the switches are the bridge’s own, by key and by the title Settings draws', () => {
-    assert.deepEqual(ALL, [SHARED_MEMORY_FEATURE, LESSONS_FEATURE, 'adversarial_review', SCRIPT_RUNNER_FEATURE]);
+    assert.deepEqual(ALL, [SHARED_MEMORY_FEATURE, 'project_map', LESSONS_FEATURE, 'adversarial_review', SCRIPT_RUNNER_FEATURE]);
     const features = readFileSync(new URL('../../../bridge/tldrack/features.py', import.meta.url), 'utf8');
     for (const { key, title } of SECTION_SWITCHES) {
         const name = new RegExp(`^([A-Z_]+) = "${key}"$`, 'm').exec(features)?.[1];
         assert.ok(name, `features.py names no switch ${key}`);
         assert.match(features, new RegExp(`Feature\\(\\s*${name},\\s*BRIDGE,\\s*"${title}",`), key);
+    }
+});
+
+test('IDEAS belongs only to Project map and a scoped link cannot fall through to findings', () => {
+    const project = 'prj-0123456789ab';
+    const id = 'idea-000000000001';
+    assert.deepEqual(tabs_on(['project_map']).map((tab) => tab.id), ['ideas']);
+    assert.deepEqual(idea_in_hash(idea_hash(project)), { project, id: null });
+    assert.deepEqual(idea_in_hash(idea_hash(project, id)), { project, id });
+    for (const hash of [idea_hash(project, id), '#ideas/' + id, '#ideas/../x', idea_hash(project, 'result-0123456789ab'), idea_hash(project, id) + '/more']) {
+        assert.equal(tab_in_hash(hash), 'ideas');
+        assert.equal(page_view(tab_in_hash(hash), ['shared_memory'])?.off, true);
+        if (hash !== idea_hash(project, id)) assert.equal(idea_in_hash(hash), null);
     }
 });
