@@ -38,3 +38,16 @@ export function island_status(island: SessionIsland): { color: string; label: st
                       : 'PR UNKNOWN';
     return { color, label, merged: island.landed === true || state === 'merged' };
 }
+
+/** What grows on the island under an agent, by how far its branch got: bare `sand` until it has a pull
+ *  request, `grass` once one is open, `bloom` (blossom trees) once the work merged or landed. A closed PR, a
+ *  session in the main checkout and an unknown state are all sand. Only the ground: what the agent is DOING
+ *  is the island's height, the flag and the pose (`floating-bot.ts`). */
+export type IslandGround = 'sand' | 'grass' | 'bloom';
+
+export function island_ground(island: SessionIsland | undefined): IslandGround {
+    if (!island) return 'sand';
+    if (island_status(island).merged) return 'bloom';
+    // An older sender's `handled` is open OR merged: grass, since it never proves a merge.
+    return (island.pr_state ?? (island.pr === 'handled' ? 'open' : 'none')) === 'open' ? 'grass' : 'sand';
+}

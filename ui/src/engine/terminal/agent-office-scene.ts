@@ -64,7 +64,7 @@ import { session_label_color } from './agent-zone-logic.ts';
 import { board_texture, OFFICE_CHROME, dispose_sprite, nameplate_sprite, text_texture, type LabelLine } from './office-text.ts';
 import { resource_readout, type OfficeResources } from './office-resources.ts';
 import { OfficeIsland, OFFICE_ISLAND_LIFT, OFFICE_WATER_LEVEL, WATER_WRAP_S, float_phase, island_float } from './office-island.ts';
-import { island_status } from './island-status.ts';
+import { island_ground, island_status } from './island-status.ts';
 import {
     OFFICE_GEOMETRY,
     waiting_words,
@@ -466,6 +466,7 @@ class OfficeRig {
         if (this.bot) {
             this.gesture = activity_gesture(agent);
             this.bot.show_status(agent.emoji);
+            this.bot.show_ground(island_ground(agent.island));
             this.bot.update(this.gesture, this.bot_time);
             const parked = this.gesture === 'rest';
             const rise = this.waiting ? OFFICE_MOTION.face_hop_height : 0;

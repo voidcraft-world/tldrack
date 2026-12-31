@@ -4,7 +4,7 @@ import { Mesh, MeshBasicMaterial } from 'three';
 import { with_island, type WorktreeIsland } from '../../src/engine/terminal/rack-view.ts';
 import { office_rack, parse_office_message } from '../../src/engine/terminal/agent-office-link.ts';
 import { build_office } from '../../src/engine/terminal/agent-office-logic.ts';
-import { island_status } from '../../src/engine/terminal/island-status.ts';
+import { island_ground, island_status } from '../../src/engine/terminal/island-status.ts';
 import {
     OFFICE_ISLAND_FLOAT, OFFICE_ISLAND_LIFT, OFFICE_KEEL_DEPTH, OFFICE_WATER_LEVEL, OfficeIsland, float_phase, island_float,
 } from '../../src/engine/terminal/office-island.ts';
@@ -97,6 +97,17 @@ describe('worktree islands in the office', () => {
         assert.equal(island_status(island('merged')).color, '#2ea043');
         assert.equal(island_status(island('merged')).label, 'PR MERGED');
         assert.equal(island_status(island()).color, '#93ffd4');
+    });
+
+    test('the ground is sand until a PR opens, grass while it is open and in bloom once it merged or landed', () => {
+        assert.equal(island_ground(undefined), 'sand');
+        for (const state of ['none', 'closed', undefined] as const) assert.equal(island_ground(island(state)), 'sand', `${state}`);
+        assert.equal(island_ground(island('open')), 'grass');
+        assert.equal(island_ground(island('merged')), 'bloom');
+        assert.equal(island_ground({ ...island('open'), landed: true }), 'bloom');
+        // Older senders give only the colour, and that never proves a merge.
+        assert.equal(island_ground({ ...island(), pr: 'handled' }), 'grass');
+        for (const pr of ['needed', 'unknown'] as const) assert.equal(island_ground({ ...island(), pr }), 'sand');
     });
 
     test('a live PR change reuses the island geometry and disposal releases every owned resource', () => {
