@@ -233,6 +233,7 @@
               "note": null
             }
           ],
+          "applying": false,
           "settled": false,
           "restart_due": false
         },
@@ -376,6 +377,7 @@
               "note": null
             }
           ],
+          "applying": false,
           "settled": false,
           "restart_due": false
         },
@@ -556,10 +558,12 @@
                 "note": null
               }
             ],
+            "applying": false,
             "settled": false,
             "restart_due": false
           }
-        ]
+        ],
+        "process": "bridge-1"
       }
     },
     {
@@ -704,6 +708,7 @@
               "note": null
             }
           ],
+          "applying": false,
           "settled": false,
           "restart_due": true
         }
@@ -830,6 +835,7 @@
               "note": null
             }
           ],
+          "applying": false,
           "settled": true,
           "restart_due": true
         }
@@ -945,6 +951,7 @@
               "note": null
             }
           ],
+          "applying": false,
           "settled": true,
           "restart_due": true
         }
@@ -1011,6 +1018,7 @@
               "note": null
             }
           ],
+          "applying": false,
           "settled": false,
           "restart_due": false
         },
@@ -1057,6 +1065,7 @@
               "note": null
             }
           ],
+          "applying": false,
           "settled": true,
           "restart_due": false
         },
@@ -1108,6 +1117,7 @@
               "note": null
             }
           ],
+          "applying": false,
           "settled": false,
           "restart_due": false
         },
@@ -1154,6 +1164,7 @@
               "note": null
             }
           ],
+          "applying": false,
           "settled": true,
           "restart_due": false
         }

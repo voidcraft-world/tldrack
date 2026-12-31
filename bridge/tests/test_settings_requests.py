@@ -98,7 +98,7 @@ def test_a_line_that_cannot_stand_refuses_the_whole_request(rack, changes, says)
 
 def test_a_good_line_beside_a_bad_one_is_not_filed(rack):
     refused(lambda: ask(rack, lamp="on", colour="green"))
-    assert rack.desk.read("") == {"requests": []}
+    assert rack.desk.read("")["requests"] == []
 
 
 def test_the_body_is_strict_and_bounded(rack):
@@ -115,7 +115,7 @@ def test_the_body_is_strict_and_bounded(rack):
         {"lines": "lamp", "reason": "x"},
     ):
         assert refused(rack.desk.file, ASKERS["vc-1"], False, body).code == "invalid"
-    assert rack.desk.read("") == {"requests": []}
+    assert rack.desk.read("")["requests"] == []
 
 
 def test_the_reason_is_one_plain_line_whatever_was_sent(rack):
@@ -132,7 +132,7 @@ def test_a_worker_is_sent_to_its_lead_and_no_pane_is_nobody(rack):
     assert (why.status, why.code) == (403, "worker") and "tldrack lead ask" in str(why)
     assert refused(rack.desk.file, None, False, body).code == "no_writer"
     assert refused(rack.desk.withdraw, None, {"id": "S-1"}).code == "no_writer"
-    assert rack.desk.read("") == {"requests": []}
+    assert rack.desk.read("")["requests"] == []
 
 
 def test_a_new_request_takes_the_place_of_the_sessions_open_one_only(rack):
@@ -148,9 +148,9 @@ def test_a_new_request_takes_the_place_of_the_sessions_open_one_only(rack):
 def test_it_expires_and_cannot_be_decided_then(rack):
     held = ask(rack, lamp="on")["request"]["id"]
     rack.clock.now += REQUEST_SECONDS - 1
-    assert len(rack.desk.open_rows()) == 1
+    assert len(rack.desk.open_rows([])) == 1
     rack.clock.now += 1
-    assert rack.desk.open_rows() == [] and rack.desk.read("") == {"requests": []}
+    assert rack.desk.open_rows([]) == [] and rack.desk.read("")["requests"] == []
     over = rack.desk.read(f"id={held}")["request"]
     assert (over["state"], over["settled"]) == ("expired", True)
     assert refused(rack.desk.decide, {"id": held, "accept": ["lamp"]}, {}).more == {"state": "expired"}
@@ -237,7 +237,7 @@ def test_a_decision_the_request_does_not_hold_changes_nothing_and_leaves_it_open
         {"id": "S-none", "accept": ["lamp"]},
     ):
         assert refused(rack.desk.decide, body, {}).code == "invalid"
-    assert rack.shelf.saves == [] and len(rack.desk.open_rows()) == 1
+    assert rack.shelf.saves == [] and len(rack.desk.open_rows([])) == 1
 
 
 def test_a_bridge_that_stops_half_way_never_applies_a_line_twice(rack):
@@ -391,4 +391,59 @@ def test_a_database_that_cannot_be_read_never_costs_a_snapshot(rack, monkeypatch
         raise sqlite3.OperationalError("locked")
 
     monkeypatch.setattr(rack.desk._store, "open", broken)
-    assert rack.desk.open_rows() == []
+    assert rack.desk.open_rows([]) == []
+
+
+def test_a_request_follows_its_session_through_a_rename_and_never_the_name(rack):
+    held = ask(rack, lamp="on")["request"]["id"]
+    rows = [
+        {"session": "billing", "live": True, "lineage": {"id": "lineage-one"}},
+        {"session": "vc-1", "live": True, "lineage": {"id": "somebody-else"}},
+        {"session": "a-shell", "live": True, "lineage": None},
+    ]
+    (row,) = rack.desk.open_rows(rows)
+    assert (row["session"], row["lineage"]) == ("billing", "lineage-one")
+    rack.live = {"lineage-one": "billing", "somebody-else": "vc-1"}
+    assert [each["session"] for each in rack.desk.read("")["requests"]] == ["billing"]
+    assert rack.desk.read(f"id={held}")["request"]["session"] == "billing"
+    # It ended, or tmux cannot be read: the name it asked under, and still its own lineage.
+    for live in ({"somebody-else": "vc-1"}, None):
+        rack.live = live
+        (now,) = rack.desk.read("")["requests"]
+        assert (now["session"], now["lineage"]) == ("vc-1", "lineage-one")
+
+
+def test_a_read_while_the_lines_are_applied_says_so(rack, monkeypatch):
+    held = ask(rack, lamp="on", colour="red")["request"]["id"]
+    seen, press = [], rack.shelf._press
+
+    def looked_at(key):
+        def run(value, headers):
+            seen.append(rack.desk.read(f"id={held}")["request"])
+            press(key)(value, headers)
+
+        return run
+
+    monkeypatch.setattr(rack.shelf, "_press", looked_at)
+    done = rack.desk.decide({"id": held, "accept": ["lamp", "colour"]}, {})["request"]
+    assert [(each["applying"], each["settled"]) for each in seen] == [(True, False), (True, False)]
+    assert (done["applying"], done["settled"]) == (False, True)
+
+
+def test_what_a_dead_bridge_left_is_not_being_applied(rack, monkeypatch):
+    held = ask(rack, lamp="on")["request"]["id"]
+
+    def die(_value, _headers):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(rack.shelf, "_press", lambda _key: die)
+    with pytest.raises(KeyboardInterrupt):
+        rack.desk.decide({"id": held, "accept": ["lamp"]}, {})
+    now = rack.again().read(f"id={held}")["request"]
+    assert (now["lines"][0]["outcome"], now["applying"], now["settled"]) == ("unknown", False, True)
+
+
+def test_the_list_names_the_process_that_answers(rack):
+    before = rack.desk.read("")["process"]
+    assert rack.desk.read("")["process"] == before
+    assert rack.again().read("")["process"] != before

@@ -92,7 +92,7 @@ def test_a_refused_request_exits_1_and_a_change_needs_a_value_and_a_reason(bridg
     assert run(bridge, "request", "next_step=live").exit_code == 2
     worker = run(bridge, "request", "next_step=live", "--why", "x", session="rs-dev-a")
     assert worker.exit_code == 1 and "tldrack lead ask" in worker.stderr
-    assert bridge.call("GET", "/settings/requests")[1] == {"requests": []}
+    assert bridge.call("GET", "/settings/requests")[1]["requests"] == []
 
 
 def test_status_and_withdraw(bridge):
@@ -115,14 +115,14 @@ def test_wait_returns_when_the_operator_has_decided_also_past_a_restart(bridge, 
             raise BridgeUnreachable("it restarts")
         return real(*args, **kwargs)
 
-    def nap(_seconds):
+    def nap():
         naps.append(1)
         assert len(naps) < 5
         if len(naps) == 2:
             assert bridge.decide(held, "next_step")[0] == 200
 
     monkeypatch.setattr(settings_cli, "call", flaky)
-    monkeypatch.setattr(settings_cli.time, "sleep", nap)
+    monkeypatch.setattr(settings_cli, "_nap", nap)
     result = run(bridge, "wait", held)
     assert result.exit_code == 0 and len(naps) == 2 and not down
     assert "next_step: off → shadow: applied" in result.stdout and "shelf.votes: off → on: not accepted" in result.stdout

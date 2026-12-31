@@ -55,6 +55,7 @@ import { create_change_tracker, parse_change_counts } from './change-hints.ts';
 import { local_event_source, local_fetch } from './local-network-gate.ts';
 import { next_step_mode_schema, type NextStepMode } from '@tldrack/schemas/next-step.ts';
 import type { ChangeCounts, ChangeDomain } from '@tldrack/schemas/rack-events.ts';
+import { settings_open_requests_schema, type SettingsOpenRequest } from '@tldrack/schemas/settings.ts';
 
 const FETCH_TIMEOUT_MS = 2500;
 
@@ -73,6 +74,7 @@ interface SnapshotBody {
     session_inspector?: unknown;
     incident_capture?: unknown;
     changes?: unknown;
+    settings_requests?: unknown;
 }
 
 /** Every top-level key beside `sessions`, parsed once. Null is "absent or malformed": each
@@ -94,6 +96,8 @@ interface SnapshotExtras {
     diagnostics: NonNullable<PortSnapshot['diagnostics']>['mode'] | null;
     /** The count of each domain's changes (`change-hints.ts`). */
     changes: ChangeCounts | null;
+    /** The open requests of agents to change settings. */
+    settings_requests: SettingsOpenRequest[];
 }
 
 const NO_EXTRAS: SnapshotExtras = {
@@ -108,7 +112,13 @@ const NO_EXTRAS: SnapshotExtras = {
     for_you_rev: null,
     diagnostics: null,
     changes: null,
+    settings_requests: [],
 };
+
+/** The open requests to change settings. Anything malformed reads as none: the rack then reads no list. */
+function parse_settings_requests(value: unknown): SettingsOpenRequest[] {
+    return settings_open_requests_schema.safeParse(value).data ?? [];
+}
 
 /** An additive count key: a positive integer, else null (absent at 0 on the bridge). */
 function positive_count(value: unknown): number | null {
@@ -131,6 +141,7 @@ function parse_snapshot_extras(body: SnapshotBody): SnapshotExtras {
         for_you_rev: typeof body.for_you_rev === 'string' && /^[0-9a-f]{16}\d{8}$/.test(body.for_you_rev) ? body.for_you_rev : null,
         diagnostics: live && capture ? 'both' : live ? 'live' : capture ? 'capture' : null,
         changes: parse_change_counts(body.changes),
+        settings_requests: parse_settings_requests(body.settings_requests),
     };
 }
 /** Client-side ticker cache size — also the /activity fetch limit. */
@@ -834,6 +845,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
         if (restorable !== null) last_snapshot.restorable = restorable;
         if (next_step_mode !== null) last_snapshot.next_step_mode = next_step_mode;
         if (plugins !== null) last_snapshot.plugins = plugins;
+        if (extras.settings_requests.length) last_snapshot.settings_requests = extras.settings_requests;
         if (extras.for_you_rev) last_snapshot.for_you_rev = extras.for_you_rev;
         if (extras.diagnostics) {
             const ended = extras.diagnostics === 'live' ? [] : raw_sessions.filter((row) => row.live === false).map((row) => row.session);

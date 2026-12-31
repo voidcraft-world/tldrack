@@ -555,6 +555,8 @@ Asked settings: `tldrack settings request` in a session's pane → `POST /settin
 `/snapshot` carries `settings_requests` until the operator decides. `POST /settings/decide`, with the decision secret, runs
 each accepted line's own save. The list behind `GET /settings` is drawn from the owners of the settings, and laya and
 worktree offer theirs through the plugin context: `bridge/tldrack/settings_catalogue.py`, `settings_requests.py`.
+The card is on the rack and on the Settings page: `ui/src/agent-rack/settings-requests-client.ts`. A page posts its browser's
+own settings to `/settings/browser`, applies the accepted ones itself and posts how each went: `ui/src/settings/browser-settings.ts`.
 
 Update: the rack's ⚙ dot and the Settings UPDATE card read `GET /update` (the checkout against its
 remote, the page against the checkout, the running code against the disk). With the

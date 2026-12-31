@@ -117,6 +117,8 @@ before editing. Coordinate overlaps, rebase on `main`, run affected tests and op
   (`rm` the same) lands only if nobody wrote in between. A stale rev exits 3 with the current rev and writes nothing:
   read again and decide, never re-send the old rev. Who you are is your pane, never an argument. Owner:
   `bridge/tldrack/memory_cli.py`.
+- **An agent asks for a setting and the operator decides**: `tldrack settings --help`. A new setting needs a catalogue entry
+  and `data-setting` on its control; `ui/tests/unit/settings-complete.test.ts` fails without them and says how.
 - **On-disk data** and test overrides are documented in [Where files go](bridge/README.md#where-files-go).
   Run `tldrack doctor` to see which directories the CLI resolves.
 - **Laya** is a fine-tune of `convaiinnovations/laya` (ModernBERT-large, Apache-2.0) that scores whether

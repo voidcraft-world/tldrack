@@ -14,6 +14,7 @@
             <button v-if="['claude', 'codex'].includes(profile.kind)" class="board-btn" @click="emit('models', profile.id)">Model</button>
             <button
                 class="board-btn"
+                :data-setting="`profile.${profile.id}.paused`"
                 :disabled="loading || !availability || !!availability.error || !!bridge.down.value"
                 @click="change(profile)"
             >

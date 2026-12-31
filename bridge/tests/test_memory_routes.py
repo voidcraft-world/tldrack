@@ -82,7 +82,8 @@ class Rack:
 def build_rack(tmp_path: Path, monkeypatch, *, on: bool = True, db: RackDb | None = None, **parts):
     """A handler on a real port, and its server. `parts` are more of `build_status_handler`'s own."""
     live = live_rows(tmp_path)
-    monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: copy.deepcopy(live))
+    for name in ("list_tmux_sessions", "read_tmux_sessions"):
+        monkeypatch.setattr(main_module, name, lambda: copy.deepcopy(live))
     (tmp_path / ".claude-a").mkdir(exist_ok=True)
     registry = ProfileRegistry(
         [Profile("a", "A", "claude", str(tmp_path / ".claude-a"), True)],

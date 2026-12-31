@@ -21,6 +21,7 @@ import {
     type PlaybookGroup,
     type PlaybookSession,
 } from '@tldrack/schemas/playbook-session.ts';
+import type { SettingsOpenRequest } from '@tldrack/schemas/settings.ts';
 import { session_worker_schema, session_lead_schema, type SessionWorker, type SessionLead } from '@tldrack/schemas/lead.ts';
 
 /** `background`: owned by bridge/tldrack/agent_index.py — see § BACKGROUND WORK there. */
@@ -1161,6 +1162,8 @@ export interface PortSnapshot {
     /** The names of the plugins this bridge mounted (`parse_plugin_names`). ABSENT on a bridge
      *  that sent no `plugins` key: unknown, never "none". */
     plugins?: string[];
+    /** Agents' requests to change settings that wait for the operator. ABSENT while there is none. */
+    settings_requests?: SettingsOpenRequest[];
 }
 
 /** Minute-granularity uptime ('up 2h 14m'), coarse on purpose: a surface that

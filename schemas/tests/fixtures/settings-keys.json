@@ -1,0 +1,38 @@
+{
+  "_note": "The keys of the bridge's settings, as `tldrack settings` prints them. `*` is what a machine fills in: a plugin, a profile, a folder. `bridge` is held to the bridge's list by bridge/tests/test_settings_routes.py, `plugins` to each plugin's own by plugins/laya/tests/test_vote_routes.py and plugins/worktree/tests/test_auto_cleanup.py. Read by ui/tests/unit/settings-complete.test.ts, which holds each control of the Settings page to them.",
+  "bridge": [
+    "adversarial_review",
+    "auto_cleanup",
+    "auto_pr",
+    "auto_update",
+    "cloud_hosts",
+    "code_watch",
+    "enabled:*",
+    "incident_capture",
+    "launch_folder.*",
+    "lead_lessons",
+    "ledger_ingest",
+    "next_step",
+    "phone_pushes",
+    "playbook_close",
+    "playbooks",
+    "plugin:*",
+    "profile.*.effort",
+    "profile.*.model",
+    "profile.*.paused",
+    "public_status",
+    "quiet_turns",
+    "rack_metrics",
+    "rack_stats",
+    "script_runner",
+    "session_inspector",
+    "shared_memory",
+    "test_gate",
+    "update_check"
+  ],
+  "plugins": [
+    "laya.votes.kev",
+    "laya.votes.opus",
+    "worktree.auto_cleanup_wait_hours"
+  ]
+}

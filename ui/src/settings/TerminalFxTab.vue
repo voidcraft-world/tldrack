@@ -1,32 +1,21 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue';
 import TerminalFx from '../engine/terminal/TerminalFx.vue';
-import { fx_active, fx_levels, parse_fx, type FxLevels, type FxPreset, type TerminalFxOptions } from '../engine/terminal/terminal-fx.ts';
+import {
+    fx_active,
+    fx_levels,
+    parse_fx,
+    with_fx_level,
+    type FxLevels,
+    type FxPreset,
+    type TerminalFxOptions,
+} from '../engine/terminal/terminal-fx.ts';
 import { TERMINAL_THEMES, load_render_options } from '../engine/terminal/terminal-render-options.ts';
 import type { RackSession } from '../engine/terminal/multi-terminal-layout.ts';
 import { use_terminal_fx } from '../composables/useTerminalFx.ts';
 import { useRackPrefs } from '../composables/useRackPrefs.ts';
+import { FX_EFFECT_WORDS as effects, FX_PRESET_WORDS as presets } from './browser-settings.ts';
 
-const presets: Record<FxPreset, [string, string]> = {
-    native: ['Native', 'Keep the terminal exactly as it is.'],
-    precision: ['Precision', 'Follow recent output, highlight lines under the pointer and watch context usage.'],
-    mission: ['Mission Control', 'Track activity at the edges, highlight new output and see command results.'],
-    phosphor: ['Phosphor', 'Add a soft glow to the lettering and a fading trail at the latest write.'],
-    retro: ['Retro', 'Layer scanlines and darkened corners over glowing text.'],
-    cyberdeck: ['Cyberdeck', 'Light up circuit traces along the edges and sweep the screen when switching sessions.'],
-    custom: ['Custom', 'Adjust each effect independently. Set a level to zero to turn it off.'],
-};
-const effects: Record<keyof FxLevels, [string, string]> = {
-    heat: ['Output heat', 'Briefly light the cursor row after a write.'],
-    focus: ['Focus lens', 'Dim lines away from the pointer.'],
-    context: ['Context pressure', 'Tint the edge at 50%, 75% and 90% used.'],
-    heartbeat: ['Heartbeat', 'Follow the agent’s state around the border.'],
-    ripple: ['Result ripple', 'Mark completion in green and failure in red.'],
-    transition: ['Session sweep', 'Sweep across a newly selected session.'],
-    glow: ['Phosphor glow', 'Soften the light around bright text.'],
-    scan: ['Scanlines', 'Add fine horizontal lines and a vignette.'],
-    circuit: ['Circuit traces', 'Draw illuminated paths along the edges.'],
-};
 const { options, save } = use_terminal_fx();
 const prefs = useRackPrefs();
 const levels = computed(() => fx_levels(options.value));
@@ -54,7 +43,7 @@ async function choose(preset: FxPreset) {
     preview.value?.output(0.71);
 }
 function adjust(key: keyof FxLevels, event: Event) {
-    apply({ preset: 'custom', custom: { ...levels.value, [key]: (event.target as HTMLInputElement).valueAsNumber } });
+    apply(with_fx_level(options.value, key, (event.target as HTMLInputElement).valueAsNumber));
 }
 function replay() {
     preview.value?.output(0.71);
@@ -76,6 +65,7 @@ function replay() {
         <p v-if="!stored" role="status">Browser storage is unavailable. Changes apply to this preview only.</p>
         <select
             class="st-select fx-compact"
+            data-setting="browser.terminal_fx"
             aria-label="Terminal FX preset"
             :value="options.preset"
             @change="choose(($event.target as HTMLSelectElement).value as FxPreset)"
@@ -83,7 +73,14 @@ function replay() {
             <option v-for="([name], key) in presets" :key="key" :value="key">{{ name }}</option>
         </select>
         <div class="fx-presets" role="group" aria-label="Terminal FX presets">
-            <button v-for="([name], key) in presets" :key="key" type="button" :aria-pressed="options.preset === key" @click="choose(key)">
+            <button
+                v-for="([name], key) in presets"
+                :key="key"
+                type="button"
+                data-setting="browser.terminal_fx"
+                :aria-pressed="options.preset === key"
+                @click="choose(key)"
+            >
                 {{ name }}
             </button>
         </div>
@@ -116,6 +113,7 @@ function replay() {
             <label for="fx-intensity">Intensity</label>
             <input
                 id="fx-intensity"
+                data-setting="browser.terminal_fx_intensity"
                 type="range"
                 min="0"
                 max="100"
@@ -131,7 +129,15 @@ function replay() {
                 <label :for="'fx-' + key"
                     >{{ name }}<small>{{ hint }}</small></label
                 >
-                <input type="range" min="0" max="100" :id="'fx-' + key" :value="levels[key]" @input="adjust(key, $event)" />
+                <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    :id="'fx-' + key"
+                    :data-setting="`browser.terminal_fx_${key}`"
+                    :value="levels[key]"
+                    @input="adjust(key, $event)"
+                />
                 <output :for="'fx-' + key">{{ levels[key] }}%</output>
             </div>
         </details>

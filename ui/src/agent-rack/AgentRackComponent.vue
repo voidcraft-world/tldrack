@@ -95,7 +95,8 @@ import { LOCAL_ACCESS_DENIED_HINT, LOCAL_ACCESS_LOCKED_HINT, LOCAL_ACCESS_PROMPT
  *  that owns no terminal; both mounts pass it (`mount.ts`). `next_step_target` is where the opened row's
  *  next-step card goes: the rack page's canvas pane (a selector); absent, it sits under the row.
  *  `lead_decisions_target` is the same for an opened lead's DECISIONS card. `plan_target` is the canvas
- *  pane's slot for the PLAN card of whatever the opened row follows; absent, no plan card is drawn. */
+ *  pane's slot for the PLAN card of whatever the opened row follows; absent, no plan card is drawn.
+ *  `settings_requests_target` is the slot of what agents ask to change in the settings; absent, that card heads the rail. */
 const props = defineProps<{
     transport: RackTransport;
     settings_window?: boolean;
@@ -108,6 +109,7 @@ const props = defineProps<{
     next_step_target?: string | null;
     lead_decisions_target?: string | null;
     plan_target?: string | null;
+    settings_requests_target?: string | null;
 }>();
 const emit = defineEmits<{ 'update:render_options': [TerminalRenderOptions]; inspect: [session: string]; terminal: [] }>();
 
@@ -224,6 +226,7 @@ const AgentSessionGraph = defineAsyncComponent(() => import('./AgentSessionGraph
 const ReviewCounts = defineAsyncComponent(() => import('./ReviewCounts.vue'));
 const ReviewLine = defineAsyncComponent(() => import('./ReviewLine.vue'));
 const VotesSwitch = defineAsyncComponent(() => import('./VotesSwitch.vue'));
+const SettingsRequestCard = defineAsyncComponent(() => import('./SettingsRequestCard.vue'));
 const { session_view, density, session_stats } = use_rack_layout();
 /** Quick view. Closed on every mount. */
 const settings_open = ref(false);
@@ -370,6 +373,14 @@ function open_settings(tab?: SettingsTabId): void {
 const update = useUpdateStatus();
 const update_note = computed(() => update_notice(update.state.value));
 const settings_label = computed(() => (update_note.value ? `Rack settings · ${notice_words(update_note.value)}` : 'Rack settings'));
+const plugins_href = new URL(SETTINGS_PAGE + '#plugins', window.location.href).href;
+const session_names = held(() =>
+    Object.fromEntries(
+        (payload.value?.sessions ?? []).flatMap(({ live, lineage, session, auto_name }) =>
+            live && lineage ? [[lineage.id, { session, title: auto_name ?? null }]] : []
+        )
+    )
+);
 function act_on_update(): void {
     if (update_note.value?.action === 'reload') window.location.reload();
     else open_settings('setup');
@@ -496,9 +507,14 @@ const session_directories = computed(
  */
 const use_state_emoji = TERMINAL_STATUS_FLAGS.state_emoji;
 
+/** Its request to change settings waits, and the row has no worse to say. */
+function asks_settings(row: RackRow): boolean {
+    return row.asks_settings !== undefined && !cut_off(row);
+}
+
 function dot_class(row: RackRow): string {
     const base = use_state_emoji ? 'glyph' : 'dot';
-    if (row.state === 'attention') return `${base} mark--attention`;
+    if (row.state === 'attention' || asks_settings(row)) return `${base} mark--attention`;
     if (row.state === 'background') return `${base} mark--background`;
     if (!use_state_emoji && is_fresh(row)) return `${base} dot--fresh`;
     return base;
@@ -606,6 +622,7 @@ function dot_title(row: RackRow): string {
     if (row.dim) return 'session gone';
     const stopped = cut_off(row);
     if (stopped) return stop_failure_title(stopped, now_s.value);
+    if (row.asks_settings) return 'asks to change settings · its card waits for you';
     if (is_fresh(row)) return 'new session · no prompt yet';
     const kind = open_work_kind(row);
     const seen = kind === 'seen' ? ` · ${OPEN_WORK_SEEN_TITLE}` : '';
@@ -2298,6 +2315,23 @@ onUnmounted(() => {
                     {{ closed_button_label }}
                 </button>
             </header>
+
+            <!-- What agents ask to change in the settings: the canvas pane's first slot when one is mounted, else here. -->
+            <Teleport
+                v-if="payload?.settings_requests"
+                defer
+                :to="settings_requests_target || 'body'"
+                :disabled="!settings_requests_target"
+            >
+                <SettingsRequestCard
+                    class="rack__asks"
+                    :view="payload.settings_requests"
+                    :restart_href="plugins_href"
+                    :names="session_names"
+                    :disabled="frozen"
+                    @press="(value) => send('settings_request', undefined, value)"
+                />
+            </Teleport>
 
             <section
                 v-if="payload?.reachable && (summary_counts || weekly_profiles.length)"

@@ -180,6 +180,8 @@ export interface RackSession {
     paused_until?: number;
     /** A pause has seen what this row asks: it is no longer an ask (`paused-sessions.ts` rule 3). */
     pause_seen?: true;
+    /** The id of its request to change settings, while that waits for the operator (`agent-rack/settings-requests-client.ts`). */
+    asks_settings?: string;
     /** The pane has ENDED (the bridge's `exited`): a finished plugin job kept on
      *  screen for its log, safe to close. Its readout rides `service`. */
     exited?: { code: number | null };
@@ -331,6 +333,8 @@ export interface RackRow {
     paused_until?: number;
     /** Carried from {@link RackSession.pause_seen}. */
     pause_seen?: true;
+    /** Carried from {@link RackSession.asks_settings}, on a live row only. */
+    asks_settings?: string;
     /** Carried from {@link RackSession.exited}, on a live row only. */
     exited?: { code: number | null };
     /** Carried from {@link RackSession.island}. */
@@ -759,6 +763,7 @@ export function build_rack_rows(input: RackInput): RackRow[] {
                     ...(entry.paused !== undefined ? { paused: entry.paused } : {}),
                     ...(entry.paused && entry.paused_until !== undefined ? { paused_until: entry.paused_until } : {}),
                     ...(entry.pause_seen ? { pause_seen: true as const } : {}),
+                    ...(entry.live && entry.asks_settings ? { asks_settings: entry.asks_settings } : {}),
                     ...(entry.live && entry.exited ? { exited: entry.exited } : {}),
                     ...(entry.island ? { island: entry.island } : {}),
                     ...band,

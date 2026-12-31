@@ -133,6 +133,11 @@ def withdraw(request_id: str) -> None:
     click.echo(f"{request_id} is withdrawn. {answer['note']}")
 
 
+def _nap() -> None:
+    """Between two polls. Its own name, so that a test can replace it: `time.sleep` is every thread's."""
+    time.sleep(POLL_SECONDS)
+
+
 @settings.command(name="wait")
 @click.argument("request_id", metavar="ID")
 @click.option("--json", "as_json", is_flag=True, help="The request as the bridge sends it.")
@@ -146,7 +151,7 @@ def wait(request_id: str, as_json: bool) -> None:
         if held is not None and held["settled"]:
             _say(held, as_json)
             return
-        time.sleep(POLL_SECONDS)
+        _nap()
 
 
 def _call(path: str, body: Mapping[str, Any] | None = None) -> dict[str, Any]:

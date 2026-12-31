@@ -48,8 +48,23 @@ export function load_fx(): TerminalFxOptions {
     }
 }
 
+/** False when this browser stored nothing. */
+export function save_fx(options: TerminalFxOptions): boolean {
+    try {
+        localStorage.setItem(FX_KEY, JSON.stringify(options));
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 export function fx_levels(options: TerminalFxOptions): FxLevels {
     return options.preset === 'custom' ? options.custom : FX_PRESETS[options.preset];
+}
+
+/** One effect moved by hand: the levels in use, with that one changed, are the Custom preset from then on. */
+export function with_fx_level(options: TerminalFxOptions, effect: keyof FxLevels, level: number): TerminalFxOptions {
+    return { ...options, preset: 'custom', custom: { ...fx_levels(options), [effect]: level } };
 }
 
 export function fx_active(options: TerminalFxOptions): boolean {

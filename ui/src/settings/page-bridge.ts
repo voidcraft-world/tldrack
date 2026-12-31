@@ -24,6 +24,8 @@ export interface PageBridge {
     down: Ref<BridgeFailure | null>;
     /** Counts RETRY presses: a tab watches it. */
     asks: Ref<number>;
+    /** Counts the times another bridge process answered: what the last one held in memory is gone. */
+    restarts: Ref<number>;
     /** Record one result, and hand it back so a call site reads `note(await fetch_…())`. */
     note<T>(result: BridgeResult<T>): BridgeResult<T>;
     retry(): void;
@@ -37,6 +39,7 @@ export function provide_page_bridge(): PageBridge {
     const bridge: PageBridge = {
         down,
         asks,
+        restarts: ref(0),
         note(result) {
             down.value = down_after(result);
             return result;
@@ -82,7 +85,9 @@ export function watch_bridge_changes(bridge: PageBridge, state: Readonly<Ref<Upd
     watch(
         () => state.value.view?.boot_id ?? null,
         (now, before) => {
-            if (now !== null && before !== null) bridge.retry();
+            if (now === null || before === null) return;
+            bridge.restarts.value += 1;
+            bridge.retry();
         }
     );
 }

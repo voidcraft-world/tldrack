@@ -903,6 +903,10 @@ def test_the_wait_is_offered_to_the_bridges_list_of_settings_and_saved_as_the_pa
     [(name, read)] = offers
     [entry] = read()
     assert (name, entry["key"], entry["value"], entry["default"]) == ("worktree", "auto_cleanup_wait_hours", 24, 24)
+    listed = json.loads(
+        (Path(__file__).resolve().parents[3] / "schemas/tests/fixtures/settings-keys.json").read_text(encoding="utf-8")
+    )["plugins"]
+    assert [f"{name}.{entry['key']}"] == [key for key in listed if key.startswith("worktree.")]
     assert (entry["min"], entry["max"]) == (1, auto.WAIT_HOURS_MAX)
     entry["apply"](72, {})
     assert read()[0]["value"] == 72 and farm.plugin().auto.wait.get() == 72

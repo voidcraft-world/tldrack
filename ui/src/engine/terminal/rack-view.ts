@@ -609,6 +609,11 @@ export interface RackPayload {
      */
     votes?: import('../../agent-rack/votes-client.ts').VotesView;
     /**
+     * Agents' requests to change settings, and what became of the ones decided on this page: the card. Absent while there is
+     * none. The host owns it (`agent-rack/settings-requests-client.ts`; the `'settings_request'` action).
+     */
+    settings_requests?: import('../../agent-rack/settings-requests-client.ts').SettingsRequestsView;
+    /**
      * `true` while the operator has the script runner on for this rack (the bridge's `script_runner` switch): the
      * LAUNCH fork then offers RUNNER on a Claude or Codex chip. Absent while off, or on a bridge that does not know it.
      * The host owns it (`agent-rack/review-counts.ts`, its `runner_on()`).
@@ -892,12 +897,16 @@ export interface RackViewInput extends Pick<
     | 'review_counts'
     | 'reviews'
     | 'votes'
+    | 'settings_requests'
     | 'for_you_rev'
     | 'playbooks_heard'
     | 'diagnostics'
 > {
     /** Already dead-filtered by the ingestor — see divergence 4. */
     rows: PortSnapshotRow[];
+    /** The open requests to change settings (`PortSnapshot.settings_requests`): lineage of the asker → id. By lineage, as a name
+     *  can change and go to another session. */
+    settings_asking?: Readonly<Record<string, string>>;
     /** Every non-main worktree (`WorktreeState.worktree_trees`); omit where no
      *  plugin listed them. Joined onto each session as its island here. */
     islands?: readonly WorktreeIsland[];
@@ -1149,6 +1158,10 @@ function with_island_of(session: RackSession, island_of: ReturnType<typeof islan
 export function build_rack_payload(input: RackViewInput): RackPayload {
     const island_of = island_lookup(input.islands);
     const sessions = input.rows.map((row) => with_island_of(to_rack_session(row, input.profiles, input.services), island_of));
+    for (const session of sessions) {
+        const asks = session.live && session.lineage ? input.settings_asking?.[session.lineage.id] : undefined;
+        if (asks) session.asks_settings = asks;
+    }
     const payload: RackPayload = {
         launch_cwd: true,
         sessions,
@@ -1206,6 +1219,7 @@ export function build_rack_payload(input: RackViewInput): RackPayload {
     if (input.review_counts !== undefined) payload.review_counts = input.review_counts;
     if (input.reviews !== undefined) payload.reviews = input.reviews;
     if (input.votes !== undefined) payload.votes = input.votes;
+    if (input.settings_requests !== undefined) payload.settings_requests = input.settings_requests;
     if (input.script_runner === true) payload.script_runner = true;
     if (input.for_you_rev) payload.for_you_rev = input.for_you_rev;
     if (input.playbooks_heard) payload.playbooks_heard = input.playbooks_heard;

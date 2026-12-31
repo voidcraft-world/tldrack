@@ -64,6 +64,13 @@
                     <div class="st-group">{{ scope }}</div>
                     <h2 class="st-heading">{{ current.label }}</h2>
                 </div>
+                <SettingsRequestCard
+                    v-if="asked"
+                    class="st-asks"
+                    :view="asked"
+                    restart_href="#plugins"
+                    @press="(value) => requests?.act(value)"
+                />
                 <BridgeDown
                     v-if="bridge.down.value && current.group !== 'This browser' && tab !== 'help'"
                     :failure="bridge.down.value"
@@ -96,12 +103,11 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { unlock_local_access } from '../engine/terminal/local-network-gate.ts';
-import LayoutTab from './LayoutTab.vue';
-import AppearanceTab from './AppearanceTab.vue';
 import LaunchModelsCard from './LaunchModelsCard.vue';
 import DirectoriesTab from './DirectoriesTab.vue';
 import ProfilesTab from './ProfilesTab.vue';
 import BridgeDown from './BridgeDown.vue';
+import type { SettingsRequestsOwner, SettingsRequestsView } from '../agent-rack/settings-requests-client.ts';
 import { fetch_features, PLUGINS_GROUP } from './features-client.ts';
 import { provide_page_bridge } from './page-bridge.ts';
 import {
@@ -128,22 +134,43 @@ const icons = {
     plugins: 'M4 4h5a3 3 0 0 1 6 0h5v5a3 3 0 0 1 0 6v5h-6a3 3 0 0 0-6 0H4V4Z',
     help: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4 3q-1 .5-1 2m0 3v.1',
 };
+/** Read right after the first paint, opened or not: they need no bridge, so they must open when it is down, and it serves them. */
+const appearance_tab = () => import('./AppearanceTab.vue');
+const layout_tab = () => import('./LayoutTab.vue');
 const panels = {
     setup: defineAsyncComponent(() => import('./SetupTab.vue')),
     features: defineAsyncComponent(() => import('./FeaturesTab.vue')),
     plugins: defineAsyncComponent(() => import('./PluginsTab.vue')),
     models: LaunchModelsCard,
     directories: DirectoriesTab,
-    appearance: AppearanceTab,
+    appearance: defineAsyncComponent(appearance_tab),
     'terminal-fx': defineAsyncComponent(() => import('./TerminalFxTab.vue')),
-    layout: LayoutTab,
+    layout: defineAsyncComponent(layout_tab),
 };
+const SettingsRequestCard = defineAsyncComponent(() => import('../agent-rack/SettingsRequestCard.vue'));
 const bridge = provide_page_bridge();
 const origin = bridge_origin();
 const origin_label = origin.replace(/^https?:\/\//, '');
 const links = page_links(window.location.href);
 const query = ref('');
 const search = ref<HTMLInputElement>();
+/** What agents ask to change, and the report of this browser's settings: owned by `agent-rack/settings-requests-client.ts`. */
+const asked = shallowRef<SettingsRequestsView>();
+let requests: SettingsRequestsOwner | undefined;
+let left = false;
+/** After the first paint: most openings have no request, and the report can wait. */
+async function watch_requests(): Promise<void> {
+    const { create_settings_requests_owner } = await import('../agent-rack/settings-requests-client.ts');
+    if (left) return;
+    const owner = create_settings_requests_owner({
+        base_url: (path) => origin + path,
+        told: false,
+        on_change: () => (asked.value = owner.view()),
+    });
+    requests = owner;
+}
+// A restart that this page sees. One between two reads: `settings-requests-client.ts` notices it.
+watch(bridge.restarts, () => requests?.renewed());
 const selected_profile = ref('');
 const tab_id = (id: SettingsTabId): string => 'st-tab-' + id;
 const tab = ref<SettingsTabId>(requested_tab());
@@ -206,6 +233,11 @@ function on_tab_key(event: KeyboardEvent, id: SettingsTabId): void {
     select(next, false);
     void nextTick(() => document.getElementById(tab_id(next))?.focus());
 }
+/** The open tab reads the bridge again once a press has moved something there. */
+const decided = computed(() => asked.value?.requests.filter(({ request }) => request.state === 'decided').length ?? 0);
+watch(decided, (now, before) => {
+    if (now > before) bridge.retry();
+});
 function requested_tab(): SettingsTabId {
     let hash = window.location.hash;
     if (!hash) {
@@ -250,10 +282,14 @@ function on_key(event: KeyboardEvent): void {
 onMounted(() => {
     unlock_local_access();
     on_hash_change();
+    void watch_requests();
+    void Promise.allSettled([appearance_tab(), layout_tab()]);
     window.addEventListener('hashchange', on_hash_change);
     window.addEventListener('keydown', on_key);
 });
 onBeforeUnmount(() => {
+    left = true;
+    requests?.dispose();
     window.removeEventListener('hashchange', on_hash_change);
     window.removeEventListener('keydown', on_key);
 });

@@ -9,6 +9,7 @@ import {
     CANVAS_SIZE_KEY,
     LEAD_DECISIONS_SLOT_ID,
     PLAN_SLOT_ID,
+    settings_requests_slot_id,
 } from '../../src/agent-rack/agent-canvas.ts';
 import { SPLIT_STORAGE_KEY, TERM_MIN_PX } from '../../src/agent-rack/rack-window-geometry.ts';
 import { REMOTE_STORAGE_KEY } from '../../src/agent-rack/rack-remote.ts';
@@ -689,6 +690,72 @@ test('a FOR YOU session link selects the requesting agent through the canvas', a
     post.mockClear();
     await frame.trigger('load');
     expect(post).toHaveBeenCalledWith(find, '*');
+});
+
+const asking = (id: string): RackPayload['settings_requests'] => ({
+    client: null,
+    requests: [
+        {
+            request: {
+                id, session: 'alpha', lineage: 'L-1', reason: 'why', state: 'open', created_at: 1, expires_at: 2, closed_at: null, settled: false, restart_due: false,
+                lines: [
+                    {
+                        key: 'lamp', seen: false, asked: true, gone: false, now: false, title: 'Lamp', does: null, cost: null, marks: [], applies: 'now',
+                        pending: false, scope: 'bridge', client: null, device: null, outcome: null, note: null,
+                    },
+                ],
+            },
+            pressing: null,
+            problem: null,
+        },
+    ],
+});
+
+test('a settings request stays in sight when the canvas moves, and heads the list when it goes', async () => {
+    localStorage.setItem(CANVAS_LAYOUT_KEY, 'column');
+    const view = mount(AgentRackWindow, { attachTo: document.body });
+    await update({ settings_requests: asking('r1') });
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    const card = () => document.querySelectorAll('[data-request="r1"]');
+    const slot = (layout: 'column' | 'under') => document.getElementById(settings_requests_slot_id(layout));
+    expect(slot('column')?.contains(card()[0]!)).toBe(true);
+    const drawn = card()[0];
+    for (const layout of ['under', 'column', 'off', 'under'] as const) {
+        localStorage.setItem(CANVAS_LAYOUT_KEY, layout);
+        window.dispatchEvent(new StorageEvent('storage', { key: CANVAS_LAYOUT_KEY, newValue: layout }));
+        await flushPromises();
+        expect(card()).toHaveLength(1);
+        expect(card()[0], 'the same card, with its ticks').toBe(drawn);
+        if (layout === 'off') expect(document.querySelector('.canvas')?.contains(drawn!) ?? false).toBe(false);
+        else expect(slot(layout)?.contains(drawn!)).toBe(true);
+    }
+    view.unmount();
+});
+
+test('a settings request that was reviewed hides neither the next one nor a worker that is blocked', async () => {
+    const view = mount(AgentRackWindow, { attachTo: document.body });
+    const show = (id: string, blocked = false) =>
+        update({
+            sessions: [{ ...rows.sessions[0]!, asks_settings: id }, rows.sessions[1]!] as RackPayload['sessions'],
+            task_groups: (blocked ? [{ workers: [{ session: 'alpha', stage: 'blocked' }] }] : []) as unknown as RackPayload['task_groups'],
+        });
+    const count = () => view.findAll('button').find((each) => each.text().startsWith('Needs you'))!.text().replace(/\D/g, '');
+    const review = async () => {
+        await view.findAll('button').find((each) => each.text().startsWith('Needs you'))!.trigger('click');
+        await view.get('dialog input[type=checkbox]').setValue(true);
+        await view.findAll('dialog button').find((each) => /reviewed/i.test(each.text()))!.trigger('click');
+    };
+    await show('r1');
+    expect(count()).toBe('1');
+    await review();
+    expect(count()).toBe('0');
+    await show('r2');
+    expect(count()).toBe('1');
+    await review();
+    await show('r2', true);
+    expect(count()).toBe('1');
+    view.unmount();
 });
 
 test('MARK COMPLETE on the opened plan sends the state asked for, and nothing once the rack is frozen', async () => {

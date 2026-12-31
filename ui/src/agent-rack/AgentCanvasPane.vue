@@ -32,6 +32,7 @@ import {
     LEAD_DECISIONS_SLOT_ID,
     NEXT_STEP_SLOT_ID,
     PLAN_SLOT_ID,
+    settings_requests_slot_id,
     parse_canvas_hello,
     type CanvasHello,
     type CanvasLayout,
@@ -383,6 +384,7 @@ function nudge(delta: number): void {
                 </CanvasResizableSection>
             </div>
             <!-- A waiting decision belongs above the pooled checklist. Empty Teleport slots take no space. -->
+            <div :id="settings_requests_slot_id(layout)" class="canvas__next" />
             <div :id="LEAD_DECISIONS_SLOT_ID" class="canvas__next" />
             <ForYouCard
                 v-if="for_you_rev"

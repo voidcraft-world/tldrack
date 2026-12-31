@@ -15,13 +15,14 @@
         <ul class="st-rows">
             <li class="st-row">
                 <div class="st-row__body">
-                    <label class="st-row__title" for="st-font-size">Font size</label>
-                    <p class="st-row__text">In CSS pixels. In the terminal, ⌘/Ctrl with + or − steps it too.</p>
+                    <label class="st-row__title" for="st-font-size">{{ words.terminal_font_size.title }}</label>
+                    <p class="st-row__text">{{ browser_does(words.terminal_font_size) }}</p>
                 </div>
                 <div class="st-font">
                     <button
                         type="button"
                         class="board-btn"
+                        data-setting="browser.terminal_font_size"
                         title="Smaller"
                         aria-label="Smaller font"
                         :disabled="options.font_size <= MIN_TERMINAL_FONT_SIZE"
@@ -31,6 +32,7 @@
                     </button>
                     <input
                         id="st-font-size"
+                        data-setting="browser.terminal_font_size"
                         class="st-range"
                         type="range"
                         :min="MIN_TERMINAL_FONT_SIZE"
@@ -42,6 +44,7 @@
                     <button
                         type="button"
                         class="board-btn"
+                        data-setting="browser.terminal_font_size"
                         title="Larger"
                         aria-label="Larger font"
                         :disabled="options.font_size >= MAX_TERMINAL_FONT_SIZE"
@@ -54,29 +57,31 @@
             </li>
             <li class="st-row">
                 <div class="st-row__body">
-                    <label class="st-row__title" for="st-renderer">Renderer</label>
-                    <p class="st-row__text">WebGL uses the GPU. Canvas uses the CPU. DOM uses browser text.</p>
+                    <label class="st-row__title" for="st-renderer">{{ words.terminal_renderer.title }}</label>
+                    <p class="st-row__text">{{ browser_does(words.terminal_renderer) }}</p>
                 </div>
                 <select
                     id="st-renderer"
+                    data-setting="browser.terminal_renderer"
                     class="st-select"
                     :value="options.renderer"
                     @change="set_renderer(($event.target as HTMLSelectElement).value)"
                 >
                     <option v-for="name in TERMINAL_RENDERERS" :key="name" :value="name">
-                        {{ name === 'webgl' ? 'webgl (GPU)' : name }}
+                        {{ RENDERER_LABELS[name] }}
                     </option>
                 </select>
             </li>
             <li class="st-row">
                 <div class="st-row__body">
-                    <label class="st-row__title" for="st-family">Typeface</label>
-                    <p class="st-row__text">JetBrains, Plex and Atkinson come with the rack. Expressway needs your own installed copy.</p>
+                    <label class="st-row__title" for="st-family">{{ words.terminal_typeface.title }}</label>
+                    <p class="st-row__text">{{ browser_does(words.terminal_typeface) }}</p>
                 </div>
                 <!-- Bound to the STACK, so a stored value the menu does not offer leaves the control blank
                      and never claims to be the default (the rack's FAMILY menu keeps the same rule). -->
                 <select
                     id="st-family"
+                    data-setting="browser.terminal_typeface"
                     class="st-select"
                     :value="options.font_family"
                     @change="apply({ font_family: ($event.target as HTMLSelectElement).value })"
@@ -88,11 +93,12 @@
             </li>
             <li class="st-row">
                 <div class="st-row__body">
-                    <label class="st-row__title" for="st-theme">Theme</label>
-                    <p class="st-row__text">The terminal’s colours, all sixteen ANSI slots included.</p>
+                    <label class="st-row__title" for="st-theme">{{ words.terminal_theme.title }}</label>
+                    <p class="st-row__text">{{ browser_does(words.terminal_theme) }}</p>
                 </div>
                 <select
                     id="st-theme"
+                    data-setting="browser.terminal_theme"
                     class="st-select"
                     :value="options.theme"
                     @change="set_theme(($event.target as HTMLSelectElement).value)"
@@ -134,6 +140,7 @@ import {
     type TerminalRenderOptions,
 } from '../engine/terminal/terminal-render-options.ts';
 import { is_proportional_font_installed } from '../engine/terminal/terminal-fonts.ts';
+import { BROWSER_SETTINGS as words, RENDERER_LABELS, browser_does } from './browser-settings.ts';
 
 const options = ref<TerminalRenderOptions>(load_render_options());
 const font_families = offered_font_families(is_proportional_font_installed);

@@ -54,33 +54,31 @@
             <ul class="sd-cells sd-cells--one">
                 <SettingRow
                     id="st-office"
-                    name="3D office"
-                    :lines="BROWSER_LINES.office"
+                    :name="words.office.title"
+                    :lines="words.office.lines"
                     :open="open === 'browser:office'"
                     @toggle="toggle('browser:office')"
                 >
-                    <template #readout
-                        ><span class="fui-count" title="Costs a GPU: the scene is drawn on every frame while the office is on screen"
-                            >GPU</span
-                        ></template
-                    >
+                    <template #readout><span class="fui-count" :title="`Costs: ${words.office.cost}`">GPU</span></template>
                     <SettingSwitch
                         :on="prefs.office"
-                        label="3D office"
+                        :label="words.office.title"
+                        data-setting="browser.office"
                         describedby="st-office-text"
                         @set="(on) => set_prefs({ ...prefs, office: on })"
                     />
                 </SettingRow>
                 <SettingRow
                     id="st-office-quality"
-                    name="Office quality"
-                    :lines="BROWSER_LINES.quality"
+                    :name="words.office_quality.title"
+                    :lines="words.office_quality.lines"
                     :open="open === 'browser:quality'"
                     @toggle="toggle('browser:quality')"
                 >
                     <SettingChoice
                         name="st-office-quality"
-                        label="Office quality"
+                        :label="words.office_quality.title"
+                        data-setting="browser.office_quality"
                         :options="QUALITY_OPTIONS"
                         :value="prefs.office_quality"
                         @set="(quality) => set_prefs({ ...prefs, office_quality: quality })"
@@ -88,28 +86,30 @@
                 </SettingRow>
                 <SettingRow
                     id="st-motion"
-                    name="Motion"
-                    :lines="BROWSER_LINES.motion"
+                    :name="words.motion.title"
+                    :lines="words.motion.lines"
                     :open="open === 'browser:motion'"
                     @toggle="toggle('browser:motion')"
                 >
                     <SettingSwitch
                         :on="prefs.motion"
-                        label="Motion"
+                        :label="words.motion.title"
+                        data-setting="browser.motion"
                         describedby="st-motion-text"
                         @set="(on) => set_prefs({ ...prefs, motion: on })"
                     />
                 </SettingRow>
                 <SettingRow
                     id="st-effects"
-                    name="Shader effects"
-                    :lines="BROWSER_LINES.effects"
+                    :name="words.effects.title"
+                    :lines="words.effects.lines"
                     :open="open === 'browser:effects'"
                     @toggle="toggle('browser:effects')"
                 >
                     <SettingSwitch
                         :on="prefs.effects"
-                        label="Shader effects"
+                        :label="words.effects.title"
+                        data-setting="browser.effects"
                         describedby="st-effects-text"
                         @set="(on) => set_prefs({ ...prefs, effects: on })"
                     />
@@ -197,6 +197,7 @@
                     <SettingSwitch
                         :on="feature.on"
                         :label="feature.title"
+                        :data-setting="feature.key"
                         :disabled="saving.has(feature.key)"
                         :describedby="`st-feature-${group_index}-${index}-text`"
                         @set="(on) => void write({ [feature.key]: on })"
@@ -277,7 +278,8 @@ import SettingRow from './SettingRow.vue';
 import SettingSwitch from './SettingSwitch.vue';
 import StatusNotes from './StatusNotes.vue';
 import { AUTO_CLEANUP_KEY } from './auto-cleanup-client.ts';
-import { cost_readout, feature_lines, group_tally, preset_plan, preset_tip, type DetailLine, type PresetId } from './feature-rows.ts';
+import { BROWSER_SETTINGS as words } from './browser-settings.ts';
+import { cost_readout, feature_lines, group_tally, preset_plan, preset_tip, type PresetId } from './feature-rows.ts';
 import {
     PLUGINS_ABOUT,
     PLUGINS_GROUP,
@@ -299,33 +301,11 @@ const RESTART_DOOR_TIP = `PLUGINS has RESTART BRIDGE, pressed twice. Or in a ter
 const TIGHT_OVER = 8;
 const PRESETS: readonly PresetId[] = ['lite', 'defaults'];
 const PRESET_LABELS: Readonly<Record<PresetId, string>> = { lite: 'Lite', defaults: 'Defaults' };
-const QUALITY_OPTIONS: ReadonlyArray<{ value: OfficeQuality; label: string; title: string }> = [
-    { value: 'sharp', label: 'SHARP', title: 'Supersampled: the sharpest picture, the most GPU' },
-    { value: 'light', label: 'LIGHT', title: 'The display’s own pixels, about 30 frames a second' },
-];
-/** This browser's rows, in the page's words. */
-const BROWSER_LINES: Readonly<Record<'office' | 'quality' | 'motion' | 'effects', readonly DetailLine[]>> = {
-    office: [
-        { label: '', text: 'Every agent at a desk, in the rack’s canvas pane.' },
-        { label: 'Without it', text: 'The 3D library is never loaded and nothing is drawn per frame.' },
-    ],
-    quality: [
-        { label: 'Sharp', text: 'supersamples the scene on every frame.' },
-        { label: 'Light', text: 'draws the display’s own pixels, about 30 times a second.' },
-    ],
-    effects: [
-        { label: 'Terminal', text: 'Choose a preset and adjust its intensity in Terminal FX. Native keeps the screen unchanged.' },
-        { label: 'Office', text: 'Hover over a team to see dependencies, or choose a thermal view for activity, context or CPU.' },
-        {
-            label: 'Repo',
-            text: 'Merge Singularity sends sparks to the base island when an open PR merges. Reduced motion skips the animation.',
-        },
-    ],
-    motion: [
-        { label: '', text: 'The panels’ transitions.' },
-        { label: 'Either way', text: 'the scanner on a control that is still working keeps running.' },
-    ],
-};
+const QUALITY_OPTIONS = (words.office_quality.choices?.() ?? []).map(({ value, label, note }) => ({
+    value: value as OfficeQuality,
+    label,
+    title: note ?? undefined,
+}));
 
 /** The one row whose sentences are open, on the whole tab. */
 const open = ref<string | null>(null);

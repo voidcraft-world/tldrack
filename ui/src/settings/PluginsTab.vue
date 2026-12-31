@@ -102,6 +102,7 @@
                     <button
                         v-if="entry.enable"
                         type="button"
+                        :data-setting="entry.row.enable_key"
                         class="board-btn sd-btn--row"
                         :class="{ 'sd-btn--armed': arm.armed.value === entry.arm_key }"
                         :disabled="writing(entry.row)"
@@ -115,6 +116,7 @@
                     v-if="entry.row.feature"
                     :on="entry.row.feature.on"
                     :label="entry.row.name"
+                    :data-setting="entry.row.feature.key"
                     :disabled="writing(entry.row)"
                     :describedby="`st-plugin-${index}-text`"
                     @set="(on) => void switches.write(switch_changes(entry.row, on))"
