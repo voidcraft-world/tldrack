@@ -8,6 +8,8 @@ Who owns what here:
 - `wire.py`: the sources, the records, the edges between them, every request and every reply, checked, with the rules of
   what may be said of them. The Python twin of `schemas/src/project-map.ts`, which owns the shapes, the bounds and the why.
   It reads no file and no database.
+- `run_sources.py`: one LEAD run as sources and records, read from what the rack stored about it. It only reads.
+- `links.py`: how those sources join, each link with how it is known, and what one step leads to.
 
 A new module adds its line here.
 """
