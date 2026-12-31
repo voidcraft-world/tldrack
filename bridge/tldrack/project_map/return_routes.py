@@ -324,7 +324,8 @@ def _looked_at_again(call: MapCall) -> tuple[ReturnPoint, Opened | None, MapView
 def _in_focus(view: MapView, opened: Opened | None, held: Held) -> Focus:
     ref = held["ref"]
     seen, now = replace(view, rev=held["rev"]).items([ref])[ref], view.items([ref])[ref]
-    full = opened is not None and opened.full is not None
+    # An idea is not made of the run it was found in, so what of that could not be kept says nothing about it.
+    full = opened is not None and opened.full is not None and wire.node_kind(ref) != "idea"
     if view.version(ref) != held["rev"]:
         changed = "changed"
     elif wire.node_kind(ref) == "source":

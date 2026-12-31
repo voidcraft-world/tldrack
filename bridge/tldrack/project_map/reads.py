@@ -3,7 +3,8 @@
 A RUN IS READ WHEN SOMEBODY OPENS IT, and by nothing else: no timer, no poll and no end of a run leads here. The first page of a
 `select`, and a `source`, read the run that the selected thing is of, as it is now, and put what is new in the project's store.
 A run that was read before and has not changed adds nothing. A further page, a view of the past, a history and a search read what
-the store holds. So does everything about a thing that no run holds.
+the store holds. So does everything about a thing that no run holds. An idea is of no run, but where it was found is: that one is read,
+so that an idea whose proof is gone says so.
 
 WHAT WAS LOOKED AT is said for each page. A selection of a run has that run's coverage. One of the whole project cannot say that all
 of it was read, so nothing in it is `covered`: it is `partial`, for older runs may be unread. A page that a reply cannot hold in full
@@ -19,18 +20,16 @@ A SEARCH LOOKS THROUGH THE RECORDS, page by page, and says how far it came and h
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator
 from dataclasses import dataclass
-from functools import partial
 from pathlib import Path
-from types import MappingProxyType
 from typing import Any, cast
 
 from tldrack.lessons.evidence import kept_bytes
 from tldrack.project_map import wire
 from tldrack.project_map.access import NO_REF, Visible, visible_records
 from tldrack.project_map.links import Links, areas, exact_links, to_store
-from tldrack.project_map.ops import MapCall, Op
+from tldrack.project_map.ops import MapCall, wire_ops
 from tldrack.project_map.run_index import IndexedRun
 from tldrack.project_map.run_sources import (
     COVERED,
@@ -59,9 +58,16 @@ class Opened:
 
 
 def open_run(call: MapCall, ref: str) -> Opened | None:
-    """Read the run that `ref` is of and keep it, or None when no run of the project has it."""
+    """Read the run that `ref` is of and keep it, or None when no run of the project has it. Of an idea: the run it was found in."""
     rack, project = call.rack, call.project.id
-    run = rack.index.run_of(project, ref)
+    found = ref
+    if wire.node_kind(ref) == "idea":
+        idea = rack.store.read_as_of(project).items([ref]).get(ref)
+        origin = cast(wire.Idea, idea)["origin"] if idea is not None else None
+        if origin is None:
+            return None
+        found = origin
+    run = rack.index.run_of(project, found)
     if run is None:
         return None
     with rack.reading:
@@ -296,12 +302,4 @@ def _unread(call: MapCall, view: MapView, runs: list[IndexedRun]) -> int:
     return len(sources) - sum(len(view.items(part)) for part in in_batches(sources, wire.MAP_REPLY_MAX))
 
 
-_ANSWERS: Mapping[str, Callable[[MapCall, Any], object]] = MappingProxyType(
-    {"runs": _runs, "select": _select, "source": _source, "history": _history, "search": _search}
-)
-OPS: Mapping[str, Op] = MappingProxyType(
-    {
-        name: Op(wire.MAP_OPS[name], wire.check_request, answer, partial(wire.check_reply, name))
-        for name, answer in _ANSWERS.items()
-    }
-)
+OPS = wire_ops({"runs": _runs, "select": _select, "source": _source, "history": _history, "search": _search})

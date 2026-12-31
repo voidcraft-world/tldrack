@@ -503,6 +503,17 @@ def test_a_run_that_cannot_be_kept_in_full_leaves_it_open_whether_a_record_chang
     assert world.left(boats)["focus"]["point"]["changed"] == "unknown"
 
 
+def test_an_idea_did_not_change_because_its_run_cannot_be_kept_in_full(world, boats, monkeypatch):
+    origin = world.run_ref(boats)
+    world.select(boats, origin)
+    kept = world.map.store.append_event(boats, pin(idea("Would wax help?", origin=origin)))
+    world.opens(boats, kept.item["id"], 0)
+    world.ask("One more?")
+    monkeypatch.setattr(store, "MAP_OPERATOR_EVENTS", 0)
+    monkeypatch.setattr(store, "MAP_EVENTS_MAX", world.events())
+    assert world.left(boats)["focus"]["point"]["changed"] == "same"
+
+
 @pytest.mark.parametrize("change", ["DELETE FROM map_return_points", "UPDATE map_return_points SET rev = rev - 1"])
 def test_the_file_itself_keeps_the_count_of_the_moves(world, boats, change):
     branch = world.question(boats, "How far?")

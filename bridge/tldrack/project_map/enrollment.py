@@ -7,14 +7,10 @@ owned by `store.py` and `scope.py`, see the notes there.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from functools import partial
-from types import MappingProxyType
-from typing import Any
 
 from tldrack.project_map import wire
 from tldrack.project_map.access import own_project
-from tldrack.project_map.ops import MapCall, Op
+from tldrack.project_map.ops import MapCall, wire_ops
 from tldrack.project_map.run_sources import shown_line
 from tldrack.project_map.scope import ScopeRefused
 from tldrack.project_map.store import MapProject, MapStore
@@ -90,12 +86,7 @@ def _reconcile(call: MapCall, asked: wire.ReconcileRequest) -> wire.SettingsRepl
     return _kept(store, store.reconcile_project(asked["project"], path, if_rev=asked["if_rev"]))
 
 
-_ANSWERS: Mapping[str, Callable[[MapCall, Any], object]] = MappingProxyType(
-    {"projects": _projects, "enrolled": _enrolled, "enroll": _enroll, "configure": _configure, "reconcile": _reconcile}
-)
-OPS: Mapping[str, Op] = MappingProxyType(
-    {
-        name: Op(wire.MAP_OPS[name], wire.check_request, answer, partial(wire.check_reply, name), scoped=False)
-        for name, answer in _ANSWERS.items()
-    }
+OPS = wire_ops(
+    {"projects": _projects, "enrolled": _enrolled, "enroll": _enroll, "configure": _configure, "reconcile": _reconcile},
+    scoped=False,
 )

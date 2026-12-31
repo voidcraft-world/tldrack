@@ -34,6 +34,9 @@ OPERATOR = {**PAGE, SECRET_HEADER: "s" * 43}
 BOATS, KITES = "boats-0a0a0a0a", "kites-0b0b0b0b"
 #: Words that only a source of the other project, or of a run, has.
 SECRET_WORDS = "walrus-ledger"
+EXCHANGE = json.loads(
+    (Path(__file__).resolve().parents[2] / "schemas/tests/fixtures/project-map.json").read_text(encoding="utf-8")
+)["exchange"]
 
 
 class World(RunWorld):
@@ -470,12 +473,12 @@ def test_a_get_says_nothing_in_its_url(world, boats):
     assert (response.status, json.loads(text)["code"]) == (400, "invalid") and boats.encode() not in text
 
 
-def test_what_the_wire_knows_and_this_bridge_does_not_do_yet_is_unsupported(world, boats):
-    exchange = json.loads(
-        (Path(__file__).resolve().parents[2] / "schemas/tests/fixtures/project-map.json").read_text(encoding="utf-8")
-    )["exchange"]
-    waiting = {step["request"]["op"]: step["request"] for step in exchange if step["request"]["op"] not in routes.OPS}
-    assert set(waiting) == set(wire.MAP_OPS) - set(routes.OPS)
+def test_what_the_wire_knows_and_this_bridge_does_not_do_yet_is_unsupported(world, boats, monkeypatch):
+    assert set(routes.OPS) >= set(wire.MAP_OPS)
+    without = routes.registry({**routes.MODULES, "idea": {}})
+    monkeypatch.setattr(world.handler.project_map, "ops", without)
+    waiting = {step["request"]["op"]: step["request"] for step in EXCHANGE if step["request"]["op"] not in without}
+    assert set(waiting) == {"pin", "propose", "decide"}
     for asked in waiting.values():
         world.refused("unsupported", asked, headers=OPERATOR)
     assert world.events() == 0
@@ -502,6 +505,7 @@ def test_while_it_is_off_nothing_is_opened_for_any_op(world, boats, monkeypatch)
         {"op": "remember_focus", "project": boats, "if_rev": 0, "ref": world.run_ref(boats), "rev": 1, "known_at": None},
         {"op": "acknowledge_through", "project": boats, "if_rev": 0, "through": 1},
         *({"op": f"{name}_return", "project": boats, "point": "focus", "if_rev": 0} for name in ("undo", "clear", "forget")),
+        *(step["request"] for step in EXCHANGE if step["request"]["op"] in ("pin", "propose", "decide")),
     ]
     assert {asked["op"] for asked in every} == set(routes.OPS)
 
@@ -650,7 +654,7 @@ def test_the_rack_asks_the_map_nothing(world, boats, monkeypatch):
 def test_every_part_of_the_map_has_its_line_and_two_of_them_cannot_have_one_op():
     waiting = {part for part, ops in routes.MODULES.items() if not ops}
     assert waiting == {
-        *("tree", "card", "idea", "digest", "batch_history", "questions", "near", "trial", "features"),
+        *("tree", "card", "digest", "batch_history", "questions", "near", "trial", "features"),
         *("history", "timeline", "goals", "proposals"),
     }
     with pytest.raises(ValueError, match="two ops"):
@@ -658,7 +662,7 @@ def test_every_part_of_the_map_has_its_line_and_two_of_them_cannot_have_one_op()
     with pytest.raises(ValueError, match="nobody may ask"):
         routes.registry({"card": {"card": Op("anybody", dict, dict, dict)}})
     with pytest.raises(ValueError, match="who asks"):
-        routes.registry({"idea": {"pin": Op("reader", dict, dict, dict)}})
+        routes.registry({"card": {"pin": Op("reader", dict, dict, dict)}})
 
 
 def test_a_part_that_comes_later_is_guarded_like_every_other_with_no_change_here(world, boats):
