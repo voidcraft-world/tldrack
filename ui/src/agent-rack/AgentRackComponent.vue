@@ -3580,6 +3580,8 @@ onUnmounted(() => {
                                 class="row__directory-count"
                                 >{{ row.cohort_count }}</span
                             >
+                            <!-- Said with SESSION STATS off too: it is where a session went, not a statistic. -->
+                            <span v-if="row.cohort_hidden" class="row__directory-hidden">{{ row.cohort_hidden }} hidden</span>
                         </button>
                         <!-- The PAUSED band's head folds it; folded, it still counts what it holds. -->
                         <button
@@ -5347,6 +5349,16 @@ span.mark__open-work {
     margin-left: auto;
     font-size: 12px;
     opacity: 0.75;
+}
+.row__directory-hidden {
+    flex: none;
+    margin-left: auto;
+    color: var(--rack-muted);
+    font-size: 12px;
+    font-weight: 400;
+}
+.row__directory-count + .row__directory-hidden {
+    margin-left: 0;
 }
 .row__directory-arrow {
     width: 10px;

@@ -846,6 +846,7 @@ from tldrack.closed_sessions import ClosedSessionStore  # noqa: E402
 from tldrack.session_records import SessionRecordStore  # noqa: E402
 from tldrack.stars import SessionStarStore  # noqa: E402
 from tldrack.pauses import SessionPauseStore  # noqa: E402
+from tldrack.scheduled_prompts import ScheduledPromptStore  # noqa: E402
 
 SID = "6f1c2a3b-0000-4000-8000-1234567890ab"
 
@@ -885,6 +886,7 @@ def restorer(tmp_path):
         auto_names=names,
         stars=stars,
         pauses=pauses,
+        scheduled=ScheduledPromptStore(tmp_path / "scheduled.json"),
         settings=DEV_SETTINGS,
     )
     h = object.__new__(cls)
@@ -1680,6 +1682,29 @@ def test_a_human_prompt_resumes_a_paused_session_and_a_machine_line_does_not(res
     assert list(restorer.pauses.active()) == ["vc-2"]
     _hook(restorer, "UserPromptSubmit", {"prompt": "pick the kernel work back up"})
     assert restorer.pauses.active() == {}
+
+
+def test_a_scheduled_prompt_leaves_a_pause_and_the_same_session_typed_to_does_not(restorer, monkeypatch):
+    _record_live(restorer, monkeypatch, "vc-2", str(restorer.tmp))
+    check_in = "Check-in: is the weekly limit back?"
+    _hook(restorer, "Stop", {"session_crons": [{"id": "c1", "schedule": "7 9 31 12 *", "recurring": False, "prompt": check_in}]})
+    _pause(restorer, "vc-2")
+    _hook(restorer, "UserPromptSubmit", {"prompt": check_in})
+    assert list(restorer.pauses.active()) == ["vc-2"]
+    # The turn it woke ends with nothing scheduled: from here the same words are the operator's.
+    _hook(restorer, "Stop", {"session_crons": []})
+    assert list(restorer.pauses.active()) == ["vc-2"]
+    _hook(restorer, "UserPromptSubmit", {"prompt": check_in})
+    assert restorer.pauses.active() == {}
+
+
+def test_a_subagents_stop_says_nothing_about_the_sessions_schedule(restorer, monkeypatch):
+    _record_live(restorer, monkeypatch, "vc-2", str(restorer.tmp))
+    _hook(restorer, "Stop", {"session_crons": [{"prompt": "tick"}]})
+    _hook(restorer, "Stop", {"session_crons": [], "agent_id": "a1"})
+    _pause(restorer, "vc-2")
+    _hook(restorer, "UserPromptSubmit", {"prompt": "tick"})
+    assert list(restorer.pauses.active()) == ["vc-2"]
 
 
 def _family_live(monkeypatch, tmp):

@@ -48,7 +48,8 @@ A loop opens at the first ⚠️ after a human prompt and closes at the next hum
 open loop is a `repeat`: still drawn while nobody has looked, but never a new interruption — no
 ping, no new digest line, counted as `warning_repeat` in the telemetry. Whether a prompt is human is
 read off its text the way the session ledger reads a transcript (`ledger/claude_fold.py`
-`origin_of`): `UserPromptSubmit` fires for a task notification too (seen 2026-11-04).
+`origin_of`): `UserPromptSubmit` fires for a task notification too (seen 2026-11-04). It fires for a
+scheduled prompt as well, whose text says nothing: `scheduled_prompts.py` knows those.
 
 ── 3. RETIRED: "seen, not now" ──────────────────────────────────────────────
 The operator's ⏸ on a ⚠️ (`POST /open-work/snooze`) parks the loop. Its current ⚠️ and every repeat
@@ -207,9 +208,9 @@ class OpenLoops(SessionStateFile[dict]):
         )
         self._clock = clock
 
-    def note_prompt(self, session: str, prompt: object) -> bool:
-        """A main-thread prompt arrived. A human one closes the loop; True when it did."""
-        if prompt_origin(prompt) != "human":
+    def note_prompt(self, session: str, origin: str | None) -> bool:
+        """A main-thread prompt arrived, from `origin`. A human one closes the loop; True when it did."""
+        if origin != "human":
             return False
         return self.forget(session)
 

@@ -24,7 +24,8 @@ Three ways, and only these:
   session is resuming it: a session that is working again is not set aside, and
   leaving the mark on would drop it back into PAUSED the moment its turn ends.
   A machine-typed line (a rack wake, a task notification: `attention.py`
-  `prompt_origin`) is not the operator, and leaves the pause alone.
+  `prompt_origin`) is not the operator, and leaves the pause alone. Nor is a
+  prompt the session scheduled for itself (`scheduled_prompts.py`).
 
 ── A PAUSE FOLLOWS THE CONVERSATION, NOT THE NAME ─────────────────────────────
 Like a star (`stars.py`): a rename moves it, a spawn under a free name forgets

@@ -316,10 +316,14 @@ test('a search temporarily reveals folded rows and Enter carries the query to hi
     const { view, names, open_history } = list();
     await update();
     expect(names()).toEqual(['beta', 'alpha']);
+    const hidden = () => view.find('.row__directory-hidden');
+    expect(hidden().exists()).toBe(false);
     await view.get('.row__directory-toggle').trigger('click');
     expect(names()).toEqual([]);
+    expect(hidden().text()).toBe('2 hidden');
     const search = view.get('input[type=search]');
     await search.setValue('BET');
+    expect(hidden().exists()).toBe(false);
     expect(names()).toEqual(['beta']);
     await search.trigger('keydown.enter');
     expect(open_history).toHaveBeenCalledWith('BET');
