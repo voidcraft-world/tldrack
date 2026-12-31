@@ -86,6 +86,7 @@ afterEach(() => {
 beforeAll(async () => {
     await import('../../src/findings-page/SectionTab.vue');
     await import('../../src/findings-page/LessonsTab.vue');
+    await import('../../src/findings-page/IdeasTab.vue');
     await Promise.all(Object.values(import.meta.glob('../../src/agent-rack/{ReviewPanel,SharedMemoryBar,TrialArmsBar,ScriptRunsBar,ScriptRunTimeline}.vue')).map((load) => load()));
 }, 60_000);
 
@@ -270,4 +271,19 @@ test('a bridge without the route is said so after a moment, not at once', async 
     expect(page.get('.section-tab__line').text()).toBe('reading…');
     await wait(3_000);
     expect(page.get('.section-tab__line').text()).toContain('An older bridge does not have it');
+});
+
+test('IDEAS reads only the map and clears its picker when the map is off', async () => {
+    routes['/map'] = () => ({ projects: [{ id: 'prj-000000000001', label: 'Paper boats' }] });
+    on = ['project_map'];
+    await open('ideas', '#ideas-project');
+    expect(page.text()).toContain('Paper boats');
+    expect(paths()).toEqual(['/map']);
+    expect(posts()).toEqual([{ path: '/map', method: 'POST', body: { op: 'projects' } }]);
+    on = ['shared_memory'];
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(page.text()).toContain('IDEAS is off');
+    expect(page.text()).not.toContain('Paper boats');
+    expect(paths()).toEqual(['/map']);
 });

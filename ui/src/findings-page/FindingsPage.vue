@@ -36,6 +36,7 @@ const asks = ref(0);
 function read_address(): PageTabId | null {
     const { hash } = window.location;
     target.value = review_in_hash(hash) ? hash : null;
+    if (tab_in_hash(hash) === 'ideas') asks.value += 1;
     if (target.value !== null) {
         asks.value += 1;
         window.history.replaceState(null, '', '#reviews');
@@ -54,6 +55,7 @@ watch(view, (now) => {
 });
 
 function select(id: PageTabId, show: string | null = null): void {
+    if (id === 'ideas' && wanted.value === id) return;
     wanted.value = id;
     target.value = show;
     window.history.replaceState(null, '', `#${id}`);

@@ -53,7 +53,7 @@ test('the page claims nothing before an answer, says when none came, and keeps i
     on = ALL;
     document.dispatchEvent(new Event('visibilitychange')); // back from Settings: read at once
     await flushPromises();
-    expect(names()).toEqual(['FINDINGS', 'LESSONS', 'REVIEWS', 'MEMORY', 'TRIAL', 'SCRIPT RUNS']);
+    expect(names()).toEqual(['FINDINGS', 'IDEAS', 'LESSONS', 'REVIEWS', 'MEMORY', 'TRIAL', 'SCRIPT RUNS']);
     expect(section()).toBe('FINDINGS');
     on = null;
     await next_read();
@@ -123,4 +123,12 @@ test('the arrow keys move through the tabs that are drawn, and take the focus al
     expect(await press('End')).toEqual(['SCRIPT RUNS', 'SCRIPT RUNS']);
     expect(await press('ArrowRight')).toEqual(['FINDINGS', 'FINDINGS']);
     expect(await press('a')).toEqual(['FINDINGS', 'FINDINGS']);
+});
+
+test('an ideas link keeps its address when the map is switched off', async () => {
+    on = ['shared_memory'];
+    const hash = '#ideas/prj-000000000001/idea-000000000002';
+    await open(hash);
+    expect(location.hash).toBe(hash);
+    expect(page.get('[role=status]').text()).toContain('IDEAS is off. Switch on Project map');
 });

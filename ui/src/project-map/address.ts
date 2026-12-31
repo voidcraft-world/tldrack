@@ -44,3 +44,15 @@ export function map_hash(address: MapAddress): string {
 export function open_map(address: MapAddress = PICK_PROJECT): boolean {
     return open_map_window(() => map_hash(address));
 }
+
+export function idea_hash(project: string, id?: string): string {
+    return '#ideas/' + project + (id ? '/' + id : '');
+}
+
+/** A malformed scoped link stays in IDEAS and never widens to a project or the fix queue. */
+export function idea_in_hash(hash: string) {
+    const [prefix, project, id, ...extra] = hash.split('/');
+    if (prefix !== '#ideas' || !MAP_PROJECT_ID_RE.test(project) || extra.length) return null;
+    if (id !== undefined && (!id.startsWith('idea-') || !MAP_RECORD_ID_RE.test(id))) return null;
+    return { project, id: id ?? null };
+}

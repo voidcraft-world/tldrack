@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { MapRecord, MapSelectReply, SourceRef } from '@tldrack/schemas/project-map.ts';
-import { revision_status, select_result, stale_source } from './selection.ts';
+import { revision_status, select_result, stale_source } from './evidence.ts';
 
 const props = defineProps<{ record: MapRecord; page: MapSelectReply; records?: MapRecord[]; checked: ReadonlyMap<string, SourceRef> }>();
 defineEmits<{ inspect: [source: SourceRef, event: MouseEvent]; select: [id: string] }>();

@@ -446,3 +446,27 @@ def test_a_project_that_lost_its_repository_takes_no_idea_and_keeps_those_it_has
     world.refused("unplaced", world.keep(boats, press="press-0900"), headers=OPERATOR)
     world.rows = served
     assert world.ideas(boats) == [said]
+
+
+def test_edit_changes_only_named_fields_and_does_not_decide_or_restore_purged_words(world, boats):
+    draft = world.propose(boats, **WORDS)["idea"]
+    edit = {
+        "op": "edit",
+        "project": boats,
+        "idea": draft["id"],
+        "if_rev": draft["rev"],
+        "press": "press-edit",
+        "changes": {"title": "Wax or varnish?", "owner": None, "test": "Try both."},
+    }
+    world.refused("not_operator", edit, headers=PAGE)
+    world.refused("invalid", {**edit, "changes": {"origin": None}}, headers=OPERATOR)
+    kept = world.operate(edit)["idea"]
+    assert (kept["state"], kept["title"], kept["owner"], kept["actor"]) == ("proposed", "Wax or varnish?", None, THE_OPERATOR)
+    assert world.operate(edit) == {"replayed": True, "idea": kept, "ok": True}
+    assert world.refused("stale_rev", {**edit, "press": "press-stale"}, headers=OPERATOR)["current"] == kept
+    parked = world.decide(kept, "park", revisit="Next week.")
+    world.map.store.purge_quotes(boats)
+    after = world.operate({**edit, "press": "press-again", "if_rev": parked["rev"], "changes": {"owner": "Team"}})["idea"]
+    assert (after["state"], after["reason"], after["revisit"]) == ("parked", WHY["park"], "Next week.")
+    assert (after["detail"], after["test"], after["owner"]) == (None, "Try both.", "Team")
+    assert [row["rev"] for row in world.history(draft)] == [after["rev"], parked["rev"], kept["rev"], draft["rev"]]

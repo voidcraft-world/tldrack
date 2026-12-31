@@ -146,6 +146,7 @@ MAP_OPS: Mapping[str, str] = MappingProxyType(
         "pin": "operator",
         "propose": "session",
         "decide": "operator",
+        "edit": "operator",
     }
 )
 MAP_ABSENT_STATES = ("elsewhere", "missing", "unavailable")
@@ -416,6 +417,23 @@ class KeepRequest(TypedDict):
     evidence: list[str]
 
 
+class IdeaChanges(TypedDict, total=False):
+    title: str
+    detail: str | None
+    test: str | None
+    owner: str | None
+    revisit: str | None
+
+
+class EditRequest(TypedDict):
+    op: str
+    press: str
+    project: str
+    idea: str
+    if_rev: int
+    changes: IdeaChanges
+
+
 class DecideRequest(TypedDict):
     op: str
     press: str
@@ -442,6 +460,7 @@ Request = (
     | HistoryRequest
     | SearchRequest
     | KeepRequest
+    | EditRequest
     | DecideRequest
 )
 
@@ -673,6 +692,8 @@ def check_request(value: object) -> Request:
         if "before" in asked:
             _rev(f"{at}.before", asked["before"])
         return cast(HistoryRequest, asked)
+    if op == "edit":
+        return _edit(at, said)
     return _decide(at, said) if op == "decide" else _keep(at, said)
 
 
@@ -717,6 +738,23 @@ def _keep(at: str, value: object) -> KeepRequest:
     _maybe(f"{at}.revisit", asked["revisit"], _words)
     _evidence(f"{at}.evidence", asked["evidence"])
     return cast(KeepRequest, asked)
+
+
+def _edit(at: str, value: object) -> EditRequest:
+    asked = _fields(at, value, EditRequest)
+    _match(f"{at}.press", asked["press"], FINDING_SUBMISSION_ID_RE)
+    _match(f"{at}.project", asked["project"], MAP_PROJECT_ID_RE)
+    _record_id(f"{at}.idea", asked["idea"], "idea")
+    _rev(f"{at}.if_rev", asked["if_rev"])
+    path = f"{at}.changes"
+    changes = _fields(path, asked["changes"], IdeaChanges, optional=tuple(IdeaChanges.__annotations__))
+    if not changes:
+        raise MapInvalid(path, "needs a field to edit")
+    if "title" in changes:
+        _line(f"{path}.title", changes["title"], MAP_LINE_MAX)
+    _idea_fields(path, {"detail": None, "test": None, "owner": None, "origin": None, **changes})
+    _maybe(f"{path}.revisit", changes.get("revisit"), _words)
+    return cast(EditRequest, asked)
 
 
 def _decide(at: str, value: object) -> DecideRequest:
@@ -1196,6 +1234,7 @@ _REPLIES: Mapping[str, Callable[[object], object]] = MappingProxyType(
         "pin": check_idea_reply,
         "propose": check_idea_reply,
         "decide": check_idea_reply,
+        "edit": check_idea_reply,
     }
 )
 

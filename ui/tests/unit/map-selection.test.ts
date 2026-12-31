@@ -5,7 +5,8 @@ import { map_runs_reply_schema, map_select_reply_schema } from '@tldrack/schemas
 import fixture from '../../../schemas/tests/fixtures/project-map.json' with { type: 'json' };
 import { set_bridge_origin } from '../../src/config/bridge-origin.ts';
 import { map_call, MapFailure } from '../../src/project-map/client.ts';
-import { load_map, read_source, revision_status, select_result } from '../../src/project-map/selection.ts';
+import { load_map } from '../../src/project-map/selection.ts';
+import { read_source, revision_status, select_result } from '../../src/project-map/evidence.ts';
 
 set_bridge_origin('https://bridge.test');
 const exchange = fixture.exchange.filter(({ status }) => status === 200);
@@ -133,4 +134,11 @@ test('an operator refusal at the secret endpoint sends no map request', async (t
     await assert.rejects(map_call({ op: 'enrolled' }, signal), { code: 'not_operator' });
     assert.equal(calls.length, 1);
     assert.equal(calls[0].body, undefined);
+});
+
+test('an idea cites its origin even when the pinned result is its only other evidence', () => {
+    const idea = first.records.find((record) => record.kind === 'idea')!;
+    if (idea.kind !== 'idea') throw new Error('expected an idea');
+    const card = select_result({ ...idea, origin: source.id, evidence: [report.id] }, first);
+    assert.deepEqual(card.sources.map(({ id }) => id), [report.id, source.id]);
 });
