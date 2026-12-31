@@ -377,8 +377,8 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "Project map",
         "Experimental. What a project's finished LEAD runs led to, who decided what, and which questions are open. It covers only the "
         "repositories that you enroll, each with a switch of its own.",
-        "Nothing until you open it. A run is read when somebody opens it on the map, and what it was read as is kept in the rack's "
-        "database.",
+        "In enabled projects the rack asks workers for a result card and asks other sessions for one if a turn reaches 20 tool calls. "
+        "The rack stores submitted cards and the runs you open on the map in its database.",
         "The map says that it is off, for you and for every session, and no run is read for it. What was kept stays on disk for "
         "when it is back on.",
         lite=True,

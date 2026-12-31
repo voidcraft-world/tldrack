@@ -17,6 +17,7 @@ const plan_area = computed(() => props.page.coverage.find(({ kind }) => kind ===
         <strong v-else-if="record.kind !== 'result'">{{ record.kind }} · {{ record.state }}</strong>
         <h2>{{ record.title }}</h2>
         <div v-if="record.kind === 'result'">
+            <p v-if="record.card">Turn card · {{ record.card.standing }}</p>
             <p v-if="stale" class="conflict">Stale evidence · check the changed source before relying on this result.</p>
             <h3>Outcome</h3>
             <p>
@@ -34,11 +35,17 @@ const plan_area = computed(() => props.page.coverage.find(({ kind }) => kind ===
             </div>
             <p v-if="record.reason">Reason given · {{ record.reason }}</p>
             <h3>How</h3>
-            <p>Unknown · no method recorded</p>
+            <p>{{ record.card?.how ?? 'Unknown · no method recorded' }}</p>
             <h3>Weakest point</h3>
             <p>{{ record.limits ?? 'Unknown · no limits recorded' }}</p>
             <h3>Next decision</h3>
-            <p v-if="!card.next.length">Unknown · no linked question</p>
+            <template v-if="record.card?.next">
+                <p>{{ record.card.next.decision }}</p>
+                <p v-if="record.card.next.changes">What would change · {{ record.card.next.changes }}</p>
+                <p v-if="record.card.next.unless">Stop if · {{ record.card.next.unless }}</p>
+            </template>
+            <p v-else-if="record.card">Nothing left to decide.</p>
+            <p v-else-if="!card.next.length">Unknown · no linked question</p>
             <template v-for="{ id, edge, other } in card.next" :key="edge.id">
                 <button v-if="other && other.kind !== 'result'" @click="$emit('select', id)">
                     {{ edge.standing }} · {{ other.kind }} · {{ other.state }} · {{ other.title }}

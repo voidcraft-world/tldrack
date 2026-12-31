@@ -4,6 +4,7 @@ import { map_projects_reply_schema, map_select_reply_schema } from '@tldrack/sch
 import fixture from '../../../schemas/tests/fixtures/project-map.json';
 import { LocalAccessBlocked } from '../../src/engine/terminal/local-network-gate.ts';
 import { map_hash, PICK_PROJECT, type MapAddress } from '../../src/project-map/address.ts';
+import ResultCard from '../../src/project-map/ResultCard.vue';
 import ProjectMapPage from '../../src/project-map/ProjectMapPage.vue';
 
 /** The replies the exchange has to an op, whatever steps stand before them. */
@@ -242,6 +243,22 @@ const sample = replies('select')
 const report = sample.records.find((item) => item.kind === 'result' && item.proof.kind === 'report')!;
 const merge = sample.records.find((item) => item.kind === 'result' && item.proof.kind === 'merge')!;
 const hostile = '<img src=x onerror=alert(1)> [open](javascript:alert(2))';
+
+test('a turn card distinguishes no next decision from an unknown one and keeps its words inert', async () => {
+    if (report.kind !== 'result') throw new Error('Missing report');
+    const next = { decision: 'Try a larger sail?', changes: 'Choose a hull', unless: 'The deck leaks' };
+    const card = { standing: 'provisional' as const, how: hostile, next };
+    const record = { ...report, card, limits: 'Only in calm water' };
+    const view = mount(ResultCard, { props: { record, page: sample, checked: new Map() } });
+    for (const text of [hostile, record.limits, ...Object.values(next), card.standing]) expect(view.text()).toContain(text);
+    expect(view.find('img, a').exists()).toBe(false);
+    await view.setProps({ record: { ...record, card: { ...card, standing: 'settled', next: null } } });
+    expect(view.text()).toContain('Nothing left to decide');
+    expect(view.text()).not.toContain(next.decision);
+    await view.setProps({ record: { ...record, card: null } });
+    expect(view.text()).toContain('no method recorded');
+    expect(view.text()).not.toContain('Nothing left to decide');
+});
 
 async function open_card(record: typeof report) {
     HTMLDialogElement.prototype.showModal = vi.fn();

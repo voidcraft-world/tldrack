@@ -364,6 +364,7 @@ from tldrack.profiles import (
     resolve_profiles_path,
 )
 from tldrack.project_map.access import Caller as MapCaller
+from tldrack.project_map.card_prompt import CardPrompts
 from tldrack.project_map.card_routes import CardRoutes
 from tldrack.project_map.cards import MAP_CARD_ROUTE
 from tldrack.project_map.ops import MapRack
@@ -3472,13 +3473,15 @@ def build_status_handler(
         running=lambda session: asks.turn_state(store.get(session)) in ("busy", "attention"),
     )
 
-    # The project map (project_map/routes.py). It is asked by a request and by nothing else: no timer, hook or snapshot knows it.
+    # The project map (project_map/routes.py). Only a request or a prompt asks it, never a timer or snapshot.
     map_routes: MapRoutes | None = None
     card_routes: CardRoutes | None = None
+    card_prompts: CardPrompts | None = None
     if rack_db is not None and plans is not None:
         map_store = MapStore(rack_db, lambda: lead_service.served_repositories() if lead_service is not None else None)
         map_rack = MapRack(map_store, LeadRuns(rack_db), plans, on=lambda: switches.on(PROJECT_MAP))
         map_routes = MapRoutes(map_rack, log=lambda message: click.echo(message, err=True))
+        card_prompts = CardPrompts(map_rack)
         card_routes = CardRoutes(map_rack, log=lambda message: click.echo(message, err=True))
 
     if decision_inbox is not None:
@@ -3541,6 +3544,7 @@ def build_status_handler(
                 on_shown=lead_changed,
                 log=lambda message: click.echo(message, err=True),
                 plan_for_path=plans.plan_for_path if plans is not None else (lambda path: None),
+                result_hint=card_prompts.worker if card_prompts is not None else (lambda run, kind: None),
                 lessons_for=step_lessons.shown if step_lessons is not None else (lambda run, step: []),
                 lesson_wrong=lesson_wrong,
             ),
@@ -6846,6 +6850,23 @@ def build_status_handler(
                     work_trees.forget(session)  # nor anywhere it worked (work_trees.py)
             elif user_ended(event, payload) and work_trees is not None:
                 work_trees.forget(session)
+            # Claude's cwd follows EnterWorktree / `/cd`. Codex local-tool hooks
+            # instead report the execution directory, while its turn hooks report
+            # the launch directory. Letting Stop overwrite the last tool's cwd made
+            # a Codex session's worktree island disappear when it finished answering.
+            # Keep that location across turns; a tool or SessionStart can move it,
+            # and SessionEnd hands it back to tmux (snapshot.apply_hook_cwds).
+            cwd: object = KEEP
+            if event == "SessionEnd":
+                cwd = None
+            elif isinstance(payload.get("cwd"), str) and payload["cwd"]:
+                codex_turn = (
+                    event in ("Stop", "UserPromptSubmit", "Interrupt")
+                    and profiles is not None
+                    and profiles.profile_for_path(transcript_path, kind="codex") is not None
+                )
+                if not (codex_turn and store.get(session).get("cwd")):
+                    cwd = payload["cwd"]
             # The mission and a LEAD's role ride back as this hook's answer (missions.py § DELIVERED BY THE HOOK).
             hook_contexts: list[str | None] = []
             if operator_tasks is not None and event in ("SessionStart", "SessionEnd"):
@@ -6859,14 +6880,21 @@ def build_status_handler(
                 if lead_service is not None and answerable:  # the role survives /compact (lead/brief.py)
                     hook_contexts.append(lead_service.hook_prompt(session))
                 if (
-                    operator_tasks is not None
-                    and pane_resolved
+                    pane_resolved
                     and conversation
                     and not antigravity
                     and not is_subagent_hook(payload)
+                    and (operator_tasks is not None or card_prompts is not None)
                     and (lead_service is None or lead_service.role_of(session) is None)
                 ):
-                    hook_contexts.append(operator_tasks.hint(session, conversation))
+                    if operator_tasks is not None:
+                        hook_contexts.append(operator_tasks.hint(session, conversation))
+                    # A first worker message can precede the watcher's first sighting of the role.
+                    if card_prompts is not None and origin not in ("peer", "task") and switches.on(PROJECT_MAP):
+                        directory = store.get(session).get("cwd") if cwd is KEEP else cwd
+                        hook_contexts.append(
+                            card_prompts.ordinary(conversation, payload, directory, transcripts.turn_opening(session))
+                        )
                 # Where a bug outside the task goes (memory_cli.py `FINDING_CUE`): every role and both clients, whatever
                 # the script runner's opt-in, while Shared memory is on and this answer reaches the agent. The switch is
                 # asked before the cue counts as said, so switching it on mid-conversation still tells it.
@@ -6912,23 +6940,6 @@ def build_status_handler(
                 profile_hint = None
             elif profiles is not None:
                 profile_hint = profiles.profile_for_path(transcript_path) or KEEP
-            # Claude's cwd follows EnterWorktree / `/cd`. Codex local-tool hooks
-            # instead report the execution directory, while its turn hooks report
-            # the launch directory. Letting Stop overwrite the last tool's cwd made
-            # a Codex session's worktree island disappear when it finished answering.
-            # Keep that location across turns; a tool or SessionStart can move it,
-            # and SessionEnd hands it back to tmux (snapshot.apply_hook_cwds).
-            cwd: object = KEEP
-            if event == "SessionEnd":
-                cwd = None
-            elif isinstance(payload.get("cwd"), str) and payload["cwd"]:
-                codex_turn = (
-                    event in ("Stop", "UserPromptSubmit", "Interrupt")
-                    and profiles is not None
-                    and profiles.profile_for_path(transcript_path, kind="codex") is not None
-                )
-                if not (codex_turn and store.get(session).get("cwd")):
-                    cwd = payload["cwd"]
             # A new turn (or a new/ended session) voids Laya's last verdict.
             clears_open_work = state == "busy" or event in ("SessionStart", "SessionEnd")
             previous = store.set(
