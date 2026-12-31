@@ -1,7 +1,7 @@
 """What a reader sees of one project: its runs, what a selection shows, one source, the history of a record, and a search.
 
 A RUN IS READ WHEN SOMEBODY OPENS IT, and by nothing else: no timer, no poll and no end of a run leads here. The first page of a
-`select`, and a `source`, read the run that the selected thing is of, as it is now, and put what is new in the project's store.
+`select` or `tree`, and a `source`, read the run that the selected thing is of, as it is now, and put what is new in the project's store.
 A run that was read before and has not changed adds nothing. A further page, a view of the past, a history and a search read what
 the store holds. So does everything about a thing that no run holds. An idea is of no run, but where it was found is: that one is read,
 so that an idea whose proof is gone says so.
@@ -120,7 +120,7 @@ def _runs(call: MapCall, asked: wire.RunsRequest) -> wire.RunsReply:
 # ── A selection ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 
-def _select(call: MapCall, asked: wire.SelectRequest) -> wire.SelectReply:
+def select_page(call: MapCall, asked: wire.SelectRequest) -> wire.SelectReply:
     project, ref, known_at = call.project, asked["ref"], asked["known_at"]
     first = ref is not None and known_at is None and "rev" not in asked
     opened = open_run(call, cast(str, ref)) if first else None
@@ -302,4 +302,4 @@ def _unread(call: MapCall, view: MapView, runs: list[IndexedRun]) -> int:
     return len(sources) - sum(len(view.items(part)) for part in in_batches(sources, wire.MAP_REPLY_MAX))
 
 
-OPS = wire_ops({"runs": _runs, "select": _select, "source": _source, "history": _history, "search": _search})
+OPS = wire_ops({"runs": _runs, "select": select_page, "source": _source, "history": _history, "search": _search})

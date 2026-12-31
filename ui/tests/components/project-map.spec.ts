@@ -273,6 +273,7 @@ test('a report has limits, a conflicting claim and inert selectable proof, and B
     const opener = card.get('.citation button');
     (opener.element as HTMLElement).focus();
     await opener.trigger('click');
+    await vi.dynamicImportSettled();
     await flushPromises();
     const drawer = page.get('dialog');
     expect(drawer.get('pre').text()).toBe(hostile);
@@ -290,6 +291,7 @@ test('a verified change links to the matching head, a missing plan stays missing
     expect(page.text()).toContain('effect was not recorded');
     const citations = page.findAll('.citation button');
     await citations[0].trigger('click');
+    await vi.dynamicImportSettled();
     await flushPromises();
     expect(page.get('dialog a').attributes('rel')).toBe('noopener noreferrer');
     expect(page.get('dialog a').attributes('href')).toBe(merge.kind === 'result' && merge.proof.kind === 'merge' && merge.proof.pr);
@@ -354,6 +356,7 @@ test('source failures keep the same card and index in place and Retry only reads
         .mockResolvedValueOnce(Response.json({ error: hostile }, { status: 500 }))
         .mockRejectedValueOnce(new DOMException(hostile, 'TimeoutError'));
     await opener.trigger('click');
+    await vi.dynamicImportSettled();
     await flushPromises();
     for (const message of ['could not be found', 'could not show this source', 'timed out']) {
         const drawer = page.get('dialog');
@@ -390,6 +393,7 @@ test.each([
             Response.json({ ok: false, code, error: hostile, ...(code === 'unplaced' && { reason: 'moved' }) }, { status })
         );
     await page.get('.citation button').trigger('click');
+    await vi.dynamicImportSettled();
     await flushPromises();
     expect(page.get('dialog [role=alert]').text()).toContain('Could not reach');
     await page.get('dialog [role=alert] + button').trigger('click');
@@ -397,4 +401,57 @@ test.each([
     expect(page.text()).toContain(message);
     expect(page.find('dialog, article, select, #map-runs').exists()).toBe(false);
     for (const word of [report.title, projects[0].label, hostile]) expect(page.text()).not.toContain(word);
+});
+
+test('the path keeps the card revision, distinguishes incomplete coverage and restores focus through both Back actions', async () => {
+    const page = await open_card(report);
+    const selection = { project, ref: report.id, known_at: null };
+    const branches = sample.records.filter((r) => r.kind !== 'result').map((r) => {
+        const settled = r.kind === 'decision' && r.state === 'answered';
+        return { id: r.id, status: settled ? 'settled' : 'unknown', grounds: settled ? [r.id] : [] };
+    });
+    const fetches = vi.mocked(globalThis.fetch).mockResolvedValueOnce(
+        Response.json({ page: { ...sample, selection, next_before: null }, branches })
+    );
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    await page.get('[aria-label=Selection] > button').trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(JSON.parse(String(fetches.mock.calls.at(-1)![1]?.body))).toEqual({ op: 'tree', ...selection, rev: sample.rev });
+    const path = page.get('.trace');
+    expect(path.get('.coverage').text()).toContain('decision · partial older unread');
+    expect(path.get('.selected').text()).toContain(report.title);
+    expect(path.get('.lane-3').text()).toContain('Status unknown');
+    const rows = path.findAll('.event');
+    expect(document.activeElement).toBe(rows[0].element);
+    await rows[0].trigger('keydown', { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(rows[1].element);
+    await rows[1].trigger('keydown', { key: 'ArrowRight' });
+    expect(path.get('.details').text()).toContain('There is one machine.');
+    await rows[1].trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(page.get('dialog pre').text()).toBe(hostile);
+    await page.get('dialog').trigger('cancel');
+    await vi.waitFor(() => expect(page.find('dialog').exists()).toBe(false));
+    await vi.waitFor(() => expect(document.activeElement).toBe(rows[1].element));
+    expect(path.find('.details').exists()).toBe(true);
+    await rows[1].trigger('keydown', { key: 'Escape' });
+    expect(path.find('.details').exists()).toBe(false);
+    await rows[1].trigger('keydown', { key: 'Escape' });
+    await vi.waitFor(() => expect(page.find('article').exists()).toBe(true));
+    expect(scroll).toHaveBeenCalledWith(0, 0);
+    expect(document.activeElement).toBe(page.get('[aria-label=Selection] > button').element);
+    expect(location.hash).toBe(map_hash(selection));
+});
+
+test('a different time or revision cannot replace a card with an unrelated path', async () => {
+    const page = await open_card(report);
+    const fetches = vi.mocked(globalThis.fetch);
+    fetches.mockResolvedValueOnce(Response.json(replies('tree')[0]));
+    await page.get('[aria-label=Selection] > button').trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(page.text()).toContain('Cannot read the map');
+    expect(page.find('.trace, article, #map-runs').exists()).toBe(false);
 });

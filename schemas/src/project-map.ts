@@ -560,6 +560,8 @@ export const map_runs_request_schema = z.strictObject({ op: z.literal('runs'), .
 export const map_select_request_schema = z
   .strictObject({ op: z.literal('select'), ...map_selection_schema.shape, limit: limit_schema, rev: rev_schema.optional(), before: rev_schema.optional() })
   .refine(({ rev, before }) => before === undefined || (rev !== undefined && before <= rev), { path: ['before'], message: 'a further page is of the revision of the first' });
+/** Trace one result at the same time and, from a card, the same revision. */
+export const map_tree_request_schema = z.strictObject({ op: z.literal('tree'), ...map_selection_schema.shape, ref: of_kind('result'), rev: rev_schema.optional() });
 /** One source, to check what it says. */
 export const map_source_request_schema = z.strictObject({ op: z.literal('source'), ...project_of, source: map_source_id_schema });
 /** One record as it stood at each revision, newest first. */
@@ -618,6 +620,7 @@ export const MAP_OPS = {
   reconcile: 'operator',
   runs: 'reader',
   select: 'reader',
+  tree: 'reader',
   source: 'reader',
   history: 'reader',
   search: 'reader',
@@ -634,6 +637,7 @@ export const map_request_schema = z.discriminatedUnion('op', [
   map_reconcile_request_schema,
   map_runs_request_schema,
   map_select_request_schema,
+  map_tree_request_schema,
   map_source_request_schema,
   map_history_request_schema,
   map_search_request_schema,
@@ -819,6 +823,55 @@ export const map_select_reply_schema = select_reply_schema.superRefine((reply, c
   if (wrong !== null) ctx.addIssue({ code: 'custom', path: wrong.path, message: wrong.message });
 });
 
+/** A tree includes the bounded selection across page boundaries. Only side branches need a standing and grounds. */
+export const map_tree_branch_schema = z.strictObject({
+  id: map_record_id_schema,
+  status: z.enum(['settled', 'parked', 'declined', 'open', 'unknown']),
+  grounds: list_schema(map_record_id_schema),
+});
+export type MapTreeBranch = z.infer<typeof map_tree_branch_schema>;
+
+export function map_event_order(a: MapRecord, b: MapRecord): number {
+  return (a.effective_at ?? Infinity) - (b.effective_at ?? Infinity) || a.rev - b.rev;
+}
+
+function branch_of(question: Decision | Idea, page: MapSelectReply): MapTreeBranch | null {
+  const { id, state } = question;
+  if (state === 'answered' && !map_can_settle(question)) return null;
+  if (state === 'parked' || state === 'declined') return { id, status: state, grounds: [id] };
+  const status = map_question_standing(question, page);
+  if (status === 'dropped') return null;
+  const closing = new Set(page.edges.filter((e) => e.to_id === id && e.relation === 'settles' && e.standing !== 'suggested').map((e) => e.from_id));
+  if (status === 'open' && question.kind === 'decision' && page.absent.some((item) => closing.has(item.id))) return { id, status: 'unknown', grounds: [] };
+  if (status !== 'settled') return { id, status, grounds: [] };
+  const grounds = state === 'asked' ? page.records.filter((r) => closing.has(r.id)).sort(map_event_order).map((r) => r.id) : [id];
+  return { id, status, grounds };
+}
+
+const tree_page = select_reply_schema.extend({ records: list_schema(map_record_schema), next_before: z.null() }).superRefine((page, ctx) => {
+  const wrong = select_reply_issue(page);
+  if (wrong) ctx.addIssue({ code: 'custom', ...wrong });
+  if (!page.records.some((record) => record.kind === 'result' && record.id === page.selection.ref))
+    ctx.addIssue({ code: 'custom', path: ['selection', 'ref'], message: 'a result on the path' });
+});
+export const map_tree_reply_schema = z.strictObject({ page: tree_page, branches: list_schema(map_tree_branch_schema) }).superRefine(({ page, branches }, ctx) => {
+  const expected = new Map<string, MapTreeBranch>();
+  for (const record of page.records) {
+    const branch = record.kind === 'result' ? null : branch_of(record, page);
+    if (branch) expected.set(branch.id, branch);
+  }
+  for (const [i, { id, status, grounds }] of branches.entries()) {
+    const branch = expected.get(id);
+    if (branch?.status !== status || branch.grounds.length !== grounds.length || grounds.some((ref, j) => ref !== branch.grounds[j])) {
+      ctx.addIssue({ code: 'custom', path: ['branches', i], message: 'a unique branch with its checked standing and grounds' });
+      return;
+    }
+    expected.delete(id);
+  }
+  if (expected.size) ctx.addIssue({ code: 'custom', path: ['branches'], message: 'every branch' });
+});
+export type MapTreeReply = z.infer<typeof map_tree_reply_schema>;
+
 /** 200 for `source`. The excerpt is the source's own words, and null when it was not read. `cut`: there is more. */
 export const map_source_reply_schema = z
   .strictObject({ project: map_project_schema, source: map_source_schema, excerpt: z.strictObject({ text: text_schema(MAP_EXCERPT_MAX), cut: z.boolean() }).nullable() })
@@ -883,6 +936,7 @@ export const map_reply_schemas = {
   reconcile: map_settings_reply_schema,
   runs: map_runs_reply_schema,
   select: map_select_reply_schema,
+  tree: map_tree_reply_schema,
   source: map_source_reply_schema,
   history: map_history_reply_schema,
   search: map_search_reply_schema,
