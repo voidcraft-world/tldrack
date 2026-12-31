@@ -257,6 +257,7 @@
       "/script-runs/end",
       "/script-runs/trace",
       "/turn/quiet",
+      "/turn/result",
       "/map",
       "/playbook/draft",
       "/playbook/step",

@@ -20,7 +20,7 @@ A SEARCH LOOKS THROUGH THE RECORDS, page by page, and says how far it came and h
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -85,6 +85,21 @@ def open_run(call: MapCall, ref: str) -> Opened | None:
                 raise
             return Opened(read, links, refused)
     return Opened(read, links, None)
+
+
+def have_refs(call: MapCall, refs: Iterable[str | None]) -> None:
+    """Have each thing that a new record names in the project's store. A run that one of them is of is read then, like one that
+    somebody opens. What no run of the project has is `unknown_ref`. The switch is asked again after the last read."""
+    store, project = call.rack.store, call.project.id
+    wanted = [ref for ref in refs if ref is not None]
+    held = store.read_as_of(project).items(wanted)
+    for ref in wanted:
+        if ref in held:
+            continue
+        opened = open_run(call, ref)
+        if ref not in store.read_as_of(project).items([ref]):
+            raise opened.full if opened is not None and opened.full is not None else MapRefused("unknown_ref", NO_REF)
+    call.check_on()
 
 
 # ── The runs ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -289,10 +304,11 @@ def _said(record: wire.Record) -> str:
     """All that a record says in words, as a search compares it."""
     item = cast("dict[str, Any]", record)
     scope = item["scope"] or {"paths": [], "conditions": None}
+    card = item.get("card") or {}
+    after = card.get("next") or {}
     names = ("title", "detail", "answer", "outcome", "limits", "test", "owner", "reason", "revisit")
-    return "\n".join(
-        part for part in (*(item.get(name) for name in names), scope["conditions"], *scope["paths"]) if part
-    ).casefold()
+    said = (*(item.get(name) for name in names), card.get("how"), *after.values(), scope["conditions"], *scope["paths"])
+    return "\n".join(part for part in said if part).casefold()
 
 
 def _unread(call: MapCall, view: MapView, runs: list[IndexedRun]) -> int:

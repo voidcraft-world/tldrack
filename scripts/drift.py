@@ -192,12 +192,12 @@ PARSED_KEYS: dict[str, str | None] = {
     "task_subject": "str",  # tasks.py
     "task_description": "str",  # tasks.py
     "model": "str",  # main.py: a payload's own model, when no transcript is allowlisted
-    "turn_id": "str",  # codex_rollout.py
+    "turn_id": "str",  # codex_rollout.py, turn_witness.py
+    "prompt_id": "str",  # turn_witness.py: Claude's, since 2.1.336, from UserPromptSubmit on
 }
 #: Keys a CLI sends that no parser reads, each measured on a real turn: known, so not drift.
 KNOWN_EXTRAS = frozenset(
     {
-        "prompt_id",  # claude 2.1.336, from UserPromptSubmit on
         "effort",  # claude 2.1.336, Stop
         "stop_hook_active",  # claude 2.1.336, Stop
         "last_assistant_message",  # claude 2.1.336, Stop: the transcript is what the bridge reads

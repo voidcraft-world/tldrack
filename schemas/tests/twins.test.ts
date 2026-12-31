@@ -17,6 +17,7 @@ import { DEFAULT_CARD_REPO, GITHUB_REPO, KEV_FINALIST_NAME, KEV_FINGERPRINT, KEV
 import * as lead from '../src/lead.ts';
 import * as fixes from '../src/fixes.ts';
 import * as lessons from '../src/lessons.ts';
+import * as map_cards from '../src/map-cards.ts';
 import { NEXT_STEP_ACTIONS } from '../src/next-step.ts';
 import { PLAN_ASK_ABOUT_MAX, PLAN_ID, PLAN_KEY } from '../src/plan.ts';
 import { ENV_PREFIX, LEASE_SCHEDULED_ENV, LEGACY_ENV_PREFIX } from '../src/resource-lease.ts';
@@ -447,6 +448,8 @@ describe('the Python twins', () => {
       ReportProof: project_map.map_report_proof_schema,
       MergeProof: project_map.map_merge_proof_schema,
       ClaimProof: project_map.map_claim_proof_schema,
+      CardNext: project_map.map_card_next_schema,
+      Card: project_map.map_card_schema,
       Result: project_map.map_result_schema,
       Decision: project_map.map_decision_schema,
       Idea: project_map.map_idea_schema,
@@ -508,6 +511,21 @@ describe('the Python twins', () => {
       ReturnReply: map_return.map_return_reply_schema,
       MovedReply: map_return.map_moved_reply_schema,
       Current: map_return.map_return_current_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+  });
+
+  it('map cards: bridge/tldrack/project_map/cards.py bounds, words and fields', () => {
+    const wire = python('bridge/tldrack/project_map/cards.py');
+    assert.equal(string(wire, 'MAP_CARD_ROUTE'), map_cards.MAP_CARD_ROUTE);
+    assert.equal(integer(wire, 'MAP_CARD_EVIDENCE_MAX'), map_cards.MAP_CARD_EVIDENCE_MAX);
+    assert.deepEqual(numbers(wire, 'MAP_CARD_REFUSALS'), map_cards.MAP_CARD_REFUSALS);
+    const shapes = {
+      CardWrite: map_cards.map_card_write_schema,
+      CardReceipt: map_cards.map_card_receipt_schema,
+      CardError: map_cards.map_card_error_schema,
+      CardRequest: map_cards.map_card_request_schema,
+      CardReply: map_cards.map_card_reply_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
   });

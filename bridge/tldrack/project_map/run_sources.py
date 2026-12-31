@@ -53,7 +53,9 @@ from tldrack.project_map.wire import (
     MAP_SOURCE_KINDS,
     MAP_TEXT_MAX,
     Coverage,
+    MapInvalid,
     Record,
+    Scope,
     SourceRef,
     check_record,
     check_source,
@@ -154,6 +156,20 @@ def run_records(
     )
 
 
+def work_sources(project: str, run: Mapping[str, Any], step: Mapping[str, Any] | None, now: int) -> list[SourceRef]:
+    """A run, and one step of it, as `run_records` has them, and nothing of what they led to."""
+    reader = _Reader(project, run, now, {})
+    reader.whole()
+    if step is not None:
+        reader.part(step)
+    return list(reader.sources.values())
+
+
+def turn_source(project: str, conversation: str, turn: str, now: int) -> SourceRef:
+    """One turn of a conversation. The bridge saw it run, so it is there. Its words are not looked at."""
+    return _source(project, {"kind": "turn", "conversation": conversation, "turn": turn}, "The turn that wrote a card", now, None)
+
+
 def has_result(step: Mapping[str, Any]) -> bool:
     """Whether a run's step has a result (module note)."""
     return step["state"] == "closed" or merge_proof(step) is not None
@@ -204,6 +220,14 @@ def shown_words(text: object) -> str | None:
     """`text` as any other text of the wire, or None when nothing is left."""
     words = cleaned(text)
     return (words if len(words) <= MAP_TEXT_MAX else words[: MAP_TEXT_MAX - 1] + "…") or None
+
+
+def shown_scope(scope: Scope) -> Scope:
+    """A session's scope with no secret in it. A path with a part taken out names another file, so it is refused and not changed."""
+    if any(cleaned(path) != path for path in scope["paths"]):
+        raise MapInvalid("request.scope.paths", "has no secret in it")
+    conditions = scope["conditions"]
+    return {**scope, "conditions": (shown_words(conditions) or NOTHING_SHOWN) if conditions is not None else None}
 
 
 def cleaned(text: object) -> str:
@@ -271,16 +295,22 @@ class _Reader:
         self.records: list[dict[str, Any]] = []
 
     def read(self, steps: Sequence[Mapping[str, Any]], decisions: Iterable[Mapping[str, Any]]) -> None:
-        run_id, started = self.run["id"], self._second(self.run["created_at"])
-        self._keep({"kind": "run", "run": run_id}, shown_line(self.run["title"], f"Run {run_id}"), started)
+        self.whole()
         for step in steps:
-            self._keep(self._of("step", step), self._title(step), None)
+            self.part(step)
             if kind_token(step["kind"]) == "report":
                 self._report(step)
             else:
                 self._change(step)
         for decision in decisions:
             self._decision(decision)
+
+    def whole(self) -> None:
+        run_id, started = self.run["id"], self._second(self.run["created_at"])
+        self._keep({"kind": "run", "run": run_id}, shown_line(self.run["title"], f"Run {run_id}"), started)
+
+    def part(self, step: Mapping[str, Any]) -> None:
+        self._keep(self._of("step", step), self._title(step), None)
 
     def looked(self, kind: str) -> Coverage:
         if kind in ("turn", "file"):
