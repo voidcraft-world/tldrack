@@ -6,6 +6,9 @@ keeps its parent's last label so a closed parent remains intelligible.
 The optional purpose identifies a dedicated launch before its first turn.
 It belongs to that session alone, never to its children or to an existing
 session that happens to be asked to do the same work.
+`lesson` marks a session that was started to work on a lesson, and every session that
+one starts: what they say may not reach the project map (project_map/access.py). The
+snapshot leaves it out, so no other session learns of it there.
 """
 
 from __future__ import annotations
@@ -21,6 +24,8 @@ LINEAGE_OPTION = "@vc_lineage"
 #: `describe`: the session DESCRIBE IT or ASK started, until its draft arrives. `playbook` beside it names the one ASK was pressed
 #: on, and stays (playbooks/writers.py).
 PURPOSES = ("plan", "fix", "skill", "playbook", "describe")
+#: The module note says what it marks. lessons/session.py and fixes/engine.py stamp it.
+LESSON_STAMP = "lesson"
 _lock = threading.Lock()
 _name = re.compile(r"[A-Za-z0-9_-]{1,200}")
 _playbook = re.compile(r"P-[0-9a-f]{8}")
@@ -40,6 +45,8 @@ def clean_lineage(raw: object) -> dict | None:
     out = {"id": raw["id"]}
     if raw.get("purpose") in PURPOSES:
         out["purpose"] = raw["purpose"]
+    if raw.get(LESSON_STAMP) is True:
+        out[LESSON_STAMP] = True
     about = raw.get("playbook")
     if isinstance(about, str) and _playbook.fullmatch(about):
         out["playbook"] = about
@@ -94,4 +101,5 @@ def prepare_lineage(parent_session: object = None) -> dict:
                     raise ValueError("could not record parent session identity")
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ValueError("could not resolve parent session") from exc
-    return {**child, "parent_id": parent["id"], "parent_name": parent_session}
+    kept = {LESSON_STAMP: True} if LESSON_STAMP in parent else {}
+    return {**child, **kept, "parent_id": parent["id"], "parent_name": parent_session}

@@ -500,6 +500,7 @@ def test_while_it_is_off_nothing_is_opened_for_any_op(world, boats, monkeypatch)
         {"op": "select", "project": boats, "ref": world.run_ref(boats), "known_at": None},
         {"op": "source", "project": boats, "source": world.run_ref(boats)},
         {"op": "tree", "project": boats, "ref": "result-" + "0" * 12, "known_at": None},
+        {"op": "tried", "project": boats, "ref": "result-" + "0" * 12, "known_at": None, "rev": 1},
         {"op": "history", "project": boats, "record": "result-" + "0" * 12},
         {"op": "card", "project": boats, "card": "result-" + "0" * 12},
         search(boats, "way"),

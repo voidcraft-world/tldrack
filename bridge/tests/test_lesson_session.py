@@ -22,6 +22,7 @@ from tldrack.lessons.cli import MISSING, lesson
 from tldrack.lessons.session import FIRST_PROMPT, MISSING_LOOKS, Rack, SessionReader
 from tldrack.lessons.store import LessonRefused
 from tldrack.lessons.wire import LESSON_ANSWER_MAX_BYTES
+from tldrack.session_lineage import LESSON_STAMP
 
 WAIT = 10.0
 
@@ -43,9 +44,10 @@ class Reading:
         self.thread.start()
         assert self.up.wait(WAIT)
 
-    def _start(self, text: str, lineage: Mapping[str, str], repository: str) -> tuple[int, dict]:
+    def _start(self, text: str, lineage: Mapping[str, object], repository: str) -> tuple[int, dict]:
         assert (text, repository) == (FIRST_PROMPT, PACKET["repository"])
-        self.lineage = lineage["id"]
+        assert lineage[LESSON_STAMP] is True, "the project map keeps nothing that it says"
+        self.lineage = str(lineage["id"])
         return 201, {}
 
     def _live(self) -> Mapping[str, str] | None:

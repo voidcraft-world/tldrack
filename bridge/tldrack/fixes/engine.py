@@ -39,9 +39,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from tldrack.fixes.store import Claimed, FixStore, StoredJob
-from tldrack.fixes.wire import FIX_UNSETTLED
+from tldrack.fixes.wire import FIX_UNSETTLED, fix_is_lesson
 from tldrack.fixes.worktrees import Start
 from tldrack.session_engine import Close, LiveSession, SessionEngine, Sessions, close_while
+from tldrack.session_lineage import LESSON_STAMP
 
 #: Before a job that was held is tried again.
 RETRY_SECONDS = 60.0
@@ -203,7 +204,9 @@ class FixEngine(SessionEngine):
         if now["state"] != "starting":
             self.rack.untell(claimed.session)
             return None  # STOP came first: it gets no session
-        lineage = {"id": claimed.lineage, "purpose": "fix"}
+        lineage: dict[str, object] = {"id": claimed.lineage, "purpose": "fix"}
+        if fix_is_lesson(now["subject"]):
+            lineage[LESSON_STAMP] = True
         try:
             held = self.rack.start(Start(claimed.job, claimed.repository, profile, lineage))
         except Exception as err:  # noqa: BLE001 — whatever it was, the plugin may have been asked
