@@ -2,11 +2,15 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import type { MapRecord, SourceRef } from '@tldrack/schemas/project-map.ts';
 import { DECISIONS_PAGE, PLANS_PAGE } from '../config/pages.ts';
+import { is_local_access_blocked } from '../engine/terminal/local-network-gate.ts';
+import { MapFailure } from './client.ts';
 import { read_source, revision_status } from './selection.ts';
 
 const props = defineProps<{ project: string; id: string; cited?: SourceRef; record: MapRecord | null }>();
-const emit = defineEmits<{ close: []; checked: [source: SourceRef]; failed: [error: unknown] }>();
+const emit = defineEmits<{ close: []; checked: [source: SourceRef]; access_lost: [error: unknown] }>();
 const dialog = ref<HTMLDialogElement>();
+const back = ref<HTMLButtonElement>();
+const failure = ref('');
 const pending = new AbortController();
 const reply = shallowRef<Awaited<ReturnType<typeof read_source>>>();
 const current = computed(() => reply.value?.source);
@@ -23,25 +27,55 @@ const owner = computed(() => {
     return null;
 });
 
-onMounted(async () => {
-    dialog.value?.showModal();
+async function check_source(): Promise<void> {
+    failure.value = '';
     try {
         const result = await read_source(props.project, props.id, props.cited, pending.signal);
         if (pending.signal.aborted) return;
         reply.value = result;
         emit('checked', result.source);
     } catch (error) {
-        if (!pending.signal.aborted) emit('failed', error);
+        if (pending.signal.aborted) return;
+        if (
+            is_local_access_blocked(error) ||
+            (error instanceof MapFailure && ['off', 'unsupported', 'unknown_project', 'unplaced', 'no_session'].includes(error.code))
+        ) {
+            emit('access_lost', error);
+            return;
+        }
+        if (error instanceof MapFailure)
+            failure.value =
+                error.code === 'unknown_ref' ? 'The cited source could not be found.' : 'The bridge could not show this source.';
+        else
+            failure.value =
+                error instanceof DOMException && error.name === 'TimeoutError'
+                    ? 'The source request timed out.'
+                    : 'Could not reach the bridge to read this source.';
     }
+}
+
+function retry(): void {
+    if (!failure.value) return;
+    back.value?.focus();
+    void check_source();
+}
+
+onMounted(() => {
+    dialog.value?.showModal();
+    void check_source();
 });
 onUnmounted(() => pending.abort());
 </script>
 
 <template>
     <dialog ref="dialog" aria-labelledby="source-heading" @cancel.prevent="$emit('close')" @keydown.esc.stop>
-        <button autofocus @click="$emit('close')">← Back to {{ record ? 'result' : 'runs' }} · Esc</button>
+        <button ref="back" autofocus @click="$emit('close')">← Back to {{ record ? 'result' : 'runs' }} · Esc</button>
         <h2 id="source-heading">Source</h2>
-        <p v-if="!current || !cited" role="status">Checking source…</p>
+        <div v-if="failure">
+            <p role="alert">{{ failure }}</p>
+            <button @click="retry">Retry</button>
+        </div>
+        <p v-else-if="!current || !cited" role="status">Checking source…</p>
         <template v-else>
             <strong>{{ current.locator.kind.replace('_', ' ') }} · {{ current.title }}</strong>
             <p>{{ Object.values(current.locator).slice(1).join(' · ') }}</p>
@@ -84,7 +118,7 @@ dialog {
 dialog::backdrop {
     background: rgb(0 0 0 / 55%);
 }
-dialog button {
+dialog > button {
     position: sticky;
     top: 0;
 }

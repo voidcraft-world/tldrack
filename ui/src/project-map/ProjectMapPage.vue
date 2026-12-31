@@ -460,7 +460,7 @@ onUnmounted(() => {
                 :cited="drawer.cited"
                 :record="drawer.cited ? view.record : null"
                 @checked="checked.set($event.id, $event)"
-                @failed="fail"
+                @access_lost="fail"
                 @close="close_drawer"
             >
                 <template #actions="{ source, record }"><slot name="source-actions" :source="source" :record="record" /></template>

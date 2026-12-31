@@ -339,3 +339,62 @@ test('the picker only asks for operator settings on demand, and a stale switch r
     expect(page.text()).not.toContain(hostile);
     expect(fetches).toHaveBeenCalledTimes(4);
 });
+
+test('source failures keep the same card and index in place and Retry only reads the citation', async () => {
+    const page = await open_card(report);
+    const card = page.get('article');
+    const text = card.text();
+    const index = page.get('#map-runs').element;
+    index.scrollTop = 42;
+    const opener = card.get('.citation button');
+    const fetches = vi
+        .mocked(globalThis.fetch)
+        .mockClear()
+        .mockResolvedValueOnce(Response.json({ ok: false, code: 'unknown_ref', error: hostile }, { status: 422 }))
+        .mockResolvedValueOnce(Response.json({ error: hostile }, { status: 500 }))
+        .mockRejectedValueOnce(new DOMException(hostile, 'TimeoutError'));
+    await opener.trigger('click');
+    await flushPromises();
+    for (const message of ['could not be found', 'could not show this source', 'timed out']) {
+        const drawer = page.get('dialog');
+        expect(drawer.get('[role=alert]').text()).toContain(message);
+        expect(drawer.text()).not.toContain(hostile);
+        expect(page.get('article').element).toBe(card.element);
+        expect(card.text()).toBe(text);
+        expect(page.get('#map-runs').element).toBe(index);
+        expect(index.scrollTop).toBe(42);
+        await drawer.get('[role=alert] + button').trigger('click');
+        await flushPromises();
+    }
+    expect(page.get('dialog pre').text()).toBe(hostile);
+    expect(page.find('[role=alert]').exists()).toBe(false);
+    const requests = fetches.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+    expect(requests).toEqual(Array(4).fill({ op: 'source', project, source: report.evidence[0] }));
+    await page.get('dialog > button').trigger('click');
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener.element));
+});
+
+test.each([
+    ['off', 503, 'Project map is unavailable'],
+    ['unsupported', 501, 'Project map is unavailable'],
+    ['unknown_project', 422, 'Selection unavailable'],
+    ['unplaced', 409, 'Repository unavailable'],
+    ['no_session', 403, 'Request refused'],
+    ['denied', 0, 'Local access denied'],
+] as const)('source access lost (%s) clears the entire project even on Retry', async (code, status, message) => {
+    const page = await open_card(report);
+    const fetches = vi.mocked(globalThis.fetch).mockRejectedValueOnce(new TypeError(hostile));
+    if (code === 'denied') fetches.mockRejectedValueOnce(new LocalAccessBlocked('denied'));
+    else
+        fetches.mockResolvedValueOnce(
+            Response.json({ ok: false, code, error: hostile, ...(code === 'unplaced' && { reason: 'moved' }) }, { status })
+        );
+    await page.get('.citation button').trigger('click');
+    await flushPromises();
+    expect(page.get('dialog [role=alert]').text()).toContain('Could not reach');
+    await page.get('dialog [role=alert] + button').trigger('click');
+    await flushPromises();
+    expect(page.text()).toContain(message);
+    expect(page.find('dialog, article, select, #map-runs').exists()).toBe(false);
+    for (const word of [report.title, projects[0].label, hostile]) expect(page.text()).not.toContain(word);
+});
