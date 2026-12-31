@@ -424,9 +424,14 @@ def source_id(project: str, locator: Mapping[str, str]) -> str:
     return f"src-{hashlib.sha256(source_key(project, locator).encode('utf-8')).hexdigest()[:16]}"
 
 
+def edge_key(project: str, relation: str, from_id: str, to_id: str) -> str:
+    """What an edge's id is the digest of: its project and what it joins, and never how that is known."""
+    return compact_json([project, relation, from_id, to_id])
+
+
 def edge_id(project: str, relation: str, from_id: str, to_id: str) -> str:
     """The id of the one edge that joins two things in one way, so that a guess and what the operator makes of it are one."""
-    return f"edge-{hashlib.sha256(compact_json([project, relation, from_id, to_id]).encode('utf-8')).hexdigest()[:12]}"
+    return f"edge-{hashlib.sha256(edge_key(project, relation, from_id, to_id).encode('utf-8')).hexdigest()[:12]}"
 
 
 # ── A request ─────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -199,22 +199,29 @@ def views(store, project):
     return [everything_in(store.read_as_of(project, rev=rev)) for rev in range(newest + 1)]
 
 
+def timeless(replies):
+    """Without the time of the look itself. Every `observed_at` stays in."""
+    return [{**reply, "read_at": None} for reply in replies]
+
+
 # ── A view, and the index it is read by ───────────────────────────────────────────────────────────────────────────
 
 
 def test_the_same_events_give_the_same_view_at_every_revision(world, store, boats):
     a_line_of_work(world, store, boats)
     before, index = views(store, boats), world.index()
+    world.now += 9000  # a rebuild is no news: what was learned then stays learned then
     assert [len(view["records"]) for view in before] == [0, 0, 0, 0, 1, 2, 2, 2, 2, 2, 3, 3]
     assert before[-1]["records"][0]["answer"] == "Two."
     assert store.rebuild_index(boats) == len(before) - 1
     assert world.index() == index
-    assert views(store, boats) == before
+    assert timeless(views(store, boats)) == timeless(before)
+    assert {record["observed_at"] for record in before[-1]["records"]} == {T0, T0 + 200, T0 + 300}
     with RackDb(world.path).write() as conn:
         for table in INDEX:
             conn.execute(f"DELETE FROM {table}")
     fresh = world.store()  # nobody asked for a rebuild
-    assert views(fresh, boats) == before
+    assert timeless(views(fresh, boats)) == timeless(before)
     assert world.index() == index
 
 

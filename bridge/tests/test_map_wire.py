@@ -136,6 +136,17 @@ def test_the_same_path_in_two_projects_is_two_sources():
     )
 
 
+def test_an_edge_has_the_id_of_what_it_joins():
+    edges = [edge for step in FIXTURE["exchange"] for edge in step["reply"].get("edges", ())]
+    assert edges
+    for edge in edges:
+        assert edge["id"] == wire.edge_id(edge["project"], edge["relation"], edge["from_id"], edge["to_id"])
+    one = edges[0]
+    ends = {(one["from_id"], one["to_id"]), (one["to_id"], one["from_id"])}
+    others = {wire.edge_id(project, relation, *pair) for project in "pq" for relation in ("follows", "raises") for pair in ends}
+    assert len(others) == 8
+
+
 def test_a_source_changed_only_when_both_ends_are_known():
     then, now = "1" * 40, "2" * 40
     said = {
