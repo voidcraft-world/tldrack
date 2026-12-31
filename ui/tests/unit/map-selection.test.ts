@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict';
+import test, { type TestContext } from 'node:test';
+import { DECISION_SECRET_HEADER } from '@tldrack/schemas/decision-secret.ts';
+import { map_runs_reply_schema, map_select_reply_schema } from '@tldrack/schemas/project-map.ts';
+import fixture from '../../../schemas/tests/fixtures/project-map.json' with { type: 'json' };
+import { set_bridge_origin } from '../../src/config/bridge-origin.ts';
+import { map_call, MapFailure } from '../../src/project-map/client.ts';
+import { load_map, read_source, revision_status, select_result } from '../../src/project-map/selection.ts';
+
+set_bridge_origin('https://bridge.test');
+const exchange = fixture.exchange.filter(({ status }) => status === 200);
+const runs = map_runs_reply_schema.parse(exchange.find(({ request }) => request.op === 'runs')!.reply);
+const [first, second] = exchange
+    .filter(({ request }) => request.op === 'select' && request.ref === runs.runs[0].source)
+    .map(({ reply }) => map_select_reply_schema.parse(reply));
+const { project } = first;
+const report = first.records.find((item) => item.kind === 'result' && item.proof.kind === 'report')!;
+const merge = first.records.find((item) => item.kind === 'result' && item.proof.kind === 'merge')!;
+const source = first.sources.find((entry) => entry.locator.kind === 'report')!;
+const signal = new AbortController().signal;
+
+function serve(t: TestContext, ...replies: Response[]) {
+    const calls: RequestInit[] = [];
+    t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+        calls.push(init);
+        return replies.shift()!;
+    });
+    return calls;
+}
+
+test('a bridge restart renews the decision secret once for enrollment and never sends it on reads', async (t) => {
+    const old = 'a'.repeat(32);
+    const fresh = 'b'.repeat(32);
+    const repository = 'paper-01234567';
+    const saved = { ...project, kind: 'project', enabled: true, rev: 1, repository, standing: null, enrolled_at: 1 };
+    const calls = serve(
+        t,
+        Response.json({ secret: old }),
+        new Response(null, { status: 403 }),
+        Response.json({ secret: fresh }),
+        Response.json({ ok: true, project: saved }),
+        Response.json({ projects: [project] })
+    );
+    assert.deepEqual((await map_call({ op: 'enroll', repository, label: project.label, anew: false }, signal)).project, saved);
+    await map_call({ op: 'projects' }, signal);
+    assert.deepEqual(
+        calls.map(({ headers }) => new Headers(headers).get(DECISION_SECRET_HEADER)),
+        [null, old, null, fresh, null]
+    );
+    assert.equal(calls[1].body, calls[3].body);
+});
+
+test('a late picker cannot start a run read and an unknown project never falls back to the first', async (t) => {
+    const controller = new AbortController();
+    const calls = serve(t, Response.json({ projects: [project] }), Response.json({ projects: [] }));
+    const pending = load_map(first.selection, controller.signal);
+    controller.abort();
+    await assert.rejects(pending, { name: 'AbortError' });
+    await assert.rejects(load_map(first.selection, signal), { code: 'unknown_project' });
+    assert.equal(calls.length, 2);
+});
+
+test('an older card keeps the requested time and the first revision through pagination', async (t) => {
+    const selection = { project: project.id, ref: second.records[0].id, known_at: first.read_at };
+    const calls = serve(
+        t,
+        Response.json({ projects: [project] }),
+        Response.json(runs),
+        Response.json({ ...first, selection, absent: [{ id: selection.ref, state: 'elsewhere', reason: null }] }),
+        Response.json({ ...second, selection })
+    );
+    const view = await load_map(selection, signal);
+    assert.equal(view.record?.id, selection.ref);
+    assert.equal(view.runs[1].record, null);
+    assert.ok(view.more);
+    const request = JSON.parse(String(calls[2].body));
+    assert.equal(request.rev, undefined);
+    assert.equal(request.known_at, selection.known_at);
+    assert.deepEqual(JSON.parse(String(calls[3].body)), { ...request, rev: first.rev, before: first.next_before });
+});
+
+test('a contrary claim stays beside its report, a plan is context, a changed file is stale', () => {
+    const card = select_result(report, first);
+    assert.equal(card.conflicts[0].label, 'Conflict');
+    assert.equal(card.conflicts[0].other?.kind, 'result');
+    const file = card.sources.find(({ source }) => source?.locator.kind === 'file')!.source!;
+    assert.match(revision_status(file), /Stale/);
+    const change = select_result(merge, first);
+    assert.equal(change.next[0].other?.kind, 'idea');
+    const plan = change.sources.find(({ plan }) => plan)!.source!;
+    assert.match(revision_status(plan, { ...plan, coverage: { state: 'missing', reason: 'removed' } }), /missing · removed/);
+    assert.match(revision_status(plan), /unconfirmed/);
+});
+
+test('bad replies and wrong source identities cannot supply text or an empty project', async (t) => {
+    const untrusted = 'untrusted wording';
+    const calls = serve(
+        t,
+        Response.json({ projects: [], unknown: untrusted }),
+        Response.json({ error: untrusted }, { status: 500 }),
+        Response.json({ ok: false, code: 'unplaced', reason: 'moved', error: untrusted }, { status: 409 }),
+        Response.json({
+            project,
+            source: { ...source, locator: { ...source.locator, step: 'S9' } },
+            excerpt: { text: untrusted, cut: false },
+        })
+    );
+    for (const code of ['fault', 'fault', 'unplaced']) {
+        await assert.rejects(
+            map_call({ op: 'projects' }, signal),
+            (error) => error instanceof MapFailure && error.code === code && !error.message.includes(untrusted)
+        );
+    }
+    await assert.rejects(read_source(project.id, source.id, source, signal), { code: 'unknown_ref' });
+    await assert.rejects(map_call({ op: 'source', project: project.id, source: 'invalid' }, signal), { code: 'invalid' });
+    assert.equal(calls.length, 4);
+});
+
+test('a checked source can return a new revision without replacing the citation', async (t) => {
+    const excerpt = { text: 'A second measurement', cut: false };
+    const current = { ...source, latest: 'sha256:' + 'a'.repeat(64) };
+    serve(t, Response.json({ project, source: current, excerpt }));
+    const checked = await read_source(project.id, source.id, source, signal);
+    assert.deepEqual(checked.excerpt, excerpt);
+    assert.match(revision_status(source, checked.source), /Stale/);
+    assert.equal(revision_status(source), '');
+});
+
+test('an operator refusal at the secret endpoint sends no map request', async (t) => {
+    set_bridge_origin('https://refused.test');
+    t.after(() => set_bridge_origin('https://bridge.test'));
+    const calls = serve(t, new Response(null, { status: 403 }));
+    await assert.rejects(map_call({ op: 'enrolled' }, signal), { code: 'not_operator' });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].body, undefined);
+});

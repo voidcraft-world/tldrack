@@ -51,6 +51,7 @@ afterEach(() => {
 });
 
 test('the standalone page fails closed and invalid links never start a read', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ ok: false, code: 'off', error: 'Off' }, { status: 503 }));
     const page = mount(ProjectMapPage);
     await flushPromises();
     expect(page.text()).toContain('switched off');
@@ -233,4 +234,167 @@ test('return and Retry restore the same project’s scroll, independent row focu
     await page.get('select').setValue(projects[1].id);
     await flushPromises();
     expect(page.get('#map-runs').element.scrollTop).toBe(0);
+});
+
+const sample = replies('select')
+    .map((reply) => map_select_reply_schema.parse(reply))
+    .find(({ records }) => records.some((item) => item.kind === 'result' && item.proof.kind === 'report'))!;
+const report = sample.records.find((item) => item.kind === 'result' && item.proof.kind === 'report')!;
+const merge = sample.records.find((item) => item.kind === 'result' && item.proof.kind === 'merge')!;
+const hostile = '<img src=x onerror=alert(1)> [open](javascript:alert(2))';
+
+async function open_card(record: typeof report) {
+    HTMLDialogElement.prototype.showModal = vi.fn();
+    const selection = { project, ref: record.id, known_at: null };
+    visit(selection);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+        const body = JSON.parse(String(init?.body));
+        if (body.op === 'projects') return Response.json({ projects });
+        if (body.op === 'runs') return Response.json({ project: projects.find((p) => p.id === body.project), runs: [], next_before: null });
+        if (body.op === 'select') return Response.json({ ...sample, selection, next_before: null });
+        const source = sample.sources.find((item) => item.id === body.source)!;
+        const missing = source.locator.kind === 'plan_step';
+        return Response.json({
+            project: sample.project,
+            source: missing ? { ...source, coverage: { state: 'missing', reason: 'removed' } } : source,
+            excerpt: missing ? null : { text: hostile, cut: true },
+        });
+    });
+    const page = mount(ProjectMapPage, { attachTo: document.body, slots: { 'source-actions': 'Source actions' } });
+    await flushPromises();
+    return page;
+}
+
+test('a report has limits, a conflicting claim and inert selectable proof, and Back restores the exact citation', async () => {
+    const page = await open_card(report);
+    const card = page.get('article');
+    for (const text of ['Saved report', 'Outcome', 'How', 'no method recorded', 'Weakest point', 'Next decision', 'Conflict', 'Stale'])
+        expect(card.text()).toContain(text);
+    const opener = card.get('.citation button');
+    (opener.element as HTMLElement).focus();
+    await opener.trigger('click');
+    await flushPromises();
+    const drawer = page.get('dialog');
+    expect(drawer.get('pre').text()).toBe(hostile);
+    expect(drawer.find('img, a').exists()).toBe(false);
+    expect(drawer.text()).toContain('truncated');
+    expect(drawer.text()).toContain('Source actions');
+    await drawer.get('button').trigger('click');
+    await vi.waitFor(() => expect(page.find('dialog').exists()).toBe(false));
+    expect(document.activeElement).toBe(opener.element);
+});
+
+test('a verified change links to the matching head, a missing plan stays missing and project switch removes the drawer', async () => {
+    const page = await open_card(merge);
+    expect(page.text()).toContain('Verified merge');
+    expect(page.text()).toContain('effect was not recorded');
+    const citations = page.findAll('.citation button');
+    await citations[0].trigger('click');
+    await flushPromises();
+    expect(page.get('dialog a').attributes('rel')).toBe('noopener noreferrer');
+    expect(page.get('dialog a').attributes('href')).toBe(merge.kind === 'result' && merge.proof.kind === 'merge' && merge.proof.pr);
+    await page.get('dialog').trigger('cancel');
+    await vi.waitFor(() => expect(page.find('dialog').exists()).toBe(false));
+    await citations[1].trigger('click');
+    await flushPromises();
+    expect(page.get('dialog').text()).toContain('missing · removed');
+    expect(page.find('dialog a').exists()).toBe(false);
+    await page.get('select').setValue(projects[1].id);
+    expect(page.find('dialog').exists()).toBe(false);
+    await flushPromises();
+    expect(page.text()).toContain('No runs indexed');
+    expect(page.text()).not.toContain(merge.title);
+    expect(page.text()).not.toContain(hostile);
+});
+
+test('the picker only asks for operator settings on demand, and a stale switch requires a new read', async () => {
+    const repository = 'paper-01234567';
+    const item = { ...projects[0], kind: 'project', enabled: true, rev: 7, repository, standing: null, enrolled_at: 1 };
+    const served = { projects: [item], repositories: [{ key: repository, label: item.label }] };
+    const fetches = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(Response.json({ projects }))
+        .mockResolvedValueOnce(Response.json({ secret: 'x'.repeat(32) }))
+        .mockResolvedValueOnce(Response.json(served))
+        .mockResolvedValueOnce(
+            Response.json({ ok: false, code: 'stale_rev', current: { ...item, rev: 8 }, error: hostile }, { status: 409 })
+        );
+    const page = mount(ProjectMapPage);
+    await flushPromises();
+    expect(fetches).toHaveBeenCalledTimes(1);
+    await page.get('.map-notice button').trigger('click');
+    await flushPromises();
+    expect(page.get('.setting').text()).toContain(repository);
+    await page.get('.setting button').trigger('click');
+    await flushPromises();
+    expect(JSON.parse(String(fetches.mock.calls[3][1]?.body))).toEqual({
+        op: 'configure',
+        project,
+        if_rev: 7,
+        label: null,
+        enabled: false,
+    });
+    expect(page.text()).toContain('Project settings changed');
+    expect(page.text()).not.toContain(repository);
+    expect(page.text()).not.toContain(hostile);
+    expect(fetches).toHaveBeenCalledTimes(4);
+});
+
+test('source failures keep the same card and index in place and Retry only reads the citation', async () => {
+    const page = await open_card(report);
+    const card = page.get('article');
+    const text = card.text();
+    const index = page.get('#map-runs').element;
+    index.scrollTop = 42;
+    const opener = card.get('.citation button');
+    const fetches = vi
+        .mocked(globalThis.fetch)
+        .mockClear()
+        .mockResolvedValueOnce(Response.json({ ok: false, code: 'unknown_ref', error: hostile }, { status: 422 }))
+        .mockResolvedValueOnce(Response.json({ error: hostile }, { status: 500 }))
+        .mockRejectedValueOnce(new DOMException(hostile, 'TimeoutError'));
+    await opener.trigger('click');
+    await flushPromises();
+    for (const message of ['could not be found', 'could not show this source', 'timed out']) {
+        const drawer = page.get('dialog');
+        expect(drawer.get('[role=alert]').text()).toContain(message);
+        expect(drawer.text()).not.toContain(hostile);
+        expect(page.get('article').element).toBe(card.element);
+        expect(card.text()).toBe(text);
+        expect(page.get('#map-runs').element).toBe(index);
+        expect(index.scrollTop).toBe(42);
+        await drawer.get('[role=alert] + button').trigger('click');
+        await flushPromises();
+    }
+    expect(page.get('dialog pre').text()).toBe(hostile);
+    expect(page.find('[role=alert]').exists()).toBe(false);
+    const requests = fetches.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+    expect(requests).toEqual(Array(4).fill({ op: 'source', project, source: report.evidence[0] }));
+    await page.get('dialog > button').trigger('click');
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener.element));
+});
+
+test.each([
+    ['off', 503, 'Project map is unavailable'],
+    ['unsupported', 501, 'Project map is unavailable'],
+    ['unknown_project', 422, 'Selection unavailable'],
+    ['unplaced', 409, 'Repository unavailable'],
+    ['no_session', 403, 'Request refused'],
+    ['denied', 0, 'Local access denied'],
+] as const)('source access lost (%s) clears the entire project even on Retry', async (code, status, message) => {
+    const page = await open_card(report);
+    const fetches = vi.mocked(globalThis.fetch).mockRejectedValueOnce(new TypeError(hostile));
+    if (code === 'denied') fetches.mockRejectedValueOnce(new LocalAccessBlocked('denied'));
+    else
+        fetches.mockResolvedValueOnce(
+            Response.json({ ok: false, code, error: hostile, ...(code === 'unplaced' && { reason: 'moved' }) }, { status })
+        );
+    await page.get('.citation button').trigger('click');
+    await flushPromises();
+    expect(page.get('dialog [role=alert]').text()).toContain('Could not reach');
+    await page.get('dialog [role=alert] + button').trigger('click');
+    await flushPromises();
+    expect(page.text()).toContain(message);
+    expect(page.find('dialog, article, select, #map-runs').exists()).toBe(false);
+    for (const word of [report.title, projects[0].label, hostile]) expect(page.text()).not.toContain(word);
 });
