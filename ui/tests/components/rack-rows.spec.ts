@@ -1,6 +1,8 @@
 import { mount } from '@vue/test-utils';
-import { nextTick } from 'vue';
+import { nextTick, ref } from 'vue';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { RACK_SWITCHES } from '../../src/agent-rack/use-feature-switch.ts';
+import { take_map_run } from '../../src/agent-rack/map-open.ts';
 import AgentRackComponent from '../../src/agent-rack/AgentRackComponent.vue';
 import { session_status_emoji } from '../../src/engine/terminal/session-status-emoji.ts';
 import type { RackSession } from '../../src/engine/terminal/multi-terminal-layout.ts';
@@ -39,13 +41,15 @@ function rack(attach = false) {
     let push!: (payload: RackPayload) => void;
     const send = vi.fn();
     const transport = { send, dispose: vi.fn(), subscribe: (listener: typeof push) => ((push = listener), () => {}) };
-    const view = mount(AgentRackComponent, { props: { transport }, ...(attach ? { attachTo: document.body } : {}) });
+    const project_map_on = ref(false);
+    const global = { provide: { [RACK_SWITCHES]: { project_map_on } } };
+    const view = mount(AgentRackComponent, { props: { transport }, global, ...(attach ? { attachTo: document.body } : {}) });
     const show = async (payload: RackPayload): Promise<void> => {
         mark.mockClear();
         push(payload);
         await nextTick();
     };
-    return { view, show, send };
+    return { view, show, send, project_map_on };
 }
 
 /** As it comes off the wire: no object of one payload is in the next. Not `structuredClone`, whose objects are of another realm here. */
@@ -116,6 +120,42 @@ test('of 50 rows only the one that moved is drawn, and none for what no row show
     await show(fresh(payload));
     expect(drawn(), 'the row that was opened, and the one that was').toEqual(['s00', 's03']);
     expect(view.findAll('li.row--session').map((row) => row.element)).toEqual(nodes);
+    view.unmount();
+});
+
+test('a finished worker opens its own run without touching the list, selection, seen state or terminal', async () => {
+    const { view, show, send, project_map_on } = rack(true);
+    const payload = busy_rack(5, 0);
+    const done = { state: 'free' as const, work_done: { p: 0.99 } as RackSession['work_done'] };
+    payload.sessions[1] = session(1, { ...done, worker: { run: 'R0101-abcd', step: 'S1' } });
+    payload.sessions[2] = session(2, done);
+    await show(fresh(payload));
+    const action = '[aria-label="Open PROJECT MAP for s01"]';
+    expect(view.find(action).exists()).toBe(false);
+    const open = vi.fn().mockReturnValue({ location, sessionStorage, focus: vi.fn() });
+    vi.stubGlobal('open', open);
+    project_map_on.value = true;
+    await nextTick();
+    const rows = () => view.findAll('li.row').map((item) => item.element);
+    const before = rows();
+    const button = view.get(action);
+    expect(view.findAll('button[aria-label^="Open PROJECT MAP"]')).toHaveLength(2);
+    send.mockClear();
+    for (let n = 0; n < 4; n++) {
+        payload.sessions[3].context_left = 50 - n;
+        await show(fresh(payload));
+        expect(drawn()).toEqual(['s03']);
+    }
+    expect(open).not.toHaveBeenCalled();
+    await button.trigger('click');
+    expect(take_map_run()).toBe('R0101-abcd');
+    expect(rows()).toEqual(before);
+    expect(view.get('.row--focused .row__name').text()).toContain('s00');
+    open.mockReturnValue(null);
+    await button.trigger('click');
+    expect(view.get('[role=alert]').text()).toContain('Allow popups');
+    expect(document.activeElement).toBe(button.element);
+    expect(send).not.toHaveBeenCalled();
     view.unmount();
 });
 

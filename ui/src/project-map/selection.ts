@@ -11,7 +11,7 @@ import {
     type ProjectRef,
     type SourceRef,
 } from '@tldrack/schemas/project-map.ts';
-import type { MapAddress } from './address.ts';
+import { PICK_PROJECT, type MapAddress } from './address.ts';
 import { map_call, MapFailure } from './client.ts';
 
 export type RunRow = Pick<MapRun, 'run' | 'record'> & Partial<Pick<MapRun, 'source' | 'title'>>;
@@ -20,6 +20,9 @@ export interface MapView {
     selection: MapAddress;
     runs: RunRow[];
     more?: boolean;
+    landing?: 'choose' | 'missing' | 'ambiguous' | 'limited';
+    searched?: ProjectRef;
+    pages?: number;
     record: MapRecord | null;
     page?: MapSelectReply;
     records?: MapRecord[];
@@ -56,23 +59,55 @@ async function read_record(selection: MapSelection, signal: AbortSignal) {
     return { page: selected, records: [...records.values()], record };
 }
 
+async function* run_pages(project: string, signal: AbortSignal, pages = Infinity) {
+    let before: string | undefined;
+    const seen = new Set<string>();
+    for (let i = 0; i < pages; i++) {
+        const reply: MapRunsReply = await map_call({ op: 'runs', project, before }, signal);
+        if (reply.project.id !== project || reply.runs.some((row) => seen.has(row.source))) throw new MapFailure('fault');
+        for (const row of reply.runs) seen.add(row.source);
+        yield reply;
+        if (!reply.next_before) return;
+        before = reply.next_before;
+    }
+}
+
 export async function load_map(selection: MapAddress, signal: AbortSignal, pages = 1): Promise<MapView> {
     const { projects } = await map_call({ op: 'projects' }, signal);
     const view: MapView = { projects, selection, runs: [], record: null };
     const { project } = selection;
     if (!project) return view;
     if (!projects.some((p) => p.id === project)) throw new MapFailure('unknown_project');
-    let before: string | undefined;
-    for (let i = 0; i < pages; i++) {
-        const reply: MapRunsReply = await map_call({ op: 'runs', project, before }, signal);
-        if (reply.project.id !== project || reply.runs.some((row) => view.runs.some((old) => old.source === row.source)))
-            throw new MapFailure('fault');
+    for await (const reply of run_pages(project, signal, pages)) {
         view.runs.push(...reply.runs);
         view.more = reply.next_before !== null;
-        if (!reply.next_before) break;
-        before = reply.next_before;
     }
     return selection.ref ? { ...view, ...(await read_record(selection, signal)) } : view;
+}
+
+// The rack knows no project id. Never search across projects, even for an exact run id.
+export async function load_rack_run(project: string | null, run: string, signal: AbortSignal): Promise<MapView> {
+    const { projects } = await map_call({ op: 'projects' }, signal);
+    const picker: MapView = { projects, selection: PICK_PROJECT, runs: [], record: null };
+    if (project === null && projects.length !== 1) return { ...picker, landing: 'choose' };
+    const searched = project === null ? projects[0] : projects.find((item) => item.id === project);
+    if (!searched) throw new MapFailure('unknown_project');
+    const runs: MapRun[] = [];
+    let pages = 0;
+    for await (const reply of run_pages(searched.id, signal)) {
+        pages++;
+        runs.push(...reply.runs);
+        const matches = reply.runs.filter((row) => row.run === run);
+        if (matches.length > 1) return { ...picker, searched, landing: 'ambiguous' };
+        const match = matches[0];
+        if (match) {
+            const selection = { project: searched.id, ref: match.record?.id ?? null, known_at: null };
+            const view = { projects, selection, pages, runs, more: reply.next_before !== null, record: null };
+            return selection.ref ? { ...view, ...(await read_record(selection, signal)) } : view;
+        }
+        if (reply.next_before && runs.length >= MAP_REPLY_MAX) return { ...picker, searched, landing: 'limited' };
+    }
+    return { ...picker, searched, landing: 'missing' };
 }
 
 export async function read_source(project: string, id: string, cited: SourceRef | undefined, signal: AbortSignal) {

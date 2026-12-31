@@ -20,7 +20,7 @@
  * Row content comes from the shared pure module (`build_rack_rows`), so the
  * ordering, overflow and dead-session rules are one set, under unit tests.
  */
-import { defineAsyncComponent, computed, nextTick, useId, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { defineAsyncComponent, computed, inject, nextTick, useId, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import {
     AGENT_ROLE_LABELS,
@@ -163,6 +163,8 @@ import IslandGlyph from './IslandGlyph.vue';
 import DeviceEntry from './DeviceEntry.vue';
 import DevicesHead from './DevicesHead.vue';
 import SectionBand from './SectionBand.vue';
+import { RACK_SWITCHES } from './use-feature-switch.ts';
+import { MAP_BLOCKED, open_project_map, session_run } from './map-open.ts';
 import RackRowScope from './RackRowScope.vue';
 import { held, held_by_key, hold_rows } from './held.ts';
 import { use_rack_layout } from './use-rack-layout.ts';
@@ -1438,6 +1440,14 @@ watch(
     },
     { immediate: true }
 );
+const project_map_on = inject(RACK_SWITCHES, null)?.project_map_on;
+const map_blocked = ref(false);
+function open_completed_map(row: RackRow, event: MouseEvent): void {
+    // Worker identity lives on the session. Look it up only on a press, outside the row render.
+    const session = payload.value?.sessions.find((entry) => entry.session === row.session);
+    map_blocked.value = !open_project_map(event, session_run(session));
+}
+
 // ── the PLAN card ───────────────────────────────────────────────────────
 //
 // What the opened row follows: its run's plan for a lead or a worker, else the plan the session last
@@ -2836,6 +2846,7 @@ onUnmounted(() => {
 
             <slot name="inspector" />
 
+            <p v-if="project_map_on && map_blocked" class="fui-callout fui-callout--warn rack__notice" role="alert">{{ MAP_BLOCKED }}</p>
             <p v-if="payload?.launch_notice" class="fui-callout fui-callout--warn rack__notice">
                 {{ payload.launch_notice }}
             </p>
@@ -3240,6 +3251,17 @@ onUnmounted(() => {
                                 </template>
 
                                 <span v-if="(row.actions.length || pr_panel_key(row)) && editing !== row.session" class="row__actions">
+                                    <button
+                                        v-if="row.complete && project_map_on"
+                                        type="button"
+                                        class="row__btn"
+                                        :disabled="frozen"
+                                        title="Open in a separate window"
+                                        :aria-label="`Open PROJECT MAP for ${row.auto_name || row.session}`"
+                                        @click.stop="open_completed_map(row, $event)"
+                                    >
+                                        PROJECT MAP ↗
+                                    </button>
                                     <button
                                         v-if="shows_star(row)"
                                         type="button"
@@ -5040,6 +5062,7 @@ span.mark__open-work {
         position: static;
         transform: none;
         flex: 0 0 100%;
+        flex-wrap: wrap;
         justify-content: flex-end;
         opacity: 1;
         pointer-events: auto;

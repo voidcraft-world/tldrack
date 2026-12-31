@@ -24,7 +24,9 @@ import './rack-preview-dialog.css';
  * `AgentRackComponent.vue`, the `<Teleport>` — see the note there.
  */
 import './rack-card.css';
-import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue';
+import { RACK_SWITCHES } from './use-feature-switch.ts';
+import { MAP_BLOCKED, open_project_map } from './map-open.ts';
+import { computed, defineAsyncComponent, inject, nextTick, ref, watch } from 'vue';
 import {
     plan_page_url,
     pr_label,
@@ -50,6 +52,9 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ complete: [request: PlanCompleteRequest]; steps: [] }>();
 
+const project_map_on = inject(RACK_SWITCHES, null)?.project_map_on;
+const map_run = computed(() => props.card.run?.id ?? props.card.reviewed?.id);
+const map_blocked = ref(false);
 const dialog = ref<HTMLDialogElement | null>(null);
 /** The step the page is open at; `''` is the top of the page, null is closed. */
 const open_at = ref<string | null>(null);
@@ -286,6 +291,19 @@ function now_words(step: CardStep): string {
             </p>
         </template>
 
+        <template v-if="project_map_on && map_run">
+            <button
+                type="button"
+                class="plan__mark-btn plan__map"
+                :disabled="frozen"
+                title="Open this run in the project map"
+                @click.stop="map_blocked = !open_project_map($event, map_run)"
+            >
+                PROJECT MAP ↗ · {{ map_run }}
+            </button>
+            <p v-if="map_blocked" class="plan__foot plan__foot--hint" role="alert">{{ MAP_BLOCKED }}</p>
+        </template>
+
         <!-- What the run may have reviewed, and each review's own words and report. It only advises. -->
         <PlanReviews v-if="reviewed" :run="reviewed" :reviews_on="reviews_on" />
 
@@ -380,6 +398,9 @@ function now_words(step: CardStep): string {
         Menlo,
         monospace;
     letter-spacing: 0.06em;
+}
+.plan__map {
+    align-self: flex-start;
 }
 .plan__mark-btn:hover:not(:disabled),
 .plan__steps-btn:hover {

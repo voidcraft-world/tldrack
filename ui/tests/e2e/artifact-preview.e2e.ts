@@ -17,8 +17,13 @@ import type { Page } from 'playwright';
 import {
     UI_TIMEOUT_MS,
     capture_pane,
+    come_back,
+    launched_lead,
+    origin_repository,
+    set_feature,
     eventually,
     open_rack,
+    open_phone,
     register_artifact,
     row_names,
     select_row,
@@ -57,6 +62,28 @@ describe('an artifact previews', () => {
         const buttons = tools.getByRole('button');
         assert.deepEqual((await buttons.allTextContents()).map(text => text.trim()), ['MAP', '3D view', 'TRAINING', 'PLANS', 'REVIEW']);
         assert.equal(await buttons.locator('svg[aria-hidden=true]').count(), 5);
+        const activity = tools.getByRole('button', { name: 'MAP', exact: true });
+        const live = page.getByRole('region', { name: 'Live agent activity map' });
+        await activity.click();
+        await live.waitFor({ state: 'hidden', timeout: UI_TIMEOUT_MS });
+        await activity.click();
+        await live.waitFor({ timeout: UI_TIMEOUT_MS });
+
+        await set_feature('project_map', true);
+        await come_back(page);
+        const launcher = tools.getByRole('button', { name: 'PROJECT MAP' });
+        await launcher.waitFor({ timeout: UI_TIMEOUT_MS });
+        assert.deepEqual((await buttons.allTextContents()).map(text => text.trim()), ['MAP', '3D view', 'TRAINING', 'PLANS', 'PROJECT MAP', 'REVIEW']);
+        assert.equal(await buttons.locator('svg[aria-hidden=true]').count(), 6);
+        const paths = await page.evaluate(() => performance.getEntriesByType('resource').map(entry => new URL(entry.name).pathname));
+        assert.deepEqual(paths.filter(path => /^\/(map|map\.html)$|\/(three|AgentOfficeView|ProjectMapPage)[.-]/i.test(path)), []);
+        const [opened] = await Promise.all([page.waitForEvent('popup'), launcher.press('Enter')]);
+        await opened.getByText('No projects are enabled.').waitFor({ timeout: UI_TIMEOUT_MS });
+        assert.equal(opened.url(), new URL('map.html', page.url()).href);
+        await opened.close();
+        await set_feature('project_map', false);
+        await come_back(page);
+        await launcher.waitFor({ state: 'detached', timeout: UI_TIMEOUT_MS });
         const office = buttons.nth(1);
         const initial = await office.getAttribute('aria-pressed');
         await office.click();
@@ -226,6 +253,53 @@ describe('an artifact previews', () => {
             assert.ok(await part_top() > 3000);
         }
         await page.getByRole('button', { name: 'Close ✕' }).click({ timeout: UI_TIMEOUT_MS });
+    });
+
+    test('the run card and canvas open the same result in one window', async () => {
+        origin_repository();
+        await set_feature('project_map', true);
+        await come_back(page);
+        const launcher = page.getByRole('button', { name: 'PROJECT MAP', exact: true });
+        const [setup] = await Promise.all([page.waitForEvent('popup'), launcher.click({ timeout: UI_TIMEOUT_MS })]);
+        await setup.getByRole('button', { name: 'Manage projects' }).click({ timeout: UI_TIMEOUT_MS });
+        await setup.getByRole('combobox', { name: 'Repository' }).selectOption({ index: 1 }, { timeout: UI_TIMEOUT_MS });
+        await setup.getByRole('button', { name: 'Enroll repository' }).click();
+        await setup.getByText('Choose a project to see its indexed runs.').waitFor({ timeout: UI_TIMEOUT_MS });
+
+        await setup.close();
+        const lead = await launched_lead('map-lead');
+        const { run } = await lead.lead<{ run: string }>('start', { title: 'Index the menu', plan_text: '# Menu' });
+        const title = 'Which menu should we index?';
+        await lead.lead('escalate', { title, detail: '', blocking: true });
+        await select_row(page, lead.session);
+        const link = page.getByRole('button', { name: `PROJECT MAP ↗ · ${run}` });
+        const [opened] = await Promise.all([page.waitForEvent('popup'), link.click({ timeout: UI_TIMEOUT_MS })]);
+        const result = opened.getByRole('heading', { name: title });
+        await result.waitFor({ timeout: UI_TIMEOUT_MS });
+        const address = new URL(opened.url());
+        assert.match(address.hash, /^#project=prj-[a-f0-9]{12}&record=decision-[a-f0-9]{12}$/);
+        await opened.getByLabel('Project', { exact: true }).selectOption('');
+        await result.waitFor({ state: 'hidden', timeout: UI_TIMEOUT_MS });
+        await launcher.click();
+        await result.waitFor({ timeout: UI_TIMEOUT_MS });
+        assert.equal(opened.url(), address.href);
+        await opened.close();
+
+        const phone = await open_phone();
+        await phone.emulateMedia({ colorScheme: 'dark' });
+        await phone.setViewportSize({ width: 1200, height: 820 });
+        await select_row(phone, lead.session);
+        const tap = phone.getByRole('button', { name: `PROJECT MAP ↗ · ${run}` });
+        const [touch] = await Promise.all([phone.waitForEvent('popup'), tap.tap({ timeout: UI_TIMEOUT_MS })]);
+        await touch.setViewportSize({ width: 390, height: 844 });
+        for (const colorScheme of ['dark', 'light'] as const) {
+            await touch.emulateMedia({ colorScheme });
+            await touch.getByRole('heading', { name: title }).waitFor({ timeout: UI_TIMEOUT_MS });
+            assert.equal(touch.url(), address.href);
+            assert.ok(await touch.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        }
+        await touch.close();
+        await phone.close();
     });
 
     test('watch saw no console error, no failed request and no dialog', async () => {

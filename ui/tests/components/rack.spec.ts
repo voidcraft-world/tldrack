@@ -14,6 +14,8 @@ import {
 import { SPLIT_STORAGE_KEY, TERM_MIN_PX } from '../../src/agent-rack/rack-window-geometry.ts';
 import { REMOTE_STORAGE_KEY } from '../../src/agent-rack/rack-remote.ts';
 import { set_office_enabled } from '../../src/composables/useRackPrefs.ts';
+import { open_project_map } from '../../src/agent-rack/map-open.ts';
+import ProjectMapPage from '../../src/project-map/ProjectMapPage.vue';
 import AgentRackWindow from '../../src/agent-rack/AgentRackWindow.vue';
 import { device_rows, parse_devices } from '../../src/engine/terminal/device-readout.ts';
 import { to_rack_session } from '../../src/engine/terminal/rack-view.ts';
@@ -756,6 +758,63 @@ test('a settings request that was reviewed hides neither the next one nor a work
     await show('r2', true);
     expect(count()).toBe('1');
     view.unmount();
+});
+
+test('the rack and teleported plan share the map switch, and blocked windows leave the terminal alone', async () => {
+    const open = vi.fn(() => null);
+    vi.stubGlobal('open', open);
+    let enabled = false;
+    vi.mocked(fetch).mockImplementation(async (input) =>
+        new URL(String(input), location.href).pathname === '/features'
+            ? Response.json({ features: enabled ? [{ key: 'project_map', on: true }] : [] })
+            : new Response('{}', { status: 404 })
+    );
+    const view = mount(AgentRackWindow, { attachTo: document.body });
+    const id = 'R0101-beef';
+    const worker = { run: id, step: 'S1' };
+    const lead = { runs: [{ id, title: 'Paper boats', steps: [], decisions: [], state: 'open' }] } as unknown as RackPayload['lead'];
+    await update({ sessions: [{ ...rows.sessions[0], worker }, rows.sessions[1]], lead });
+    await vi.waitFor(() => expect(view.get('#' + PLAN_SLOT_ID).text()).toContain('Paper boats'));
+    const buttons = () => view.findAll('button').filter(button => button.text().startsWith('PROJECT MAP'));
+    expect(buttons()).toHaveLength(0);
+    enabled = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.waitFor(() => expect(buttons()).toHaveLength(2));
+    expect(view.get('#' + PLAN_SLOT_ID).get('.plan__map').text()).toContain(id);
+    expect(vi.mocked(fetch).mock.calls.some(([input]) => new URL(String(input), location.href).pathname === '/map')).toBe(false);
+    send.mockClear();
+    for (const button of buttons()) {
+        await button.trigger('click');
+        expect(document.activeElement).toBe(button.element);
+    }
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(send).not.toHaveBeenCalled();
+    expect(view.findAll('[role=alert]').filter(item => item.text().includes('Allow popups'))).toHaveLength(2);
+    view.unmount();
+});
+
+test('a rack run waits for a project choice and a miss names that project without opening another run', async () => {
+    const projects = [{ id: 'prj-aaaaaaaaaaaa', label: 'Paper boats' }, { id: 'prj-bbbbbbbbbbbb', label: 'Gliders' }];
+    const chosen = projects[1];
+    const requests: object[] = [];
+    vi.mocked(fetch).mockImplementation(async (_input, init) => {
+        const request = JSON.parse(String(init?.body));
+        requests.push(request);
+        return Response.json(request.op === 'projects' ? { projects } : { project: chosen, runs: [], next_before: null });
+    });
+    vi.stubGlobal('open', vi.fn(() => ({ sessionStorage, location, focus: vi.fn() })));
+    expect(open_project_map(new MouseEvent('click'), 'R0101-abcd')).toBe(true);
+    const page = mount(ProjectMapPage);
+    await flushPromises();
+    expect(page.text()).toContain('Choose the project for this run.');
+    expect(requests).toEqual([{ op: 'projects' }]);
+    await page.get('select').setValue(chosen.id);
+    await flushPromises();
+    expect(requests).toEqual([{ op: 'projects' }, { op: 'projects' }, { op: 'runs', project: chosen.id }]);
+    expect(page.text()).toContain('This run is not in Gliders.');
+    expect(page.find('article, #map-runs').exists()).toBe(false);
+    expect(location.hash).toBe('');
+    page.unmount();
 });
 
 test('MARK COMPLETE on the opened plan sends the state asked for, and nothing once the rack is frozen', async () => {

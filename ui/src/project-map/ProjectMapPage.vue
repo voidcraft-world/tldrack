@@ -3,8 +3,9 @@ import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } fr
 import type { MapEnrolled, MapEnrolledReply, MapRequestInput, SourceRef } from '@tldrack/schemas/project-map.ts';
 import { is_local_access_blocked, LOCAL_ACCESS_DENIED_HINT, LOCAL_ACCESS_LOCKED_HINT } from '../engine/terminal/local-network-gate.ts';
 import { map_hash, parse_map_address, PICK_PROJECT, type MapAddress } from './address.ts';
+import { take_map_run } from '../agent-rack/map-open.ts';
 import { map_call, MapFailure } from './client.ts';
-import { load_map, same_selection, type MapView, type RunRow } from './selection.ts';
+import { load_map, load_rack_run, same_selection, type MapView, type RunRow } from './selection.ts';
 import ResultCard from './ResultCard.vue';
 import SourceDrawer from './SourceDrawer.vue';
 
@@ -47,6 +48,8 @@ const detail = ref('');
 const drawer = shallowRef<{ id: string; cited?: SourceRef; opener: HTMLElement }>();
 const checked = ref(new Map<string, SourceRef>());
 let pages = 1;
+let rack_run = take_map_run();
+let launch_hash = '';
 let pending: AbortController | undefined;
 
 // Keep only a place in the index across a failed read or hidden window. The next
@@ -192,11 +195,25 @@ function matches(data: MapView, requested: MapAddress): boolean {
     );
 }
 
+function accept_launch(result: MapView, run: string): void {
+    if (result.selection.project) {
+        const match = result.runs.find((row) => row.run === run);
+        if (!match || (match.record?.id ?? null) !== result.selection.ref) throw new MapFailure('unknown_ref');
+        focus_id.value = row_id(match);
+        pages = result.pages ?? 1;
+    }
+    if (result.landing !== 'choose') rack_run = null;
+    launch_hash = map_hash(result.selection);
+    history.replaceState(null, '', location.pathname + location.search + launch_hash);
+    has_link.value = !!launch_hash;
+}
+
 async function refresh(): Promise<void> {
     const hash = location.hash;
     has_link.value = !!hash;
     can_go_back.value = history.state?.map_back === true;
     const requested = parse_map_address(hash);
+    if (hash !== launch_hash) rack_run = null;
     const keep_index = !!requested?.project && requested.project === address.value.project && !document.hidden;
     const picking = picker.value === document.activeElement;
     const initial_focus = focus_id.value;
@@ -222,14 +239,17 @@ async function refresh(): Promise<void> {
     pending = new AbortController();
     const { signal } = pending;
     try {
-        const result = props.load ? await props.load(requested, signal) : await load_map(requested, signal, pages);
+        const launching = rack_run;
+        const read = props.load ?? ((address, signal) => load_map(address, signal, pages));
+        const result = launching ? await load_rack_run(requested.project, launching, signal) : await read(requested, signal);
         if (signal.aborted || location.hash !== hash) return;
         if (typeof result === 'string') return clear(result);
-        if (!matches(result, requested)) return clear('removed');
+        if (!matches(result, launching ? result.selection : requested)) return clear('removed');
+        if (launching) accept_launch(result, launching);
         const resume = place;
         place = undefined;
         const moved = keep_index && initial_focus !== focus_id.value;
-        const preferred = resume || moved ? focus_id.value : (requested.ref ?? focus_id.value);
+        const preferred = resume || moved ? focus_id.value : (result.selection.ref ?? focus_id.value);
         const row = result.runs.find((run) => row_id(run) === preferred) ?? result.runs[0];
         focus_id.value = row ? row_id(row) : null;
         const restore_row = resume?.focus === 'row' || rows.value?.contains(document.activeElement);
@@ -238,10 +258,12 @@ async function refresh(): Promise<void> {
         await nextTick();
         if (signal.aborted) return;
         if (resume) restore_scroll();
-        if (from_card && document.activeElement === document.body) card.value?.focus();
+        if (launching && !result.selection.project) picker.value?.focus();
+        else if (launching && result.record) card.value?.focus();
+        else if (from_card && document.activeElement === document.body) card.value?.focus();
         else if (resume?.focus === 'picker' || (picking && !keep_index)) picker.value?.focus();
         else if (resume?.focus === 'fold') fold.value?.focus();
-        else if (restore_row && !folded.value) {
+        else if ((restore_row || launching) && !folded.value) {
             const target = rows.value?.querySelector<HTMLButtonElement>('[tabindex="0"]');
             (target ?? picker.value)?.focus({ preventScroll: !!resume });
         }
@@ -263,7 +285,9 @@ function navigate(next: MapAddress): void {
 
 function choose_project(event: Event): void {
     const project = (event.target as HTMLSelectElement).value;
-    navigate(project ? { project, ref: null, known_at: null } : PICK_PROJECT);
+    const next = project ? { project, ref: null, known_at: null } : PICK_PROJECT;
+    if (rack_run) launch_hash = map_hash(next);
+    navigate(next);
 }
 
 function select_record(id: string): void {
@@ -328,7 +352,19 @@ onUnmounted(() => {
         </section>
         <template v-else-if="view">
             <section v-if="!address.project" class="map-notice">
-                <p role="status">{{ view.projects.length ? 'Choose a project to see its indexed runs.' : 'No projects are enabled.' }}</p>
+                <p v-if="view.landing === 'missing'" role="status">
+                    This run is not in {{ view.searched?.label }}. Choose a project to browse its runs.
+                </p>
+                <p v-else-if="view.landing === 'ambiguous'" role="status">
+                    More than one run matched in {{ view.searched?.label }}. Choose a project to browse its runs.
+                </p>
+                <p v-else-if="view.landing === 'limited'" role="status">
+                    The search stopped before the end of the index for {{ view.searched?.label }}. Choose a project to browse older runs.
+                </p>
+                <p v-else-if="view.landing === 'choose' && view.projects.length" role="status">Choose the project for this run.</p>
+                <p v-else role="status">
+                    {{ view.projects.length ? 'Choose a project to see its indexed runs.' : 'No projects are enabled.' }}
+                </p>
                 <button v-if="!settings" :disabled="managing" @click="manage({ op: 'enrolled' })">Manage projects</button>
                 <template v-else>
                     <h2>Manage projects</h2>
