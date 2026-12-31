@@ -22,12 +22,10 @@ names no step is the run's.
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from tldrack.findings import compact_json
 from tldrack.lead.plan_link import leading_tokens, plan_step_of
 from tldrack.plans import plan_key
 from tldrack.project_map.run_sources import (
@@ -39,6 +37,7 @@ from tldrack.project_map.run_sources import (
     RunRead,
     area_of,
     plan_step_source,
+    unstored,
 )
 from tldrack.project_map.wire import MAP_SOURCE_KINDS, Area, Coverage, Edge, Record, SourceRef, check_edge
 
@@ -51,13 +50,12 @@ SEVERAL_PLANS = "More than one plan was imported from the path this run names."
 @dataclass(frozen=True)
 class Links:
     """`sources` are the plan's steps that something links to. `unplanned` is each step of the run that nothing joins to a plan step, by
-    its source's id, and why. `coverage` is of the plan's steps. `rev` is the last one taken."""
+    its source's id, and why. `coverage` is of the plan's steps."""
 
     edges: Sequence[Edge]
     sources: Mapping[str, SourceRef]
     unplanned: Mapping[str, Coverage]
     coverage: Coverage
-    rev: int
 
 
 @dataclass(frozen=True)
@@ -70,18 +68,24 @@ class StepView:
 
 
 def exact_links(read: RunRead) -> Links:
-    """Every link between the sources of `read`, with revisions after its own."""
+    """Every link between the sources of `read`."""
     if read.run is None:
-        return Links((), {}, {}, UNPROVEN_SCOPE, read.rev)
+        return Links((), {}, {}, UNPROVEN_SCOPE)
     joiner = _Joiner(read)
     joiner.join(read.run)
     return Links(
-        edges=[check_edge(edge) for edge in joiner.edges],
+        edges=joiner.edges,
         sources=joiner.planned,
         unplanned=joiner.unplanned,
         coverage=area_of(source["coverage"] for source in joiner.planned.values()) if read.plans else UNREADABLE,
-        rev=read.rev + len(joiner.edges),
     )
+
+
+def to_store(read: RunRead, links: Links) -> list[SourceRef | Record | Edge]:
+    """All of it in the order a store can take it: what an item names comes before it. Nothing of a run whose project is unproven."""
+    if read.run is None:
+        return []
+    return [*read.sources.values(), *links.sources.values(), *read.records, *links.edges]
 
 
 def step_view(read: RunRead, links: Links, step_id: str) -> StepView | None:
@@ -183,27 +187,22 @@ class _Joiner:
         several: bool,
     ) -> None:
         title = row["title"] if row is not None else None
-        source = plan_step_source(self.read, plan, step, title, self.read.sources[ref]["observed_at"], coverage)
-        source = self.planned.setdefault(source["id"], source)  # as the first step that names it knew it: the earliest
+        source = plan_step_source(self.read, plan, step, title, coverage)
+        self.planned[source["id"]] = source
         self._edge("delivers", ref, source["id"], "ambiguous" if several else basis, SEVERAL_PLANS if several else reason)
 
     def _edge(self, relation: str, start: str, end: str, basis: str, reason: str | None = None) -> None:
-        sources = {**self.read.sources, **self.planned}
-        named = compact_json([self.read.project, relation, start, end])
-        self.edges.append(
-            Edge(
-                id=f"edge-{hashlib.sha256(named.encode('utf-8')).hexdigest()[:12]}",
-                project=self.read.project,
-                rev=self.read.rev + len(self.edges) + 1,
-                from_id=start,
-                to_id=end,
-                relation=relation,
-                standing="suggested" if basis in ("title_id", "ambiguous") else "exact",
-                basis=basis,
-                observed_at=max(sources[start]["observed_at"], sources[end]["observed_at"]),
-                effective_at=None,
-                actor={"kind": "bridge"},
-                reason=reason,
-                evidence=[],
-            )
-        )
+        edge: dict[str, Any] = {
+            "project": self.read.project,
+            "from_id": start,
+            "to_id": end,
+            "relation": relation,
+            "standing": "suggested" if basis in ("title_id", "ambiguous") else "exact",
+            "basis": basis,
+            "effective_at": None,
+            "actor": {"kind": "bridge"},
+            "reason": reason,
+            "evidence": [],
+        }
+        place = len(self.read.records) + len(self.edges) + 1
+        self.edges.append(check_edge(unstored(edge, self.read.read_at, place)))

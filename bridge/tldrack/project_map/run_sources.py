@@ -22,19 +22,18 @@ worker asked its lead and what the lead told it, a plan's notes, a pull request'
 
 WHO DID IT is the lineage that was stored with the step. A name with no lineage is `unknown`: names are used again.
 
-WHEN. `observed_at` comes from the store's own stamps, so reading a run twice gives the same ones. No stamp says when a step was
-registered. Steps are registered in order, so it was no later than the first event of that step, or of one after it (`_known_since`).
-Only a step that nothing has happened to since has the time of this read.
+WHEN. `effective_at` is a stamp of the rack's store, or null: when a run started, a question was asked or settled, a report was saved, or
+the bridge merged. The merge of anyone else has none, because only the look that verified it was stamped. A result has the time its step
+came to it: when its report was saved, its merge made or verified, or, for a claim, when it closed. The same run reads the same twice.
 
-The records are as they stand now, each with a revision after `rev`, the oldest first. What the project knew at an earlier time is its
-store's to say, from the revisions it kept.
+WHAT THE PROJECT'S STORE SAYS, and not this: an item's `rev`, when the project learned of it, and an edge's id. Until then `unstored`
+fills them in, so that each item is one the wire takes. The records are as they stand now, the oldest first.
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
-import sqlite3
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -54,9 +53,7 @@ from tldrack.project_map.wire import (
     MAP_SOURCE_KINDS,
     MAP_TEXT_MAX,
     Coverage,
-    Decision,
     Record,
-    Result,
     SourceRef,
     check_record,
     check_source,
@@ -93,12 +90,11 @@ _DECISION_STATES = {"open": "asked", "answered": "answered", "dismissed": "dismi
 class RunRead:
     """What one run came to. `run` is None when its project is unproven, and then nothing else of it is here. `steps` and `decisions`
     are the store's rows, a decision's with the `steps` of this run that it names. `plans` is every mirrored plan the run's path can
-    mean. `coverage` has what was looked at, by kind of source; `plan_step` is `links.py`'s to say. `rev` is the last one taken."""
+    mean. `coverage` has what was looked at, by kind of source; `plan_step` is `links.py`'s to say."""
 
     project: str
     run_id: str
     read_at: int
-    rev: int
     run: Mapping[str, Any] | None
     steps: Sequence[Mapping[str, Any]]
     decisions: Sequence[Mapping[str, Any]]
@@ -120,7 +116,6 @@ def run_records(
     project: str,
     repo: str,
     run_id: str,
-    rev: int = 0,
     clock: Callable[[], float] = time.time,
 ) -> RunRead | None:
     """The run `run_id` of `project`, whose repository's key is `repo`. None when that project has no such run."""
@@ -132,37 +127,29 @@ def run_records(
         if not found or (found[0]["repo"] and found[0]["repo"] != repo):
             return None
         if not found[0]["repo"]:
-            return _unproven(project, run_id, now, rev)
+            return _unproven(project, run_id, now)
         # The steps are read after what names them, so nothing here names a step that was registered in between.
-        decisions = _decision_rows(select(conn, "SELECT * FROM decisions WHERE run_id = ? ORDER BY opened_at, key", run_id))
+        rows = select(conn, "SELECT * FROM decisions WHERE run_id = ? ORDER BY opened_at, key", run_id)
         links = select(conn, "SELECT decision_key, step_id FROM decision_steps WHERE run_id = ? ORDER BY step_id", run_id)
-        events = select(
-            conn,
-            "SELECT step_id, MIN(at) AS first, MAX(CASE WHEN kind = 'ready' THEN at END) AS ready FROM lead_events "
-            "WHERE run_id = ? AND step_id IS NOT NULL GROUP BY step_id",
-            run_id,
-        )
     run, steps = runs.run(run_id), runs.steps(run_id)
     known = {step["step_id"] for step in steps}
+    decisions: dict[str, dict[str, Any]] = {row["key"]: {**dict(row), "steps": []} for row in rows}
     for link in links:
         if link["decision_key"] in decisions and link["step_id"] in known:
             decisions[link["decision_key"]]["steps"].append(link["step_id"])
-    reader = _Reader(project, run, now, {row["step_id"]: row["ready"] for row in events})
-    reader.read(steps, list(decisions.values()), _known_since(steps, events, decisions.values(), now))
-    records = sorted(reader.records, key=lambda record: (record["observed_at"], record["id"]))
-    for place, record in enumerate(records, rev + 1):
-        record["rev"] = place
+    reader = _Reader(project, run, now, runs.last_answers(run_id, ("ready",)))
+    reader.read(steps, decisions.values())
+    records = sorted(reader.records, key=lambda record: (record["effective_at"], record["id"]))
     return RunRead(
         project=project,
         run_id=run_id,
         read_at=now,
-        rev=rev + len(records),
         run=run,
         steps=steps,
         decisions=list(decisions.values()),
         plans=plans.plans_for_path(run["plan_path"]),
-        sources={ref: check_source(source) for ref, source in reader.sources.items()},
-        records=[check_record(record) for record in records],
+        sources=reader.sources,
+        records=[check_record(unstored(record, now, place)) for place, record in enumerate(records, 1)],
         coverage={kind: reader.looked(kind) for kind in MAP_SOURCE_KINDS if kind != "plan_step"},
     )
 
@@ -176,42 +163,29 @@ def area_of(coverages: Iterable[Coverage]) -> Coverage:
     return next((coverage for coverage in seen if coverage["state"] == "covered"), seen[0] if seen else NONE_RECORDED)
 
 
-def _unproven(project: str, run_id: str, now: int, rev: int) -> RunRead:
+def _unproven(project: str, run_id: str, now: int) -> RunRead:
     source = _source(project, {"kind": "run", "run": run_id}, f"Run {run_id}", now, None, UNPROVEN_SCOPE)
     coverage = {kind: UNPROVEN_SCOPE for kind in MAP_SOURCE_KINDS if kind not in ("plan_step", "turn", "file")}
     return RunRead(
         project=project,
         run_id=run_id,
         read_at=now,
-        rev=rev,
         run=None,
         steps=(),
         decisions=(),
         plans=(),
-        sources={source["id"]: check_source(source)},
+        sources={source["id"]: source},
         records=(),
         coverage={**coverage, "turn": NOT_CHECKED, "file": NOT_CHECKED},
     )
 
 
-def _decision_rows(rows: Iterable[sqlite3.Row]) -> dict[str, dict[str, Any]]:
-    return {row["key"]: {**dict(row), "steps": []} for row in rows}
-
-
-def _known_since(
-    steps: Sequence[Mapping[str, Any]], events: Iterable[sqlite3.Row], decisions: Iterable[Mapping[str, Any]], now: int
-) -> dict[str, int]:
-    """By when each step was registered, as closely as the store can say (module note: when)."""
-    first: dict[str, float] = {row["step_id"]: row["first"] for row in events}
-    for decision in decisions:
-        for step in decision["steps"]:
-            first[step] = min(first.get(step, now), decision["opened_at"])
-    since: dict[str, int] = {}
-    bound = now
-    for step in reversed(steps):  # as `LeadRuns.steps` has them: in the order of registration
-        bound = min(bound, int(first.get(step["step_id"], now)))
-        since[step["step_id"]] = bound
-    return since
+def unstored(item: Mapping[str, Any], read_at: int, place: int | None = None) -> dict[str, Any]:
+    """`item` with a placeholder for each thing that the project's store will say of it (module note). `place` numbers the records and
+    the edges of one read, and a source has none. An edge's id is that number too, and never the id it will have."""
+    numbered = {} if place is None else {"rev": place}
+    named = {"id": f"edge-{place:012x}"} if "relation" in item else {}
+    return {**item, **named, **numbered, "observed_at": read_at}
 
 
 # ── Text ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -235,30 +209,30 @@ def _source(
     project: str,
     locator: dict[str, str],
     title: str,
-    observed_at: int,
+    read_at: int,
     effective_at: int | None,
     coverage: Coverage = COVERED,
     *,
     revision: str | None = None,
     latest: str | None = None,
 ) -> SourceRef:
-    return SourceRef(
-        id=source_id(project, locator),
-        project=project,
-        locator=locator,
-        title=title,
-        revision=revision,
-        latest=latest,
-        observed_at=observed_at,
-        effective_at=effective_at,
-        coverage=coverage,
-    )
+    source = {
+        "id": source_id(project, locator),
+        "project": project,
+        "locator": locator,
+        "title": title,
+        "revision": revision,
+        "latest": latest,
+        "effective_at": effective_at,
+        "coverage": coverage,
+    }
+    return check_source(unstored(source, read_at))
 
 
-def plan_step_source(read: RunRead, plan: str, step: str, title: object, observed_at: int, coverage: Coverage) -> SourceRef:
+def plan_step_source(read: RunRead, plan: str, step: str, title: object, coverage: Coverage) -> SourceRef:
     """A plan's step. Nothing pins what a mirror says, so it has no revision."""
     locator = {"kind": "plan_step", "plan": plan, "step": step}
-    return check_source(_source(read.project, locator, shown_line(title, f"Plan step {step}"), observed_at, None, coverage))
+    return _source(read.project, locator, shown_line(title, f"Plan step {step}"), read.read_at, None, coverage)
 
 
 def _record_id(kind: str, project: str, *named: str) -> str:
@@ -285,13 +259,13 @@ class _Reader:
         self.now = now
         self.ready = ready
         self.sources: dict[str, SourceRef] = {}
-        self.records: list[Any] = []
+        self.records: list[dict[str, Any]] = []
 
-    def read(self, steps: Sequence[Mapping[str, Any]], decisions: Iterable[Mapping[str, Any]], since: Mapping[str, int]) -> None:
+    def read(self, steps: Sequence[Mapping[str, Any]], decisions: Iterable[Mapping[str, Any]]) -> None:
         run_id, started = self.run["id"], self._second(self.run["created_at"])
-        self._keep({"kind": "run", "run": run_id}, shown_line(self.run["title"], f"Run {run_id}"), started, started)
+        self._keep({"kind": "run", "run": run_id}, shown_line(self.run["title"], f"Run {run_id}"), started)
         for step in steps:
-            self._keep(self._of("step", step), self._title(step), since[step["step_id"]], None)
+            self._keep(self._of("step", step), self._title(step), None)
             if kind_token(step["kind"]) == "report":
                 self._report(step)
             else:
@@ -320,12 +294,11 @@ class _Reader:
         self,
         locator: dict[str, str],
         title: str,
-        observed_at: int,
         effective_at: int | None,
         coverage: Coverage = COVERED,
         **pinned: str | None,
     ) -> SourceRef:
-        source = _source(self.project, locator, title, observed_at, effective_at, coverage, **pinned)
+        source = _source(self.project, locator, title, self.now, effective_at, coverage, **pinned)
         self.sources[source["id"]] = source
         return source
 
@@ -344,11 +317,11 @@ class _Reader:
                 coverage, limits = REMOVED, REPORT_GONE
             else:
                 coverage, limits = UNREADABLE, REPORT_UNREAD
-        source = self._keep(self._of("report", step), self._title(step), saved, saved, coverage, revision=digest, latest=latest)
+        source = self._keep(self._of("report", step), self._title(step), saved, coverage, revision=digest, latest=latest)
         if closed:
             proven = digest is not None and latest == digest
             proof = {"kind": "report", "digest": digest, "commit": None} if proven else {"kind": "claim", "pr": None}
-            self._result(step, source, proof, None if proven else limits, self._second(step["closed_at"]), saved)
+            self._result(step, source, proof, None if proven else limits, saved if proven else self._second(step["closed_at"]))
 
     def _change(self, step: Mapping[str, Any]) -> None:
         closed, proof = step["state"] == "closed", merge_proof(step)
@@ -358,50 +331,42 @@ class _Reader:
         closed_on = _commit(facts.get("claim")) or _commit(facts.get("merged_head"))
         if proof is None:
             at = self._second(step["closed_at"])
-            source = self._keep(self._of("merge", step), self._title(step), at, None, NONE_RECORDED)
+            source = self._keep(self._of("merge", step), self._title(step), None, NONE_RECORDED)
             limits = OPEN_PR if facts.get("merge") == "open" else NO_MERGE
-            self._result(step, source, _claim(facts.get("pr")), limits, at, None)
+            self._result(step, source, _claim(facts.get("pr")), limits, at)
             return
         head, at = proof["head"], self._second(proof["at"], step["closed_at"])
         merged_at = at if proof["by"] == "lead merge" else None  # else the stamp is of the look at GitHub, not of the merge
-        source = self._keep(self._of("merge", step), self._title(step), at, merged_at, revision=head, latest=closed_on)
+        source = self._keep(self._of("merge", step), self._title(step), merged_at, revision=head, latest=closed_on)
         by_hand = proof["by"] == BY_HAND or facts.get("delivered") == BY_HAND
         link = proof["url"] if is_link(proof["url"]) else None
         if closed_on is not None and closed_on != head:
-            self._result(step, source, _claim(facts.get("pr")), OTHER_HEAD, self._second(step["closed_at"]), None)
+            self._result(step, source, _claim(facts.get("pr")), OTHER_HEAD, self._second(step["closed_at"]))
         elif link is None and not by_hand:
-            self._result(step, source, _claim(None), NO_PULL_REQUEST, at, merged_at)
+            self._result(step, source, _claim(None), NO_PULL_REQUEST, at)
         else:
             merged = {"kind": "merge", "head": head, "commit": _commit(proof["commit"]), "pr": link, "by_hand": by_hand}
-            self._result(step, source, merged, None, at, merged_at)
+            self._result(step, source, merged, None, at)
 
     def _result(
-        self,
-        step: Mapping[str, Any],
-        source: SourceRef,
-        proof: dict[str, Any],
-        limits: str | None,
-        observed_at: int,
-        effective_at: int | None,
+        self, step: Mapping[str, Any], source: SourceRef, proof: dict[str, Any], limits: str | None, came_at: int
     ) -> None:
         self.records.append(
-            Result(
-                id=_record_id("result", self.project, self.run["id"], step["step_id"]),
-                kind="result",
-                project=self.project,
-                rev=1,  # `run_records` numbers them, once all are here
-                title=self._title(step),
-                observed_at=observed_at,
-                effective_at=None if effective_at is None else min(effective_at, observed_at),
-                actor=_session(step["worker_lineage"], step["worker_session"]),
-                scope=None,
-                reason=None,
-                revisit=None,
-                evidence=[source["id"], source_id(self.project, self._of("step", step))],
-                proof=proof,
-                outcome=None,
-                limits=limits,
-            )
+            {
+                "id": _record_id("result", self.project, self.run["id"], step["step_id"]),
+                "kind": "result",
+                "project": self.project,
+                "title": self._title(step),
+                "effective_at": came_at,
+                "actor": _session(step["worker_lineage"], step["worker_session"]),
+                "scope": None,
+                "reason": None,
+                "revisit": None,
+                "evidence": [source["id"], source_id(self.project, self._of("step", step))],
+                "proof": proof,
+                "outcome": None,
+                "limits": limits,
+            }
         )
 
     def _decision(self, row: Mapping[str, Any]) -> None:
@@ -409,28 +374,26 @@ class _Reader:
         asked = self._second(row["opened_at"])
         since = asked if state == "asked" else self._second(row["answered_at"], row["opened_at"])
         title, said = shown_line(row["title"], key), shown_words(row["answer"])
-        source = self._keep({"kind": "decision", "decision": key}, title, asked, asked)
+        source = self._keep({"kind": "decision", "decision": key}, title, asked)
         by_operator = state in ("answered", "dismissed")
         steps = [source_id(self.project, {"kind": "step", "run": self.run["id"], "step": step}) for step in row["steps"]]
         self.records.append(
-            Decision(
-                id=_record_id("decision", self.project, key),
-                kind="decision",
-                project=self.project,
-                rev=1,
-                title=title,
-                observed_at=since,
-                effective_at=since,
-                actor={"kind": "operator"} if by_operator else _session(row["session_lineage"], row["session"]),
-                scope=None,
+            {
+                "id": _record_id("decision", self.project, key),
+                "kind": "decision",
+                "project": self.project,
+                "title": title,
+                "effective_at": since,
+                "actor": {"kind": "operator"} if by_operator else _session(row["session_lineage"], row["session"]),
+                "scope": None,
                 # The inbox keeps why a question was dismissed or taken back where it keeps an answer.
-                reason=said if state in ("dismissed", "withdrawn") else None,
-                revisit=None,
-                evidence=[source["id"], *steps][:MAP_EVIDENCE_MAX],  # `links.py` has every one of them
-                state=state,
-                detail=shown_words(row["detail"]) if row["detail"] != row["title"] else None,
-                answer=(said or NOTHING_SHOWN) if state == "answered" else None,
-            )
+                "reason": said if state in ("dismissed", "withdrawn") else None,
+                "revisit": None,
+                "evidence": [source["id"], *steps][:MAP_EVIDENCE_MAX],  # `links.py` has every one of them
+                "state": state,
+                "detail": shown_words(row["detail"]) if row["detail"] != row["title"] else None,
+                "answer": (said or NOTHING_SHOWN) if state == "answered" else None,
+            }
         )
 
 

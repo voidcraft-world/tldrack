@@ -10,7 +10,7 @@ from lead_fakes import H1, H2, build, launch_and_start, ok, publish, worker_appe
 from tldrack.lead.plan_link import plan_step_of
 from tldrack.plans import PlanStore, plan_key
 from tldrack.project_map import run_sources, wire
-from tldrack.project_map.links import areas, exact_links, step_view
+from tldrack.project_map.links import areas, exact_links, step_view, to_store
 from tldrack.project_map.run_sources import run_records
 
 PROJECT = "prj-0123456789ab"
@@ -140,7 +140,7 @@ def page(read, links, view=None):
     reply = {
         "project": {"id": PROJECT, "label": "Demo"},
         "selection": {"project": PROJECT, "ref": None, "known_at": None},
-        "rev": links.rev,
+        "rev": len(read.records) + len(links.edges),
         "read_at": read.read_at,
         "records": sorted(records, key=lambda record: -record["rev"]),
         "sources": list(sources),
@@ -150,6 +150,12 @@ def page(read, links, view=None):
         "next_before": None,
     }
     return wire.check_select_reply(json.loads(json.dumps(reply)))
+
+
+def said(look):
+    """All that a read says itself."""
+    stamped = ("rev", "observed_at")
+    return [{name: value for name, value in item.items() if name not in stamped} for item in to_store(look.read, look.links)]
 
 
 # ── A proven step and its exact sources ───────────────────────────────────────────────────────────────────────────
@@ -191,19 +197,41 @@ def test_the_same_run_reads_the_same_twice(world):
     first = world.look()
     world.clock.now += 3600
     again = world.look()
-    assert first.read.sources == again.read.sources and first.read.records == again.read.records
-    assert first.links.edges == again.links.edges and first.links.sources == again.links.sources
+    assert said(first) == said(again), "but for what the store says, so it keeps nothing twice"
 
 
-def test_every_record_and_link_has_a_revision_of_its_own_after_the_given_one(world):
+def test_what_is_kept_names_only_what_comes_before_it(world):
+    world.plans.put(PLAN, plan_with("1.1"))
+    world.report("S1", plan_step="1.1")
+    world.step("S2", "1.1 Demo")
+    world.close("S2", MERGED)
+    world.ask("Which way?", "S1", "S2", answer="Left")
+    world.ask("How far?")
+    look = world.look()
+    items = to_store(look.read, look.links)
+    held = set()
+    for item in items:
+        named = {*item.get("evidence", ()), *(item[end] for end in ("from_id", "to_id") if end in item)}
+        assert named <= held
+        held.add(item["id"])
+    assert (
+        len(held) == len(items) == len({*look.read.sources, *look.links.sources}) + len(look.read.records) + len(look.links.edges)
+    )
+    came = [record["effective_at"] for record in look.read.records]
+    assert came == sorted(came)
+
+
+def test_what_the_store_says_is_a_placeholder_made_in_one_place(world, monkeypatch):
     world.report("S1")
-    world.ask("Which way?", "S1", answer="Left")
-    read = world.read(rev=40)
-    links = exact_links(read)
-    revs = [item["rev"] for item in (*read.records, *links.edges)]
-    assert revs == list(range(41, 41 + len(revs))) and links.rev == revs[-1]
-    times = [record["observed_at"] for record in read.records]
-    assert times == sorted(times)
+    monkeypatch.setattr(run_sources, "unstored", lambda item, read_at, place=None: pytest.fail("made here"))
+    with pytest.raises(pytest.fail.Exception, match="made here"):
+        world.read()
+    monkeypatch.undo()
+    look = world.look()
+    items = to_store(look.read, look.links)
+    assert {item["observed_at"] for item in items} == {look.read.read_at}
+    assert [item["rev"] for item in items if "rev" in item] == list(range(1, len(look.read.records) + len(look.links.edges) + 1))
+    assert all(edge["id"] == f"edge-{edge['rev']:012x}" for edge in look.links.edges)
 
 
 # ── Stored ids and guesses ────────────────────────────────────────────────────────────────────────────────────────
@@ -247,7 +275,7 @@ def test_a_reset_plan_keeps_what_was_stored_and_says_that_it_is_gone(world):
     assert look.delivers("S1") == [("1.2", "exact", "stored_id"), ("2.1", "suggested", "title_id")]
     gone = next(source for source in look.links.sources.values() if source["locator"]["step"] == "1.2")
     assert gone["coverage"] == {"state": "missing", "reason": "removed"} and gone["title"] == "Plan step 1.2"
-    assert look.results["S2"] == before.results["S2"], "a plan set back to todo takes no proof back"
+    assert look.results["S2"]["proof"] == before.results["S2"]["proof"], "a plan set back to todo takes no proof back"
 
 
 def test_with_no_mirror_the_plan_is_unavailable_and_not_missing(world):
@@ -301,7 +329,8 @@ def test_a_report_is_its_saved_bytes(world):
     assert result["proof"] == {"kind": "report", "digest": source["revision"], "commit": None}
     assert wire.freshness(source) == "same" and result["limits"] is None
     assert proven.joined("part_of", "report", "S1") == [("S1", "exact", "report_digest")]
-    assert result["effective_at"] < result["observed_at"], "it was saved before the lead closed the step"
+    closed_at = int(world.runs.step(world.run_id, "S1")["closed_at"])
+    assert result["effective_at"] == source["effective_at"] < closed_at, "it was saved before the lead closed the step"
 
     path.write_text("Another finding.", encoding="utf-8")
     changed = world.look()
@@ -434,7 +463,9 @@ def test_a_real_close_by_the_service_reads_as_a_proven_merge(tmp_path):
     step = service.runs.step(run_id, "S1")
     assert result["proof"]["kind"] == "merge" and result["proof"]["head"] == H1
     assert result["actor"]["lineage"] == step["worker_lineage"]
-    assert result["effective_at"] is None, "the stamp is of the look at GitHub"
+    assert result["effective_at"] == int(step["merged"]["at"])
+    merge = read.sources[read.ref("merge", step="S1")]
+    assert merge["effective_at"] is None, "the stamp is of the look at GitHub, and not of the merge"
 
 
 # ── Who did it, and who decided ───────────────────────────────────────────────────────────────────────────────────
@@ -524,7 +555,7 @@ def test_a_run_that_recorded_no_repository_is_unproven_and_shows_nothing(world):
     page(look.read, look.links)
     (source,) = look.read.sources.values()
     assert source["title"] == f"Run {old}" and source["coverage"] == {"state": "unavailable", "reason": "unproven_scope"}
-    assert look.read.records == () and look.links.edges == ()
+    assert look.read.records == () and look.links.edges == () and to_store(look.read, look.links) == []
     said = {area["kind"]: area["reason"] for area in areas(look.read, look.links)}
     assert said["step"] == said["merge"] == said["plan_step"] == "unproven_scope" and said["file"] == "not_checked"
 
@@ -535,7 +566,7 @@ def test_an_ended_run_reads_as_an_open_one_does(world):
     before = world.look()
     world.runs.end(world.run_id, "Done.")
     after = world.look()
-    assert before.read.records == after.read.records and before.links.edges == after.links.edges
+    assert said(before) == said(after)
 
 
 def test_nothing_opens_a_plan_or_asks_git_or_github(world, monkeypatch):
@@ -566,27 +597,13 @@ def test_a_text_is_cleaned_before_it_is_kept(world):
     assert look.decisions["Blank?"]["answer"] == run_sources.NOTHING_SHOWN
 
 
-def test_a_step_was_registered_no_later_than_the_first_thing_that_happened_after_it(world):
-    world.runs.add_step(world.run_id, step_id="S1", title="Waits", brief="Do it.")
-    world.step("S2")
-    spawned = int(world.clock.now)
-    world.runs.add_step(world.run_id, step_id="S3", title="Waits too", brief="Do it.")
-    world.runs.add_step(world.run_id, step_id="S4", title="Nothing yet", brief="Do it.")
-    world.ask("Which way?", "S3")
-    asked = int(world.clock.now)
-    world.clock.now += 500
-    look = world.look()
-    seen = [look.source("step", step=step)["observed_at"] for step in ("S1", "S2", "S3", "S4")]
-    assert seen == [spawned, spawned, asked, look.read.read_at]
-
-
 def test_a_stamp_ahead_of_the_clock_is_capped(world):
     world.step("S1")
     world.close("S1", {**MERGED, "at": world.clock.now + 9000, "by": "lead merge"})
     look = world.look()
     page(look.read, look.links)
-    result = look.results["S1"]
-    assert result["observed_at"] == result["effective_at"] == look.read.read_at
+    merge = look.source("merge", step="S1")
+    assert look.results["S1"]["effective_at"] == merge["effective_at"] == look.read.read_at
 
 
 def test_an_area_that_was_not_read_in_full_is_not_called_covered():
