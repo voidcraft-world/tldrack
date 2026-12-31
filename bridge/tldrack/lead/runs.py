@@ -132,6 +132,7 @@ hold as it is: a run held before its lead's host died is still held under the le
     to a step still spawning waits behind its brief as ever, and a kept one waits for as long as the hold does.
   - `escalate`: puts a decision in front of the operator, who is exactly who a held run waits on.
   - `cap`: the next spawn's room, which only matters after the resume.
+  - `base`: where the run's pull requests will open (lead/base.py); it starts, merges and ends nothing.
   - `scope --ask`: asks the operator to move the boundary; only their answer moves it.
   - and the reads (`status`, `peek`, `question`, `receipt`), `drop` and `nudge`, which act on lines already sent.
 - Nothing in flight is stopped or lost. A worker already running keeps running, the watcher keeps observing it,
@@ -275,7 +276,7 @@ _SHA = re.compile(r"[0-9a-f]{40}")
 MERGE_MODES = (AUTO_MERGE, MANUAL_MERGE)
 DEFAULT_MERGE = MANUAL_MERGE
 DEFAULT_PARALLEL = 3
-MAX_PARALLEL = 8
+MAX_PARALLEL = plan_doc.MAX_PARALLEL
 BASE_STEP_LIMIT = 64
 #: The most ended runs `/lead/state` serves for their reviews (`ended_with_reviews`).
 ENDED_SHOWN = 32
@@ -908,6 +909,17 @@ class LeadRuns:
             if row["parallel_max"] != parallel_max:
                 conn.execute("UPDATE lead_runs SET parallel_max = ? WHERE id = ?", (parallel_max, run_id))
                 self._event(conn, run_id, "cap", None, {"from": row["parallel_max"], "to": parallel_max})
+        return self.run(run_id)
+
+    def set_base(self, run_id: str, base: str) -> dict:
+        """Move an open run's base. Whether it may move is asked before: owned by lead/base.py — see the note there."""
+        with self.db.write() as conn:
+            row = conn.execute("SELECT base, state FROM lead_runs WHERE id = ?", (run_id,)).fetchone()
+            if row is None or row["state"] != "open":
+                raise LeadError("only an open run's base can change", 404)
+            if row["base"] != base:
+                conn.execute("UPDATE lead_runs SET base = ? WHERE id = ?", (base, run_id))
+                self._event(conn, run_id, "base", None, {"from": row["base"], "to": base})
         return self.run(run_id)
 
     def note_plan_waves(self, run_id: str, waves: Mapping[str, int]) -> dict:

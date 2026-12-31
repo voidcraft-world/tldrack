@@ -263,6 +263,7 @@
       "/lessons/action",
       "/lessons/session",
       "/lead/lesson",
+      "/lead/base",
       "/playbooks/action",
       "/fixes/landed",
       "/fixes/action",

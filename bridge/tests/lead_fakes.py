@@ -112,6 +112,13 @@ class FakeWorktree:
             if body["stage"] == "ready":
                 worker["head"] = body["head"]
             return 200, {"group": self.group}
+        if path == "/group-control":
+            assert body["action"] == "base", "the one control the lead sends"
+            taken = next((w for w in self.group["workers"] if w["pr_url"] and w["pr_state"] != "closed"), None)
+            if taken is not None:
+                return 409, {"error": f"{taken['branch']} already has {taken['pr_url']} on {self.group['base']}"}
+            self.group["base"] = body["base"]
+            return 200, {"group": self.group}
         if path == "/create":
             self.creates.append(body)
             branch = body["branch"]

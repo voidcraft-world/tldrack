@@ -96,6 +96,12 @@ def test_the_chart_agrees_with_the_checker(tmp_path):
     assert out["segments"] == ["seg seg--done", "seg seg--doing", "seg seg--ready", "seg seg--waiting"]
 
 
+def test_the_page_says_where_the_plan_lands_and_how_many_work_at_once(tmp_path):
+    said = drawn(tmp_path, plan_page.new_page({**base(), "run": {"base": "feat/new-inbox", "parallel": 2}}))["text"]
+    assert "Lands on feat/new-inbox · 2 workers at most" in said
+    assert "Lands on" not in drawn(tmp_path, plan_page.new_page(base()))["text"]
+
+
 def test_every_step_is_one_chip_and_one_card_in_its_models_hue(tmp_path):
     out = drawn(tmp_path, plan_page.new_page(base()))
     assert [card["id"] for card in out["cards"]] == ["step-1-1", "step-1-2", "step-2-1", "step-2-2"]

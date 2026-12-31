@@ -87,7 +87,9 @@
         [["steps", 1, "done"], { "at": "2026-11-22", "note": "PR #2" }]
       ]
     },
-    { "name": "a null size and a high risk", "set": [[["steps", 2, "size"], null], [["steps", 2, "risk"], "high"]] }
+    { "name": "a null size and a high risk", "set": [[["steps", 2, "size"], null], [["steps", 2, "risk"], "high"]] },
+    { "name": "a run's base and its worker cap", "set": [[["run"], { "base": "feat/new-inbox", "parallel": 2 }]] },
+    { "name": "a run that says only its cap", "set": [[["run"], { "parallel": 8 }]] }
   ],
   "invalid": [
     { "name": "another format version", "set": [[["format"], "tldrack-plan/9"]], "problem": "format", "shape": true },
@@ -97,6 +99,12 @@
     { "name": "steps that are not a list", "set": [[["steps"], {}]], "problem": "steps", "shape": true },
     { "name": "a size larger than one session", "set": [[["steps", 2, "size"], "XL"]], "problem": "size", "shape": true },
     { "name": "after that is not a list", "set": [[["steps", 2, "after"], "1.1"]], "problem": "after", "shape": true },
+    { "name": "a base that git would read as a flag", "set": [[["run"], { "base": "--force" }]], "problem": "run.base", "shape": true },
+    { "name": "a base with a space", "set": [[["run"], { "base": "one branch" }]], "problem": "run.base", "shape": true },
+    { "name": "no workers at all", "set": [[["run"], { "parallel": 0 }]], "problem": "run.parallel", "shape": true },
+    { "name": "more workers than a run may have", "set": [[["run"], { "parallel": 9 }]], "problem": "run.parallel", "shape": true },
+    { "name": "a worker cap that is not a number", "set": [[["run"], { "parallel": true }]], "problem": "run.parallel", "shape": true },
+    { "name": "a run setting the format does not have", "set": [[["run"], { "branch": "main" }]], "problem": "unknown key", "shape": false },
     { "name": "a title that is not text", "set": [[["title"], 7]], "problem": "title", "shape": true },
     { "name": "two steps with one id", "set": [[["steps", 2, "id"], "1.2"]], "problem": "duplicate", "shape": false },
     { "name": "after names a step that does not exist", "set": [[["steps", 2, "after"], ["9.9"]]], "problem": "unknown step", "shape": false },
