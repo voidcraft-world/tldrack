@@ -7,8 +7,8 @@ import { take_map_run } from '../agent-rack/map-open.ts';
 import { map_call, MapFailure } from './client.ts';
 import { load_map, load_rack_run, same_selection, type MapView, type RunRow } from './selection.ts';
 import type { TracePosition } from './tree-layout.ts';
-import ResultCard from './ResultCard.vue';
 
+const ResultCard = defineAsyncComponent(() => import('./ResultCard.vue'));
 const SourceDrawer = defineAsyncComponent(() => import('./SourceDrawer.vue'));
 const DecisionTree = defineAsyncComponent(() => import('./DecisionTree.vue'));
 
