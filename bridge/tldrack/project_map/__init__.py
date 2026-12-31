@@ -15,6 +15,8 @@ Who owns what here:
 - `tree.py`: a selection as a tree of decisions, with where each branch stands.
 - `run_index.py`: which LEAD runs are a project's, and which of them an id is of.
 - `access.py`: who may ask, and what of a project one selection shows.
+- `return_point.py`: where the operator left a project, kept apart from what the project says. `return_routes.py`: its ops, and the
+  Python twin of `schemas/src/map-return.ts`.
 - `ops.py`: what an op is. `enrollment.py` and `reads.py`: the ops there are.
 - `routes.py`: `/map`, what is asked of every request, and the table of all parts, those still to come too.
 

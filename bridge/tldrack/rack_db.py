@@ -1439,6 +1439,28 @@ CREATE TABLE map_index_cites (
 ) WITHOUT ROWID;
 """
 
+#: Where the operator left a project of the map: owned by project_map/return_point.py — see the note there. The `rev` of a point
+#: outlives what it held, so a request from before a `forget` never fits again.
+_SCHEMA_V41 = """
+CREATE TABLE map_return_points (
+    project TEXT NOT NULL REFERENCES map_projects(id),
+    point TEXT NOT NULL,
+    rev INTEGER NOT NULL CHECK (rev > 0),
+    held TEXT,
+    before TEXT,
+    can_undo INTEGER NOT NULL CHECK (can_undo IN (0, 1)),
+    lost INTEGER NOT NULL CHECK (lost IN (0, 1)),
+    PRIMARY KEY (project, point),
+    CHECK (before IS NULL OR can_undo = 1),
+    CHECK (held IS NULL OR lost = 0)
+) WITHOUT ROWID;
+CREATE TRIGGER map_return_points_never_removed BEFORE DELETE ON map_return_points
+BEGIN SELECT RAISE(ABORT, 'a return point is emptied, never removed'); END;
+CREATE TRIGGER map_return_points_never_go_back BEFORE UPDATE ON map_return_points
+WHEN NEW.rev < OLD.rev OR NEW.project <> OLD.project OR NEW.point <> OLD.point
+BEGIN SELECT RAISE(ABORT, 'the revision of a return point never goes back'); END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1480,6 +1502,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V38,
     _SCHEMA_V39,
     _SCHEMA_V40,
+    _SCHEMA_V41,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

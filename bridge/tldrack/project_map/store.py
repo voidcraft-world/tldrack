@@ -48,7 +48,7 @@ import secrets
 import sqlite3
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, TypeVar, cast
@@ -117,10 +117,10 @@ def in_batches(items: Sequence[_Each], most: int = MAP_BATCH_MAX) -> Iterator[Se
 
 
 class MapRefused(Exception):
-    """A refusal of the wire (MAP_REFUSALS), which stored nothing. `current` comes with `stale_rev`: the item, or the project, as
-    it is. The message never quotes what was sent."""
+    """A refusal of the wire (MAP_REFUSALS), which stored nothing. `current` comes with `stale_rev`: the item, the project, or
+    what else a part of the map changes, as it is. The message never quotes what was sent."""
 
-    def __init__(self, code: str, message: str, current: Item | MapProject | None = None) -> None:
+    def __init__(self, code: str, message: str, current: Item | MapProject | Mapping[str, Any] | None = None) -> None:
         if code not in MAP_REFUSALS:
             raise ValueError(f"unknown refusal {code!r}")
         super().__init__(message)
@@ -200,10 +200,14 @@ class MapStore:
         with self.db.read() as conn:
             return [_project_of(row) for row in conn.execute("SELECT * FROM map_projects ORDER BY label, id")]
 
+    def known(self, project: str) -> MapProject:
+        """An enrolled project, one that is off or that moved too: only for what neither reads it nor adds to it."""
+        with self.db.read() as conn:
+            return _known(conn, project)
+
     def standing(self, project: str) -> str | None:
         """Why a project cannot be read now, as a reason of `scope.py`, or None: its repository is what it was."""
-        with self.db.read() as conn:
-            found = _known(conn, project)
+        found = self.known(project)
         try:
             self._check_place(found)
         except ScopeRefused as refused:
@@ -218,8 +222,7 @@ class MapStore:
 
     def switched_on(self, project: str) -> MapProject:
         """The same without a look at its repository, for a read that asks again half way."""
-        with self.db.read() as conn:
-            return _switched_on(_known(conn, project))
+        return _switched_on(self.known(project))
 
     def project_at(self, path: str) -> MapProject | None:
         """The project of the repository that holds `path`, one that is off too, or None when nobody can tell."""
@@ -393,16 +396,20 @@ class MapStore:
             raise ScopeRefused("moved", "another repository took the place of the project's")
         check_repository(project.repository, self.served())
 
-    @contextmanager
-    def _writing(self) -> Iterator[sqlite3.Connection]:
-        """A transaction in which a disk with no room is a refusal."""
-        try:
-            with self.db.write() as conn:
-                yield conn
-        except sqlite3.OperationalError as error:
-            if "full" not in str(error):  # SQLITE_FULL: Python 3.10 has no code on the error
-                raise
-            raise MapRefused("full", "the disk has no room") from None
+    def _writing(self) -> AbstractContextManager[sqlite3.Connection]:
+        return writing(self.db)
+
+
+@contextmanager
+def writing(db: RackDb) -> Iterator[sqlite3.Connection]:
+    """A transaction in which a disk with no room is a refusal."""
+    try:
+        with db.write() as conn:
+            yield conn
+    except sqlite3.OperationalError as error:
+        if "full" not in str(error):  # SQLITE_FULL: Python 3.10 has no code on the error
+            raise
+        raise MapRefused("full", "the disk has no room") from None
 
 
 @dataclass(frozen=True)
@@ -437,6 +444,16 @@ class MapView:
                 (self.project["id"], self.rev, _listed(ids), self.rev),
             ).fetchall()
         return {row["subject"]: cast("SourceRef | Record", _item(row)) for row in rows}
+
+    def version(self, ref: str) -> int | None:
+        """The project's revision at which this source or record became what the view shows of it, or None: it is not in it. A
+        source says it nowhere else."""
+        with self.db.read() as conn:
+            row = conn.execute(
+                "SELECT rev FROM map_index WHERE project = ? AND +rev <= ? AND subject = ? AND kind <> 'edge' ORDER BY rev DESC LIMIT 1",
+                (self.project["id"], self.rev, ref),
+            ).fetchone()
+        return row["rev"] if row is not None else None
 
     def edges(self, ids: Collection[str]) -> tuple[list[Edge], bool]:
         """The edges with an end in these ids, newest first, and whether there are more than MAP_REPLY_MAX."""

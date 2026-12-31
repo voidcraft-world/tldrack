@@ -21,6 +21,7 @@ import { NEXT_STEP_ACTIONS } from '../src/next-step.ts';
 import { PLAN_ASK_ABOUT_MAX, PLAN_ID, PLAN_KEY } from '../src/plan.ts';
 import { ENV_PREFIX, LEASE_SCHEDULED_ENV, LEGACY_ENV_PREFIX } from '../src/resource-lease.ts';
 import * as playbooks from '../src/playbooks.ts';
+import * as map_return from '../src/map-return.ts';
 import * as project_map from '../src/project-map.ts';
 import { CHANGE_DOMAINS } from '../src/rack-events.ts';
 import * as reviews from '../src/reviews.ts';
@@ -488,6 +489,27 @@ describe('the Python twins', () => {
     assert.deepEqual(project_map.map_locator_schema.options.map(({ shape }) => shape.kind.value), [...project_map.MAP_SOURCE_KINDS]);
     assert.deepEqual(project_map.map_actor_schema.options.map(({ shape }) => shape.kind.value), [...project_map.MAP_ACTOR_KINDS]);
     assert.deepEqual(project_map.map_proof_schema.options.map(({ shape }) => shape.kind.value), [...project_map.MAP_PROOF_KINDS]);
+  });
+
+  it('where the operator left a project: bridge/tldrack/project_map/return_routes.py words, ops and fields', () => {
+    const wire = python('bridge/tldrack/project_map/return_routes.py');
+    assert.deepEqual(tuple(wire, 'MAP_RETURN_POINTS'), [...map_return.MAP_RETURN_POINTS]);
+    assert.deepEqual(tuple(wire, 'MAP_RETURN_CHANGES'), [...map_return.MAP_RETURN_CHANGES]);
+    assert.deepEqual(table(wire, 'MAP_RETURN_OPS'), map_return.MAP_RETURN_OPS);
+    const shapes = {
+      ReturnRequest: map_return.map_return_request_schema,
+      RememberRequest: map_return.map_remember_request_schema,
+      AcknowledgeRequest: map_return.map_acknowledge_request_schema,
+      ChangeRequest: map_return.map_change_return_request_schema,
+      Focus: map_return.map_focus_schema,
+      FocusState: map_return.map_focus_state_schema,
+      Reviewed: map_return.map_reviewed_schema,
+      ReviewedState: map_return.map_reviewed_state_schema,
+      ReturnReply: map_return.map_return_reply_schema,
+      MovedReply: map_return.map_moved_reply_schema,
+      Current: map_return.map_return_current_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
   });
 
   it('playbooks: bridge/tldrack/playbooks/wire.py bounds, patterns, words, tables and fields', () => {

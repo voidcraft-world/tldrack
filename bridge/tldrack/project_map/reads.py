@@ -50,7 +50,7 @@ LIMITED = wire.Coverage(state="partial", reason="limit")
 
 
 @dataclass(frozen=True)
-class _Opened:
+class Opened:
     """A run that was just read. `full`: the store had no room for what is new of it, and how it said so."""
 
     read: RunRead
@@ -58,7 +58,7 @@ class _Opened:
     full: MapRefused | None
 
 
-def _open_run(call: MapCall, ref: str) -> _Opened | None:
+def open_run(call: MapCall, ref: str) -> Opened | None:
     """Read the run that `ref` is of and keep it, or None when no run of the project has it."""
     rack, project = call.rack, call.project.id
     run = rack.index.run_of(project, ref)
@@ -77,8 +77,8 @@ def _open_run(call: MapCall, ref: str) -> _Opened | None:
         except MapRefused as refused:
             if refused.code != "full":
                 raise
-            return _Opened(read, links, refused)
-    return _Opened(read, links, None)
+            return Opened(read, links, refused)
+    return Opened(read, links, None)
 
 
 # ── The runs ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -117,7 +117,7 @@ def _runs(call: MapCall, asked: wire.RunsRequest) -> wire.RunsReply:
 def _select(call: MapCall, asked: wire.SelectRequest) -> wire.SelectReply:
     project, ref, known_at = call.project, asked["ref"], asked["known_at"]
     first = ref is not None and known_at is None and "rev" not in asked
-    opened = _open_run(call, cast(str, ref)) if first else None
+    opened = open_run(call, cast(str, ref)) if first else None
     view = call.rack.store.read_as_of(project.id, known_at=known_at, rev=asked.get("rev"))
     try:
         seen = visible_records(view, ref, limit=asked["limit"], before=asked.get("before"))
@@ -131,7 +131,7 @@ def _select(call: MapCall, asked: wire.SelectRequest) -> wire.SelectReply:
         "rev": view.rev,
         "read_at": view.read_at,
         "records": seen.records,
-        "sources": [_as_it_is_now(source, opened) for source in seen.sources],
+        "sources": [as_it_is_now(source, opened) for source in seen.sources],
         "edges": seen.edges,
         "absent": seen.absent,
         "coverage": _looked_at(seen, opened, of_a_run=ref is not None),
@@ -139,7 +139,7 @@ def _select(call: MapCall, asked: wire.SelectRequest) -> wire.SelectReply:
     }
 
 
-def _as_it_is_now(source: wire.SourceRef, opened: _Opened | None) -> wire.SourceRef:
+def as_it_is_now(source: wire.SourceRef, opened: Opened | None) -> wire.SourceRef:
     """A stored source with what it is at now, when its run was just read."""
     read = opened.read.sources.get(source["id"]) if opened is not None else None
     if read is None or read["revision"] != source["revision"] or read["coverage"] != source["coverage"]:
@@ -147,7 +147,7 @@ def _as_it_is_now(source: wire.SourceRef, opened: _Opened | None) -> wire.Source
     return cast(wire.SourceRef, {**source, "latest": read["latest"]})
 
 
-def _looked_at(seen: Visible, opened: _Opened | None, *, of_a_run: bool) -> list[wire.Area]:
+def _looked_at(seen: Visible, opened: Opened | None, *, of_a_run: bool) -> list[wire.Area]:
     """What was looked at for a page, every kind of source once (module note)."""
     by_kind: dict[str, list[wire.Coverage]] = {}
     for source in seen.sources:
@@ -175,12 +175,12 @@ def _stored_area(kind: str, coverages: list[wire.Coverage]) -> wire.Coverage:
 
 def _source(call: MapCall, asked: wire.SourceRequest) -> wire.SourceReply:
     project = call.project
-    opened = _open_run(call, asked["source"])
+    opened = open_run(call, asked["source"])
     view = call.rack.store.read_as_of(project.id)
     held = view.items([asked["source"]]).get(asked["source"])
     if held is None:
         raise opened.full if opened is not None and opened.full is not None else MapRefused("unknown_ref", NO_REF)
-    source = _as_it_is_now(cast(wire.SourceRef, held), opened)
+    source = as_it_is_now(cast(wire.SourceRef, held), opened)
     call.check_on()
     if source["locator"]["kind"] == "plan_step":
         source, text = _plan_words(call, source)
@@ -192,7 +192,7 @@ def _source(call: MapCall, asked: wire.SourceRequest) -> wire.SourceReply:
     return {"project": view.project, "source": source, "excerpt": excerpt}
 
 
-def _run_words(source: wire.SourceRef, opened: _Opened | None) -> tuple[wire.SourceRef, str | None]:
+def _run_words(source: wire.SourceRef, opened: Opened | None) -> tuple[wire.SourceRef, str | None]:
     """What a source of a run says, off the rows that were just read. A report's words are its bytes as they are now."""
     if opened is None or opened.read.run is None:
         return source, None
