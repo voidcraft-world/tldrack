@@ -90,6 +90,7 @@ MAP_LOCATOR_FIELDS: Mapping[str, tuple[str, ...]] = MappingProxyType(
 )
 MAP_PINNED_BY: Mapping[str, str] = MappingProxyType({"report": "digest", "merge": "commit", "file": "commit"})
 
+MAP_CARD_STANDINGS = ("provisional", "settled")
 MAP_PROOF_KINDS = ("report", "merge", "claim")
 MAP_DECISION_STATES = ("asked", "answered", "dismissed", "withdrawn")
 MAP_OPERATOR_DECIDED = ("answered", "dismissed")
@@ -259,10 +260,25 @@ class Fact(TypedDict):
     evidence: list[str]
 
 
+class CardNext(TypedDict):
+    decision: str
+    changes: str | None
+    unless: str | None
+
+
+class Card(TypedDict):
+    standing: str
+    how: str
+    next: CardNext | None
+
+
 class Result(Fact):
+    """`card` is there only when a turn wrote the result itself."""
+
     proof: dict[str, Any]
     outcome: str | None
     limits: str | None
+    card: Card | None
 
 
 class Decision(Fact):
@@ -726,7 +742,8 @@ def check_source(value: object, at: str = "source") -> SourceRef:
 def check_record(value: object, at: str = "record") -> Record:
     """A result, a decision or an idea."""
     kind = _kind(at, value, MAP_NODE_KINDS[1:])
-    record = _fields(at, value, {"result": Result, "decision": Decision, "idea": Idea}[kind])
+    shape = {"result": Result, "decision": Decision, "idea": Idea}[kind]
+    record = _fields(at, value, shape, optional=("card",) if kind == "result" else ())
     _record_id(f"{at}.id", record["id"], kind)
     _match(f"{at}.project", record["project"], MAP_PROJECT_ID_RE)
     _rev(f"{at}.rev", record["rev"])
@@ -745,9 +762,24 @@ def _result(at: str, record: dict[str, Any]) -> None:
     _proof(f"{at}.proof", record["proof"])
     _maybe(f"{at}.outcome", record["outcome"], _words)
     _maybe(f"{at}.limits", record["limits"], _words)
+    _maybe(f"{at}.card", record.get("card"), check_card)
     _fact(at, record)
     if record["proof"]["kind"] != "claim" and not record["evidence"]:
         raise MapInvalid(f"{at}.evidence", "names the source of a proven result")
+
+
+def check_card(at: str, value: object) -> None:
+    card = _fields(at, value, Card)
+    _one_of(f"{at}.standing", card["standing"], MAP_CARD_STANDINGS)
+    _words(f"{at}.how", card["how"])
+    _maybe(f"{at}.next", card["next"], check_card_next)
+
+
+def check_card_next(at: str, value: object) -> None:
+    after = _fields(at, value, CardNext)
+    _words(f"{at}.decision", after["decision"])
+    for name in ("changes", "unless"):
+        _maybe(f"{at}.{name}", after[name], _words)
 
 
 def _decision(at: str, record: dict[str, Any]) -> None:

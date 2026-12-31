@@ -22,6 +22,7 @@ const LEAVES = [
   'laya-review',
   'lead',
   'lessons',
+  'map-cards',
   'map-return',
   'missions',
   'next-step',

@@ -344,6 +344,17 @@ export const map_claim_proof_schema = z.strictObject({ kind: z.literal('claim'),
 export const map_proof_schema = z.discriminatedUnion('kind', [map_report_proof_schema, map_merge_proof_schema, map_claim_proof_schema]);
 export type MapProof = z.infer<typeof map_proof_schema>;
 
+/**
+ * How a card stands. `provisional`: the turn that wrote it, or the step it was for, had not ended when it was written. `settled`: the
+ * bridge has seen it end since. A session only ever leaves the first.
+ */
+export const MAP_CARD_STANDINGS = ['provisional', 'settled'] as const;
+/** What there is to decide next. `changes`: the decision that a further check would change. `unless`: the outcome that would make it unnecessary. */
+export const map_card_next_schema = z.strictObject({ decision: words_schema, changes: words_schema.nullable(), unless: words_schema.nullable() });
+/** What only the turn that did the work can say of it, beside the result's own `outcome` and `limits`. `next` null: nothing is left to decide. */
+export const map_card_schema = z.strictObject({ standing: z.enum(MAP_CARD_STANDINGS), how: words_schema, next: map_card_next_schema.nullable() });
+export type MapCard = z.infer<typeof map_card_schema>;
+
 export const map_result_schema = z
   .strictObject({
     id: of_kind('result'),
@@ -354,6 +365,8 @@ export const map_result_schema = z
     outcome: words_schema.nullable(),
     /** Its weakest point: what it does not show. */
     limits: words_schema.nullable(),
+    /** There when a turn wrote this result itself (`map-cards.ts`). Null: it did, and its words were removed since. */
+    card: map_card_schema.nullable().optional(),
   })
   .refine(happened, NOT_YET)
   .refine(cites_others, OWN_PROOF)

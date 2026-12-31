@@ -1,0 +1,758 @@
+{
+  "about": [
+    "The wire of a card on the project map. schemas/tests/map-cards.test.ts and bridge/tests/test_turn_result.py both replay all of it. Every name, id and number is invented.",
+    "`values` are whole and fine. A case changes one place of one of them (`of`, `at`): to `value`, to `repeat` (a text and how often), or it takes it away (`absent`). `refused_at` is where both languages say that it is wrong."
+  ],
+  "values": {
+    "write": {
+      "press": "card-0000000000000001",
+      "title": "Which hull floats longest",
+      "outcome": "The wide hull floated for nine minutes.",
+      "how": "Three boats of each fold, in one basin.",
+      "weakest": "Only one kind of paper was tried.",
+      "next": {
+        "decision": "Which fold the shop sells",
+        "changes": "Whether the wide hull is worth its paper",
+        "unless": "The narrow hull floats as long"
+      },
+      "scope": {
+        "paths": [
+          "folds/hull.md"
+        ],
+        "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "conditions": "Still water"
+      },
+      "pr": "https://example.com/boats/pull/7",
+      "evidence": [
+        "result-000000000001"
+      ]
+    },
+    "write_done": {
+      "press": "card-0000000000000001",
+      "title": "Which hull floats longest",
+      "outcome": "The wide hull floated for nine minutes.",
+      "how": "Three boats of each fold, in one basin.",
+      "weakest": "Only one kind of paper was tried.",
+      "next": null,
+      "scope": null,
+      "pr": null,
+      "evidence": []
+    },
+    "receipt": {
+      "ok": true,
+      "project": {
+        "id": "prj-0a0a0a0a0a0a",
+        "label": "Paper boats"
+      },
+      "card": "result-0000000000c1",
+      "rev": 7,
+      "replayed": false
+    },
+    "error": {
+      "ok": false,
+      "code": "not_main",
+      "error": "a subagent ran this"
+    },
+    "error_unplaced": {
+      "ok": false,
+      "code": "unplaced",
+      "error": "the repository moved",
+      "reason": "moved"
+    },
+    "request": {
+      "op": "card",
+      "project": "prj-0a0a0a0a0a0a",
+      "card": "result-0000000000c1"
+    },
+    "reply": {
+      "project": {
+        "id": "prj-0a0a0a0a0a0a",
+        "label": "Paper boats"
+      },
+      "card": {
+        "id": "result-0000000000c1",
+        "kind": "result",
+        "project": "prj-0a0a0a0a0a0a",
+        "rev": 7,
+        "title": "Which hull floats longest",
+        "observed_at": 1000,
+        "effective_at": 1000,
+        "actor": {
+          "kind": "session",
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "name": "rs-dev-a"
+        },
+        "scope": {
+          "paths": [
+            "folds/hull.md"
+          ],
+          "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "conditions": "Still water"
+        },
+        "reason": null,
+        "revisit": null,
+        "evidence": [
+          "src-78e70b8169a933f2",
+          "src-c3a47639c24a36fc",
+          "result-000000000001"
+        ],
+        "proof": {
+          "kind": "claim",
+          "pr": "https://example.com/boats/pull/7"
+        },
+        "outcome": "The wide hull floated for nine minutes.",
+        "limits": "Only one kind of paper was tried.",
+        "card": {
+          "standing": "provisional",
+          "how": "Three boats of each fold, in one basin.",
+          "next": {
+            "decision": "Which fold the shop sells",
+            "changes": "Whether the wide hull is worth its paper",
+            "unless": "The narrow hull floats as long"
+          }
+        }
+      },
+      "sources": [
+        {
+          "id": "src-78e70b8169a933f2",
+          "project": "prj-0a0a0a0a0a0a",
+          "locator": {
+            "kind": "turn",
+            "conversation": "c0c0c0c0-0000-4000-8000-0000000000a1",
+            "turn": "7a7a7a7a-0000-4000-8000-000000000001"
+          },
+          "title": "The turn that wrote a card",
+          "revision": null,
+          "latest": null,
+          "observed_at": 1000,
+          "effective_at": null,
+          "coverage": {
+            "state": "covered",
+            "reason": null
+          }
+        },
+        {
+          "id": "src-c3a47639c24a36fc",
+          "project": "prj-0a0a0a0a0a0a",
+          "locator": {
+            "kind": "step",
+            "run": "R0101-0a0a",
+            "step": "S1"
+          },
+          "title": "Fold the hulls",
+          "revision": null,
+          "latest": null,
+          "observed_at": 1000,
+          "effective_at": null,
+          "coverage": {
+            "state": "covered",
+            "reason": null
+          }
+        }
+      ],
+      "absent": [
+        {
+          "id": "result-000000000001",
+          "state": "elsewhere",
+          "reason": null
+        }
+      ]
+    }
+  },
+  "accepted": [
+    {
+      "why": "The longest outcome",
+      "of": "write",
+      "at": [
+        "outcome"
+      ],
+      "repeat": [
+        "x",
+        2000
+      ]
+    },
+    {
+      "why": "A next decision with nothing that would change it",
+      "of": "write",
+      "at": [
+        "next"
+      ],
+      "value": {
+        "decision": "Which fold",
+        "changes": null,
+        "unless": null
+      }
+    },
+    {
+      "why": "As much evidence as a writer may cite",
+      "of": "write",
+      "at": [
+        "evidence"
+      ],
+      "value": [
+        "src-0000000000000000",
+        "src-0000000000000001",
+        "src-0000000000000002",
+        "src-0000000000000003",
+        "src-0000000000000004",
+        "src-0000000000000005",
+        "src-0000000000000006",
+        "src-0000000000000007",
+        "src-0000000000000008",
+        "src-0000000000000009",
+        "src-000000000000000a",
+        "src-000000000000000b",
+        "src-000000000000000c",
+        "src-000000000000000d",
+        "src-000000000000000e",
+        "src-000000000000000f",
+        "src-0000000000000010",
+        "src-0000000000000011"
+      ]
+    },
+    {
+      "why": "A card whose work is over",
+      "of": "reply",
+      "at": [
+        "card",
+        "card",
+        "standing"
+      ],
+      "value": "settled"
+    },
+    {
+      "why": "A card whose words were removed",
+      "of": "reply",
+      "at": [
+        "card",
+        "card"
+      ],
+      "value": null
+    },
+    {
+      "why": "A result that no turn wrote",
+      "of": "reply",
+      "at": [
+        "card",
+        "card"
+      ],
+      "absent": true
+    }
+  ],
+  "refused": [
+    {
+      "why": "A write that names its session",
+      "of": "write",
+      "at": [
+        "session"
+      ],
+      "refused_at": "write",
+      "value": "rs-dev-b"
+    },
+    {
+      "why": "A write that names its project",
+      "of": "write",
+      "at": [
+        "project"
+      ],
+      "refused_at": "write",
+      "value": "rs-dev-b"
+    },
+    {
+      "why": "A write that names its conversation",
+      "of": "write",
+      "at": [
+        "conversation"
+      ],
+      "refused_at": "write",
+      "value": "rs-dev-b"
+    },
+    {
+      "why": "A write that names its turn",
+      "of": "write",
+      "at": [
+        "turn"
+      ],
+      "refused_at": "write",
+      "value": "rs-dev-b"
+    },
+    {
+      "why": "A write that names its lineage",
+      "of": "write",
+      "at": [
+        "lineage"
+      ],
+      "refused_at": "write",
+      "value": "rs-dev-b"
+    },
+    {
+      "why": "A write with no press",
+      "of": "write",
+      "at": [
+        "press"
+      ],
+      "refused_at": "write.press",
+      "absent": true
+    },
+    {
+      "why": "A write with no title",
+      "of": "write",
+      "at": [
+        "title"
+      ],
+      "refused_at": "write.title",
+      "absent": true
+    },
+    {
+      "why": "A write with no outcome",
+      "of": "write",
+      "at": [
+        "outcome"
+      ],
+      "refused_at": "write.outcome",
+      "absent": true
+    },
+    {
+      "why": "A write with no how",
+      "of": "write",
+      "at": [
+        "how"
+      ],
+      "refused_at": "write.how",
+      "absent": true
+    },
+    {
+      "why": "A write with no weakest",
+      "of": "write",
+      "at": [
+        "weakest"
+      ],
+      "refused_at": "write.weakest",
+      "absent": true
+    },
+    {
+      "why": "A write with no next",
+      "of": "write",
+      "at": [
+        "next"
+      ],
+      "refused_at": "write.next",
+      "absent": true
+    },
+    {
+      "why": "A write with no scope",
+      "of": "write",
+      "at": [
+        "scope"
+      ],
+      "refused_at": "write.scope",
+      "absent": true
+    },
+    {
+      "why": "A write with no pr",
+      "of": "write",
+      "at": [
+        "pr"
+      ],
+      "refused_at": "write.pr",
+      "absent": true
+    },
+    {
+      "why": "A write with no evidence",
+      "of": "write",
+      "at": [
+        "evidence"
+      ],
+      "refused_at": "write.evidence",
+      "absent": true
+    },
+    {
+      "why": "A press that is no press",
+      "of": "write",
+      "at": [
+        "press"
+      ],
+      "refused_at": "write.press",
+      "value": "x"
+    },
+    {
+      "why": "A title of two lines",
+      "of": "write",
+      "at": [
+        "title"
+      ],
+      "refused_at": "write.title",
+      "value": "one\ntwo"
+    },
+    {
+      "why": "A blank outcome",
+      "of": "write",
+      "at": [
+        "outcome"
+      ],
+      "refused_at": "write.outcome",
+      "value": " "
+    },
+    {
+      "why": "An outcome past its size",
+      "of": "write",
+      "at": [
+        "outcome"
+      ],
+      "refused_at": "write.outcome",
+      "repeat": [
+        "x",
+        2001
+      ]
+    },
+    {
+      "why": "A text that turns its direction around",
+      "of": "write",
+      "at": [
+        "how"
+      ],
+      "refused_at": "write.how",
+      "value": "safe \u202eelif"
+    },
+    {
+      "why": "A next that is only a text",
+      "of": "write",
+      "at": [
+        "next"
+      ],
+      "refused_at": "write.next",
+      "value": "Which fold"
+    },
+    {
+      "why": "A next that decides nothing",
+      "of": "write",
+      "at": [
+        "next",
+        "decision"
+      ],
+      "refused_at": "write.next.decision",
+      "value": ""
+    },
+    {
+      "why": "A next with no word of what would make it unnecessary",
+      "of": "write",
+      "at": [
+        "next",
+        "unless"
+      ],
+      "refused_at": "write.next.unless",
+      "absent": true
+    },
+    {
+      "why": "A link that is none: javascript:a 19",
+      "of": "write",
+      "at": [
+        "pr"
+      ],
+      "refused_at": "write.pr",
+      "value": "javascript:alert(1)"
+    },
+    {
+      "why": "A link that is none: http://examp 20",
+      "of": "write",
+      "at": [
+        "pr"
+      ],
+      "refused_at": "write.pr",
+      "value": "http://example.com/7"
+    },
+    {
+      "why": "A link that is none: https://exam 30",
+      "of": "write",
+      "at": [
+        "pr"
+      ],
+      "refused_at": "write.pr",
+      "value": "https://example.com/\"><script>"
+    },
+    {
+      "why": "A link that is none: https://user 26",
+      "of": "write",
+      "at": [
+        "pr"
+      ],
+      "refused_at": "write.pr",
+      "value": "https://user@example.com/7"
+    },
+    {
+      "why": "A link that is none: file:///etc/ 17",
+      "of": "write",
+      "at": [
+        "pr"
+      ],
+      "refused_at": "write.pr",
+      "value": "file:///etc/hosts"
+    },
+    {
+      "why": "A link that is none: https://exam 23",
+      "of": "write",
+      "at": [
+        "pr"
+      ],
+      "refused_at": "write.pr",
+      "value": "https://example.com/a b"
+    },
+    {
+      "why": "A path that leaves the project: ../kites/plan.md",
+      "of": "write",
+      "at": [
+        "scope",
+        "paths",
+        0
+      ],
+      "refused_at": "write.scope.paths.0",
+      "value": "../kites/plan.md"
+    },
+    {
+      "why": "A path that leaves the project: /etc/hosts",
+      "of": "write",
+      "at": [
+        "scope",
+        "paths",
+        0
+      ],
+      "refused_at": "write.scope.paths.0",
+      "value": "/etc/hosts"
+    },
+    {
+      "why": "A path that leaves the project: ~/notes.md",
+      "of": "write",
+      "at": [
+        "scope",
+        "paths",
+        0
+      ],
+      "refused_at": "write.scope.paths.0",
+      "value": "~/notes.md"
+    },
+    {
+      "why": "A scope that says nothing",
+      "of": "write",
+      "at": [
+        "scope"
+      ],
+      "refused_at": "write.scope",
+      "value": {
+        "paths": [],
+        "revision": null,
+        "conditions": null
+      }
+    },
+    {
+      "why": "More evidence than a writer may cite",
+      "of": "write",
+      "at": [
+        "evidence"
+      ],
+      "refused_at": "write.evidence",
+      "value": [
+        "src-0000000000000000",
+        "src-0000000000000001",
+        "src-0000000000000002",
+        "src-0000000000000003",
+        "src-0000000000000004",
+        "src-0000000000000005",
+        "src-0000000000000006",
+        "src-0000000000000007",
+        "src-0000000000000008",
+        "src-0000000000000009",
+        "src-000000000000000a",
+        "src-000000000000000b",
+        "src-000000000000000c",
+        "src-000000000000000d",
+        "src-000000000000000e",
+        "src-000000000000000f",
+        "src-0000000000000010",
+        "src-0000000000000011",
+        "src-0000000000000012"
+      ]
+    },
+    {
+      "why": "Evidence that is a link",
+      "of": "write",
+      "at": [
+        "evidence",
+        0
+      ],
+      "refused_at": "write.evidence.0",
+      "value": "https://example.com/7"
+    },
+    {
+      "why": "Evidence cited twice",
+      "of": "write",
+      "at": [
+        "evidence"
+      ],
+      "refused_at": "write.evidence",
+      "value": [
+        "result-000000000001",
+        "result-000000000001"
+      ]
+    },
+    {
+      "why": "A receipt that is not ok",
+      "of": "receipt",
+      "at": [
+        "ok"
+      ],
+      "refused_at": "receipt.ok",
+      "value": false
+    },
+    {
+      "why": "A receipt of an idea",
+      "of": "receipt",
+      "at": [
+        "card"
+      ],
+      "refused_at": "receipt.card",
+      "value": "idea-000000000001"
+    },
+    {
+      "why": "A receipt with the card's words",
+      "of": "receipt",
+      "at": [
+        "outcome"
+      ],
+      "refused_at": "receipt",
+      "value": "It floats"
+    },
+    {
+      "why": "A refusal nobody knows",
+      "of": "error",
+      "at": [
+        "code"
+      ],
+      "refused_at": "error.code",
+      "value": "maybe"
+    },
+    {
+      "why": "A refusal with a reason that is not its own",
+      "of": "error",
+      "at": [
+        "reason"
+      ],
+      "refused_at": "error.reason",
+      "value": "moved"
+    },
+    {
+      "why": "An unplaced project with no reason",
+      "of": "error_unplaced",
+      "at": [
+        "reason"
+      ],
+      "refused_at": "error_unplaced.reason",
+      "absent": true
+    },
+    {
+      "why": "A card that is an idea",
+      "of": "request",
+      "at": [
+        "card"
+      ],
+      "refused_at": "request.card",
+      "value": "idea-000000000001"
+    },
+    {
+      "why": "A card asked for with a session",
+      "of": "request",
+      "at": [
+        "session"
+      ],
+      "refused_at": "request",
+      "value": "rs-dev-a"
+    },
+    {
+      "why": "A card that stands otherwise",
+      "of": "reply",
+      "at": [
+        "card",
+        "card",
+        "standing"
+      ],
+      "refused_at": "reply.card.card.standing",
+      "value": "proven"
+    },
+    {
+      "why": "A card that does not say how",
+      "of": "reply",
+      "at": [
+        "card",
+        "card",
+        "how"
+      ],
+      "refused_at": "reply.card.card.how",
+      "value": null
+    },
+    {
+      "why": "A card of another project",
+      "of": "reply",
+      "at": [
+        "card",
+        "project"
+      ],
+      "refused_at": "reply.card.project",
+      "value": "prj-0b0b0b0b0b0b"
+    },
+    {
+      "why": "Evidence that the reply says nothing of",
+      "of": "reply",
+      "at": [
+        "absent"
+      ],
+      "refused_at": "reply.card.evidence.2",
+      "value": []
+    },
+    {
+      "why": "A source that is there and absent",
+      "of": "reply",
+      "at": [
+        "absent",
+        0,
+        "id"
+      ],
+      "refused_at": "reply.absent",
+      "value": "src-78e70b8169a933f2"
+    },
+    {
+      "why": "A refusal that is ok",
+      "of": "error",
+      "at": [
+        "ok"
+      ],
+      "refused_at": "error.ok",
+      "value": true
+    },
+    {
+      "why": "A source of another project",
+      "of": "reply",
+      "at": [
+        "sources",
+        1
+      ],
+      "refused_at": "reply.sources.1.project",
+      "value": {
+        "id": "src-0a09f4c1cca97c43",
+        "project": "prj-0b0b0b0b0b0b",
+        "locator": {
+          "kind": "step",
+          "run": "R0101-0a0a",
+          "step": "S1"
+        },
+        "title": "Fold the hulls",
+        "revision": null,
+        "latest": null,
+        "observed_at": 1000,
+        "effective_at": null,
+        "coverage": {
+          "state": "covered",
+          "reason": null
+        }
+      }
+    }
+  ]
+}

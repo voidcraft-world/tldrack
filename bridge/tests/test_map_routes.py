@@ -500,6 +500,7 @@ def test_while_it_is_off_nothing_is_opened_for_any_op(world, boats, monkeypatch)
         {"op": "select", "project": boats, "ref": world.run_ref(boats), "known_at": None},
         {"op": "source", "project": boats, "source": world.run_ref(boats)},
         {"op": "history", "project": boats, "record": "result-" + "0" * 12},
+        {"op": "card", "project": boats, "card": "result-" + "0" * 12},
         search(boats, "way"),
         {"op": "return_point", "project": boats},
         {"op": "remember_focus", "project": boats, "if_rev": 0, "ref": world.run_ref(boats), "rev": 1, "known_at": None},
@@ -654,13 +655,13 @@ def test_the_rack_asks_the_map_nothing(world, boats, monkeypatch):
 def test_every_part_of_the_map_has_its_line_and_two_of_them_cannot_have_one_op():
     waiting = {part for part, ops in routes.MODULES.items() if not ops}
     assert waiting == {
-        *("tree", "card", "digest", "batch_history", "questions", "near", "trial", "features"),
+        *("tree", "digest", "batch_history", "questions", "near", "trial", "features"),
         *("history", "timeline", "goals", "proposals"),
     }
     with pytest.raises(ValueError, match="two ops"):
-        routes.registry({**routes.MODULES, "card": {"select": routes.OPS["select"]}})
+        routes.registry({**routes.MODULES, "tree": {"select": routes.OPS["select"]}})
     with pytest.raises(ValueError, match="nobody may ask"):
-        routes.registry({"card": {"card": Op("anybody", dict, dict, dict)}})
+        routes.registry({"tree": {"tree": Op("anybody", dict, dict, dict)}})
     with pytest.raises(ValueError, match="who asks"):
         routes.registry({"card": {"pin": Op("reader", dict, dict, dict)}})
 
@@ -671,14 +672,14 @@ def test_a_part_that_comes_later_is_guarded_like_every_other_with_no_change_here
             raise wire.MapInvalid("request", "has a project")
         return said
 
-    card = Op("reader", parse, lambda call, asked: {"card": call.project.label}, lambda reply: reply)
-    held = MappingProxyType({**routes.MODULES, "card": {"card": card}})
+    tree = Op("reader", parse, lambda call, asked: {"tree": call.project.label}, lambda reply: reply)
+    held = MappingProxyType({**routes.MODULES, "tree": {"tree": tree}})
     answers = routes.MapRoutes(world.map, log=lambda _line: None, ops=routes.registry(held))
     page = routes.Caller(not_operator="no secret", page=True)
-    assert answers.answer({"op": "card", "project": boats}, lambda: page) == (200, {"card": "Paper boats"})
-    assert answers.answer({"op": "card"}, lambda: page)[0] == 400
-    assert answers.answer({"op": "card", "project": "prj-" + "0" * 12}, lambda: page)[0] == 422
-    assert answers.answer({"op": "card", "project": boats}, lambda: routes.Caller(not_operator="no"))[0] == 403
+    assert answers.answer({"op": "tree", "project": boats}, lambda: page) == (200, {"tree": "Paper boats"})
+    assert answers.answer({"op": "tree"}, lambda: page)[0] == 400
+    assert answers.answer({"op": "tree", "project": "prj-" + "0" * 12}, lambda: page)[0] == 422
+    assert answers.answer({"op": "tree", "project": boats}, lambda: routes.Caller(not_operator="no"))[0] == 403
 
 
 def test_a_part_that_a_session_writes_through_knows_it_by_its_lineage_and_says_what_is_wrong(world, boats):

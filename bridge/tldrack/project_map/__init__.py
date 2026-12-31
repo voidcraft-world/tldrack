@@ -19,6 +19,8 @@ Who owns what here:
   Python twin of `schemas/src/map-return.ts`.
 - `ideas.py`: an idea that the operator or a session keeps, and each decision about it.
 - `ops.py`: what an op is. `enrollment.py`, `reads.py` and `idea_routes.py`: the ops there are.
+- `cards.py`: what a turn says came of its own work, and how that is kept. `card_routes.py`: who may say it, and how one is read. The
+  twin of `schemas/src/map-cards.ts`. Which turn asks: `tldrack/turn_witness.py`.
 - `routes.py`: `/map`, what is asked of every request, and the table of all parts, those still to come too.
 
 A new module adds its line here.

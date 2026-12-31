@@ -96,6 +96,7 @@ from tldrack.memory_cli import FINDING_CUE, memory as memory_group
 from tldrack.playbook_cli import playbook as playbook_group
 from tldrack.settings_cli import settings as settings_group
 from tldrack.turn_cli import turn as turn_group
+from tldrack.turn_witness import NoTurn, RunningTurn, TurnWitness
 from tldrack.mission_cli import mission as mission_group
 from tldrack.plan_cli import plan as plan_group
 from tldrack.repo_cli import repo as repo_group
@@ -363,6 +364,8 @@ from tldrack.profiles import (
     resolve_profiles_path,
 )
 from tldrack.project_map.access import Caller as MapCaller
+from tldrack.project_map.card_routes import CardRoutes
+from tldrack.project_map.cards import MAP_CARD_ROUTE
 from tldrack.project_map.ops import MapRack
 from tldrack.project_map.routes import MapRoutes
 from tldrack.project_map.store import MapStore
@@ -3458,14 +3461,25 @@ def build_status_handler(
             playbook_engine, launch_directories.view, claude_accounts, start_describe_session, describing_now
         )
 
+    # Which turn ran `tldrack turn result`. Every hook tells it, and it knows nothing of the map (turn_witness.py).
+    def reread_transcript(session: str) -> None:
+        if transcripts.refresh(session):
+            notify_snapshot()
+
+    turn_witness = TurnWitness(
+        opening=transcripts.turn_opening,
+        reread=reread_transcript,
+        running=lambda session: asks.turn_state(store.get(session)) in ("busy", "attention"),
+    )
+
     # The project map (project_map/routes.py). It is asked by a request and by nothing else: no timer, hook or snapshot knows it.
     map_routes: MapRoutes | None = None
+    card_routes: CardRoutes | None = None
     if rack_db is not None and plans is not None:
         map_store = MapStore(rack_db, lambda: lead_service.served_repositories() if lead_service is not None else None)
-        map_routes = MapRoutes(
-            MapRack(map_store, LeadRuns(rack_db), plans, on=lambda: switches.on(PROJECT_MAP)),
-            log=lambda message: click.echo(message, err=True),
-        )
+        map_rack = MapRack(map_store, LeadRuns(rack_db), plans, on=lambda: switches.on(PROJECT_MAP))
+        map_routes = MapRoutes(map_rack, log=lambda message: click.echo(message, err=True))
+        card_routes = CardRoutes(map_rack, log=lambda message: click.echo(message, err=True))
 
     if decision_inbox is not None:
         decision_inbox.on_resolved(inbox_settles_ask)
@@ -3830,6 +3844,8 @@ def build_status_handler(
             # An agent's word that its turn has nothing for the operator (quiet_turns.py `QUIET_ROUTE`; `tldrack turn
             # quiet`). Written out, like every path here: scripts/covered.py reads these tables as literals.
             "/turn/quiet": "_handle_turn_quiet",
+            # What a turn says came of its work, kept on the project map (project_map/card_routes.py; `tldrack turn result`).
+            "/turn/result": "_handle_turn_result",
             # A playbook step's agent, known by its pane (playbooks/step_routes.py; `tldrack playbook`).
             "/playbook/step": "_handle_playbook_step",
             # A draft of a playbook from any rack session, known by its pane (`tldrack playbook propose`).
@@ -3957,6 +3973,7 @@ def build_status_handler(
                 "/playbook/step",
                 "/playbook/draft",
                 MAP_ROUTE,
+                MAP_CARD_ROUTE,
                 "/script-runs",
                 "/script-runs/trace",
                 "/script-runs/source",
@@ -6437,11 +6454,28 @@ def build_status_handler(
             """POST /map {op, …}: every op of the map (schemas/src/project-map.ts § The requests)."""
             if not self._origin_allowed() or self._unavailable(map_routes, "project map") or map_routes is None:
                 return
+            self._send_json(*map_routes.post(self._map_body(), self._map_caller))
+
+        def _handle_turn_result(self) -> None:
+            """POST /turn/result: the card of the turn that the caller's pane is in (schemas/src/map-cards.ts). What is proved of the
+            caller, and every refusal but these guards: project_map/card_routes.py."""
+            if not self._origin_allowed() or self._unavailable(card_routes, "project map") or card_routes is None:
+                return
+
+            def turn_of(press: str) -> RunningTurn:
+                caller = self._pane_caller()
+                if caller is None:  # its session went since it was asked for
+                    raise NoTurn("no_turn")
+                pane, session = caller
+                return turn_witness.witnessed(session, pane, press)
+
+            self._send_json(*card_routes.post(self._map_body(), self._map_caller, turn_of))
+
+        def _map_body(self) -> bytes:
             length = self._content_length()
             # A body that is too long is not read: one byte past the most there may be says as much to the parser.
             fits = length is not None and 0 <= length <= MAP_BODY_MAX_BYTES
-            body = self.rfile.read(length) if fits and length is not None else b" " * (MAP_BODY_MAX_BYTES + 1)
-            self._send_json(*map_routes.post(body, self._map_caller))
+            return self.rfile.read(length) if fits and length is not None else b" " * (MAP_BODY_MAX_BYTES + 1)
 
         def _map_caller(self) -> MapCaller:
             """Who asks (project_map/access.py), off the headers alone."""
@@ -6709,6 +6743,10 @@ def build_status_handler(
                     # human prompt. This changes only display state, no decision.
                     state = "busy"
             model, usage = transcripts.update(session, transcript_path)
+            # After the transcript, which has the entry that opened the turn (turn_witness.py).
+            turn_witness.note(
+                session, pane.strip() if pane_resolved and pane else None, event, payload, subagent=is_subagent_hook(payload)
+            )
             # A turn that ends with work still running is `background`, not
             # `free` — decided HERE, before any client sees a free frame.
             # state_arbiter.py's refine_turn_end owns why.

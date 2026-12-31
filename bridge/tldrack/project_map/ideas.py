@@ -22,9 +22,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, cast
 
-from tldrack.project_map.run_sources import NOTHING_SHOWN, cleaned, shown_line, shown_words
+from tldrack.project_map.run_sources import NOTHING_SHOWN, shown_line, shown_scope, shown_words
 from tldrack.project_map.store import Item, Kept, MapEvent, MapRefused, MapStore
-from tldrack.project_map.wire import DecideRequest, Idea, KeepRequest, MapInvalid, Scope, idea_next, idea_reasoned
+from tldrack.project_map.wire import DecideRequest, Idea, KeepRequest, idea_next, idea_reasoned
 
 _OPERATOR: Mapping[str, str] = {"kind": "operator"}
 
@@ -43,7 +43,7 @@ def propose_idea(store: MapStore, project: str, actor: Mapping[str, str], asked:
         "detail": shown_words(asked["detail"]),
         "test": shown_words(asked["test"]),
         "owner": shown_line(owner, NOTHING_SHOWN) if owner is not None else None,
-        "scope": _shown_scope(scope) if scope is not None else None,
+        "scope": shown_scope(scope) if scope is not None else None,
         "revisit": shown_words(asked["revisit"]),
     }
     return _keep(store, project, asked, "proposed", actor, said)
@@ -82,11 +82,3 @@ def _keep(
         "reason": None,
     }
     return store.append_event(project, MapEvent("idea", idea, actor, press=asked["press"], asked=asked))
-
-
-def _shown_scope(scope: Scope) -> Scope:
-    """A draft's scope with no secret in it. A path with a part taken out names another file, so it is refused and not changed."""
-    if any(cleaned(path) != path for path in scope["paths"]):
-        raise MapInvalid("request.scope.paths", "has no secret in it")
-    conditions = scope["conditions"]
-    return {**scope, "conditions": (shown_words(conditions) or NOTHING_SHOWN) if conditions is not None else None}

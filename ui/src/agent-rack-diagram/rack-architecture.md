@@ -403,7 +403,10 @@ repositories they enroll. Nothing reads a run for it but a request that opens th
 flowchart LR
     page["The rack's page"] -->|"reads: its origin<br/>settings of a project: decision secret"| map["GET · POST /map<br/>parse → switch → caller → project"]
     session["A rack session"] -->|"X-VC-Pane: the project<br/>it works in, and no other"| map
-    map --> table["One table of ops<br/>enrollment · reads<br/>a line for each part to come"]
+    map --> table["One table of ops<br/>enrollment · reads · card<br/>a line for each part to come"]
+    session -->|"tldrack turn result"| card["POST /turn/result<br/>what a turn says came of its work"]
+    hook["/hook: the call before the command"] -->|"which turn runs it"| card
+    card -->|"one provisional card of one turn"| store
     table -->|"open a run"| runs[("LEAD runs · decisions<br/>reports · plan mirror")]
     table <-->|"keep what is new of it<br/>one page at one revision"| store[("MapStore<br/>rack.sqlite")]
     worktree["worktree plugin<br/>/repos"] -->|"which repository a project is"| map

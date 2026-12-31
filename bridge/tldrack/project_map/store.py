@@ -95,9 +95,9 @@ MAP_BATCH_MAX = 500
 #: is next asked for.
 INDEX_VERSION = 1
 
-#: The fields that only quote the source, by kind. Each may be null whatever the rest says. `reason` is none of them: a branch
-#: is closed by it.
-QUOTED: Mapping[str, tuple[str, ...]] = MappingProxyType({"result": ("outcome", "limits"), "decision": ("detail",)})
+#: The fields that only quote the source, by kind. Each may be null whatever the rest says. A card quotes the turn that wrote
+#: it, and so does the scope of a result that has one. `reason` is none of them: a branch is closed by it.
+QUOTED: Mapping[str, tuple[str, ...]] = MappingProxyType({"result": ("outcome", "limits", "card"), "decision": ("detail",)})
 #: The same of an idea that a session drafted, for it may quote what it read. The operator who accepts a draft does not write it, so
 #: each of these stays a quote for as long as it is handed on unchanged. What the operator writes is never one, and neither is the
 #: scope of a settled idea: the operator says it with `settle`, and the wire rests on it. A title cannot be null, so it is none.
@@ -785,6 +785,8 @@ class _Append:
             raise MapInvalid(f"{'edge' if kind == 'edge' else 'record'}.actor", "is who says it")
         if kind == "result" and item["proof"]["kind"] != "claim":
             raise MapInvalid("record.proof", "is a claim, but for what the bridge read")
+        if kind == "result" and (item.get("card") or {}).get("standing") == "settled":
+            raise MapInvalid("record.card.standing", "is provisional, until the bridge saw the work end")
 
     def _check_beside(self, kind: str, item: Mapping[str, Any]) -> None:
         """What the item may not say beside what is there (module note)."""
@@ -831,7 +833,7 @@ class _Append:
         self._check_actor(event.kind, item, producer)
         self._check_beside(event.kind, item)
         body = {name: value for name, value in item.items() if name != "rev" or event.kind == "source"}
-        quotes = {name: body[name] for name in _quoted(event.kind, producer, body, current) if body[name] is not None}
+        quotes = {name: body[name] for name in _quoted(event.kind, producer, body, current) if body.get(name) is not None}
         body.update(dict.fromkeys(quotes))
         text, quoted = compact_json(body), compact_json(quotes) if quotes else None
         size, quoted_size = utf8_bytes(text), utf8_bytes(quoted) if quoted is not None else 0
@@ -888,7 +890,7 @@ def what_was_read(item: Item) -> MapEvent:
 def _quoted(kind: str, producer: str, body: Mapping[str, Any], current: sqlite3.Row | None) -> tuple[str, ...]:
     """The fields of an event that only quote (QUOTED, DRAFTED)."""
     if kind != "idea":
-        return QUOTED.get(kind, ())
+        return (*QUOTED.get(kind, ()), *(("scope",) if body.get("card") is not None else ()))
     if producer != _OPERATOR:
         return DRAFTED
     before = json.loads(current["quotes"]) if current is not None and current["quotes"] is not None else {}
