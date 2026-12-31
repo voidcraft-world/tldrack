@@ -175,16 +175,23 @@ def title_line(title: str, otherwise: str, limit: int = LESSON_TITLE_MAX) -> str
     return one_line(flat, limit) or otherwise
 
 
-def _kept_text(path: Path, sha256: str) -> tuple[str | None, str | None]:
-    """The text the bridge kept at `path`, or None and the omission's reason. Other bytes than the recorded ones mean
-    that the recorded text is gone."""
+def kept_bytes(path: Path) -> tuple[bytes | None, str | None]:
+    """What the bridge kept at `path`, or None and why: `missing` or `unreadable`. A longer file than any that is kept is cut."""
     try:
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as file:
             if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
                 return None, "unreadable"
-            data = file.read(MAX_REPORT_BYTES + 1)
+            return file.read(MAX_REPORT_BYTES + 1), None
     except OSError as error:
         return None, "missing" if error.errno in (errno.ENOENT, errno.ENOTDIR) else "unreadable"
+
+
+def _kept_text(path: Path, sha256: str) -> tuple[str | None, str | None]:
+    """The text the bridge kept at `path`, or None and the omission's reason. Other bytes than the recorded ones mean
+    that the recorded text is gone."""
+    data, lost = kept_bytes(path)
+    if data is None:
+        return None, lost
     if hashlib.sha256(data).hexdigest() != sha256:
         return None, "missing"
     try:

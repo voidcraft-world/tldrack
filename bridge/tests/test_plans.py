@@ -126,6 +126,18 @@ def test_a_path_means_its_plan_or_the_plan_imported_from_it(tmp_path):
     assert store.plan_for_path("/work/app/docs/other.md") is None and store.plan_for_path(None) is None
 
 
+def test_every_plan_a_path_can_mean_is_told_apart_from_the_one_that_is_taken(tmp_path):
+    store = PlanStore(tmp_path / "plans", clock=Clock())
+    old = "/work/app/docs/old.md"
+    for name in ("a", "b"):
+        store.put(f"/work/app/docs/{name}.html", {**base(), "imported_from": old}, None)
+    assert [row["path"] for row in store.plans_for_path(old)] == ["/work/app/docs/b.html", "/work/app/docs/a.html"]
+    assert store.plan_for_path(old)["key"] == store.plans_for_path(old)[0]["key"]
+    store.put(old, base(), None)
+    assert [row["path"] for row in store.plans_for_path(old)] == [old]
+    assert store.plans_for_path("/work/app/docs/other.md") == store.plans_for_path(None) == []
+
+
 @pytest.mark.parametrize(
     "path, plan, page, why",
     [
