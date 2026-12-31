@@ -63,12 +63,14 @@ watch(drawn, settle, { flush: 'sync' });
 onMounted(settle);
 onBeforeUnmount(() => clearTimeout(timer));
 
-// The button that was pressed is gone once the request is over. Its keyboard focus goes to CLOSE, not to the top of the page.
+// The button that was pressed is gone once the request is over. Its keyboard focus goes to CLOSE, not to the top of the page, also
+// when it was lost before that: a change of the canvas placement moves this card, and what moves in the page loses the focus.
+let pressed = '';
 watch(
     () => cards.value.filter((card) => card.over).map((card) => card.id),
     (over, before) => {
         const held = root.value?.contains(document.activeElement) ? document.activeElement?.closest<HTMLElement>('[data-request]') : null;
-        const id = held?.dataset.request;
+        const id = held?.dataset.request ?? (document.activeElement === document.body ? pressed : '');
         if (!id || !over.includes(id) || before.includes(id)) return;
         void nextTick(() => root.value?.querySelector<HTMLElement>(`[data-request="${CSS.escape(id)}"] [data-close]`)?.focus());
     }
@@ -78,7 +80,9 @@ function held(card: RequestCard): boolean {
     return props.disabled === true || !settled.value || card.pressing !== null;
 }
 function press(card: RequestCard, wanted: SettingsPress): void {
-    if (!held(card)) emit('press', settings_press(wanted));
+    if (held(card)) return;
+    pressed = card.id;
+    emit('press', settings_press(wanted));
 }
 function accept(card: RequestCard): void {
     if (card.accept?.keys.length) press(card, { id: card.id, accept: card.accept.keys });

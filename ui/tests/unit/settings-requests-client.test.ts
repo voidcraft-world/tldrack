@@ -14,6 +14,7 @@ import {
 } from '@tldrack/schemas/settings.ts';
 
 import {
+    FIRST_REPORT_MS,
     LOOK_MS,
     OPEN_POLL_MS,
     REPORT_REST_LOOKS,
@@ -39,7 +40,7 @@ const request = (id: string, lines: SettingsRequestLine[], over: Partial<Setting
 /** What is said to it, and answers by path. An answer that throws is a bridge that did not answer. */
 let said: { path: string; body: Record<string, unknown> | null }[] = [];
 let held: SettingsRequest[] = [];
-let answers: Record<string, (body: Record<string, unknown>) => Response> = {};
+let answers: Record<string, (body: Record<string, unknown>) => Response | Promise<Response>> = {};
 let applied: AcceptedLine[][] = [];
 let changed = 0;
 let on_change = (): void => {};
@@ -50,7 +51,9 @@ let client = HERE;
 /** Whether the bridge can be reached, and what it says of one request when that is not in `held`. */
 let reach = (): boolean => true;
 let one: (() => SettingsRequest) | null = null;
-let waited = async (): Promise<void> => {};
+/** No time passes in a wait, but the one that would let the list go before the report. */
+const no_time = (ms: number): Promise<void> => (ms === FIRST_REPORT_MS ? new Promise(() => {}) : Promise.resolve());
+let waited: (ms: number) => Promise<void> = no_time;
 
 const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status });
 const refused = (code: string, state: string): Response => json({ ok: false, code, error: 'no', note: 'n', state }, 409);
@@ -77,7 +80,7 @@ function start(told = true): void {
         fetch_impl: bridge,
         told,
         visible: () => true,
-        wait: () => waited(),
+        wait: (ms) => waited(ms),
         on_change: () => {
             changed += 1;
             on_change();
@@ -101,7 +104,7 @@ beforeEach(() => {
     mock.timers.enable({ apis: ['setInterval'] });
     [said, held, answers, applied, changed, density] = [[], [], {}, [], 0, 'dense'];
     [reach, one] = [() => true, null];
-    [client, waited, on_change] = [HERE, async () => {}, () => {}];
+    [client, waited, on_change] = [HERE, no_time, () => {}];
 });
 afterEach(() => {
     owner.dispose();
@@ -197,6 +200,77 @@ describe('this browser’s settings are reported', () => {
         up = true;
         assert.equal(await look(REPORT_REST_LOOKS + 1), 3);
         assert.equal(await look(REPORT_REST_LOOKS * 2), 3, 'it landed');
+    });
+
+    test('before the first list is read, on the rack and on the page alone, so its line is never drawn as gone', async () => {
+        for (const told of [true, false]) {
+            [said, held] = [[], []];
+            let known = false;
+            answers['/settings/browser report'] = () => {
+                known = true;
+                return json({ ok: true, settings: 1 });
+            };
+            answers['/settings/requests'] = () => json({ requests: [request('r1', [mine({ gone: !known })])] });
+            const drawn: boolean[] = [];
+            on_change = () => void drawn.push(first().request.lines[0]!.gone);
+            start(told);
+            if (told) owner.observe(['r1']);
+            await settle();
+            assert.deepEqual(paths(), ['/settings/browser report', '/settings/requests']);
+            assert.deepEqual(drawn, [false]);
+            owner.dispose();
+        }
+    });
+
+    test('and one that fails or is slow does not hold the list: it is read, and again once the report is in', async () => {
+        held = [request('r1', [line('lamp')])];
+        answers['/settings/browser report'] = () => json({ error: 'busy' }, 500);
+        start(false);
+        await settle();
+        assert.deepEqual(paths(), ['/settings/browser report', '/settings/requests'], 'failed');
+        owner.dispose();
+
+        let time_is_up = (): void => {};
+        let arrive = (): void => {};
+        waited = (ms) => (ms === FIRST_REPORT_MS ? new Promise((resolve) => (time_is_up = resolve)) : Promise.resolve());
+        answers['/settings/browser report'] = () => new Promise((resolve) => (arrive = () => resolve(json({ ok: true, settings: 1 }))));
+        said = [];
+        start(false);
+        await settle();
+        assert.deepEqual(paths(), ['/settings/browser report'], 'it waits');
+        time_is_up();
+        await settle();
+        assert.equal(sent('/settings/requests').length, 1);
+        assert.equal(first().request.id, 'r1');
+        arrive();
+        await settle();
+        assert.equal(sent('/settings/requests').length, 2);
+    });
+
+    test('one at a time: no look queues another behind one that stalls, and a press waits for that one alone', async () => {
+        await open(request('r1', [mine()]));
+        const stalled: (() => void)[] = [];
+        answers['/settings/browser report'] = () => new Promise((_, reject) => stalled.push(() => reject(new Error('timed out'))));
+        const look = async (times: number): Promise<number> => {
+            for (let i = 0; i < times; i++) {
+                mock.timers.tick(LOOK_MS);
+                await settle();
+            }
+            return stalled.length;
+        };
+        density = 'compact';
+        assert.equal(await look(4), 1);
+        stalled[0]!();
+        await settle();
+        assert.equal(await look(REPORT_REST_LOOKS), 1, 'none was queued, and it rests');
+        assert.equal(await look(3), 2);
+        owner.act(settings_press({ id: 'r1', accept: ['browser.density'] }));
+        stalled[1]!();
+        await settle();
+        assert.equal(stalled.length, 3, 'the report of the press');
+        stalled[2]!();
+        await settle();
+        assert.equal(sent('/settings/decide').length, 1);
     });
 
     test('to a bridge that restarted between two reads, before the list is read from it', async () => {
@@ -471,6 +545,46 @@ describe('a press', () => {
             assert.deepEqual([first().problem, first().request.settled], [null, true]);
             owner.dispose();
         }
+    });
+
+    test('whose results met a bridge that broke off is told again, with the rows that still wait and no others', async () => {
+        const FONT = 'browser.terminal_font_size';
+        const both = (a: 'page' | 'applied', b: 'page' | 'applied') =>
+            request('r1', [mine({ outcome: a }), mine({ key: FONT, outcome: b })], { state: 'decided', settled: a === b && a === 'applied' });
+        for (const [status, half] of [[500, true], [502, false], [400, true]] as const) {
+            await open(request('r1', [mine(), mine({ key: FONT })]));
+            answers['/settings/decide'] = () => json({ ok: true, request: both('page', 'page') });
+            let told = 0;
+            answers['/settings/browser results'] = () => {
+                if (++told === 1) {
+                    held = [both(half ? 'applied' : 'page', 'page')];
+                    return json({ error: 'broke off' }, status);
+                }
+                held = [both('applied', 'applied')];
+                return json({ ok: true, request: held[0] });
+            };
+            owner.act(settings_press({ id: 'r1', accept: ['browser.density', FONT] }));
+            await settle();
+            await settle();
+            const rows = sent('/settings/browser').filter((body) => body?.op === 'results').map((body) => (body!.results as { key: string }[]).map(({ key }) => key));
+            assert.deepEqual(rows, [['browser.density', FONT], half ? [FONT] : ['browser.density', FONT]], String(status));
+            assert.deepEqual([first().problem, first().request.settled], [null, true], String(status));
+            owner.dispose();
+        }
+    });
+
+    test('whose results are refused for rows that all still wait is told once', async () => {
+        await open(request('r1', [mine()]));
+        const over = request('r1', [mine({ outcome: 'page' })], { state: 'decided' });
+        answers['/settings/decide'] = () => {
+            held = [over];
+            return json({ ok: true, request: over });
+        };
+        answers['/settings/browser results'] = () => json({ error: 'no' }, 400);
+        owner.act(settings_press({ id: 'r1', accept: ['browser.density'] }));
+        await settle();
+        assert.equal(sent('/settings/browser').filter((body) => body?.op === 'results').length, 1);
+        assert.match(first().problem ?? '', /did not hear/);
     });
 
     test('is over once it is drawn: CLOSE works while the bridge is still being told, and it is told', async () => {

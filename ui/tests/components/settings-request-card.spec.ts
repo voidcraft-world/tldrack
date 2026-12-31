@@ -110,6 +110,24 @@ test('the card has the name its session has now, and nothing of another session 
     expect(card.get('.asks__who').text()).toBe('vc-3');
 });
 
+test('the keyboard is on CLOSE also when the card lost the focus on the way, but is not taken from elsewhere', async () => {
+    const elsewhere = document.body.appendChild(document.createElement('input'));
+    for (const taken of [false, true]) {
+        const card = draw(view_of(shown('r1', [lamp])));
+        await settled(card);
+        const accept = card.get<HTMLButtonElement>('.asks__btn--accept');
+        accept.element.focus();
+        await accept.trigger('click');
+        accept.element.blur(); // as when the canvas moves the card to its other pane
+        if (taken) elsewhere.focus();
+        await card.setProps({ view: view_of(shown('r1', [line('lamp', { outcome: 'applied' })], { state: 'decided' })) });
+        await settled(card);
+        expect(document.activeElement).toBe(taken ? elsewhere : button(card, 'Close').element);
+        card.unmount();
+    }
+    elsewhere.remove();
+});
+
 test('once over, each row says how it went, the keyboard is on CLOSE, and the restart is a door', async () => {
     const card = draw(view_of(shown('r1', [lamp, opus])));
     await settled(card);

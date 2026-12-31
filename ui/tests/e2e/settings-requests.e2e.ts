@@ -86,8 +86,9 @@ describe('an agent’s request to change settings', () => {
             const card = card_of(rack, id);
             await card.waitFor({ timeout: UI_TIMEOUT_MS });
             await ready(rack, id);
-            await card.getByRole('button', { name: /^Set / }).click();
+            await card.getByRole('button', { name: /^Set / }).press('Enter');
             await rack.locator(pane).locator(`[data-request="${id}"]`).getByText('APPLIED', { exact: true }).waitFor();
+            await rack.waitForFunction(() => document.activeElement?.hasAttribute('data-close')); // the keyboard went along
             await card.getByRole('button', { name: 'Close' }).click();
             await card.waitFor({ state: 'detached' });
         }

@@ -70,6 +70,8 @@ const READ_TIMEOUT_MS = 6_000;
 const DECIDE_TIMEOUT_MS = 90_000;
 /** The bridge waits five minutes for the page's word (`PAGE_SECONDS`). */
 const RESULT_WAITS_MS = [0, 1_000, 4_000, 15_000, 60_000];
+/** The list waits this long for the report that goes before it. */
+export const FIRST_REPORT_MS = 1_500;
 /** Between two questions after a press with no answer: the first ones, and every one after them. */
 const FATE_WAITS_MS = [1_000, 2_000, 5_000];
 const FATE_WAIT_MS = 10_000;
@@ -172,6 +174,9 @@ async function ask<T>(do_fetch: FetchImpl, url: string, schema: z.ZodType<T>, in
     }
 }
 
+/** A refusal that the same words would get again. A stale secret, a bridge that broke off and a proxy without one may pass. */
+const is_final = (status: number): boolean => status >= 400 && status < 500 && status !== 403;
+
 export function create_settings_requests_owner(deps: SettingsRequestsDeps): SettingsRequestsOwner {
     const do_fetch: FetchImpl = deps.fetch_impl ?? ((...args) => local_fetch(...args));
     const visible = deps.visible ?? (() => !document.hidden);
@@ -189,8 +194,9 @@ export function create_settings_requests_owner(deps: SettingsRequestsDeps): Sett
     /** Decided, and what this browser did with its lines is this page's word: the bridge may not have heard it. */
     const own_word = new Set<string>();
     let process = '';
-    /** This browser is being reported to a new process, which is read after that. */
-    let renewing = false;
+    /** The list waits for a report (`report_then_read`). */
+    let held_back = false;
+    let first_reports = 0;
     let told_key = '';
     /** This bridge has no such routes. */
     let absent = false;
@@ -247,7 +253,7 @@ export function create_settings_requests_owner(deps: SettingsRequestsDeps): Sett
     }
 
     async function read(): Promise<void> {
-        if (absent || renewing) return;
+        if (absent || held_back) return;
         const mine = ++turn;
         const reply = await ask(do_fetch, url(SETTINGS_REQUESTS_ROUTE), settings_requests_reply_schema, {
             signal: AbortSignal.timeout(READ_TIMEOUT_MS),
@@ -257,7 +263,10 @@ export function create_settings_requests_owner(deps: SettingsRequestsDeps): Sett
             // With no snapshot, this is how a bridge that restarted is noticed.
             const other = !deps.told && process !== '' && reply.data.process !== process;
             process = reply.data.process ?? '';
-            if (other) return renewed();
+            if (other) {
+                renewed();
+                return;
+            }
             take(reply.data.requests);
         } else if (reply.status === 404) [absent, open] = [true, []];
         show();
@@ -371,6 +380,7 @@ export function create_settings_requests_owner(deps: SettingsRequestsDeps): Sett
     /** Tell the bridge how this browser's lines went. The press is over by then: CLOSE works, and the telling goes on. */
     async function tell(body: { op: 'results'; id: string; client: string; results: LineResult[] }): Promise<void> {
         const { id, results } = body;
+        let left = results;
         const heard = (request: SettingsRequest): void => {
             void report(true);
             // An answer that came after CLOSE does not bring the card back.
@@ -383,16 +393,20 @@ export function create_settings_requests_owner(deps: SettingsRequestsDeps): Sett
         for (const pause of RESULT_WAITS_MS) {
             if (pause) await wait(pause);
             if (disposed) return;
-            const reply = await operator_post(SETTINGS_BROWSER_ROUTE, body, settings_moved_reply_schema);
+            const reply = await operator_post(SETTINGS_BROWSER_ROUTE, { ...body, results: left }, settings_moved_reply_schema);
             if (reply.ok) return heard(reply.data.request);
             if (reply.status > 0) {
-                // It said no, and will again. If only the answer to an earlier telling was lost, it knows already.
+                // It settles each row by itself, so it may know some already, and refuses a telling that names one of those.
                 const now = await read_one(id);
-                const request = now.ok ? now.data.request : null;
-                const known = (key: string): boolean =>
-                    request?.lines.some((line) => line.key === key && (line.outcome === 'applied' || line.outcome === 'failed')) === true;
-                if (request && results.every(({ key }) => known(key))) return heard(request);
-                break;
+                if (now.ok) {
+                    const request = now.data.request;
+                    const outcome = (key: string) => request?.lines.find((line) => line.key === key)?.outcome;
+                    if (request && results.every(({ key }) => ['applied', 'failed'].includes(outcome(key) ?? ''))) return heard(request);
+                    const rest = left.filter(({ key }) => outcome(key) === 'page');
+                    // A no to rows that all wait would be the same again.
+                    if (!rest.length || (is_final(reply.status) && rest.length === left.length)) break;
+                    left = rest;
+                }
             }
             if (kept.has(id)) problems.set(id, NOT_TOLD);
             show();
@@ -428,9 +442,11 @@ export function create_settings_requests_owner(deps: SettingsRequestsDeps): Sett
     let resting = 0;
     /** A report that is out: the next one goes after it, so the bridge never keeps the older of two. */
     let reporting: Promise<void> = Promise.resolve();
+    let reports_out = 0;
 
     function report(again: boolean): Promise<void> {
-        reporting = reporting.then(async () => {
+        reports_out += 1;
+        const sent = reporting.then(async () => {
             if (browser.client() !== reported_by) await wait(CLIENT_SETTLE_MS);
             const client = browser.client();
             if (client === null || absent || disposed) return;
@@ -441,16 +457,36 @@ export function create_settings_requests_owner(deps: SettingsRequestsDeps): Sett
             const reply = await operator_post(SETTINGS_BROWSER_ROUTE, body, z.object({ ok: z.literal(true) }));
             if (!reply.ok && reply.status === 404) absent = true;
             // A refusal of what it holds would be the same again. Anything else may pass.
-            const over = reply.ok || (reply.status >= 400 && reply.status < 500 && reply.status !== 403);
+            const over = reply.ok || is_final(reply.status);
             [reported, reported_at, reported_by] = over ? [said, Date.now(), client] : ['', 0, reported_by];
             resting = over ? 0 : REPORT_REST_LOOKS;
         });
+        reporting = sent.finally(() => (reports_out -= 1));
         return reporting;
+    }
+
+    /** The bridge says of a line whose browser it has not heard from that it is gone, and the card then keeps it unticked: so the
+     *  report goes first. One that is slow holds the list for FIRST_REPORT_MS, and the list is read again once it is in. */
+    async function report_then_read(): Promise<void> {
+        const mine = ++first_reports;
+        let is_in = false;
+        held_back = true;
+        const going = report(true).then(() => (is_in = true));
+        await Promise.race([going, wait(FIRST_REPORT_MS)]);
+        if (mine !== first_reports || disposed) return;
+        held_back = false;
+        const in_time = is_in;
+        if (wanted()) await read();
+        if (in_time) return;
+        await going;
+        if (mine === first_reports && !disposed && wanted()) await read();
     }
 
     // ── time ──
 
     const look = setInterval(() => {
+        // One is out: another behind it would only hold up a press.
+        if (reports_out > 0) return;
         if (resting > 0) resting -= 1;
         else if (visible()) void report(false);
     }, LOOK_MS);
@@ -458,22 +494,16 @@ export function create_settings_requests_owner(deps: SettingsRequestsDeps): Sett
     const poll = setInterval(() => void (visible() && wanted() && read()), OPEN_POLL_MS);
     // Coming back reads and reports at once: the other half of resting while hidden (`page-return.ts` owns why).
     const stop_return = watch_page_return((how) => {
-        if (how !== 'visible') return;
-        void report(true);
-        if (wanted()) void read();
+        if (how === 'visible') void report_then_read();
     });
-    void report(true);
-    if (!deps.told) void read();
+    void report_then_read();
 
-    async function renewed(): Promise<void> {
+    function renewed(): void {
         absent = false;
         // It holds a new secret too, and a report under the old one is a refusal in the console for nothing.
         decision_secret_cache(url, do_fetch).invalidate();
         turn += 1; // a read already out says that this browser's lines are gone
-        renewing = true;
-        await report(true);
-        renewing = false;
-        await read();
+        void report_then_read();
     }
 
     return {
@@ -493,7 +523,7 @@ export function create_settings_requests_owner(deps: SettingsRequestsDeps): Sett
             const asked = parse_press(value);
             if (asked) press(asked);
         },
-        renewed: () => void renewed(),
+        renewed,
         dispose: () => {
             disposed = true;
             turn += 1;
