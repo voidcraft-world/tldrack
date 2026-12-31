@@ -80,6 +80,22 @@ test('a Laya warning rises above a quiet peer without adding a heading or moving
         ['directory:project', 'z']);
 });
 
+test('a folded directory says how many sessions it holds back, and an open one says nothing', () => {
+    const sessions: RackSession[] = [
+        { session: 'asks', live: true, state: 'attention', repo: 'project' },
+        { session: 'lead', live: true, state: 'background', repo: 'project', lineage: { id: id(1) } },
+        { session: 'worker', live: true, state: 'free', repo: 'project', lineage: { id: id(2), parent_id: id(1) } },
+        { session: 'set-aside', live: true, state: 'free', repo: 'project', paused: true },
+    ];
+    const closed = new Map([['directory:project', true]]);
+    const [heading, ...rest] = grouped_rows(sessions, closed);
+    // The one that asks is drawn, and the paused one is in its own band: neither is hidden here.
+    assert.equal(heading.cohort_hidden, 2);
+    assert.equal(rest[0].session, 'asks');
+    assert.ok(!('cohort_hidden' in grouped_rows(sessions)[0]));
+    assert.ok(!('cohort_hidden' in grouped_rows(sessions.slice(0, 1), closed)[0]), 'a fold that holds nothing back');
+});
+
 test('active sessions group by canonical directory and keep a worker with its parent', () => {
     const sessions: RackSession[] = [
         { session: 'lead', live: true, state: 'busy', repo: 'alpha', cwd: '/workspace/alpha', lineage: { id: id(1) } },
@@ -95,7 +111,7 @@ test('active sessions group by canonical directory and keep a worker with its pa
     assert.equal(rows.filter((row) => row.kind === 'cohort').length, 4);
     const closed = new Map([['directory:alpha', true]]);
     const folded = grouped_rows(sessions, closed);
-    assert.deepEqual(folded.find((row) => row.text === 'alpha'), headings.find((row) => row.text === 'alpha'));
+    assert.deepEqual(folded.find((row) => row.text === 'alpha'), { ...headings.find((row) => row.text === 'alpha'), cohort_hidden: 3 });
     assert.ok(!folded.some((row) => ['lead', 'worker', 'other-checkout'].includes(row.session ?? '')));
     assert.ok(folded.some((row) => row.session === 'second'));
     assert.ok(folded.some((row) => row.session === 'svc-web'));

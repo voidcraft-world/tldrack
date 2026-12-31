@@ -126,12 +126,12 @@ def test_prompt_origin_reads_the_text_like_the_session_ledger():
 def test_a_loop_opens_repeats_parks_and_closes(tmp_path):
     loops = OpenLoops(tmp_path / "a.json", clock=lambda: 100.0)
     assert loops.classify("NOTES", is_open=True, work_done=False) == NEW
-    assert loops.note_prompt("NOTES", TASK) is False
+    assert loops.note_prompt("NOTES", prompt_origin(TASK)) is False
     assert loops.classify("NOTES", is_open=True, work_done=False) == REPEAT
     assert loops.classify("NOTES", is_open=False, work_done=False) is None, "the 💬 band leaves the loop"
     assert loops.park("NOTES") is True and loops.park("NOTES") is False
     assert loops.classify("NOTES", is_open=True, work_done=False) == RETIRED
-    assert loops.note_prompt("NOTES", "ok, merge them") is True
+    assert loops.note_prompt("NOTES", prompt_origin("ok, merge them")) is True
     assert loops.classify("NOTES", is_open=True, work_done=False) == NEW
 
 

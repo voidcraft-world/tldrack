@@ -119,3 +119,19 @@ class SessionStateFile(Generic[V]):
         leave the half-written file that the tolerant loader would then discard.
         Mechanism owned by atomic_store.py — see the note there."""
         atomic_write(self._path, self._serialize(self._entries), self._noun)
+
+
+class CleanedStateFile(SessionStateFile[V]):
+    """A `SessionStateFile` in the common envelope (`parse_session_map`): `clean` reads one entry, or refuses it."""
+
+    def __init__(
+        self, path: Path, *, clean: Callable[[object], V | None], version: int, noun: str, plural: str, file_stem: str
+    ) -> None:
+        super().__init__(
+            path,
+            parse=lambda text: parse_session_map(text, clean),
+            serialize=lambda entries: serialize_session_map(entries, version),
+            noun=noun,
+            plural=plural,
+            file_stem=file_stem,
+        )

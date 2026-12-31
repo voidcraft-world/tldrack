@@ -66,11 +66,23 @@ export function attention_rows(
     const result: RackRow[] = [];
     for (const [label, group] of projects) {
         const cohort = DIRECTORY_PREFIX + label;
+        const folded = folds.directories?.get(cohort) === true;
+        // An ask stays out of the fold, so a folded directory can look open: its head says how many it holds back.
+        const hidden = folded ? group.rest.filter(is_session).length : 0;
         result.push(
-            { kind: 'cohort', cohort, text: label, cohort_count: group.count, dim: false, focused: false, actions: [] },
+            {
+                kind: 'cohort',
+                cohort,
+                text: label,
+                cohort_count: group.count,
+                ...(hidden ? { cohort_hidden: hidden } : {}),
+                dim: false,
+                focused: false,
+                actions: [],
+            },
             ...group.first
         );
-        if (!folds.directories?.get(cohort)) result.push(...group.rest);
+        if (!folded) result.push(...group.rest);
     }
     function append_band(label: string, members: RackRow[], folded?: boolean): void {
         if (!members.length) return;

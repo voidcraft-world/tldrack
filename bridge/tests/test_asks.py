@@ -136,6 +136,7 @@ def test_a_closing_question_waits_for_the_operator_and_for_nobody_else():
     ask = folded(stop(QUESTION))
     assert ask == Ask(CLOSING, 100.0)
     assert folded(prompt(TASK), WORK, stop(REPORT), ask=ask) == ask, "its own background task came back"
+    assert after(ask, *prompt("check the build"), "busy", 101.0, origin="scheduled") == ask, "its own schedule fired"
     assert folded(prompt("the fern"), ask=ask) is None
 
 
