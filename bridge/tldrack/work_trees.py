@@ -54,7 +54,7 @@ from pathlib import Path
 
 from tldrack import paths
 from tldrack.checkouts import LinkedTree, checkout_root, linked_tree, linked_tree_holding
-from tldrack.session_state_file import SessionStateFile, parse_session_map, serialize_session_map
+from tldrack.session_state_file import CleanedStateFile
 
 WORK_TREE_FILE_VERSION = 1
 WORK_TREES_FILE = "session-work-trees.json"
@@ -260,15 +260,15 @@ def resolve_work_trees_path() -> Path:
     return Path(env_path) if env_path else paths.state_file(WORK_TREES_FILE)
 
 
-class SessionWorkTreeStore(SessionStateFile[dict]):
+class SessionWorkTreeStore(CleanedStateFile[dict]):
     """session → the newest evidence of where it works (module note). The file, the lock, the tolerant
     load, `rename` and `forget`: owned by `session_state_file.py` — see the note there."""
 
     def __init__(self, path: Path) -> None:
         super().__init__(
             path,
-            parse=lambda text: parse_session_map(text, _clean_entry),
-            serialize=lambda entries: serialize_session_map(entries, WORK_TREE_FILE_VERSION),
+            clean=_clean_entry,
+            version=WORK_TREE_FILE_VERSION,
             noun="work tree",
             plural="session work trees",
             file_stem="session-work-trees",

@@ -37,7 +37,7 @@ from pathlib import Path
 from collections.abc import Callable
 
 from tldrack import paths
-from tldrack.session_state_file import SessionStateFile, parse_session_map, serialize_session_map
+from tldrack.session_state_file import CleanedStateFile
 
 STARS_FILE_VERSION = 1
 STARS_FILE = "session-stars.json"
@@ -55,14 +55,14 @@ def clean_starred_at(value: object) -> float | None:
     return float(value)
 
 
-class SessionStarStore(SessionStateFile[float]):
+class SessionStarStore(CleanedStateFile[float]):
     """`session -> starred_at`, persisted. Every method is thread-safe."""
 
     def __init__(self, path: Path, *, clock: Callable[[], float] = time.time) -> None:
         super().__init__(
             path,
-            parse=lambda text: parse_session_map(text, clean_starred_at),
-            serialize=lambda entries: serialize_session_map(entries, STARS_FILE_VERSION),
+            clean=clean_starred_at,
+            version=STARS_FILE_VERSION,
             noun="star",
             plural="stars",
             file_stem="session-stars",

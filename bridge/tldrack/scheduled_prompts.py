@@ -32,7 +32,7 @@ from pathlib import Path
 
 from tldrack import paths
 from tldrack.attention import prompt_origin
-from tldrack.session_state_file import SessionStateFile, parse_session_map, serialize_session_map
+from tldrack.session_state_file import CleanedStateFile
 
 SCHEDULED_PROMPTS_VERSION = 1
 SCHEDULED_PROMPTS_FILE = "session-scheduled-prompts.json"
@@ -74,15 +74,15 @@ def clean_keys(value: object) -> list[str] | None:
     return sorted({key for key in value if isinstance(key, str) and _DIGEST.fullmatch(key)}) or None
 
 
-class ScheduledPromptStore(SessionStateFile[list[str]]):
+class ScheduledPromptStore(CleanedStateFile[list[str]]):
     """`session -> keys of its scheduled prompts`, persisted. A session with none has no entry. The file, the
     lock, the tolerant load, `rename` and `forget`: owned by `session_state_file.py` — see the note there."""
 
     def __init__(self, path: Path) -> None:
         super().__init__(
             path,
-            parse=lambda text: parse_session_map(text, clean_keys),
-            serialize=lambda entries: serialize_session_map(entries, SCHEDULED_PROMPTS_VERSION),
+            clean=clean_keys,
+            version=SCHEDULED_PROMPTS_VERSION,
             noun="scheduled prompts",
             plural="scheduled prompts",
             file_stem="session-scheduled-prompts",
