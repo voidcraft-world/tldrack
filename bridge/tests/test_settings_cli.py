@@ -92,7 +92,7 @@ def test_a_refused_request_exits_1_and_a_change_needs_a_value_and_a_reason(bridg
     assert run(bridge, "request", "next_step=live").exit_code == 2
     worker = run(bridge, "request", "next_step=live", "--why", "x", session="rs-dev-a")
     assert worker.exit_code == 1 and "tldrack lead ask" in worker.stderr
-    assert bridge.call("GET", "/settings/requests")[1] == {"requests": []}
+    assert bridge.call("GET", "/settings/requests")[1]["requests"] == []
 
 
 def test_status_and_withdraw(bridge):
