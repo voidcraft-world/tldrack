@@ -10,6 +10,8 @@ Who owns what here:
   It reads no file and no database.
 - `scope.py`: which repository a project is, and whether it still is that one. It guesses nothing.
 - `store.py`: the projects, every event of each, and the index made of them, in rack.sqlite. What a view of the past holds.
+- `run_sources.py`: one LEAD run as sources and records, read from what the rack stored about it. It only reads.
+- `links.py`: how those sources join, each link with how it is known, and what one step leads to.
 
 A new module adds its line here.
 """

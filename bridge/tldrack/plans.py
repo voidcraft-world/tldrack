@@ -625,7 +625,19 @@ class PlanStore:
         """`plan_for_path` for one request that asks it many times."""
         return PlanLook(self)
 
+    def plans_for_path(self, path: object) -> list[dict]:
+        """Every plan `path` can mean, as `key`, `path` and `plan`: the one at that path, else each one imported from it, the
+        newest push first. `plan_for_path` takes the first. For who must say that there were others."""
+        if not isinstance(path, str) or not path:
+            return []
+        with self._lock:
+            keys = self._keys_for(path, _resolver())
+            return [{"key": key, "path": self._plans[key]["path"], "plan": self._plans[key]["plan"]} for key in keys]
+
     def _key_for(self, path: str, real: Callable[[str], str]) -> str | None:
+        return next(iter(self._keys_for(path, real)), None)
+
+    def _keys_for(self, path: str, real: Callable[[str], str]) -> list[str]:
         """The caller holds the lock. `real` resolves a path, so it is asked of the disk only when the words differ."""
 
         def same(other: str) -> bool:
@@ -633,10 +645,10 @@ class PlanStore:
 
         for key, row in self._plans.items():
             if same(row["path"]):
-                return key
+                return [key]
         sources = ((key, row["plan"].get("imported_from")) for key, row in self._plans.items())
         imported = [key for key, source in sources if source and same(source)]
-        return max(imported, key=lambda key: self._plans[key]["synced_at"], default=None)
+        return sorted(imported, key=lambda key: self._plans[key]["synced_at"], reverse=True)
 
     def plan_of_follower(self, lineage_id: object) -> dict | None:
         if not isinstance(lineage_id, str):
