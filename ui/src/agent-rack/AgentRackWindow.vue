@@ -26,7 +26,7 @@
  * The `settings` slot is the host's: whatever it renders sits in the rack's settings tray
  * (slot props `open` and `bridge_origin`). This repository fills it with nothing.
  */
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, watchPostEffect, type Ref } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, ref, watch, watchPostEffect, type Ref } from 'vue';
 import RackTools from './RackTools.vue';
 import { set_office_enabled, useRackPrefs } from '../composables/useRackPrefs.ts';
 import { use_terminal_fx } from '../composables/useTerminalFx.ts';
@@ -66,6 +66,7 @@ import { useTtydFontStep } from '../composables/useTtydFontStep.ts';
 import { useDevicePixelRail } from '../composables/useDevicePixelRail.ts';
 import { ask_for_review, press_review } from './findings-window.ts';
 import { SPLIT_STORAGE_KEY, TERM_MIN_PX, clamp_split_px, grip_value, parse_split_px, split_range_px } from './rack-window-geometry.ts';
+import { RACK_SWITCHES, use_rack_switches } from './use-feature-switch.ts';
 import AgentCanvasPane from './AgentCanvasPane.vue';
 import { office_action_allowed, office_rack, type OfficeAction } from '../engine/terminal/agent-office-link.ts';
 import {
@@ -599,6 +600,10 @@ try {
     // Site data blocked — the canvas keeps its defaults this session.
 }
 const canvas_bridge_origin = remote?.bridge_origin ?? bridge_origin();
+provide(
+    RACK_SWITCHES,
+    use_rack_switches((path) => canvas_bridge_origin + path)
+);
 const record_activity = provide_activity_history(canvas_bridge_origin);
 const view = ref<'normal' | 'office' | 'focus'>('normal');
 const focus_mode = computed(() => !narrow.value && view.value === 'focus');

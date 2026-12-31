@@ -1,6 +1,6 @@
 import { MAP_PROJECT_ID_RE, MAP_RECORD_ID_RE } from '@tldrack/schemas/project-map-ids.ts';
 import type { MapSelection } from '@tldrack/schemas/project-map.ts';
-import { MAP_PAGE } from '../config/pages.ts';
+import { open_map_window } from '../agent-rack/map-open.ts';
 
 /** No project means the picker. A source locator or run name never travels in a link. */
 export type MapAddress = MapSelection | { project: null; ref: null; known_at: null };
@@ -41,18 +41,6 @@ export function map_hash(address: MapAddress): string {
     return '#' + fields.toString();
 }
 
-/** Call during the press. On failure the launcher keeps focus and can offer a retry. */
 export function open_map(address: MapAddress = PICK_PROJECT): boolean {
-    try {
-        const url = new URL(MAP_PAGE, window.location.href);
-        url.hash = map_hash(address);
-        const target = window.open(url.href, 'tldrack-project-map');
-        if (!target || target.closed) return false;
-        // A reused window may have left this origin. Reading its location then throws.
-        if (target.location.href !== 'about:blank' && target.location.origin !== url.origin) return false;
-        target.focus();
-        return true;
-    } catch {
-        return false;
-    }
+    return open_map_window(() => map_hash(address));
 }

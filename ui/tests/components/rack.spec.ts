@@ -758,6 +758,39 @@ test('a settings request that was reviewed hides neither the next one nor a work
     view.unmount();
 });
 
+test('the rack and teleported plan share the map switch, and blocked windows leave the terminal alone', async () => {
+    const open = vi.fn(() => null);
+    vi.stubGlobal('open', open);
+    let enabled = false;
+    vi.mocked(fetch).mockImplementation(async (input) =>
+        new URL(String(input), location.href).pathname === '/features'
+            ? Response.json({ features: enabled ? [{ key: 'project_map', on: true }] : [] })
+            : new Response('{}', { status: 404 })
+    );
+    const view = mount(AgentRackWindow, { attachTo: document.body });
+    const id = 'R0101-beef';
+    const worker = { run: id, step: 'S1' };
+    const lead = { runs: [{ id, title: 'Paper boats', steps: [], decisions: [], state: 'open' }] } as unknown as RackPayload['lead'];
+    await update({ sessions: [{ ...rows.sessions[0], worker }, rows.sessions[1]], lead });
+    await vi.waitFor(() => expect(view.get('#' + PLAN_SLOT_ID).text()).toContain('Paper boats'));
+    const buttons = () => view.findAll('button').filter(button => button.text().startsWith('PROJECT MAP'));
+    expect(buttons()).toHaveLength(0);
+    enabled = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.waitFor(() => expect(buttons()).toHaveLength(2));
+    expect(view.get('#' + PLAN_SLOT_ID).get('.plan__map').text()).toContain(id);
+    expect(vi.mocked(fetch).mock.calls.some(([input]) => new URL(String(input), location.href).pathname === '/map')).toBe(false);
+    send.mockClear();
+    for (const button of buttons()) {
+        await button.trigger('click');
+        expect(document.activeElement).toBe(button.element);
+    }
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(send).not.toHaveBeenCalled();
+    expect(view.findAll('[role=alert]').filter(item => item.text().includes('Allow popups'))).toHaveLength(2);
+    view.unmount();
+});
+
 test('MARK COMPLETE on the opened plan sends the state asked for, and nothing once the rack is frozen', async () => {
     const view = mount(AgentRackWindow, { attachTo: document.body });
     const plan = {

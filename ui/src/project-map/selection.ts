@@ -11,7 +11,7 @@ import {
     type ProjectRef,
     type SourceRef,
 } from '@tldrack/schemas/project-map.ts';
-import type { MapAddress } from './address.ts';
+import { PICK_PROJECT, type MapAddress } from './address.ts';
 import { map_call, MapFailure } from './client.ts';
 
 export type RunRow = Pick<MapRun, 'run' | 'record'> & Partial<Pick<MapRun, 'source' | 'title'>>;
@@ -20,6 +20,8 @@ export interface MapView {
     selection: MapAddress;
     runs: RunRow[];
     more?: boolean;
+    landing?: 'choose' | 'missing' | 'unresolved';
+    pages?: number;
     record: MapRecord | null;
     page?: MapSelectReply;
     records?: MapRecord[];
@@ -56,23 +58,37 @@ async function read_record(selection: MapSelection, signal: AbortSignal) {
     return { page: selected, records: [...records.values()], record };
 }
 
-export async function load_map(selection: MapAddress, signal: AbortSignal, pages = 1): Promise<MapView> {
+export async function load_map(selection: MapAddress, signal: AbortSignal, pages = 1, run?: string | null): Promise<MapView> {
     const { projects } = await map_call({ op: 'projects' }, signal);
     const view: MapView = { projects, selection, runs: [], record: null };
-    const { project } = selection;
-    if (!project) return view;
+    // The rack knows no project id. Never search across projects, even for an exact run id.
+    const project = selection.project ?? (run && projects.length === 1 ? projects[0].id : null);
+    if (!project) return run ? { ...view, landing: 'choose' } : view;
     if (!projects.some((p) => p.id === project)) throw new MapFailure('unknown_project');
     let before: string | undefined;
-    for (let i = 0; i < pages; i++) {
+    const seen = new Set<string>();
+    for (let i = 0; i < pages || run; i++) {
         const reply: MapRunsReply = await map_call({ op: 'runs', project, before }, signal);
-        if (reply.project.id !== project || reply.runs.some((row) => view.runs.some((old) => old.source === row.source)))
-            throw new MapFailure('fault');
+        if (reply.project.id !== project || reply.runs.some((row) => seen.has(row.source))) throw new MapFailure('fault');
+        for (const row of reply.runs) seen.add(row.source);
         view.runs.push(...reply.runs);
         view.more = reply.next_before !== null;
+        if (run) {
+            const matches = reply.runs.filter((row) => row.run === run);
+            if (matches.length === 1) {
+                const [match] = matches;
+                view.selection = { project, ref: match.record?.id ?? null, known_at: null };
+                view.pages = i + 1;
+                if (!match.record) view.landing = 'unresolved';
+                break;
+            }
+            if (matches.length > 1 || !reply.next_before || seen.size >= MAP_REPLY_MAX)
+                return { projects, selection: PICK_PROJECT, runs: [], record: null, landing: 'missing' };
+        }
         if (!reply.next_before) break;
         before = reply.next_before;
     }
-    return selection.ref ? { ...view, ...(await read_record(selection, signal)) } : view;
+    return view.selection.ref ? { ...view, ...(await read_record(view.selection, signal)) } : view;
 }
 
 export async function read_source(project: string, id: string, cited: SourceRef | undefined, signal: AbortSignal) {

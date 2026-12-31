@@ -12,11 +12,12 @@
  * The grip on the pane's LEADING edge (top when under the list, left when a
  * column) resizes it; the window owns the size, clamps it and persists it.
  */
-import { computed, defineAsyncComponent, h, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, h, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import ForYouCard from './ForYouCard.vue';
 import LeadMerges from './LeadMerges.vue';
 import type { LeadRun } from './lead-client.ts';
-import { PLAYBOOKS_FEATURE, use_feature_switch } from './use-feature-switch.ts';
+import { RACK_SWITCHES, use_rack_switches } from './use-feature-switch.ts';
+import { MAP_BLOCKED, open_project_map, session_run } from './map-open.ts';
 import AgentArtifactShelf from './AgentArtifactShelf.vue';
 import CanvasResizableSection from './CanvasResizableSection.vue';
 import CanvasDetailsRow from './CanvasDetailsRow.vue';
@@ -109,8 +110,8 @@ const props = defineProps<{
     bridge_origin: string;
 }>();
 
-/** The PLAYBOOKS button is drawn only while the operator has the switch on. */
-const { on: playbooks_on } = use_feature_switch((path) => `${props.bridge_origin}${path}`, PLAYBOOKS_FEATURE);
+const { playbooks_on, project_map_on } = inject(RACK_SWITCHES, () => use_rack_switches((path) => props.bridge_origin + path), true);
+const map_blocked = ref(false);
 
 const emit = defineEmits<{
     (event: 'focus'): void;
@@ -339,6 +340,16 @@ function nudge(delta: number): void {
                         PLANS
                     </button>
                     <button
+                        v-if="project_map_on"
+                        class="fui-control canvas__view-toggle"
+                        type="button"
+                        title="Open the project map in a separate window"
+                        @click.stop="map_blocked = !open_project_map($event, session_run(agent))"
+                    >
+                        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 3h7v7M21 3 10 14M10 5H4v15h15v-6" /></svg>
+                        PROJECT MAP
+                    </button>
+                    <button
                         v-if="playbooks_on"
                         class="fui-control canvas__view-toggle"
                         type="button"
@@ -362,6 +373,7 @@ function nudge(delta: number): void {
                         REVIEW
                     </button>
                 </div>
+                <p v-if="project_map_on && map_blocked" class="canvas__note" role="alert">{{ MAP_BLOCKED }}</p>
                 <CanvasResizableSection
                     v-if="office_on"
                     section="office"
