@@ -115,3 +115,22 @@ test('bad replies and wrong source identities cannot supply text or an empty pro
     await assert.rejects(map_call({ op: 'source', project: project.id, source: 'invalid' }, signal), { code: 'invalid' });
     assert.equal(calls.length, 4);
 });
+
+test('a checked source can return a new revision without replacing the citation', async (t) => {
+    const excerpt = { text: 'A second measurement', cut: false };
+    const current = { ...source, latest: 'sha256:' + 'a'.repeat(64) };
+    serve(t, Response.json({ project, source: current, excerpt }));
+    const checked = await read_source(project.id, source.id, source, signal);
+    assert.deepEqual(checked.excerpt, excerpt);
+    assert.match(revision_status(source, checked.source), /Stale/);
+    assert.equal(revision_status(source), '');
+});
+
+test('an operator refusal at the secret endpoint sends no map request', async (t) => {
+    set_bridge_origin('https://refused.test');
+    t.after(() => set_bridge_origin('https://bridge.test'));
+    const calls = serve(t, new Response(null, { status: 403 }));
+    await assert.rejects(map_call({ op: 'enrolled' }, signal), { code: 'not_operator' });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].body, undefined);
+});
