@@ -1605,6 +1605,41 @@
       "reply": {"ok": false, "code": "bad_transition", "error": "A declined idea cannot be accepted."}
     },
     {
+      "note": "The operator edits a question",
+      "request": {
+        "op": "edit",
+        "press": "press-edit",
+        "project": "prj-0a0a0a0a0a0a",
+        "idea": "idea-000000000003",
+        "if_rev": 13,
+        "changes": {"title": "Fold by date?", "owner": null}
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "idea": {
+          "id": "idea-000000000003",
+          "kind": "idea",
+          "project": "prj-0a0a0a0a0a0a",
+          "rev": 20,
+          "title": "Fold by date?",
+          "observed_at": 1002000,
+          "effective_at": null,
+          "actor": {"kind": "operator"},
+          "scope": null,
+          "reason": null,
+          "revisit": null,
+          "evidence": [],
+          "state": "open",
+          "detail": null,
+          "test": null,
+          "owner": null,
+          "origin": "src-078e6cdc9b50628f"
+        },
+        "replayed": false
+      }
+    },
+    {
       "note": "A press used for something else",
       "request": {
         "op": "pin",
@@ -2061,6 +2096,9 @@
     }
   ],
   "refused": [
+    {"why": "An empty edit", "step": "The operator edits a question", "of": "request", "at": ["changes"], "value": {}, "refused_at": "request.changes"},
+    {"why": "Editing never decides", "step": "The operator edits a question", "of": "request", "at": ["changes", "state"], "value": "open", "refused_at": "request.changes"},
+    {"why": "An edit needs a revision", "step": "The operator edits a question", "of": "request", "at": ["if_rev"], "value": 0, "refused_at": "request.if_rev"},
     {"why": "A tree has no next page", "step": "A result with one idea set aside", "of": "reply", "at": ["page", "next_before"], "value": 3, "refused_at": "reply.page.next_before"},
     {"why": "A tree never crosses projects", "step": "A result with one idea set aside", "of": "reply", "at": ["page", "records", 1, "project"], "value": "prj-0b0b0b0b0b0b", "refused_at": "reply.page.records.1.project"},
     {"why": "A tree starts at a result", "step": "A result with one idea set aside", "of": "request", "at": ["ref"], "value": "idea-000000000001", "refused_at": "request.ref"},

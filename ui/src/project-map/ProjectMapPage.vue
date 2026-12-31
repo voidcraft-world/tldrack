@@ -2,12 +2,15 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import type { MapEnrolled, MapEnrolledReply, MapRequestInput, MapRecord, SourceRef } from '@tldrack/schemas/project-map.ts';
 import { is_local_access_blocked, LOCAL_ACCESS_DENIED_HINT, LOCAL_ACCESS_LOCKED_HINT } from '../engine/terminal/local-network-gate.ts';
-import { map_hash, parse_map_address, PICK_PROJECT, type MapAddress } from './address.ts';
+import { FINDINGS_PAGE } from '../config/pages.ts';
+import { provide_idea_drafts } from './idea-drafts.ts';
+import { idea_hash, map_hash, parse_map_address, PICK_PROJECT, type MapAddress } from './address.ts';
 import { take_map_run } from '../agent-rack/map-open.ts';
 import { map_call, MapFailure } from './client.ts';
 import { load_map, load_rack_run, same_selection, type MapView, type RunRow } from './selection.ts';
 import type { TracePosition } from './tree-layout.ts';
 
+provide_idea_drafts();
 const ResultCard = defineAsyncComponent(() => import('./ResultCard.vue'));
 const SourceDrawer = defineAsyncComponent(() => import('./SourceDrawer.vue'));
 const DecisionTree = defineAsyncComponent(() => import('./DecisionTree.vue'));
@@ -48,7 +51,7 @@ const settings = shallowRef<MapEnrolledReply>();
 const repository = ref('');
 const managing = ref(false);
 const detail = ref('');
-const drawer = shallowRef<{ id: string; cited?: SourceRef; record: MapRecord | null; opener: HTMLElement }>();
+const drawer = shallowRef<{ id: string; cited?: SourceRef; record: MapRecord | null; pinned?: boolean; opener: HTMLElement }>();
 const trace = shallowRef<{ selection: MapAddress; position?: TracePosition }>();
 const tree = ref<{ position(): TracePosition }>();
 const trace_button = ref<HTMLButtonElement>();
@@ -140,7 +143,7 @@ function close_drawer(): void {
 
 function trace_result(): void {
     return_scroll = window.scrollY;
-    history.pushState({ ...history.state, trace: true }, '');
+    history.pushState({ ...history.state, trace: true, path: map_hash(address.value) }, '');
     trace.value = { selection: address.value };
 }
 
@@ -153,8 +156,9 @@ function popped(): void {
         });
     }
     if (!drawer.value) return;
-    const { opener } = drawer.value;
+    const { opener, pinned } = drawer.value;
     drawer.value = undefined;
+    if (pinned) return void refresh();
     void nextTick(() => (opener.isConnected ? opener : picker.value)?.focus({ preventScroll: true }));
 }
 
@@ -185,6 +189,9 @@ function reset_details(reloading?: MapAddress | null): void {
     // have to pass their own fresh read before the event can be shown again.
     if (trace.value && history.state?.trace && reloading && same_selection(trace.value.selection, reloading)) {
         if (tree.value) trace.value.position = tree.value.position();
+    } else if (history.state?.trace && reloading?.ref?.startsWith('result-') && history.state.path === map_hash(reloading)) {
+        // Back from another project can restore a path entry after its component is gone.
+        trace.value = { selection: reloading };
     } else {
         trace.value = undefined;
         if (history.state?.proof || history.state?.trace) history.replaceState({ map_back: can_go_back.value }, '');
@@ -367,6 +374,11 @@ onUnmounted(() => {
                         {{ project.label }} · {{ project.id.slice(-6) }}
                     </option>
                 </select>
+                <a
+                    v-if="address.project"
+                    :href="FINDINGS_PAGE + idea_hash(address.project, view.record?.kind === 'idea' ? view.record.id : undefined)"
+                    >IDEAS →</a
+                >
                 <button v-if="address.known_at !== null" @click="navigate({ ...address, known_at: null })">
                     As of {{ new Date(address.known_at * 1000).toLocaleString() }} · Show latest
                 </button>
@@ -463,6 +475,7 @@ onUnmounted(() => {
                         :resume="trace.position"
                         :card="view.record"
                         :page="view.page"
+                        @refresh="refresh"
                         @failed="fail"
                         :checked="checked"
                         @inspect="inspect_citation"
@@ -537,6 +550,8 @@ onUnmounted(() => {
                 :id="drawer.id"
                 :project="address.project"
                 :cited="drawer.cited"
+                :result="view.record?.kind === 'result' ? view.record.id : undefined"
+                @pinned="drawer.pinned = true"
                 :record="drawer.record"
                 @checked="checked.set($event.id, $event)"
                 @access_lost="fail"
@@ -549,6 +564,9 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+header a {
+    color: var(--fui-accent);
+}
 .setting {
     margin-top: 12px;
     padding: 8px 0;

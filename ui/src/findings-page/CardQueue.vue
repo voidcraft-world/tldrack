@@ -8,8 +8,10 @@ import { repository_name } from './fix-rows.ts';
 import { ago, run_meta, type Card } from './lesson-cards.ts';
 import { at_least, fix_text, one_line } from './problems-view.ts';
 
+type Row = Card | (Pick<Card, 'key' | 'word' | 'hue' | 'line'> & { kind: 'idea'; meta: string });
 const props = defineProps<{
-    cards: readonly Card[];
+    cards: readonly Row[];
+    label?: string;
     current: string | null;
     whole: boolean;
 }>();
@@ -20,7 +22,8 @@ const PAGE = 100;
 const most = ref(PAGE);
 const rows = computed(() => props.cards.slice(0, Math.max(at.value + 1, most.value)));
 const keys = computed(() => [...new Set(props.cards.flatMap((card) => (card.kind === 'lesson' ? [card.lesson.repository] : [])))]);
-function meta(card: Card): string {
+function meta(card: Row): string {
+    if (card.kind === 'idea') return card.meta;
     if (card.kind === 'run') return run_meta(card.run);
     const { lesson } = card;
     const change = card.stage === 'fixed' ? lesson.applied : null;
@@ -62,7 +65,7 @@ function move(event: KeyboardEvent, i: number): void {
 </script>
 
 <template>
-    <section class="queue" aria-label="Lessons and runs">
+    <section class="queue" :aria-label="label ?? 'Lessons and runs'">
         <h3 class="queue__at">{{ at < 0 ? count + ' listed' : at + 1 + ' of ' + count }}</h3>
         <div ref="box" class="queue__rows">
             <button

@@ -24,7 +24,7 @@ from typing import Any, cast
 
 from tldrack.project_map.run_sources import NOTHING_SHOWN, shown_line, shown_scope, shown_words
 from tldrack.project_map.store import Item, Kept, MapEvent, MapRefused, MapStore
-from tldrack.project_map.wire import DecideRequest, Idea, KeepRequest, idea_next, idea_reasoned
+from tldrack.project_map.wire import DecideRequest, EditRequest, Idea, KeepRequest, idea_next, idea_reasoned
 
 _OPERATOR: Mapping[str, str] = {"kind": "operator"}
 
@@ -47,6 +47,16 @@ def propose_idea(store: MapStore, project: str, actor: Mapping[str, str], asked:
         "revisit": shown_words(asked["revisit"]),
     }
     return _keep(store, project, asked, "proposed", actor, said)
+
+
+def edit_idea(store: MapStore, project: str, asked: EditRequest) -> Kept:
+    """Patch only the operator's changes. An unchanged draft field may have been purged since the last read."""
+
+    def edited(item: Item) -> Mapping[str, Any]:
+        return {**cast(Idea, item), **asked["changes"], "actor": _OPERATOR}
+
+    event = MapEvent("idea", edited, _OPERATOR, subject=asked["idea"], if_rev=asked["if_rev"], press=asked["press"], asked=asked)
+    return store.append_event(project, event)
 
 
 def decide_idea(store: MapStore, project: str, asked: DecideRequest) -> Kept:

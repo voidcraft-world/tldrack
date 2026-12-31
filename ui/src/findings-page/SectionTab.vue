@@ -21,6 +21,7 @@ import { review_in_hash, type PageTab, type PageTabId } from './page-tabs.ts';
 import { base_url, use_late, use_live_rows, use_section } from './use-section.ts';
 
 // One chunk each: a tab reads the code of its own section.
+const IdeasTab = defineAsyncComponent(() => import('./IdeasTab.vue'));
 const LessonsTab = defineAsyncComponent(() => import('./LessonsTab.vue'));
 const ReviewPanel = defineAsyncComponent(() => import('../agent-rack/ReviewPanel.vue'));
 const SharedMemoryBar = defineAsyncComponent(() => import('../agent-rack/SharedMemoryBar.vue'));
@@ -100,7 +101,8 @@ const promote = (key: string, rev: number): void =>
 </script>
 
 <template>
-    <div class="section-tab" :class="{ 'section-tab--own': lessons }">
+    <IdeasTab v-if="tab.id === 'ideas'" @gone="gone" />
+    <div v-else class="section-tab" :class="{ 'section-tab--own': lessons }">
         <p v-if="said" class="section-tab__line" role="status">{{ said }}</p>
         <p v-if="!ready" class="section-tab__line" role="status">
             {{ late ? 'The bridge has not answered for this section. An older bridge does not have it.' : 'reading…' }}

@@ -478,7 +478,7 @@ def test_what_the_wire_knows_and_this_bridge_does_not_do_yet_is_unsupported(worl
     without = routes.registry({**routes.MODULES, "idea": {}})
     monkeypatch.setattr(world.handler.project_map, "ops", without)
     waiting = {step["request"]["op"]: step["request"] for step in EXCHANGE if step["request"]["op"] not in without}
-    assert set(waiting) == {"pin", "propose", "decide"}
+    assert set(waiting) == {"pin", "propose", "decide", "edit"}
     for asked in waiting.values():
         world.refused("unsupported", asked, headers=OPERATOR)
     assert world.events() == 0
@@ -507,7 +507,7 @@ def test_while_it_is_off_nothing_is_opened_for_any_op(world, boats, monkeypatch)
         {"op": "remember_focus", "project": boats, "if_rev": 0, "ref": world.run_ref(boats), "rev": 1, "known_at": None},
         {"op": "acknowledge_through", "project": boats, "if_rev": 0, "through": 1},
         *({"op": f"{name}_return", "project": boats, "point": "focus", "if_rev": 0} for name in ("undo", "clear", "forget")),
-        *(step["request"] for step in EXCHANGE if step["request"]["op"] in ("pin", "propose", "decide")),
+        *(step["request"] for step in EXCHANGE if step["request"]["op"] in ("pin", "propose", "decide", "edit")),
     ]
     assert {asked["op"] for asked in every} == set(routes.OPS)
 

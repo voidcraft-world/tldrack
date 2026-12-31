@@ -3,11 +3,12 @@ import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import type { MapRecord, SourceRef } from '@tldrack/schemas/project-map.ts';
 import { DECISIONS_PAGE, PLANS_PAGE } from '../config/pages.ts';
 import { is_local_access_blocked } from '../engine/terminal/local-network-gate.ts';
+import IdeaActions from './IdeaActions.vue';
 import { MapFailure } from './client.ts';
-import { read_source, revision_status } from './selection.ts';
+import { read_source, revision_status } from './evidence.ts';
 
-const props = defineProps<{ project: string; id: string; cited?: SourceRef; record: MapRecord | null }>();
-const emit = defineEmits<{ close: []; checked: [source: SourceRef]; access_lost: [error: unknown] }>();
+const props = defineProps<{ result?: string; project: string; id: string; cited?: SourceRef; record: MapRecord | null }>();
+const emit = defineEmits<{ pinned: []; close: []; checked: [source: SourceRef]; access_lost: [error: unknown] }>();
 const dialog = ref<HTMLDialogElement>();
 const back = ref<HTMLButtonElement>();
 const failure = ref('');
@@ -93,6 +94,14 @@ onUnmounted(() => pending.abort());
             <p v-if="current.revision !== cited.revision">Source now cites {{ current.revision ?? 'an unknown revision' }}</p>
             <p v-if="current.effective_at !== null">Effective {{ new Date(current.effective_at * 1000).toLocaleString() }}</p>
             <a v-if="owner" :href="owner.href" target="_blank" rel="noopener noreferrer">{{ owner.label }} ↗</a>
+            <IdeaActions
+                v-if="!['missing', 'unavailable'].includes(current.coverage.state)"
+                :project="project"
+                :origin="current.id"
+                :result="result"
+                @pinned="emit('pinned')"
+                @failed="emit('access_lost', $event)"
+            />
             <slot name="actions" :source="current" :record="record" />
             <template v-if="reply?.excerpt">
                 <h3>Current excerpt{{ reply.excerpt.cut ? ' · truncated' : '' }}</h3>

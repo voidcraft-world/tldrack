@@ -534,7 +534,9 @@ test('a run opened from the rack over an open path shows its own card, and each 
     await vi.waitFor(() => expect(page.get('article h2').text()).toBe(merge.title));
     expect(page.find('.trace').exists()).toBe(false);
     expect(document.activeElement).toBe(page.get('[aria-label=Selection] > button').element);
-    // The browser's own Back leaves the new run for the old card, never for its path without the card.
+    // The path has its own entry. Recheck it before showing it, then Back once more for its card.
+    history.back();
+    await vi.waitFor(() => expect(page.get('.trace .selected').text()).toContain(report.title));
     history.back();
     await vi.waitFor(() => expect(page.get('article h2').text()).toBe(report.title));
     expect(page.find('.trace').exists()).toBe(false);

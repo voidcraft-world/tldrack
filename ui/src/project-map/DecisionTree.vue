@@ -4,11 +4,13 @@ import { VueFlow, Handle, Position, type Node } from '@vue-flow/core';
 import '@vue-flow/core/dist/style.css';
 import type { MapRecord, MapSelectReply, MapTreeReply, SourceRef } from '@tldrack/schemas/project-map.ts';
 import { layout_branches, source_label, summary, type TracePosition } from './tree-layout.ts';
+import IdeaActions from './IdeaActions.vue';
 import { map_call, MapFailure } from './client.ts';
-import { same_selection, revision_status } from './selection.ts';
+import { same_selection } from './selection.ts';
+import { revision_status } from './evidence.ts';
 
 const props = defineProps<{ card: MapRecord; page: MapSelectReply; resume?: TracePosition; checked: ReadonlyMap<string, SourceRef> }>();
-const emit = defineEmits<{ failed: [error: unknown]; inspect: [source: SourceRef, event: MouseEvent, record: MapRecord] }>();
+const emit = defineEmits<{ refresh: []; failed: [error: unknown]; inspect: [source: SourceRef, event: MouseEvent, record: MapRecord] }>();
 const pending = new AbortController();
 const tree = shallowRef<MapTreeReply>();
 const model = computed(() => tree.value && layout_branches(tree.value));
@@ -229,6 +231,7 @@ function show_record(id: string) {
                         <p>Observed {{ new Date(item.record.observed_at * 1000).toLocaleString() }}</p>
                         <p v-if="item.record.kind === 'result'">Limits · {{ item.record.limits ?? 'Unknown' }}</p>
                         <p v-else-if="item.record.detail">{{ item.record.detail }}</p>
+                        <p v-if="item.record.kind === 'idea' && item.record.owner">Owner · {{ item.record.owner }}</p>
                         <p v-if="item.record.kind === 'idea' && item.record.test">Check · {{ item.record.test }}</p>
                         <template v-for="r in [item.record, ...item.grounds.filter((g) => g.id !== item.id)]" :key="r.id">
                             <button v-if="r !== item.record" @click="show_record(r.id)">Grounds · {{ r.title }} · r{{ r.rev }}</button>
@@ -255,6 +258,13 @@ function show_record(id: string) {
                         <button v-for="source in item.citations" :key="source.id" @click="emit('inspect', source, $event, item.record)">
                             {{ source_label(source) }} · {{ revision_status(source, checked.get(source.id)) || 'Check source' }}
                         </button>
+                        <IdeaActions
+                            v-if="item.record.kind === 'idea' && page.selection.known_at === null"
+                            :project="item.record.project"
+                            :idea="item.record"
+                            @refresh="emit('refresh')"
+                            @failed="emit('failed', $event)"
+                        />
                     </div>
                 </li>
             </ol>
