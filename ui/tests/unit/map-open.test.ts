@@ -7,7 +7,7 @@ import { open_project_map, session_run, take_map_run } from '../../src/agent-rac
 import { PROJECT_MAP_FEATURE } from '../../src/agent-rack/use-feature-switch.ts';
 import { set_bridge_origin } from '../../src/config/bridge-origin.ts';
 import { PICK_PROJECT } from '../../src/project-map/address.ts';
-import { load_map } from '../../src/project-map/selection.ts';
+import { load_rack_run } from '../../src/project-map/selection.ts';
 
 const exchange = fixture.exchange.filter(({ status }) => status === 200);
 const {
@@ -81,9 +81,9 @@ test('only the destination reads runs, staying within the chosen project through
         requests.push(JSON.parse(String(init.body)));
         return Response.json(replies.shift());
     });
-    assert.equal((await load_map(PICK_PROJECT, signal, 1, match.run)).landing, 'choose');
+    assert.equal((await load_rack_run(null, match.run, signal)).landing, 'choose');
     assert.deepEqual(requests, [{ op: 'projects' }]);
-    const view = await load_map({ ...selection, ref: null }, signal, 1, match.run);
+    const view = await load_rack_run(project.id, match.run, signal);
     assert.deepEqual(view.selection, selection);
     assert.equal(view.record?.id, match.record!.id);
     assert.equal(view.pages, 2);
@@ -104,12 +104,19 @@ test('missing, ambiguous and result-free runs never substitute the newest record
         { project, runs: [match, other], next_before: null },
     ];
     t.mock.method(globalThis, 'fetch', async () => Response.json(replies.shift()));
-    const missing = await load_map(PICK_PROJECT, signal, 1, other.run);
+    const missing = await load_rack_run(null, other.run, signal);
     assert.equal(missing.landing, 'missing');
     assert.deepEqual(missing.selection, PICK_PROJECT);
-    assert.equal((await load_map(PICK_PROJECT, signal, 1, match.run)).landing, 'missing');
-    const unresolved = await load_map(PICK_PROJECT, signal, 1, other.run);
-    assert.equal(unresolved.landing, 'unresolved');
+    assert.deepEqual(missing.searched, project);
+    assert.equal((await load_rack_run(null, match.run, signal)).landing, 'ambiguous');
+    const unresolved = await load_rack_run(null, other.run, signal);
+    assert.deepEqual(unresolved.runs, [match, other]);
     assert.equal(unresolved.record, null);
     assert.equal(unresolved.selection.project, project.id);
+});
+
+test('a project removed while choosing cannot fall back to the remaining one', async (t) => {
+    const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ projects: [project] }));
+    await assert.rejects(load_rack_run('prj-aaaaaaaaaaaa', match.run, signal), { code: 'unknown_project' });
+    assert.equal(fetch.mock.callCount(), 1);
 });

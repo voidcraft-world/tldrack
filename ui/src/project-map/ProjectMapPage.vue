@@ -5,7 +5,7 @@ import { is_local_access_blocked, LOCAL_ACCESS_DENIED_HINT, LOCAL_ACCESS_LOCKED_
 import { map_hash, parse_map_address, PICK_PROJECT, type MapAddress } from './address.ts';
 import { take_map_run } from '../agent-rack/map-open.ts';
 import { map_call, MapFailure } from './client.ts';
-import { load_map, same_selection, type MapView, type RunRow } from './selection.ts';
+import { load_map, load_rack_run, same_selection, type MapView, type RunRow } from './selection.ts';
 import ResultCard from './ResultCard.vue';
 import SourceDrawer from './SourceDrawer.vue';
 
@@ -195,6 +195,19 @@ function matches(data: MapView, requested: MapAddress): boolean {
     );
 }
 
+function accept_launch(result: MapView, run: string): void {
+    if (result.selection.project) {
+        const match = result.runs.find((row) => row.run === run);
+        if (!match || (match.record?.id ?? null) !== result.selection.ref) throw new MapFailure('unknown_ref');
+        focus_id.value = row_id(match);
+        pages = result.pages ?? 1;
+    }
+    if (result.landing !== 'choose') rack_run = null;
+    launch_hash = map_hash(result.selection);
+    history.replaceState(null, '', location.pathname + location.search + launch_hash);
+    has_link.value = !!launch_hash;
+}
+
 async function refresh(): Promise<void> {
     const hash = location.hash;
     has_link.value = !!hash;
@@ -227,25 +240,12 @@ async function refresh(): Promise<void> {
     const { signal } = pending;
     try {
         const launching = rack_run;
-        const result = props.load ? await props.load(requested, signal) : await load_map(requested, signal, pages, launching);
+        const read = props.load ?? ((address, signal) => load_map(address, signal, pages));
+        const result = launching ? await load_rack_run(requested.project, launching, signal) : await read(requested, signal);
         if (signal.aborted || location.hash !== hash) return;
         if (typeof result === 'string') return clear(result);
         if (!matches(result, launching ? result.selection : requested)) return clear('removed');
-        if (launching) {
-            const landing = result.selection;
-            if (landing.project) {
-                if (requested.project && requested.project !== landing.project) return clear('removed');
-                const match = result.runs.find((row) => row.run === launching);
-                if (!match || (match.record?.id ?? null) !== landing.ref) return clear('removed');
-                focus_id.value = row_id(match);
-                pages = result.pages ?? 1;
-                rack_run = null;
-            }
-            if (result.landing === 'missing') rack_run = null;
-            launch_hash = map_hash(landing);
-            history.replaceState(null, '', location.pathname + location.search + launch_hash);
-            has_link.value = !!launch_hash;
-        }
+        if (launching) accept_launch(result, launching);
         const resume = place;
         place = undefined;
         const moved = keep_index && initial_focus !== focus_id.value;
@@ -353,7 +353,13 @@ onUnmounted(() => {
         <template v-else-if="view">
             <section v-if="!address.project" class="map-notice">
                 <p v-if="view.landing === 'missing'" role="status">
-                    Could not identify a single run in this index. Choose a project to browse its runs.
+                    This run is not in {{ view.searched?.label }}. Choose a project to browse its runs.
+                </p>
+                <p v-else-if="view.landing === 'ambiguous'" role="status">
+                    More than one run matched in {{ view.searched?.label }}. Choose a project to browse its runs.
+                </p>
+                <p v-else-if="view.landing === 'limited'" role="status">
+                    The search stopped before the end of the index for {{ view.searched?.label }}. Choose a project to browse older runs.
                 </p>
                 <p v-else-if="view.landing === 'choose' && view.projects.length" role="status">Choose the project for this run.</p>
                 <p v-else role="status">
@@ -439,9 +445,6 @@ onUnmounted(() => {
                                     <h2>{{ view.record.title }}</h2>
                                     <p v-if="view.record.reason">{{ view.record.reason }}</p>
                                 </template>
-                                <p v-else-if="view.landing === 'unresolved'">
-                                    No result or decision is indexed for this run. Select it to inspect the source.
-                                </p>
                                 <p v-else-if="view.runs.length">Select a run to inspect its result.</p>
                             </slot>
                         </section>
