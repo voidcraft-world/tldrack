@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, expect, test, vi, type Mock } from 'vitest';
 import { map_projects_reply_schema, map_select_reply_schema } from '@tldrack/schemas/project-map.ts';
 import fixture from '../../../schemas/tests/fixtures/project-map.json';
 import { LocalAccessBlocked } from '../../src/engine/terminal/local-network-gate.ts';
@@ -19,6 +19,18 @@ async function load(selection: MapAddress) {
         runs: selection.project === project ? records.map((record, i) => ({ run: 'Run ' + i, record })) : [],
         record: records.find(({ id }) => id === selection.ref) ?? null,
     };
+}
+
+function delay_read(read: Mock<typeof load>) {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+        finish = resolve;
+    });
+    read.mockImplementationOnce(async (selection) => {
+        await pending;
+        return load(selection);
+    });
+    return finish;
 }
 
 function visit(address: MapAddress) {
@@ -79,13 +91,8 @@ test('one list tab stop, independent focus, direct selection and Back at the sam
 
 test('a switch clears the old index immediately and an aborted read cannot restore it', async () => {
     visit(first);
-    let finish!: () => void;
-    const read = vi.fn(load).mockImplementationOnce(async (selection) => {
-        await new Promise<void>((resolve) => {
-            finish = resolve;
-        });
-        return load(selection);
-    });
+    const read = vi.fn(load);
+    const finish = delay_read(read);
     const page = mount(ProjectMapPage, { props: { load: read } });
     expect(page.text()).toContain('Loading');
     visit({ project: projects[1].id, ref: null, known_at: null });
@@ -144,4 +151,79 @@ test('hiding the page clears the project and returning checks access again', asy
     await flushPromises();
     expect(page.text()).toContain('Selection unavailable');
     expect(read).toHaveBeenCalledTimes(2);
+});
+
+test('a pending selection keeps the picker and index mounted, then drops both on a wrong reply', async () => {
+    visit(first);
+    const read = vi.fn(load);
+    const page = mount(ProjectMapPage, { attachTo: document.body, props: { load: read } });
+    await flushPromises();
+    const picker = page.get('select').element;
+    const list = page.get('#map-runs').element;
+    const row = page.findAll('.map-run')[1];
+    const finish = delay_read(read);
+    (row.element as HTMLButtonElement).focus();
+    list.scrollTop = 37;
+    await row.trigger('click');
+    expect(page.get('select').element).toBe(picker);
+    expect(page.get('#map-runs').element).toBe(list);
+    expect(page.get('[aria-label=Selection]').text()).toBe('Loading selection…');
+    expect(page.get('[aria-label=Details]').text()).toBe('Loading details…');
+    expect(document.activeElement).toBe(row.element);
+    await row.trigger('keydown', { key: 'ArrowDown' });
+    finish();
+    await flushPromises();
+    expect(page.get('h2').text()).toBe(records[1].title);
+    expect(page.get('select').element).toBe(picker);
+    expect(page.get('#map-runs').element).toBe(list);
+    expect(list.scrollTop).toBe(37);
+    expect(document.activeElement).toBe(page.findAll('.map-run')[2].element);
+    read.mockResolvedValueOnce(await load(second));
+    await page.findAll('.map-run')[2].trigger('click');
+    await flushPromises();
+    expect(page.text()).toContain('Selection unavailable');
+    expect(page.find('select').exists()).toBe(false);
+    expect(page.find('#map-runs').exists()).toBe(false);
+    expect(page.text()).not.toContain(records[1].title);
+});
+
+test('return and Retry restore the same project’s scroll, independent row focus and fold without retaining content', async () => {
+    visit(first);
+    const read = vi.fn(load);
+    const page = mount(ProjectMapPage, { attachTo: document.body, props: { load: read } });
+    await flushPromises();
+    const hidden = vi.spyOn(document, 'hidden', 'get');
+    async function visibility(value: boolean) {
+        hidden.mockReturnValue(value);
+        document.dispatchEvent(new Event('visibilitychange'));
+        await flushPromises();
+    }
+    await page.findAll('.map-run')[0].trigger('keydown', { key: 'End' });
+    page.get('#map-runs').element.scrollTop = 91;
+    await visibility(true);
+    expect(page.text()).not.toContain(projects[0].label);
+    expect(page.text()).not.toContain(records[0].title);
+    await visibility(false);
+    expect(page.get('#map-runs').element.scrollTop).toBe(91);
+    expect(document.activeElement).toBe(page.findAll('.map-run').at(-1)!.element);
+    expect(page.get('h2').text()).toBe(records[0].title);
+    const fold = page.get('[aria-expanded]');
+    (fold.element as HTMLButtonElement).focus();
+    await fold.trigger('keydown', { key: 'ArrowLeft' });
+    await visibility(true);
+    read.mockRejectedValueOnce(new Error('offline'));
+    await visibility(false);
+    expect(page.text()).toContain('Bridge offline');
+    expect(page.text()).not.toContain(projects[0].label);
+    await page.get('.map-notice button').trigger('click');
+    await flushPromises();
+    expect(page.get('[aria-expanded]').attributes('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(page.get('[aria-expanded]').element);
+    await page.get('[aria-expanded]').trigger('keydown', { key: 'ArrowRight' });
+    await flushPromises();
+    expect(page.get('#map-runs').element.scrollTop).toBe(91);
+    expect(page.get('.map-run[tabindex="0"]').element).toBe(page.findAll('.map-run').at(-1)!.element);
+    await page.get('select').setValue(projects[1].id);
+    await flushPromises();
+    expect(page.get('#map-runs').element.scrollTop).toBe(0);
 });

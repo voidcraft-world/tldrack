@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import type { MapRecord, ProjectRef } from '@tldrack/schemas/project-map.ts';
 import { is_local_access_blocked, LOCAL_ACCESS_DENIED_HINT, LOCAL_ACCESS_LOCKED_HINT } from '../engine/terminal/local-network-gate.ts';
 import { map_hash, parse_map_address, PICK_PROJECT, type MapAddress } from './address.ts';
@@ -31,11 +31,27 @@ const view = shallowRef<MapView | null>(null);
 const address = computed(() => view.value?.selection ?? PICK_PROJECT);
 const picker = ref<HTMLSelectElement>();
 const rows = ref<HTMLElement>();
+const fold = ref<HTMLButtonElement>();
 const focus_id = ref<string | null>(null);
 const folded = ref(false);
 const has_link = ref(false);
 const can_go_back = ref(false);
 let pending: AbortController | undefined;
+
+// Keep only a place in the index across a failed read or hidden window. The next
+// successful read supplies every label again, including the project name.
+let place: { project: string; focus: 'row' | 'fold' | 'picker' | null } | undefined;
+let scroll = 0;
+
+function restore_scroll(): void {
+    if (rows.value && !folded.value) rows.value.scrollTop = scroll;
+}
+
+// A collapsed list has no scroll box until it is shown again.
+watch(folded, (closed) => {
+    if (closed) scroll = rows.value?.scrollTop ?? scroll;
+    else void nextTick(restore_scroll);
+});
 
 function back(): void {
     if (can_go_back.value) history.back();
@@ -43,6 +59,13 @@ function back(): void {
 
 function clear(reason: keyof typeof messages): void {
     pending?.abort();
+    const { project } = address.value;
+    if (project) {
+        const active = document.activeElement;
+        const focus = rows.value?.contains(active) ? 'row' : active === fold.value ? 'fold' : active === picker.value ? 'picker' : null;
+        place = { project, focus };
+        if (!folded.value && rows.value) scroll = rows.value.scrollTop;
+    }
     view.value = null;
     status.value = reason;
 }
@@ -64,11 +87,22 @@ async function refresh(): Promise<void> {
     has_link.value = !!hash;
     can_go_back.value = history.state?.map_back === true;
     const requested = parse_map_address(hash);
-    const previous = address.value;
-    const restore = rows.value?.contains(document.activeElement);
+    const keep_index = !!requested?.project && requested.project === address.value.project && !document.hidden;
     const picking = picker.value === document.activeElement;
-    const scroll = rows.value?.scrollTop ?? 0;
-    clear('loading');
+    const initial_focus = focus_id.value;
+    if (keep_index && view.value) {
+        pending?.abort();
+        status.value = 'loading';
+        view.value = { ...view.value, selection: requested, record: null };
+    } else {
+        clear('loading');
+        if (place?.project !== requested?.project) {
+            place = undefined;
+            folded.value = false;
+            scroll = 0;
+            focus_id.value = null;
+        }
+    }
     if (document.hidden) return;
     if (!requested) return clear('invalid');
     if (!props.load) return clear('disabled');
@@ -80,17 +114,24 @@ async function refresh(): Promise<void> {
         if (signal.aborted || location.hash !== hash) return;
         if (typeof result === 'string') return clear(result);
         if (!matches(result, requested)) return clear('removed');
-        const same = previous.project === requested.project;
-        if (!same) folded.value = false;
-        const preferred = requested.ref ?? (same ? focus_id.value : null);
-        focus_id.value = result.runs.find(({ record }) => record.id === preferred)?.record.id ?? result.runs[0]?.record.id ?? null;
+        const resume = place;
+        place = undefined;
+        const moved = keep_index && initial_focus !== focus_id.value;
+        const preferred = resume || moved ? focus_id.value : (requested.ref ?? focus_id.value);
+        const row = result.runs.find(({ record }) => record.id === preferred);
+        focus_id.value = row?.record.id ?? result.runs[0]?.record.id ?? null;
+        const restore_row = resume?.focus === 'row' || rows.value?.contains(document.activeElement);
         view.value = result;
         status.value = null;
         await nextTick();
         if (signal.aborted) return;
-        if (same && rows.value) rows.value.scrollTop = scroll;
-        if (picking || (restore && !same)) picker.value?.focus();
-        else if (restore) (rows.value?.querySelector<HTMLButtonElement>('[tabindex="0"]') ?? picker.value)?.focus();
+        if (resume) restore_scroll();
+        if (resume?.focus === 'picker' || (picking && !keep_index)) picker.value?.focus();
+        else if (resume?.focus === 'fold') fold.value?.focus();
+        else if (restore_row && !folded.value) {
+            const target = rows.value?.querySelector<HTMLButtonElement>('[tabindex="0"]');
+            (target ?? picker.value)?.focus({ preventScroll: !!resume });
+        }
     } catch (error) {
         if (!signal.aborted) clear(is_local_access_blocked(error) ? error.state : 'offline');
     }
@@ -162,7 +203,7 @@ onUnmounted(() => {
             <button v-else-if="has_link && status !== 'disabled'" @click="navigate(PICK_PROJECT)">Choose a project</button>
         </header>
 
-        <section v-if="status" class="map-notice" role="status">
+        <section v-if="status && !view" class="map-notice" role="status">
             <span class="fui-corner tl"></span><span class="fui-corner br"></span>
             <h2>{{ messages[status][0] }}</h2>
             <p>{{ messages[status][1] }}</p>
@@ -175,6 +216,7 @@ onUnmounted(() => {
                 <div class="map-flat">
                     <section aria-label="Indexed runs">
                         <button
+                            ref="fold"
                             :aria-expanded="!folded"
                             aria-controls="map-runs"
                             @click="folded = !folded"
@@ -201,7 +243,8 @@ onUnmounted(() => {
                     </section>
                     <div class="map-selection" aria-live="polite">
                         <section aria-label="Selection">
-                            <slot name="main" :view="view" :select="select_record">
+                            <p v-if="status === 'loading'">Loading selection…</p>
+                            <slot v-else name="main" :view="view" :select="select_record">
                                 <template v-if="view.record">
                                     <strong>{{ view.record.kind === 'result' ? view.record.proof.kind : view.record.kind }}</strong>
                                     <h2>{{ view.record.title }}</h2>
@@ -211,7 +254,8 @@ onUnmounted(() => {
                             </slot>
                         </section>
                         <aside aria-label="Details">
-                            <slot name="detail" :record="view.record" :select="select_record">
+                            <p v-if="status === 'loading'">Loading details…</p>
+                            <slot v-else name="detail" :record="view.record" :select="select_record">
                                 <template v-if="view.record">
                                     <strong>REVISION {{ view.record.rev }}</strong>
                                     <p>Observed {{ new Date(view.record.observed_at * 1000).toLocaleString() }}</p>
@@ -220,7 +264,7 @@ onUnmounted(() => {
                         </aside>
                     </div>
                 </div>
-                <aside v-if="$slots.split" class="map-scene" aria-label="Linked view">
+                <aside v-if="!status && $slots.split" class="map-scene" aria-label="Linked view">
                     <slot name="split" :selection="address" :select="select_record" />
                 </aside>
             </div>
