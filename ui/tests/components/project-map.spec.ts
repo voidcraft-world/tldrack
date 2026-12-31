@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi, type Mock } from 'vitest';
 import { map_projects_reply_schema, map_select_reply_schema } from '@tldrack/schemas/project-map.ts';
 import fixture from '../../../schemas/tests/fixtures/project-map.json';
+import { open_project_map } from '../../src/agent-rack/map-open.ts';
 import { LocalAccessBlocked } from '../../src/engine/terminal/local-network-gate.ts';
 import { map_hash, PICK_PROJECT, type MapAddress } from '../../src/project-map/address.ts';
 import ProjectMapPage from '../../src/project-map/ProjectMapPage.vue';
@@ -478,6 +479,49 @@ test('a window returning to another result shows its card and drops the previous
     expect(page.find('.trace').exists()).toBe(false);
     expect(history.state?.trace).toBeUndefined();
     expect(fetches.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).op)).toEqual(['projects', 'runs', 'select']);
+});
+
+test('a run opened from the rack over an open path shows its own card, and each Back goes one step', async () => {
+    const run = 'R0101-abcd';
+    const old_page = await open_card(report);
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    await old_page.get('[aria-label=Selection] > button').trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(old_page.get('.trace .selected').text()).toContain(report.title);
+    // The launch loads the named window again at an address with no hash: a new entry, a new page and the one-use hint.
+    vi.stubGlobal('open', vi.fn(() => ({ sessionStorage, location, focus: vi.fn() })));
+    expect(open_project_map(new MouseEvent('click'), run)).toBe(true);
+    old_page.unmount();
+    history.pushState(null, '', '/map.html');
+    const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
+    const record = { id: merge.id, project, title: merge.title };
+    const row = { source: merge.evidence[0], run, title: merge.title, started_at: 1, ended_at: null, read: true, record };
+    const fetches = vi.mocked(globalThis.fetch).mockClear().mockImplementation(async (url, init) => {
+        const { op } = JSON.parse(String(init?.body));
+        if (op === 'projects') return Response.json({ projects: projects.slice(0, 1) });
+        return op === 'runs' ? Response.json({ project: projects[0], runs: [row], next_before: null }) : answer(url, init);
+    });
+    const page = mount(ProjectMapPage, { attachTo: document.body });
+    await flushPromises();
+    await vi.dynamicImportSettled();
+    expect(page.get('article h2').text()).toBe(merge.title);
+    expect(page.find('.trace, header button').exists()).toBe(false);
+    expect(location.hash).toBe(map_hash({ project, ref: merge.id, known_at: null }));
+    expect(fetches.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).op)).toEqual(['projects', 'runs', 'select']);
+    await page.get('[aria-label=Selection] > button').trigger('click');
+    await flushPromises();
+    expect(page.get('.trace .selected').text()).toContain(merge.title);
+    expect(page.get('header button').text()).toBe('← Back to result');
+    await page.get('header button').trigger('click');
+    await vi.waitFor(() => expect(page.get('article h2').text()).toBe(merge.title));
+    expect(page.find('.trace').exists()).toBe(false);
+    expect(document.activeElement).toBe(page.get('[aria-label=Selection] > button').element);
+    // The browser's own Back leaves the new run for the old card, never for its path without the card.
+    history.back();
+    await vi.waitFor(() => expect(page.get('article h2').text()).toBe(report.title));
+    expect(page.find('.trace').exists()).toBe(false);
+    page.unmount();
 });
 
 test.each([false, true])('return restores a checked path and one Back reaches the card (drawer open %s)', async (drawer) => {
