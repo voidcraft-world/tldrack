@@ -24,6 +24,7 @@ import pytest
 from worktree import auto_cleanup as auto
 from worktree import create as create_mod
 from worktree import landing as landing_mod
+from worktree import repos
 from worktree.plugin import WorktreePlugin
 from worktree.repo import repo_spec
 from worktree.repos import RepoRouter
@@ -891,6 +892,23 @@ def test_the_wait_is_kept_and_used(farm):
     assert survey(plugin)[0] == ["feat/done"]
     assert plugin.handle_post("/auto-cleanup", {}, {"wait_hours": 72})[1]["wait_hours"] == 72
     assert kept(farm.plugin(), "feat/done")[0] == "commit_age"
+
+
+def test_the_wait_is_offered_to_the_bridges_list_of_settings_and_saved_as_the_page_saves_it(farm, monkeypatch):
+    offers = []
+    farm.host.offer_settings = lambda name, read: offers.append((name, read))
+    monkeypatch.setattr(RepoRouter, "_start_auto_cleanup", lambda self: object())
+    monkeypatch.setattr(repos, "resolve_repos", lambda *_args, **_kwargs: ([repo_spec(farm.main)], []))
+    RepoRouter(farm.host)
+    [(name, read)] = offers
+    [entry] = read()
+    assert (name, entry["key"], entry["value"], entry["default"]) == ("worktree", "auto_cleanup_wait_hours", 24, 24)
+    assert (entry["min"], entry["max"]) == (1, auto.WAIT_HOURS_MAX)
+    entry["apply"](72, {})
+    assert read()[0]["value"] == 72 and farm.plugin().auto.wait.get() == 72
+    with pytest.raises(ValueError):
+        entry["apply"](0, {})
+    assert entry["ordinary"](24, 72) and not entry["ordinary"](24, 1), "waiting less takes worktrees sooner"
 
 
 def test_the_route_turns_nothing_on(farm):

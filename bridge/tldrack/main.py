@@ -93,6 +93,7 @@ from tldrack.work_trees import evidence as work_tree_evidence
 from tldrack.models import MODEL_TOKEN_RE, SessionModelStore, current_readings, resolve_models_path
 from tldrack.memory_cli import FINDING_CUE, memory as memory_group
 from tldrack.playbook_cli import playbook as playbook_group
+from tldrack.settings_cli import settings as settings_group
 from tldrack.turn_cli import turn as turn_group
 from tldrack.mission_cli import mission as mission_group
 from tldrack.plan_cli import plan as plan_group
@@ -163,6 +164,27 @@ from tldrack.decisions import ANSWER_HOOK, DecisionLedger, ShadowJudge, capture_
 from tldrack import paths
 from tldrack.plugin_context import RackPluginContext, unclaimed_settings
 from tldrack.settings import Settings, SettingsError, load_settings, settings_path
+from tldrack.settings_catalogue import (
+    BrowserReports,
+    Setting,
+    SettingOffers,
+    SettingRefused,
+    feature_settings,
+    launch_folder_settings,
+    next_step_setting,
+    notify_setting,
+    profile_settings,
+    rack_metrics_setting,
+)
+from tldrack.settings_requests import (
+    ASK_INSTEAD,
+    OPERATOR_ROUTES as SETTINGS_OPERATOR_ROUTES,
+    SETTINGS_BODY_MAX_BYTES,
+    Asker,
+    RequestRefused,
+    SettingsDesk,
+    SettingsRequestStore,
+)
 from tldrack.once_per_conversation import OncePerConversation
 from tldrack.open_work import (
     GRADE_KEPT,
@@ -1410,7 +1432,9 @@ def build_status_handler(
     lesson_reader: Callable[[ReflectionRack], Reader] | None = None,
     tree_use: TreeUse | None = None,
     plugin_changes: ChangeRelay | None = None,
+    setting_offers: SettingOffers | None = None,
 ) -> type[BridgeHandler]:
+    # `setting_offers` (settings_catalogue.py) holds the settings the plugins offered as they were made.
     # `tree_use` (tree_use.py) and `plugin_changes` (events.py `ChangeRelay`) are what the plugins were handed before this
     # handler existed: bound below to what it knows.
     # `lesson_reader` makes what reads a finished run (lessons/session.py), from what this handler gives it; absent, a press
@@ -1728,6 +1752,7 @@ def build_status_handler(
                 engine.session_moved()
 
     playbook_routes: PlaybookRoutes | None = None
+    settings_desk: SettingsDesk | None = None
     # A session's own synced checklist (checklists.py), in the same rack.sqlite; absent with no `rack_db`, so the
     # checklist routes answer 503 and no row grows a checklist `plan`.
     checklists = ChecklistStore(rack_db) if rack_db is not None else None
@@ -2034,6 +2059,9 @@ def build_status_handler(
             # could reopen (closed_sessions.py). Omitted at 0 — its presence is
             # the client's cue to draw the button.
             **({"closed": reopenable} if reopenable else {}),
+            # Additive again: the open requests for changes to the settings, which the operator decides
+            # (settings_requests.py). Omitted when there is none.
+            **({"settings_requests": asked} if settings_desk is not None and (asked := settings_desk.open_rows()) else {}),
             **({"for_you_rev": operator_tasks.revision()} if operator_tasks is not None else {}),
             # Additive again: the count of each domain's changes (events.py `ChangeHints`).
             "changes": change_hints.as_wire(),
@@ -3114,6 +3142,83 @@ def build_status_handler(
     # Shared memory lives in the same file (shared_memory.py); the `shared_memory` switch gates its routes.
     memory_store = MemoryStore(rack_db) if rack_db is not None else None
 
+    # The saves behind the Settings page's presses: one each for its route and for an accepted request
+    # (settings_requests.py), so both have the same side effects. Each raises what its owner raises.
+
+    def save_features(body: object) -> dict:
+        view = switches.save(body)
+        diagnostics.clear_if_off()
+        if review_service is not None and not switches.on(ADVERSARIAL_REVIEW):
+            review_service.switched_off()
+        if lesson_service is not None:
+            lesson_service.switched()
+        if fix_finisher is not None:
+            fix_finisher.wake()
+        click.echo(f"  features: off → {', '.join(switches.off_keys()) or 'nothing'}")
+        return view
+
+    def save_next_step(mode: Any) -> bool:
+        assert next_steps is not None
+        changed = next_steps.set_mode(mode)
+        if changed:
+            click.echo(f"  next-step: mode → {next_steps.mode}")
+        return changed
+
+    def save_pushes(enabled: bool) -> dict:
+        state = notifier.set_enabled(enabled)
+        if state["configured"]:
+            click.echo(f"tldrack: phone notifications {'enabled' if state['enabled'] else 'disabled'}")
+        return state
+
+    def save_metrics(enabled: bool) -> None:
+        status, answer = metrics_response(rack_metrics, "settings", body={"enabled": enabled})
+        if status != 200:
+            raise SettingRefused(str(answer["error"]))
+
+    def save_profile(save: Callable[[ProfileRegistry], dict]) -> dict:
+        assert profiles is not None
+        state = save(profiles)
+        notify_snapshot()
+        return state
+
+    def setting_entries() -> list[Setting]:
+        """The catalogue (settings_catalogue.py), each part read as it is now. One that cannot be read is left out."""
+        readers: list[Callable[[], list[Setting]]] = [
+            lambda: feature_settings(switches, save_features),
+            lambda: [notify_setting(notifier, save_pushes)],
+            lambda: launch_folder_settings(launch_directories),
+        ]
+        if next_steps is not None:
+            readers.append(lambda: [next_step_setting(next_steps, save_next_step)])
+        if rack_metrics is not None:
+            readers.append(lambda: [rack_metrics_setting(rack_metrics, save_metrics)])
+        if profiles is not None:
+            readers.append(
+                lambda: profile_settings(
+                    profiles,
+                    lambda body: save_profile(lambda registry: registry.launch_settings.save(body)),
+                    lambda body: save_profile(lambda registry: registry.availability.save(body)),
+                )
+            )
+        if setting_offers is not None:
+            readers.append(setting_offers.entries)
+        found: list[Setting] = []
+        for read in readers:
+            try:
+                found.extend(read())
+            except (ValueError, OSError, sqlite3.Error) as err:
+                click.echo(f"  settings: a part could not be read ({type(err).__name__})", err=True)
+        return found
+
+    if rack_db is not None:
+        settings_desk = SettingsDesk(
+            entries=setting_entries,
+            store=SettingsRequestStore(rack_db),
+            reports=BrowserReports(),
+            log=click.echo,
+            changed=notify_snapshot,
+        )
+
     def running_turn(session: str) -> object:
         """The id of the entry that opened the turn `session` is in now, or None when the bridge cannot be sure: the
         turn is over, or the last transcript read is not of the conversation its hooks name (a CLI whose transcript is
@@ -3546,6 +3651,9 @@ def build_status_handler(
             "/profile-launch-settings": "_handle_get_profile_launch_settings",
             "/launch-directories": "_handle_get_launch_directories",
             "/features": "_handle_get_features",
+            # Every setting, and what agents asked to change (settings_catalogue.py, settings_requests.py).
+            "/settings": "_handle_get_settings",
+            "/settings/requests": "_handle_get_settings",
             "/pane-buttons": "_handle_get_pane_buttons",
             "/update": "_handle_get_update",
             # Shells out (`ps`, `lsof`) on every call, so it also refuses a no-cors browser GET.
@@ -3624,6 +3732,12 @@ def build_status_handler(
             "/profile-launch-settings": "_handle_save_profile_launch_settings",
             "/launch-directories": "_handle_save_launch_directories",
             "/features": "_handle_save_features",
+            # A session's request for changes, from its pane, and its word that it takes one back. Neither changes a setting.
+            "/settings/request": "_handle_settings_ask",
+            "/settings/withdraw": "_handle_settings_ask",
+            # The operator's decision, and what a page says of its own browser's settings, behind the secret.
+            "/settings/decide": "_handle_settings_operator",
+            "/settings/browser": "_handle_settings_operator",
             "/update": "_handle_post_update",
             "/images": "_handle_image",
             "/shutdown": "_handle_shutdown",
@@ -3771,6 +3885,12 @@ def build_status_handler(
         def end_headers(self) -> None:
             if urlsplit(self.path).path in (
                 "/profile-launch-settings",
+                "/settings",
+                "/settings/requests",
+                "/settings/request",
+                "/settings/withdraw",
+                "/settings/decide",
+                "/settings/browser",
                 "/ledger/search",
                 "/ledger/conversation",
                 "/ledger/threads",
@@ -3827,6 +3947,7 @@ def build_status_handler(
             operators = path.startswith("/inbox/") or path in (
                 *OPERATOR_LEAD_VERBS,
                 *PLUGIN_SECRET_ROUTES,
+                *SETTINGS_OPERATOR_ROUTES,
                 "/features",
                 "/update",
                 FINDINGS_ACTION_ROUTE,
@@ -4136,14 +4257,13 @@ def build_status_handler(
                 self._send_json(503, {"error": "Launch profiles are unavailable"})
                 return
             try:
-                state = save(profiles, body)
+                state = save_profile(lambda registry: save(registry, body))
             except ValueError as exc:
                 self._send_json(400, {"error": str(exc)})
                 return
             except OSError:
                 self._send_json(500, {"error": f"Could not save {label} to disk"})
                 return
-            notify_snapshot()
             self._send_json(200, state)
 
         def _handle_get_profile_launch_settings(self) -> None:
@@ -4192,28 +4312,76 @@ def build_status_handler(
             """POST /features `{"set": {key: bool}}`: switch parts of this bridge off or back on.
             Behind the decision secret: it writes the operator's config, and a switch turns on parts that start agents
             or keep what agents say, so no agent's shell may press it. It can name no path and load no code."""
-            if not self._origin_allowed() or self._not_the_operator("the feature switches are"):
+            if not self._origin_allowed() or self._not_the_operator("the feature switches are", ASK_INSTEAD):
                 return
             body = self._read_json_object()
             if body is None:
                 return
             try:
-                view = switches.save(body)
-                diagnostics.clear_if_off()
-                if review_service is not None and not switches.on(ADVERSARIAL_REVIEW):
-                    review_service.switched_off()
-                if lesson_service is not None:
-                    lesson_service.switched()
-                if fix_finisher is not None:
-                    fix_finisher.wake()
+                view = save_features(body)
             except ValueError as exc:
                 self._send_json(400, {"error": str(exc)})
                 return
             except OSError:
                 self._send_json(500, {"error": "Could not save the feature switches to disk"})
                 return
-            click.echo(f"  features: off → {', '.join(switches.off_keys()) or 'nothing'}")
             self._send_json(200, view)
+
+        # ── Settings, listed and asked for ──────────────────────────────────────────────────────────────────────
+        # What each answers: settings_requests.py `SettingsDesk`. Here are the guards that read the request: who asks is the
+        # pane, as for a note (§ Shared memory), and a decision carries the decision secret, asked before its body is read.
+
+        def _answer_settings(self, answer: Callable[[], dict]) -> None:
+            try:
+                self._send_json(200, answer())
+            except RequestRefused as refused:
+                self._send_json(refused.status, refused.reply())
+            except sqlite3.Error:
+                self._send_json(500, {"ok": False, "error": "the settings requests cannot be used right now"})
+
+        def _handle_get_settings(self) -> None:
+            """GET /settings (every setting as it is now) · /settings/requests (the open ones, or `?id=` one)."""
+            if not self._expensive_route_guard() or self._unavailable(settings_desk, "settings desk") or settings_desk is None:
+                return
+            asked = urlsplit(self.path)
+            one = partial(settings_desk.read, asked.query)
+            self._answer_settings(settings_desk.catalogue if asked.path == "/settings" else one)
+
+        def _handle_settings_ask(self) -> None:
+            """POST /settings/request {lines, reason} · /settings/withdraw {id}: a session's, by its pane (X-VC-Pane)."""
+            if not self._origin_allowed() or self._unavailable(settings_desk, "settings desk") or settings_desk is None:
+                return
+            body = self._read_json_object(SETTINGS_BODY_MAX_BYTES)
+            if body is None:
+                return
+            try:
+                _scope, by = self._memory_scope("rack", write=True)
+            except MemoryRefused:  # no pane, or one that names no live session with a lineage
+                by = None
+            asker = Asker(by.lineage, by.name) if by is not None else None
+            if urlsplit(self.path).path == "/settings/withdraw":
+                self._answer_settings(partial(settings_desk.withdraw, asker, body))
+                return
+            worker = asker is not None and lead_service is not None and lead_service.is_worker(asker.session, asker.lineage)
+            self._answer_settings(partial(settings_desk.file, asker, worker, body))
+
+        def _handle_settings_operator(self) -> None:
+            """POST /settings/decide · /settings/browser: the operator's, and no session's."""
+            if not self._origin_allowed() or self._unavailable(settings_desk, "settings desk") or settings_desk is None:
+                return
+            why = answer_refusal(self.headers, secret, self._allows_origin)
+            if why is not None:
+                refused = RequestRefused("not_operator", why)
+                self._send_json(refused.status, refused.reply())
+                return
+            body = self._read_json_object(SETTINGS_BODY_MAX_BYTES)
+            if body is None:
+                return
+            if urlsplit(self.path).path == "/settings/browser":
+                self._answer_settings(partial(settings_desk.browser, body))
+            else:
+                headers = {key.lower(): value for key, value in self.headers.items()}
+                self._answer_settings(partial(settings_desk.decide, body, headers))
 
         def _handle_get_update(self) -> None:
             """GET /update: is the checkout behind its remote, is the page built from it, is the
@@ -4836,14 +5004,13 @@ def build_status_handler(
             if not isinstance(payload, dict) or not isinstance(payload.get("enabled"), bool):
                 self._send_json(400, {"error": 'body must be {"enabled": true|false}'})
                 return
-            state = notifier.set_enabled(payload["enabled"])
+            state = save_pushes(payload["enabled"])
             if not state["configured"]:
                 # 409 rather than 400: the request was well-formed, the machine
                 # just has nowhere to send to. Distinct from "you sent nonsense"
                 # so a client can show the right thing — "set a topic first".
                 self._send_json(409, {"error": "no ntfy topic configured", **state})
                 return
-            click.echo(f"tldrack: phone notifications {'enabled' if state['enabled'] else 'disabled'}")
             self._send_json(200, state)
 
         def _handle_notify_test(self) -> None:
@@ -5372,12 +5539,10 @@ def build_status_handler(
                 self._send_json(503, {"error": "this bridge has no next-step suggester"})
                 return
             try:
-                changed = next_steps.set_mode(body.get("mode"))
+                changed = save_next_step(body.get("mode"))
             except ValueError as err:
                 self._send_json(400, {"error": str(err)})
                 return
-            if changed:
-                click.echo(f"  next-step: mode → {next_steps.mode}")
             self._send_json(200, {"ok": True, "mode": next_steps.mode, "changed": changed})
 
         def _handle_open_work_dismiss(self) -> None:
@@ -5536,12 +5701,13 @@ def build_status_handler(
                 return
             self._send_json(200, {"secret": secret.value})
 
-        def _not_the_operator(self, what: str) -> bool:
+        def _not_the_operator(self, what: str, instead: str | None = None) -> bool:
             """Whether this request lacks the operator's decision secret (decision_secret.py); its 403 is then sent.
-            `what` opens the refusal, up to "the operator's"."""
+            `what` opens the refusal, up to "the operator's". `instead`: what an agent may do, only `ASK_INSTEAD`."""
             why = answer_refusal(self.headers, secret, self._allows_origin)
             if why is not None:
-                self._send_json(403, {"ok": False, "error": f"{what} the operator's: {why}"})
+                more = f" ({instead})" if instead else ""
+                self._send_json(403, {"ok": False, "error": f"{what} the operator's: {why}{more}"})
             return why is not None
 
         def _pane_caller(self) -> tuple[str, str] | None:
@@ -7013,6 +7179,7 @@ def start_status_server(
     decision_secret: DecisionSecret | None = None,
     plugin_changes: ChangeRelay | None = None,
     subscription_calls: SubscriptionCalls | None = None,
+    setting_offers: SettingOffers | None = None,
 ) -> None:
     """Bind loopback-only and serve from a daemon thread (dies with ttyd).
 
@@ -7083,6 +7250,7 @@ def start_status_server(
         tree_use=tree_use,
         decision_secret=decision_secret,
         plugin_changes=plugin_changes,
+        setting_offers=setting_offers,
     )
     # The listen queue that holds a burst of hooks: owned by tldrack/status_server.py — see the note there.
     server = StatusServer(("127.0.0.1", status_port), handler)
@@ -7189,6 +7357,7 @@ def load_rack_plugins(
     decision_secret: DecisionSecret | None = None,
     changed: ChangeRelay | None = None,
     subscription_calls: SubscriptionCalls | None = None,
+    setting_offers: SettingOffers | None = None,
 ) -> tuple[dict[str, object], list[Path]]:
     """The core's built-ins (local-llm), then the configured plugin dirs (or the
     checkout's defaults: plugin_sources.py), and echo what mounted. This bridge hands local-llm one agent runtime the bare
@@ -7219,6 +7388,7 @@ def load_rack_plugins(
         operator_refusal=operator_refusal,
         changed=changed if changed is not None else ChangeRelay(),
         subscription_calls=subscription_calls,
+        offer_settings=(setting_offers if setting_offers is not None else SettingOffers()).offer,
     )
     agent_runtimes = [ClaudeCliRuntime(profiles, plans=agent_plans)] if profiles is not None else []
     source = plugin_sources.resolve_plugin_source(os.environ, plugins_config_path())
@@ -7263,6 +7433,8 @@ def serve_status(
     # One secret reaches the plugins and the handler that hands it to the page (decision_secret.py).
     decision_secret = DecisionSecret()
     plugin_changes = ChangeRelay()
+    # The settings the plugins offer as they are made, read by the handler (settings_catalogue.py).
+    setting_offers = SettingOffers(click.echo)
     # A plugin's background questions to Claude; bound to the sessions' usage readings below (subscription_calls.py).
     subscription_calls = SubscriptionCalls(profiles, agent_plans)
     plugins, plugin_dirs = load_rack_plugins(
@@ -7278,6 +7450,7 @@ def serve_status(
         decision_secret,
         plugin_changes,
         subscription_calls,
+        setting_offers,
     )
     # The checkout's self-update (update.py). Built before the code watch, which asks it whether
     # an update is mid-run (its `busy_reasons`), and bound to that watch once it exists.
@@ -7325,6 +7498,7 @@ def serve_status(
             decision_secret=decision_secret,
             plugin_changes=plugin_changes,
             subscription_calls=subscription_calls,
+            setting_offers=setting_offers,
         )
     except BaseException:
         if freshness is not None:
@@ -8485,6 +8659,7 @@ main.add_command(replay_command)
 main.add_command(mission_group)
 main.add_command(memory_group)
 main.add_command(turn_group)
+main.add_command(settings_group)
 main.add_command(playbook_group)
 main.add_command(review_group)
 main.add_command(plan_group)

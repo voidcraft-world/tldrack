@@ -101,6 +101,16 @@ SIGNAL_REASONS = frozenset(
 )
 
 
+#: The switch in words, for `settings_catalogue.py`. A new database records.
+SETTING_TITLE = "Rack metrics"
+SETTING_DOES = (
+    "Records which rows you select and how long a pane is in front, in a database on this machine, so a change to the rack "
+    "can be measured. Off pauses the recording and keeps what is there."
+)
+SETTING_COST = "A small local database. Names and counts only: never a prompt, a path or terminal text."
+ENABLED_DEFAULT = True
+
+
 def resolve_metrics_path() -> Path:
     return Path(os.environ.get("TLDRACK_METRICS_PATH") or paths.state_file(METRICS_FILE))
 
@@ -302,6 +312,11 @@ class RackMetrics:
             return True
         except (OSError, sqlite3.Error, TypeError, ValueError):
             return False
+
+    def enabled(self) -> bool:
+        """Whether interactions are recorded now."""
+        with self._db() as db:
+            return db.execute("SELECT value FROM settings WHERE key='enabled'").fetchone()[0] == "1"
 
     def configure(self, raw: object) -> dict:
         if not isinstance(raw, dict):

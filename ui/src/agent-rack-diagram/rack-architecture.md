@@ -551,6 +551,11 @@ draws (the 3D office, motion) stays in that browser: `ui/src/config/rack-prefs.t
 
 Launch defaults: `GET/POST /profile-launch-settings`, owned by `bridge/tldrack/profile_launch_settings.py` — see the note there.
 
+Asked settings: `tldrack settings request` in a session's pane → `POST /settings/request` → `rack.sqlite`, and
+`/snapshot` carries `settings_requests` until the operator decides. `POST /settings/decide`, with the decision secret, runs
+each accepted line's own save. The list behind `GET /settings` is drawn from the owners of the settings, and laya and
+worktree offer theirs through the plugin context: `bridge/tldrack/settings_catalogue.py`, `settings_requests.py`.
+
 Update: the rack's ⚙ dot and the Settings UPDATE card read `GET /update` (the checkout against its
 remote, the page against the checkout, the running code against the disk). With the
 decision secret, `POST /update {"action"}` fetches, or fast-forwards the checkout, rebuilds `ui/dist` and restarts the

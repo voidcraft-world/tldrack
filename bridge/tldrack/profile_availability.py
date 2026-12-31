@@ -19,6 +19,12 @@ from voidcraft_world_bridge.shape import typed
 from tldrack import paths
 
 
+#: A pause in words, for `settings_catalogue.py`.
+SETTING_TITLE = "paused"
+SETTING_DOES = "A paused profile starts no new session, and AUTO passes it over. Its running sessions go on."
+SETTING_COST = "Resumed, new sessions and AUTO use this account's plan again."
+
+
 class ProfileAvailability:
     def __init__(self, ids: list[str], path: Path | None = None):
         self.path = path or paths.config_file("profile-availability.json")

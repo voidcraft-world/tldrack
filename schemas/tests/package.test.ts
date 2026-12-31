@@ -34,6 +34,7 @@ const LEAVES = [
   'reviews',
   'script-runs',
   'session-lineage',
+  'settings',
   'shared-memory',
   'stats',
   'study-results',

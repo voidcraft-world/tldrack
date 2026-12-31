@@ -465,3 +465,37 @@ console.log(JSON.stringify([m.VOTES_LIST_DEFAULT, m.VOTES_LIST_MAX]));
     )
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout) == [review.VOTES_DEFAULT_LIMIT, review.VOTES_MAX_LIMIT]
+
+
+# ── the switches in the bridge's list of settings ──
+
+
+def offered(tree, fake_runtime, fakes, press=None) -> list[dict]:
+    """What the plugin offers a bridge that keeps such a list (`bridge/tldrack/settings_catalogue.py`)."""
+    host, found = Host(press), []
+    host.offer_settings = lambda name, read: found.append((name, read))
+    LayaPlugin(context=host, runtime=fake_runtime, params_dir=lambda: tree.base, kev=fakes["kev"], opus=fakes["opus"])
+    [(name, read)] = found
+    assert name == "laya"
+    return read()
+
+
+def test_both_voters_are_offered_and_a_setting_is_pressed_as_the_route_presses(tree, fake_runtime, fakes):
+    tree.path("data/x")
+    kev, opus_entry = offered(tree, fake_runtime, fakes)
+    assert [(row["key"], row["value"], row["default"]) for row in (kev, opus_entry)] == [
+        ("votes.kev", False, False),
+        ("votes.opus", False, False),
+    ]
+    assert (kev["marks"], opus_entry["marks"]) == ([], ["spends", "sends", "acts"])
+    opus_entry["apply"](True, {})
+    assert votes.switch_of(tree.base, "opus").on and not votes.switch_of(tree.base, "kev").on
+    assert [row["value"] for row in offered(tree, fake_runtime, fakes)] == [False, True]
+
+
+def test_a_setting_never_gets_round_the_operators_check(tree, fake_runtime, fakes):
+    tree.path("data/x")
+    _kev, opus_entry = offered(tree, fake_runtime, fakes, press="no secret")
+    with pytest.raises(ValueError, match="Only the operator"):
+        opus_entry["apply"](True, {})
+    assert not votes.switch_of(tree.base, "opus").on

@@ -38,6 +38,15 @@ CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 CACHE_LIMIT = 4 * 1024 * 1024
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
 KINDS = ("claude", "codex")
+#: The two defaults in words, for `settings_catalogue.py`: `(title, what it does)`.
+SETTING_WORDS = {
+    "model": ("model", "The model a new session of this profile starts with. Running sessions keep theirs."),
+    "reasoning_effort": (
+        "effort",
+        "The reasoning effort a new session of this profile starts with. Running sessions keep theirs.",
+    ),
+}
+SETTING_COST = "A larger model or a higher effort uses more of this account's plan in every session it starts."
 
 
 def codex_models(root: str | None) -> list[dict]:

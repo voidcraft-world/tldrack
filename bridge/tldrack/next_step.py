@@ -110,7 +110,19 @@ MODES = ("off", "shadow", "live")
 #: and a stranger has not installed that model. The stored mode survives a restart (`_load`).
 DEFAULT_MODE = "off"
 
+#: The switch in words, for `settings_catalogue.py`.
+SETTING_TITLE = "Next step suggester"
+SETTING_DOES = (
+    "When a turn ends, names the one rack control you would likely press next, with its reason. It never presses anything."
+)
+MODE_NOTES = {
+    "off": "No suggestions are made.",
+    "shadow": "Suggestions are made and logged, and the rack shows none.",
+    "live": "A finished turn's row and its canvas show the suggestion.",
+}
+
 MODEL = "qwen3.5:4b"
+SETTING_COST = f"Needs Ollama running on this machine (model {MODEL}): every finished turn is one local model call."
 TEMPERATURE = 0.2
 #: Bump on ANY change to the prompt, the schema or the facts it sees; it rides every log row.
 #: 2: `kill` left what the model is offered (`NEVER_FROM_MODEL`).

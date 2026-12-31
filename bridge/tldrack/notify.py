@@ -159,6 +159,18 @@ DIGEST_NAMES_MAX = 4
 
 NOTIFY_FILE = "notify.json"
 
+#: The switch in words, for `settings_catalogue.py`. With a topic set, pushes are on until switched off.
+SETTING_TITLE = "Phone pushes"
+SETTING_DOES = (
+    "A push to your phone, through ntfy, when an agent is blocked on you, and a digest of what waits a few times a day."
+)
+SETTING_COST = (
+    "Sends session names, how long each waited and counts to your ntfy server. Never a prompt or an agent's message. With the "
+    "session namer on, a name is one to three words taken from the first prompt."
+)
+NO_TOPIC = "not configured: no topic is set, so there is nowhere to push to. The operator makes one with `tldrack notify --init`"
+ENABLED_DEFAULT = True
+
 
 def resolve_notify_path() -> Path:
     env_path = os.environ.get("TLDRACK_NOTIFY_PATH")

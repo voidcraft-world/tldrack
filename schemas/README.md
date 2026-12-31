@@ -35,6 +35,7 @@ and on-disk rows are strict.
 | `missions` | Missions and their members |
 | `rack-metrics` | Local interaction measurements |
 | `session-lineage` | Spawn identity |
+| `settings` | The rack's settings as a list, an agent's request to change some, and the operator's decision (`/settings`): what each setting takes, does and costs, a request and what became of each line, and a browser's report of its own settings |
 | `shared-memory` | Scoped, revisioned values the rack's sessions share (`/memory`), and how the browser pages them |
 | `stats` | What TLDRack itself uses (`/stats`): its model calls, Laya's calls, CPU and memory |
 | `findings` | Bugs kept until the operator decides (`/findings`): submissions, promoted notes, problems (findings grouped under one head), fix claims, decisions, matches, history and counts |

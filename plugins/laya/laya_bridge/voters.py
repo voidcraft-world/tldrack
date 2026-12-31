@@ -23,6 +23,23 @@ from laya_bridge.paths import LAB_SETTINGS_FILENAME
 OPERATORS = frozenset(("opus",))
 
 
+#: Each voter's switch in words, for the bridge's list of settings: `(title, what it does, what it costs, its marks)`.
+SETTING_WORDS = {
+    "kev": (
+        "Kev's votes beside Laya",
+        "A second model on this Mac answers finished turns too, as an extra vote for training. Laya still sets every mark.",
+        "Up to about 4.6 GB of memory for a short time when a batch runs, nothing otherwise.",
+        (),
+    ),
+    "opus": (
+        "Opus votes beside Laya",
+        "Claude Opus answers finished turns too, as an extra vote for training. Laya still sets every mark.",
+        "Sends the end of each finished turn, Codex included, to Anthropic, and uses your Claude plan.",
+        ("spends", "sends", "acts"),
+    ),
+}
+
+
 class Voter(Protocol):
     def mount(self) -> None:
         """The bridge started: start what its switch was left on for, and nothing otherwise."""

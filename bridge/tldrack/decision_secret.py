@@ -9,7 +9,10 @@ in `X-VC-Decision-Secret`, compared in constant time, with an allowed Origin pre
 limits (`/lead/merge-mode`, `/lead/ceiling`, main.py `OPERATOR_LEAD_VERBS`): they decide whether that lead
 may merge and how many workers it may run, so the lead's own shell must not change them. So must the launch of one,
 which takes the operator's standing merge setting, the feature switches (`/features`) and `/update`: each hands an
-agent more than the operator gave it. No refusal an agent reads may name a request that would lift it.
+agent more than the operator gave it. No refusal an agent reads may name a request that would lift it. One command may be
+named, where what was refused is a setting: `tldrack settings request`. It lifts nothing: it asks, and the operator's press on
+`/settings/decide`, which carries the secret, is what applies a line. So does `/settings/browser`, what a page says of its own
+browser's settings: the operator reads those words before they accept (settings_requests.py).
 One action of `/update` is an agent's too: `restart`, from a shell on this machine (`from_local_shell`). It pulls and
 builds nothing, and it starts only on code and settings that pass its checks (update.py). When an agent may: the root
 `CLAUDE.md`. A page, and a client on another machine, still needs the secret for it.

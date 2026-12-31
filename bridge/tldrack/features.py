@@ -127,6 +127,8 @@ FEATURES_FILE = "features.json"
 VERSION = 1
 NOW, RESTART = "now", "restart"
 BRIDGE, PLUGINS = "bridge", "plugins"
+#: What switching a part ON may do, for a card that asks for it (`settings_catalogue.py` § MARKS owns what each means).
+SPENDS, SENDS, ACTS = "spends", "sends", "acts"
 PLUGIN_PREFIX = "plugin:"
 #: A gated plugin's second yes (module docstring § A gated plugin has a second yes).
 ENABLE_PREFIX = "enabled:"
@@ -170,6 +172,8 @@ class Feature:
     lite: bool = False
     #: What a bridge with no file runs it as. False for the parts the module docstring names.
     default: bool = True
+    #: Of `SPENDS`, `SENDS` and `ACTS`: what it may do once it is on.
+    marks: tuple[str, ...] = ()
 
 
 #: The bridge's own loops that have a switch. The state arbiter and the hooks are the rack, not a part of it.
@@ -219,6 +223,7 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "No update indicator. CHECK NOW and UPDATE on the Settings page still work when pressed.",
         lite=True,
         default=False,
+        marks=(ACTS,),
     ),
     Feature(
         AUTO_UPDATE,
@@ -229,6 +234,7 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "Sessions keep running.",
         "You press UPDATE yourself, on the Settings page.",
         default=False,
+        marks=(ACTS,),
     ),
     Feature(
         AUTO_PR,
@@ -241,6 +247,7 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "your remote with no click.",
         "Work can sit on a branch with no pull request. The rack's NEEDS PR filter lists it, and the PR button opens one.",
         default=False,
+        marks=(SPENDS, SENDS, ACTS),
     ),
     Feature(
         SHARED_MEMORY,
@@ -257,6 +264,7 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "MEMORY. No fix job starts, and one that works cannot answer. What is stored stays on disk for when it is back on.",
         lite=True,
         default=False,
+        marks=(SPENDS, ACTS),
     ),
     Feature(
         SESSION_INSPECTOR,
@@ -319,6 +327,7 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "Reports already stored stay on disk for when it is back on.",
         lite=True,
         default=False,
+        marks=(SPENDS, SENDS),
     ),
     Feature(
         LEAD_LESSONS,
@@ -334,6 +343,7 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "Lessons already stored stay on disk for when it is back on. A run that ended before the first time this was on is never offered.",
         lite=True,
         default=False,
+        marks=(SPENDS,),
     ),
     Feature(
         PLAYBOOKS,
@@ -346,6 +356,7 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "No PLAYBOOKS button in the rack or a terminal, the page says that playbooks are off, and no step of a run starts.",
         lite=True,
         default=False,
+        marks=(SPENDS, ACTS),
     ),
     Feature(
         PLAYBOOK_CLOSE,
@@ -357,6 +368,7 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "A look at tmux every 15 s while the session of a finished step is still there, also after its run. With Playbooks off, "
         "nothing.",
         "The sessions of finished steps stay on the rack until you press CLOSE SESSIONS on the board.",
+        marks=(ACTS,),
     ),
     Feature(
         TEST_GATE,
@@ -382,6 +394,7 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "No cloud machine in DEVICES, and none of the three commands runs. A machine that is up stays up, and so does its cost.",
         lite=True,
         default=False,
+        marks=(SPENDS,),
     ),
     Feature(
         AUTO_CLEANUP,
@@ -395,6 +408,7 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "Finished worktrees stay until you press CLEAN or CLEANUP.",
         lite=True,
         default=False,
+        marks=(ACTS,),
     ),
 )
 
@@ -446,6 +460,8 @@ UNKNOWN_PLUGIN = (
     "Whatever it starts when it mounts.",
     "Its routes and its part of the page.",
 )
+#: What a plugin may do once it runs, by directory name; one that is not in `PLUGIN_NOTES` may do anything.
+PLUGIN_MARKS: dict[str, tuple[str, ...]] = {"coordinator": (SPENDS, SENDS), "devices": (ACTS,)}
 #: The checkout's plugins that also keep `plugins.<name>.enabled` in `settings.json` (module
 #: docstring § A gated plugin has a second yes). Each mounts under its directory's name. A test
 #: holds both to their own source.
@@ -459,7 +475,8 @@ def plugin_key(name: str) -> str:
 def plugin_feature(name: str, default: bool = True) -> Feature:
     """A plugin directory's switch. `default` is False for a checkout extra."""
     does, cost, without = PLUGIN_NOTES.get(name, UNKNOWN_PLUGIN)
-    return Feature(plugin_key(name), PLUGINS, name, does, cost, without, applies=RESTART, default=default)
+    marks = PLUGIN_MARKS.get(name, () if name in PLUGIN_NOTES else (SPENDS, SENDS, ACTS))
+    return Feature(plugin_key(name), PLUGINS, name, does, cost, without, applies=RESTART, default=default, marks=marks)
 
 
 def enable_key(name: str) -> str:
@@ -594,6 +611,11 @@ class FeatureSwitches:
         """The enable keys a write may name: one per offered plugin of the closed gated set."""
         with self._lock:
             return frozenset(enable_key(name) for name in (*self._plugins, *self._extras) if name in SETTING_GATED)
+
+    def told_to_run(self, name: str) -> tuple[bool, bool]:
+        """A gated plugin's yes from the page: as it is stored now, and as this bridge started with it."""
+        with self._lock:
+            return enable_key(name) in self._on, enable_key(name) in self._boot_on
 
     def starts_off(self, key: str) -> bool:
         """Whether `key` is off until switched on, and so stored under `"on"` (module docstring)."""

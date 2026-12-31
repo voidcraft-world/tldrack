@@ -23,7 +23,7 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
-from worktree.auto_cleanup import AUTO_CLEANUP, AutoCleanupLoop
+from worktree.auto_cleanup import AUTO_CLEANUP, AutoCleanupLoop, wait_setting
 from worktree.listing import list_worktrees, main_worktree_path
 from worktree.names import display_path
 from worktree.plugin import PLUGIN_NAME, WorktreePlugin, gh_found
@@ -156,6 +156,9 @@ class RepoRouter:
                         )
         self._units = [(spec, build_unit(context, spec)) for spec in specs]
         self._auto_loop = self._start_auto_cleanup()
+        offer = getattr(context, "offer_settings", None)
+        if callable(offer):
+            offer(self.name, self._settings)
         context.log(
             "  worktree: " + ", ".join(f"{spec.label} → {display_path(spec.worktree_root)}" for spec, _unit in self._units)
         )
@@ -174,6 +177,17 @@ class RepoRouter:
             unit.auto_loop = loop
         loop.start()
         return loop
+
+    def _settings(self) -> list[dict]:
+        """What this plugin adds to the bridge's list of settings. One wait for every repository, so the first one's."""
+        unit = self._units[0][1]
+
+        def save(hours: object, _headers: object) -> None:
+            status, answer = unit.handle_post("/auto-cleanup", {}, {"wait_hours": hours})[:2]
+            if status != 200:
+                raise ValueError(str(answer.get("error") or "the wait was not saved"))
+
+        return [wait_setting(unit.auto.wait, save)] if self._auto_loop is not None else []
 
     def routes(self) -> list[str]:
         return [*self._units[0][1].routes(), f"/plugin/{self.name}/repos"]
