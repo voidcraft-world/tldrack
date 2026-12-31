@@ -251,7 +251,15 @@ async function open_card(record: typeof report) {
         const body = JSON.parse(String(init?.body));
         if (body.op === 'projects') return Response.json({ projects });
         if (body.op === 'runs') return Response.json({ project: projects.find((p) => p.id === body.project), runs: [], next_before: null });
-        if (body.op === 'select') return Response.json({ ...sample, selection, next_before: null });
+        const page = { ...sample, selection, next_before: null };
+        if (body.op === 'select') return Response.json(page);
+        if (body.op === 'tree') {
+            const branches = sample.records.filter((r) => r.kind !== 'result').map((r) => {
+                const settled = r.kind === 'decision' && r.state === 'answered';
+                return { id: r.id, status: settled ? 'settled' : 'unknown', grounds: settled ? [r.id] : [] };
+            });
+            return Response.json({ page, branches });
+        }
         const source = sample.sources.find((item) => item.id === body.source)!;
         const missing = source.locator.kind === 'plan_step';
         return Response.json({
@@ -406,13 +414,7 @@ test.each([
 test('the path keeps the card revision, distinguishes incomplete coverage and restores focus through both Back actions', async () => {
     const page = await open_card(report);
     const selection = { project, ref: report.id, known_at: null };
-    const branches = sample.records.filter((r) => r.kind !== 'result').map((r) => {
-        const settled = r.kind === 'decision' && r.state === 'answered';
-        return { id: r.id, status: settled ? 'settled' : 'unknown', grounds: settled ? [r.id] : [] };
-    });
-    const fetches = vi.mocked(globalThis.fetch).mockResolvedValueOnce(
-        Response.json({ page: { ...sample, selection, next_before: null }, branches })
-    );
+    const fetches = vi.mocked(globalThis.fetch);
     const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
     await page.get('[aria-label=Selection] > button').trigger('click');
     await vi.dynamicImportSettled();
@@ -454,4 +456,67 @@ test('a different time or revision cannot replace a card with an unrelated path'
     await flushPromises();
     expect(page.text()).toContain('Cannot read the map');
     expect(page.find('.trace, article, #map-runs').exists()).toBe(false);
+});
+
+test.each([false, true])('return restores a checked path and one Back reaches the card (drawer open %s)', async (drawer) => {
+    const page = await open_card(report);
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    const hidden = vi.spyOn(document, 'hidden', 'get');
+    await page.get('[aria-label=Selection] > button').trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    const rows = page.findAll('.event');
+    await rows[0].trigger('keydown', { key: 'ArrowRight' });
+    await rows[0].trigger('keydown', { key: 'ArrowDown' });
+    await rows[1].trigger('keydown', { key: 'ArrowDown' });
+    expect(rows[2].text()).toContain(merge.title);
+    if (drawer) {
+        await rows[2].trigger('click');
+        await vi.dynamicImportSettled();
+        await flushPromises();
+        expect(page.get('dialog a').text()).toContain('Open pull request');
+    }
+    const fetches = vi.mocked(globalThis.fetch).mockClear();
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(fetches).not.toHaveBeenCalled();
+    expect(page.find('dialog, .trace, article, #map-runs').exists()).toBe(false);
+    for (const word of [report.title, merge.title, hostile]) expect(page.text()).not.toContain(word);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.waitFor(() => {
+        expect(page.get('.trace .details').text()).toContain(report.reason);
+        expect(history.state).toMatchObject({ trace: true });
+        expect(history.state.proof).toBeUndefined();
+        expect(document.activeElement).toBe(page.findAll('.event')[2].element);
+    });
+    expect(fetches.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).op)).toEqual(['projects', 'runs', 'select', 'tree']);
+    expect(page.find('dialog').exists()).toBe(false);
+    await page.get('header button').trigger('click');
+    await vi.waitFor(() => expect(page.get('article').text()).toContain(report.title));
+    expect(document.activeElement).toBe(page.get('[aria-label=Selection] > button').element);
+});
+
+test('losing project access on return discards the trace and never reads it again on Retry', async () => {
+    const page = await open_card(report);
+    const hidden = vi.spyOn(document, 'hidden', 'get');
+    await page.get('[aria-label=Selection] > button').trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(page.get('.trace').text()).toContain(merge.title);
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    const fetches = vi.mocked(globalThis.fetch).mockClear().mockResolvedValueOnce(Response.json({ projects: [] }));
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(page.text()).toContain('Selection unavailable');
+    expect(page.text()).not.toContain(merge.title);
+    expect(history.state?.trace).toBeUndefined();
+    await page.get('.map-notice button').trigger('click');
+    await flushPromises();
+    expect(page.get('article').text()).toContain(report.title);
+    expect(fetches.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).op)).toEqual(['projects', 'projects', 'runs', 'select']);
 });
