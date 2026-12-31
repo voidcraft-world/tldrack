@@ -99,7 +99,8 @@
     "playbook": "on a live row whose session holds a step of a playbook run, while the playbooks switch is on: ids and the two titles (playbooks/engine.py on_rows)",
     "playbook_group": "on a live row that works for a playbook, one with a step of its run or a chat about it, while the playbooks switch is on: the playbook, its title and how far its run is (playbooks/engine.py on_rows)",
     "step_open": "beside `playbook` on a row whose step is not `done` or `skipped`, while its run is open (playbooks/engine.py on_rows)",
-    "step_done": "beside `playbook` on a row whose step is `done`, until a later turn works in a linked worktree (work_trees.py worked_since)"
+    "step_done": "beside `playbook` on a row whose step is `done`, until a later turn works in a linked worktree (work_trees.py worked_since)",
+    "plan_run": "on a live row whose session holds a step of the plan it follows: how far the plan is, `current` being that step (plans.py running)"
   },
   "routes": {
     "GET": [

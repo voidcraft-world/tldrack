@@ -196,6 +196,27 @@ test('dedicated launches have searchable role marks alongside status, with the c
     view.unmount();
 });
 
+test('a planner that holds a step of a plan wears the crown until it holds none, and a coordinator stays one', async () => {
+    const { view } = list();
+    const row = { session: 'vc-2', live: true, display: 'busy', state: 'busy', repo: 'project', lineage: { id: 'vc-2', purpose: 'plan' } };
+    const show = (more: object) => update({ sessions: [...rows.sessions, to_rack_session({ ...row, ...more } as never)] });
+    const mark = () => view.get('.row__role-mark');
+    const drawn = () => mark().get('path').attributes('d');
+    const plan_run = { done: 4, total: 11, current: '4.2 Test and deploy', title: 'Shelf progress' };
+    await show({});
+    const pencil = drawn();
+    expect(mark().attributes('title')).toBe('Planner');
+    await show({ plan_run });
+    expect(mark().attributes('aria-label')).toBe('Running a plan');
+    expect(mark().attributes('title')).toBe('Running a plan · Now: 4.2 Test and deploy · 4 of 11 steps of Shelf progress done');
+    expect(drawn()).not.toBe(pencil);
+    await show({ plan_run, lead: { run: null, open_decisions: 0 } });
+    expect(mark().attributes('title')).toBe('Coordinator session');
+    await show({});
+    expect(mark().attributes('title')).toBe('Planner');
+    view.unmount();
+});
+
 test("a playbook step's session has the step's title until it is renamed, and its mark opens the board on that run", async () => {
     const { view, names } = list();
     const open = vi.spyOn(window, 'open').mockReturnValue(null);

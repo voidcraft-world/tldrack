@@ -116,6 +116,34 @@ def test_a_session_follows_the_plan_it_last_pushed(tmp_path):
     assert store.plan_of_follower(L2) is None and store.plan_of_follower(None) is None
 
 
+def test_a_session_runs_a_plan_while_it_follows_it_and_holds_a_step(tmp_path):
+    store = PlanStore(tmp_path / "plans", clock=Clock())
+    plan = base()
+    step = plan_doc.ready_steps(plan)[0]
+    store.put("/a/plan.html", plan, None, L1)
+    assert (L1, "vc-1") not in store.running(), "writing a plan is not running it"
+
+    plan_doc.claim(plan, step["id"], "vc-1", "2026-11-22T10:00:00Z")
+    store.put("/a/plan.html", plan, None, L1)
+    count = plan_doc.progress(plan)
+    held = {
+        "done": count["done"],
+        "total": count["owed"],
+        "current": f"{step['id']} {step['title']}"[:80],
+        "title": plan["title"][:80],
+    }
+    assert store.running()[L1, "vc-1"] == held
+    assert not any(name == "vc-1" for lineage, name in store.running() if lineage != L1)
+
+    key = plan_key("/a/plan.html")
+    store.set_completed(key, True)
+    assert store.running() == {}, "the operator called it complete"
+    store.set_completed(key, False)
+    plan_doc.mark_done(plan, step["id"], "PR #1", "2026-11-22")
+    store.put("/a/plan.html", plan, None, L1)
+    assert (L1, "vc-1") not in store.running()
+
+
 def test_a_path_means_its_plan_or_the_plan_imported_from_it(tmp_path):
     store = PlanStore(tmp_path / "plans", clock=Clock())
     imported = base()
