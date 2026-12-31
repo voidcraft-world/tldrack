@@ -1,0 +1,799 @@
+{
+  "about": [
+    "The one exchange of what the project map remembers for the operator. schemas/tests/map-return.test.ts and bridge/tests/test_map_return.py both replay all of it. Every name, id and number is invented.",
+    "exchange: a request, its status and the reply. A 200 is read as the reply to its op, anything else as a refusal.",
+    "accepted and refused: the request or the reply of a step (`of`) with the value at `at` changed: set to `value`, or removed (`absent`). `refused_at` is the place that both sides name."
+  ],
+  "exchange": [
+    {
+      "note": "The first visit",
+      "request": {
+        "op": "return_point",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 52,
+        "read_at": 1001210,
+        "focus": {
+          "rev": 0,
+          "can_undo": false,
+          "lost": false,
+          "point": null
+        },
+        "reviewed": {
+          "rev": 0,
+          "can_undo": false,
+          "point": null
+        }
+      }
+    },
+    {
+      "note": "The operator opens a question",
+      "request": {
+        "op": "remember_focus",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_rev": 0,
+        "ref": "decision-000000000002",
+        "rev": 11,
+        "known_at": null
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "point": "focus",
+        "rev": 1,
+        "can_undo": true,
+        "replayed": false
+      }
+    },
+    {
+      "note": "Another tab read the point before that",
+      "request": {
+        "op": "remember_focus",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_rev": 0,
+        "ref": "src-0c261bbfc9d80ea5",
+        "rev": 11,
+        "known_at": null
+      },
+      "status": 409,
+      "reply": {
+        "ok": false,
+        "code": "stale_rev",
+        "error": "this point was moved since that revision",
+        "current": {
+          "kind": "return_point",
+          "point": "focus",
+          "rev": 1,
+          "can_undo": true
+        }
+      }
+    },
+    {
+      "note": "What is opened is not there",
+      "request": {
+        "op": "remember_focus",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_rev": 1,
+        "ref": "idea-0123456789ab",
+        "rev": 11,
+        "known_at": null
+      },
+      "status": 422,
+      "reply": {
+        "ok": false,
+        "code": "unknown_ref",
+        "error": "this project has no such source or record"
+      }
+    },
+    {
+      "note": "A batch is marked as reviewed",
+      "request": {
+        "op": "acknowledge_through",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_rev": 1,
+        "through": 29
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "point": "reviewed",
+        "rev": 2,
+        "can_undo": true,
+        "replayed": false
+      }
+    },
+    {
+      "note": "The same press again",
+      "request": {
+        "op": "acknowledge_through",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_rev": 1,
+        "through": 29
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "point": "reviewed",
+        "rev": 2,
+        "can_undo": true,
+        "replayed": true
+      }
+    },
+    {
+      "note": "An older batch, at the revision that is read now",
+      "request": {
+        "op": "acknowledge_through",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_rev": 2,
+        "through": 10
+      },
+      "status": 422,
+      "reply": {
+        "ok": false,
+        "code": "bad_transition",
+        "error": "more than that was marked as reviewed: only an undo takes it back"
+      }
+    },
+    {
+      "note": "A batch that is still to come",
+      "request": {
+        "op": "acknowledge_through",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_rev": 2,
+        "through": 102
+      },
+      "status": 409,
+      "reply": {
+        "ok": false,
+        "code": "ahead",
+        "error": "that is still to come"
+      }
+    },
+    {
+      "note": "Back at the question, which was answered since",
+      "request": {
+        "op": "return_point",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 52,
+        "read_at": 1001210,
+        "focus": {
+          "rev": 1,
+          "can_undo": true,
+          "lost": false,
+          "point": {
+            "ref": "decision-000000000002",
+            "rev": 9,
+            "known_at": null,
+            "at": 1000510,
+            "seen": {
+              "id": "decision-000000000002",
+              "kind": "decision",
+              "project": "prj-0a0a0a0a0a0a",
+              "rev": 9,
+              "title": "May a torn sheet be thrown away?",
+              "observed_at": 1000310,
+              "effective_at": null,
+              "actor": {
+                "kind": "session",
+                "lineage": "22222222-2222-4222-8222-222222222222",
+                "name": "folder-queue"
+              },
+              "scope": null,
+              "reason": null,
+              "revisit": null,
+              "evidence": [
+                "src-2ddebe61a9640449"
+              ],
+              "state": "asked",
+              "detail": "It is tried again now.\nEach try takes a minute.",
+              "answer": null
+            },
+            "now": {
+              "id": "decision-000000000002",
+              "kind": "decision",
+              "project": "prj-0a0a0a0a0a0a",
+              "rev": 49,
+              "title": "May a torn sheet be thrown away?",
+              "observed_at": 1000810,
+              "effective_at": null,
+              "actor": {
+                "kind": "operator"
+              },
+              "scope": null,
+              "reason": null,
+              "revisit": null,
+              "evidence": [
+                "src-2ddebe61a9640449"
+              ],
+              "state": "answered",
+              "detail": "It is tried again now.\nEach try takes a minute.",
+              "answer": "Fold it once more."
+            },
+            "changed": "changed"
+          }
+        },
+        "reviewed": {
+          "rev": 2,
+          "can_undo": true,
+          "point": {
+            "through": 29,
+            "at": 1000610
+          }
+        }
+      }
+    },
+    {
+      "note": "Back at a report, seen from the past, that was saved again",
+      "request": {
+        "op": "return_point",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 52,
+        "read_at": 1001210,
+        "focus": {
+          "rev": 2,
+          "can_undo": true,
+          "lost": false,
+          "point": {
+            "ref": "src-0c261bbfc9d80ea5",
+            "rev": 10,
+            "known_at": 1000410,
+            "at": 1000510,
+            "seen": {
+              "id": "src-0c261bbfc9d80ea5",
+              "project": "prj-0a0a0a0a0a0a",
+              "locator": {
+                "kind": "report",
+                "run": "R0402-0a1b",
+                "step": "S1"
+              },
+              "title": "What the queue waits for",
+              "revision": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "latest": null,
+              "observed_at": 1000100,
+              "effective_at": 1000090,
+              "coverage": {
+                "state": "covered",
+                "reason": null
+              }
+            },
+            "now": {
+              "id": "src-0c261bbfc9d80ea5",
+              "project": "prj-0a0a0a0a0a0a",
+              "locator": {
+                "kind": "report",
+                "run": "R0402-0a1b",
+                "step": "S1"
+              },
+              "title": "What the queue waits for",
+              "revision": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "latest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "observed_at": 1000910,
+              "effective_at": 1000090,
+              "coverage": {
+                "state": "covered",
+                "reason": null
+              }
+            },
+            "changed": "changed"
+          }
+        },
+        "reviewed": {
+          "rev": 2,
+          "can_undo": true,
+          "point": {
+            "through": 29,
+            "at": 1000610
+          }
+        }
+      }
+    },
+    {
+      "note": "What was in focus is no longer of the project",
+      "request": {
+        "op": "return_point",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 52,
+        "read_at": 1001210,
+        "focus": {
+          "rev": 2,
+          "can_undo": false,
+          "lost": true,
+          "point": null
+        },
+        "reviewed": {
+          "rev": 2,
+          "can_undo": true,
+          "point": {
+            "through": 29,
+            "at": 1000610
+          }
+        }
+      }
+    },
+    {
+      "note": "The move is undone",
+      "request": {
+        "op": "undo_return",
+        "project": "prj-0a0a0a0a0a0a",
+        "point": "focus",
+        "if_rev": 2
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "point": "focus",
+        "rev": 3,
+        "can_undo": true,
+        "replayed": false
+      }
+    },
+    {
+      "note": "The point is cleared",
+      "request": {
+        "op": "clear_return",
+        "project": "prj-0a0a0a0a0a0a",
+        "point": "focus",
+        "if_rev": 3
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "point": "focus",
+        "rev": 4,
+        "can_undo": true,
+        "replayed": false
+      }
+    },
+    {
+      "note": "The point is forgotten",
+      "request": {
+        "op": "forget_return",
+        "project": "prj-0a0a0a0a0a0a",
+        "point": "focus",
+        "if_rev": 4
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "point": "focus",
+        "rev": 5,
+        "can_undo": false,
+        "replayed": false
+      }
+    },
+    {
+      "note": "The project is off",
+      "request": {
+        "op": "return_point",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 503,
+      "reply": {
+        "ok": false,
+        "code": "off",
+        "error": "the map of this project is off"
+      }
+    },
+    {
+      "note": "Nobody can tell where the project is",
+      "request": {
+        "op": "return_point",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 409,
+      "reply": {
+        "ok": false,
+        "code": "unplaced",
+        "error": "the project moved",
+        "reason": "moved"
+      }
+    }
+  ],
+  "accepted": [
+    {
+      "why": "a time to see it from",
+      "step": "The operator opens a question",
+      "of": "request",
+      "at": [
+        "known_at"
+      ],
+      "value": 1000310
+    },
+    {
+      "why": "a point that was cleared",
+      "step": "Back at the question, which was answered since",
+      "of": "reply",
+      "at": [
+        "focus",
+        "point"
+      ],
+      "value": null
+    },
+    {
+      "why": "nothing newer is stored of it, and nobody can tell",
+      "step": "Back at a report, seen from the past, that was saved again",
+      "of": "reply",
+      "at": [
+        "focus",
+        "point",
+        "changed"
+      ],
+      "value": "unknown"
+    }
+  ],
+  "refused": [
+    {
+      "why": "a session or an author is never in a request",
+      "step": "The operator opens a question",
+      "of": "request",
+      "at": [
+        "session"
+      ],
+      "value": "rs-1",
+      "refused_at": "request"
+    },
+    {
+      "why": "an op that is not one of these",
+      "step": "The point is cleared",
+      "of": "request",
+      "at": [
+        "op"
+      ],
+      "value": "select",
+      "refused_at": "request.op"
+    },
+    {
+      "why": "no revision of the point",
+      "step": "The operator opens a question",
+      "of": "request",
+      "at": [
+        "if_rev"
+      ],
+      "absent": true,
+      "refused_at": "request.if_rev"
+    },
+    {
+      "why": "a revision below none",
+      "step": "The operator opens a question",
+      "of": "request",
+      "at": [
+        "if_rev"
+      ],
+      "value": -1,
+      "refused_at": "request.if_rev"
+    },
+    {
+      "why": "a revision that is text",
+      "step": "A batch is marked as reviewed",
+      "of": "request",
+      "at": [
+        "if_rev"
+      ],
+      "value": "1",
+      "refused_at": "request.if_rev"
+    },
+    {
+      "why": "another project",
+      "step": "The operator opens a question",
+      "of": "request",
+      "at": [
+        "project"
+      ],
+      "value": "boats",
+      "refused_at": "request.project"
+    },
+    {
+      "why": "a path for an id",
+      "step": "The operator opens a question",
+      "of": "request",
+      "at": [
+        "ref"
+      ],
+      "value": "src/fold.ts",
+      "refused_at": "request.ref"
+    },
+    {
+      "why": "an edge is not opened",
+      "step": "The operator opens a question",
+      "of": "request",
+      "at": [
+        "ref"
+      ],
+      "value": "edge-0123456789ab",
+      "refused_at": "request.ref"
+    },
+    {
+      "why": "no revision of the view",
+      "step": "The operator opens a question",
+      "of": "request",
+      "at": [
+        "rev"
+      ],
+      "value": 0,
+      "refused_at": "request.rev"
+    },
+    {
+      "why": "nothing is no batch",
+      "step": "A batch is marked as reviewed",
+      "of": "request",
+      "at": [
+        "through"
+      ],
+      "value": 0,
+      "refused_at": "request.through"
+    },
+    {
+      "why": "true is no number",
+      "step": "A batch is marked as reviewed",
+      "of": "request",
+      "at": [
+        "through"
+      ],
+      "value": true,
+      "refused_at": "request.through"
+    },
+    {
+      "why": "a point there is none of",
+      "step": "The point is cleared",
+      "of": "request",
+      "at": [
+        "point"
+      ],
+      "value": "seen",
+      "refused_at": "request.point"
+    },
+    {
+      "why": "another thing than what is in focus",
+      "step": "Back at the question, which was answered since",
+      "of": "reply",
+      "at": [
+        "focus",
+        "point",
+        "ref"
+      ],
+      "value": "src-0c261bbfc9d80ea5",
+      "refused_at": "reply.focus.point.seen.id"
+    },
+    {
+      "why": "seen before it was known",
+      "step": "Back at the question, which was answered since",
+      "of": "reply",
+      "at": [
+        "focus",
+        "point",
+        "known_at"
+      ],
+      "value": 1,
+      "refused_at": "reply.focus.point.seen.observed_at"
+    },
+    {
+      "why": "another revision than the one that was seen",
+      "step": "Back at the question, which was answered since",
+      "of": "reply",
+      "at": [
+        "focus",
+        "point",
+        "rev"
+      ],
+      "value": 8,
+      "refused_at": "reply.focus.point.seen.rev"
+    },
+    {
+      "why": "a later revision that is not said",
+      "step": "Back at the question, which was answered since",
+      "of": "reply",
+      "at": [
+        "focus",
+        "point",
+        "changed"
+      ],
+      "value": "same",
+      "refused_at": "reply.focus.point.changed"
+    },
+    {
+      "why": "a change there is no word for",
+      "step": "Back at the question, which was answered since",
+      "of": "reply",
+      "at": [
+        "focus",
+        "point",
+        "changed"
+      ],
+      "value": "newer",
+      "refused_at": "reply.focus.point.changed"
+    },
+    {
+      "why": "no thing at all",
+      "step": "Back at the question, which was answered since",
+      "of": "reply",
+      "at": [
+        "focus",
+        "point",
+        "now"
+      ],
+      "value": {
+        "id": "decision-000000000002"
+      },
+      "refused_at": "reply.focus.point.now"
+    },
+    {
+      "why": "newer than the project",
+      "step": "Back at the question, which was answered since",
+      "of": "reply",
+      "at": [
+        "rev"
+      ],
+      "value": 34,
+      "refused_at": "reply.focus.point.now.rev"
+    },
+    {
+      "why": "a thing that goes back",
+      "step": "Back at the question, which was answered since",
+      "of": "reply",
+      "at": [
+        "focus",
+        "point",
+        "now",
+        "rev"
+      ],
+      "value": 1,
+      "refused_at": "reply.focus.point.now.rev"
+    },
+    {
+      "why": "looked at in a project that never got there",
+      "step": "Back at the question, which was answered since",
+      "of": "reply",
+      "at": [
+        "rev"
+      ],
+      "value": 1,
+      "refused_at": "reply.focus.point.rev"
+    },
+    {
+      "why": "reviewed what is still to come",
+      "step": "Back at the question, which was answered since",
+      "of": "reply",
+      "at": [
+        "reviewed",
+        "point",
+        "through"
+      ],
+      "value": 53,
+      "refused_at": "reply.reviewed.point.through"
+    },
+    {
+      "why": "of another project",
+      "step": "Back at the question, which was answered since",
+      "of": "reply",
+      "at": [
+        "project",
+        "id"
+      ],
+      "value": "prj-ffffffffffff",
+      "refused_at": "reply.focus.point.seen.project"
+    },
+    {
+      "why": "a point that was never moved and can be undone",
+      "step": "The first visit",
+      "of": "reply",
+      "at": [
+        "focus",
+        "can_undo"
+      ],
+      "value": true,
+      "refused_at": "reply.focus.rev"
+    },
+    {
+      "why": "a boundary that was never moved and holds one",
+      "step": "The first visit",
+      "of": "reply",
+      "at": [
+        "reviewed",
+        "point"
+      ],
+      "value": {
+        "through": 1,
+        "at": 1
+      },
+      "refused_at": "reply.reviewed.rev"
+    },
+    {
+      "why": "lost, and shown",
+      "step": "Back at the question, which was answered since",
+      "of": "reply",
+      "at": [
+        "focus",
+        "lost"
+      ],
+      "value": true,
+      "refused_at": "reply.focus.lost"
+    },
+    {
+      "why": "a move that failed is no reply",
+      "step": "The operator opens a question",
+      "of": "reply",
+      "at": [
+        "ok"
+      ],
+      "value": false,
+      "refused_at": "reply.ok"
+    },
+    {
+      "why": "a move says no more than how the point stands",
+      "step": "The operator opens a question",
+      "of": "reply",
+      "at": [
+        "ref"
+      ],
+      "value": "decision-000000000002",
+      "refused_at": "reply"
+    },
+    {
+      "why": "a refusal that says it went well",
+      "step": "Another tab read the point before that",
+      "of": "reply",
+      "at": [
+        "ok"
+      ],
+      "value": true,
+      "refused_at": "reply.ok"
+    },
+    {
+      "why": "a stale revision with nothing to go on from",
+      "step": "Another tab read the point before that",
+      "of": "reply",
+      "at": [
+        "current"
+      ],
+      "absent": true,
+      "refused_at": "reply.current"
+    },
+    {
+      "why": "what it is now, with another refusal",
+      "step": "Another tab read the point before that",
+      "of": "reply",
+      "at": [
+        "code"
+      ],
+      "value": "off",
+      "refused_at": "reply.current"
+    },
+    {
+      "why": "an unplaced project that does not say why",
+      "step": "Nobody can tell where the project is",
+      "of": "reply",
+      "at": [
+        "reason"
+      ],
+      "absent": true,
+      "refused_at": "reply.reason"
+    }
+  ]
+}

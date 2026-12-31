@@ -137,7 +137,7 @@ def _select(call: MapCall, asked: wire.SelectRequest) -> wire.SelectReply:
         "rev": view.rev,
         "read_at": view.read_at,
         "records": seen.records,
-        "sources": [_as_it_is_now(source, opened) for source in seen.sources],
+        "sources": [as_it_is_now(source, opened) for source in seen.sources],
         "edges": seen.edges,
         "absent": seen.absent,
         "coverage": _looked_at(seen, opened, of_a_run=ref is not None),
@@ -145,7 +145,7 @@ def _select(call: MapCall, asked: wire.SelectRequest) -> wire.SelectReply:
     }
 
 
-def _as_it_is_now(source: wire.SourceRef, opened: Opened | None) -> wire.SourceRef:
+def as_it_is_now(source: wire.SourceRef, opened: Opened | None) -> wire.SourceRef:
     """A stored source with what it is at now, when its run was just read."""
     read = opened.read.sources.get(source["id"]) if opened is not None else None
     if read is None or read["revision"] != source["revision"] or read["coverage"] != source["coverage"]:
@@ -186,7 +186,7 @@ def _source(call: MapCall, asked: wire.SourceRequest) -> wire.SourceReply:
     held = view.items([asked["source"]]).get(asked["source"])
     if held is None:
         raise opened.full if opened is not None and opened.full is not None else MapRefused("unknown_ref", NO_REF)
-    source = _as_it_is_now(cast(wire.SourceRef, held), opened)
+    source = as_it_is_now(cast(wire.SourceRef, held), opened)
     call.check_on()
     if source["locator"]["kind"] == "plan_step":
         source, text = _plan_words(call, source)
