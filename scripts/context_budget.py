@@ -167,6 +167,9 @@ def _canvas_start(f: Mapping[str, Any]) -> str:
 
 #: Every built text: its key, and the call that builds it from the fixture, as the tree itself does.
 RENDERED: dict[str, Callable[[Mapping[str, Any]], str]] = {
+    "hook.result": lambda f: _of("tldrack.project_map.card_prompt").result_hint(),
+    "prompt.result-change": lambda f: _of("tldrack.project_map.card_prompt").result_hint(f["step"]["kind"]) + " ",
+    "prompt.result-report": lambda f: _of("tldrack.project_map.card_prompt").result_hint(f["report"]["kind"]) + " ",
     "hook.for-you": lambda f: _of("tldrack.for_you").HINT,
     "hook.finding": lambda f: _of("tldrack.memory_cli").FINDING_CUE,
     "hook.pr-ask": lambda f: _of("tldrack.pr_ask").ASK,

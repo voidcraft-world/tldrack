@@ -406,6 +406,7 @@ class Bridge:
     # `(run, step)` → the lessons that step's brief shows, `{id, cue, lesson}` (lessons/assign.py `shown`). For the worker's
     # brief alone: that module owns why no lead may hear of them. A bridge with no lesson store has none.
     lessons_for: Callable[[str, str], list] = lambda run, step: []
+    result_hint: Callable[[Mapping, str], str | None] = lambda run, kind: None
     # `(session, pane id)` of the pane whose Claude parked this conversation into its background host, or None
     # (agent_index.py § A PARKED CONVERSATION). A bridge built without it (a test) knows no park.
     parked_pane: Callable[[str], tuple[str, str] | None] = lambda conversation: None
@@ -1891,6 +1892,9 @@ class LeadService:
             kept.append(step["step_id"])
         return kept
 
+    def _worker_prompt(self, run: Mapping, step: Mapping) -> str:
+        return brief.worker_prompt(run, step, self.bridge.result_hint(run, step["kind"]))
+
     def _spawn(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         live = self._live()
         _, run = self._lead(caller, live)
@@ -2023,7 +2027,7 @@ class LeadService:
             request["base"] = base
         if worker_model:
             request["model"] = worker_model
-        prompt = brief.worker_prompt(run, step)
+        prompt = self._worker_prompt(run, step)
         # A respawn's new brief replaces any the last attempt never delivered, or both would go. Typed ones
         # too: a spawn starts only with no live worker in that session, so the pane they were typed into is gone.
         self.typist.drop_pending(session, "superseded", kind="brief", typed_too=True)
@@ -3150,7 +3154,7 @@ class LeadService:
         session, cli = step["worker_session"], self._cli_of(row) or "claude"
         with self._typing:
             waiting = next((i for i in self.typist.pending(session) if i["kind"] == FIRST_BRIEF_KIND), None)
-            text = waiting["text"] if waiting is not None else one_line(brief.worker_prompt(run, step))
+            text = waiting["text"] if waiting is not None else one_line(self._worker_prompt(run, step))
             pane = self.bridge.capture(session)
             # A line this typist typed may be known by its paste placeholder; any other only by its text.
             typed = waiting is not None and brief_typed(waiting["hold"])
