@@ -390,11 +390,12 @@ A procedure the operator repeats, as steps on a board, and its runs (wire: `sche
 
 ## The project map
 
-What one project's LEAD runs led to, who decided what, and what is open (wire: `schemas/src/project-map.ts`; package map: `tldrack/project_map/__init__.py`). Off by default (`features.py` `project_map`), and then for each repository the operator enrolls. `POST /map {op, …}` takes every op, reads included, and `GET /map` lists the projects that are on. The order of the refusals, and the table a new part adds its line to: owned by `tldrack/project_map/routes.py` — see the note there.
+What one project's LEAD runs led to, who decided what, and what is open (wire: `schemas/src/project-map.ts`; package map: `tldrack/project_map/__init__.py`). Off by default (`features.py` `project_map`), then per enrolled repository. `POST /map {op, …}` takes every op, reads too. `GET /map` lists the projects that are on. The order of the refusals, and a new part's line: owned by `tldrack/project_map/routes.py` — see the note there.
 
 - **A run is read only when somebody opens it**: no timer, hook, snapshot, event or end of a run may ask the map anything. Owned by `tldrack/project_map/reads.py` — see the note there.
 - **A session reads the one project it works in**, and hears `unknown_project` of any other. Owned by `tldrack/project_map/access.py` — see the note there.
-- **Text of the map stays on this route**: never in a log, push, snapshot, event or hook reply, and never in a refusal.
+- **Only the operator's `decide` settles an idea** (`ideas.py`).
+- **Text of the map stays on this route**: never in a log, push, snapshot, event, hook reply or refusal.
 
 Tests: `tests/test_map_*.py`.
 

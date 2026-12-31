@@ -850,6 +850,7 @@ def test_no_statement_walks_a_whole_project(world, store, boats, monkeypatch):
     made = a_line_of_work(world, store, boats)
     view = store.read_as_of(boats, known_at=T0 + 100)
     view.items([made]), view.edges([made]), view.history(made), view.citing(made)
+    store.purge_quotes(boats, source(boats)["id"])
     store.append_event(boats, read("edge", edge("replaces", made, store.append_event(boats, pin(press="press-0002")).item["id"])))
     assert len({sql for sql, _ in asked}) > 15
     walks = {
