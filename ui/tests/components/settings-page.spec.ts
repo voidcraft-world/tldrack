@@ -26,7 +26,7 @@ async function open_settings(tab: string, handlers: Record<string, () => Respons
         const path = new URL(url).pathname;
         const method = options.method ?? 'GET';
         // The page's own report of this browser's settings is no write of the operator's.
-        if (path === '/settings/browser') return Response.json({ ok: true, settings: 1 });
+        if (path === '/settings/browser') return handlers['POST ' + path]?.() ?? Response.json({ ok: true, settings: 1 });
         if (method === 'POST') writes.push([path, JSON.parse(String(options.body))]);
         const reply = handlers[method + ' ' + path];
         if (reply) return reply();
@@ -41,6 +41,27 @@ async function open_settings(tab: string, handlers: Record<string, () => Respons
     await flushPromises();
     return { page, writes };
 }
+
+test('another bridge process hears this browser’s settings again, also after one that had no such routes', async () => {
+    let process = 'one';
+    const said: string[] = [];
+    const route = (name: string, reply: object) => () => {
+        said.push(`${process} ${name}`);
+        return process === 'one' ? Response.json({}, { status: 404 }) : Response.json(reply);
+    };
+    const { page } = await open_settings('plugins', {
+        'GET /update': () => Response.json({ ...update, boot_id: process }),
+        'POST /settings/browser': route('report', { ok: true, settings: 1 }),
+        'GET /settings/requests': route('list', { requests: [] }),
+    });
+    await vi.waitFor(() => expect(said.length).toBeGreaterThan(0));
+    process = 'two';
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.waitFor(() => expect(said).toContain('two list'));
+    expect(said.indexOf('two report')).toBeGreaterThan(-1);
+    expect(said.indexOf('two report')).toBeLessThan(said.indexOf('two list'));
+    page.unmount();
+});
 
 test('keyboard search, tab focus and mobile navigation follow the same selected section', async () => {
     const { page, writes } = await open_settings('help');

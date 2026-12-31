@@ -54,8 +54,8 @@ describe('an agent’s request to change settings', () => {
         await card.getByText('THIS BROWSER').waitFor();
         await session_row(rack, 'asker').getByTitle(/asks to change settings/).first().waitFor();
         assert.deepEqual(await values(...keys), before, 'nothing changed by asking');
-        await card.getByRole('checkbox').nth(2).uncheck();
         await ready(rack, id);
+        await card.getByRole('checkbox').nth(2).uncheck();
         await shot(rack, 'card-desktop');
         await card.getByRole('button', { name: 'Apply 3' }).click();
         await card.getByText('LEFT AS IT WAS').waitFor();
@@ -76,6 +76,22 @@ describe('an agent’s request to change settings', () => {
         await session_row(rack, 'asker').getByTitle(/asks to change settings/).first().waitFor({ state: 'detached' });
         assert.deepEqual([...watch(rack).problems(), ...watch(settings).problems()], []);
         await settings.close();
+        await rack.close();
+    });
+
+    test('to move the canvas: the card goes along with the pane it stands in', async () => {
+        const rack = await open_rack();
+        for (const [placement, pane] of [['under', '.canvas--under'], ['column', '.canvas--column']] as const) {
+            const id = await ask('asker', 'for a wider look', `browser.canvas_placement=${placement}`);
+            const card = card_of(rack, id);
+            await card.waitFor({ timeout: UI_TIMEOUT_MS });
+            await ready(rack, id);
+            await card.getByRole('button', { name: /^Set / }).click();
+            await rack.locator(pane).locator(`[data-request="${id}"]`).getByText('APPLIED', { exact: true }).waitFor();
+            await card.getByRole('button', { name: 'Close' }).click();
+            await card.waitFor({ state: 'detached' });
+        }
+        assert.deepEqual(watch(rack).problems(), []);
         await rack.close();
     });
 

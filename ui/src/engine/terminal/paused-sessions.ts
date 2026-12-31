@@ -43,7 +43,7 @@ export interface PauseFacts {
     dim?: boolean;
     paused?: boolean;
     pause_seen?: true;
-    asks_settings?: true;
+    asks_settings?: string;
     open_work?: OpenWorkMarkInput;
     work_done?: { answer?: true } | null;
 }

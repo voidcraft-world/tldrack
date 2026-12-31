@@ -31,6 +31,7 @@ import itertools
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -2061,7 +2062,9 @@ def build_status_handler(
             **({"closed": reopenable} if reopenable else {}),
             # Additive again: the open requests for changes to the settings, which the operator decides
             # (settings_requests.py). Omitted when there is none.
-            **({"settings_requests": asked} if settings_desk is not None and (asked := settings_desk.open_rows()) else {}),
+            **(
+                {"settings_requests": asked} if settings_desk is not None and (asked := settings_desk.open_rows(sessions)) else {}
+            ),
             **({"for_you_rev": operator_tasks.revision()} if operator_tasks is not None else {}),
             # Additive again: the count of each domain's changes (events.py `ChangeHints`).
             "changes": change_hints.as_wire(),
@@ -3210,6 +3213,13 @@ def build_status_handler(
                 click.echo(f"  settings: a part could not be read ({type(err).__name__})", err=True)
         return found
 
+    def live_lineages() -> dict[str, str] | None:
+        """The live sessions by the id of their lineage, or None when tmux could not be read."""
+        panes = read_tmux_sessions()
+        if panes is None:
+            return None
+        return {pane["lineage"]["id"]: name for name, pane in panes.items() if pane.get("lineage") and not pane.get("exited")}
+
     if rack_db is not None:
         settings_desk = SettingsDesk(
             entries=setting_entries,
@@ -3217,6 +3227,8 @@ def build_status_handler(
             reports=BrowserReports(),
             log=click.echo,
             changed=notify_snapshot,
+            live=live_lineages,
+            process=secrets.token_hex(8),
         )
 
     def running_turn(session: str) -> object:
@@ -3295,13 +3307,6 @@ def build_status_handler(
         except ValueError as exc:
             return 400, {"ok": False, "error": str(exc)}
         return start_generated_session(profile_id, text, lambda: dict(lineage), "REFLECT", cwd, REFLECTION_TITLE)
-
-    def live_lineages() -> dict[str, str] | None:
-        """The live sessions by the id of their lineage, or None when tmux could not be read."""
-        panes = read_tmux_sessions()
-        if panes is None:
-            return None
-        return {pane["lineage"]["id"]: name for name, pane in panes.items() if pane.get("lineage") and not pane.get("exited")}
 
     def reflection_answered(lineage: str) -> None:
         if reflection_closer is not None:

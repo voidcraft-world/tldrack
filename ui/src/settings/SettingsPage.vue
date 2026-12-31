@@ -134,15 +134,18 @@ const icons = {
     plugins: 'M4 4h5a3 3 0 0 1 6 0h5v5a3 3 0 0 1 0 6v5h-6a3 3 0 0 0-6 0H4V4Z',
     help: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4 3q-1 .5-1 2m0 3v.1',
 };
+/** Read right after the first paint, opened or not: they need no bridge, so they must open when it is down, and it serves them. */
+const appearance_tab = () => import('./AppearanceTab.vue');
+const layout_tab = () => import('./LayoutTab.vue');
 const panels = {
     setup: defineAsyncComponent(() => import('./SetupTab.vue')),
     features: defineAsyncComponent(() => import('./FeaturesTab.vue')),
     plugins: defineAsyncComponent(() => import('./PluginsTab.vue')),
     models: LaunchModelsCard,
     directories: DirectoriesTab,
-    appearance: defineAsyncComponent(() => import('./AppearanceTab.vue')),
+    appearance: defineAsyncComponent(appearance_tab),
     'terminal-fx': defineAsyncComponent(() => import('./TerminalFxTab.vue')),
-    layout: defineAsyncComponent(() => import('./LayoutTab.vue')),
+    layout: defineAsyncComponent(layout_tab),
 };
 const SettingsRequestCard = defineAsyncComponent(() => import('../agent-rack/SettingsRequestCard.vue'));
 const bridge = provide_page_bridge();
@@ -166,6 +169,8 @@ async function watch_requests(): Promise<void> {
     });
     requests = owner;
 }
+// A restart that this page sees. One between two reads: `settings-requests-client.ts` notices it.
+watch(bridge.restarts, () => requests?.renewed());
 const selected_profile = ref('');
 const tab_id = (id: SettingsTabId): string => 'st-tab-' + id;
 const tab = ref<SettingsTabId>(requested_tab());
@@ -278,6 +283,7 @@ onMounted(() => {
     unlock_local_access();
     on_hash_change();
     void watch_requests();
+    void Promise.allSettled([appearance_tab(), layout_tab()]);
     window.addEventListener('hashchange', on_hash_change);
     window.addEventListener('keydown', on_key);
 });

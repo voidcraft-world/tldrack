@@ -39,7 +39,7 @@ async function settled(card: Card): Promise<void> {
 }
 
 test('one change is one named press; the reason is plain text; a row opens to its owner’s words', async () => {
-    const card = draw(view_of(shown('r1', [lamp])), { names: { 'vc-3': 'Shelf work' } });
+    const card = draw(view_of(shown('r1', [lamp])), { names: { l: { session: 'vc-3', title: 'Shelf work' }, other: { session: 'vc-3', title: 'Not it' } } });
     await settled(card);
     expect(card.find('input[type=checkbox]').exists()).toBe(false);
     expect(card.get('q').text()).toBe('<b>The shelf</b> is dark');
@@ -86,6 +86,28 @@ test('no button takes a press for a moment after anything changed by itself', as
     await card.setProps({ view: view_of(shown('r2', [{ ...opus, now: true }])) });
     await button(card, 'Dismiss').trigger('click');
     expect(pressed(card)).toHaveLength(1);
+});
+
+test('no tick takes one either: a tap that was meant for the old card leaves the new one’s marked row unticked', async () => {
+    const card = draw(view_of(shown('r1', [lamp, line('fan')])));
+    await settled(card);
+    await card.setProps({ view: view_of(shown('r2', [lamp, opus])) });
+    const box = card.findAll<HTMLInputElement>('input[type=checkbox]')[1]!;
+    expect(box.attributes('aria-disabled')).toBe('true');
+    await box.setValue(true);
+    expect(box.element.checked).toBe(false);
+    await settled(card);
+    await button(card, 'Apply 1').trigger('click');
+    expect(pressed(card)).toEqual([{ id: 'r2', accept: ['lamp'] }]);
+    await box.setValue(true);
+    expect(button(card, 'Apply 2').exists()).toBe(true);
+});
+
+test('the card has the name its session has now, and nothing of another session that took the old one', async () => {
+    const card = draw(view_of(shown('r1', [lamp])), { names: { l: { session: 'billing', title: null }, new: { session: 'vc-3', title: 'Not it' } } });
+    expect(card.get('.asks__who').text()).toBe('billing');
+    await card.setProps({ names: { new: { session: 'vc-3', title: 'Not it' } } });
+    expect(card.get('.asks__who').text()).toBe('vc-3');
 });
 
 test('once over, each row says how it went, the keyboard is on CLOSE, and the restart is a door', async () => {

@@ -121,6 +121,9 @@ class Desk:
     def __init__(self, folder: Path) -> None:
         self.shelf, self.clock, self.log = Shelf(), Clock(), []
         self.changes = 0
+        #: Lineage → what its session is called now.
+        self.live: dict[str, str] | None = {}
+        self.starts = 0
         self.db = RackDb(folder / "rack.sqlite")
         self.reports = BrowserReports(self.clock)
         self.desk = self.again()
@@ -132,12 +135,15 @@ class Desk:
             self.changes += 1
 
         store = SettingsRequestStore(self.db, self.clock)
+        self.starts += 1
         self.desk = SettingsDesk(
             entries=self.shelf.entries,
             store=store,
             reports=self.reports,
             log=self.log.append,
             changed=changed,
+            live=lambda: self.live,
+            process=f"bridge-{self.starts}",
             clock=self.clock,
         )
         return self.desk

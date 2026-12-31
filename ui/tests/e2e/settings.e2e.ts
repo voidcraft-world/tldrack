@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
-import { open_rack, start_rack, stop_rack } from './harness.ts';
+import { open_page, open_rack, start_rack, stop_rack } from './harness.ts';
 
 describe('settings from a sealed rack', () => {
     before(async () => { await start_rack(); });
@@ -75,6 +75,19 @@ describe('settings from a sealed rack', () => {
         assert.equal(await wait.inputValue(), '48');
         if (process.env.SHOT) await settings.getByText('Automatic cleanup').first().scrollIntoViewIfNeeded();
         if (process.env.SHOT) await settings.screenshot({ path: `${process.env.SHOT}/settings.png` });
+        await settings.close();
+    });
+
+    test('Layout and Appearance open and save with the bridge gone', async () => {
+        const settings = await open_page('settings.html#help');
+        const loaded = (names: string[]) => names.every((name) => performance.getEntriesByType('resource').some((entry) => entry.name.includes(name) && (entry as PerformanceResourceTiming).responseEnd > 0));
+        await settings.waitForFunction(loaded, ['LayoutTab', 'AppearanceTab']);
+        await settings.route('**/*', (route) => route.abort());
+        await settings.getByRole('tab', { name: 'Rack & canvas' }).click();
+        await settings.getByLabel('Density').selectOption('compact');
+        await settings.getByRole('tab', { name: 'Terminal', exact: true }).click();
+        await settings.locator('[data-setting^="browser."]').first().waitFor();
+        assert.equal(await settings.evaluate(() => localStorage.getItem('tldrack:rack-density')), 'compact');
         await settings.close();
     });
 });

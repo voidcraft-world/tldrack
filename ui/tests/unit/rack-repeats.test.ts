@@ -321,7 +321,7 @@ describe('each input that a payload is built from', () => {
         reviews: { from: { recent: [] }, to: { recent: [{ id: 'r' }] } },
         votes: { from: { ungraded: 1 }, to: { ungraded: 2 } },
         settings_requests: { to: { client: null, requests: [] } },
-        settings_asking: { from: [], to: ['vc-1'] },
+        settings_asking: { from: {}, to: { l1: 'r1' }, beside: { rows: [{ ...row, lineage: { id: 'l1' } }] } },
         for_you_rev: { from: 'a', to: 'b' },
         playbooks_heard: { from: 1, to: 2 },
         diagnostics: { to: { mode: 'live', ended: [] } },

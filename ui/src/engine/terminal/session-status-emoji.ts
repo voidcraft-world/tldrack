@@ -45,7 +45,7 @@ export function session_status_emoji(
     row: WaitRow &
         Partial<Pick<RackRow, 'session' | 'dim' | 'stop_failure' | 'fresh' | 'inferred_job' | 'exited' | 'work_done'>> & {
             waiting_decisions?: number;
-            asks_settings?: true;
+            asks_settings?: string;
         },
     now_s: number
 ): string {

@@ -375,7 +375,11 @@ const update_note = computed(() => update_notice(update.state.value));
 const settings_label = computed(() => (update_note.value ? `Rack settings · ${notice_words(update_note.value)}` : 'Rack settings'));
 const plugins_href = new URL(SETTINGS_PAGE + '#plugins', window.location.href).href;
 const session_names = held(() =>
-    Object.fromEntries((payload.value?.sessions ?? []).flatMap((row) => (row.auto_name ? [[row.session, row.auto_name]] : [])))
+    Object.fromEntries(
+        (payload.value?.sessions ?? []).flatMap(({ live, lineage, session, auto_name }) =>
+            live && lineage ? [[lineage.id, { session, title: auto_name ?? null }]] : []
+        )
+    )
 );
 function act_on_update(): void {
     if (update_note.value?.action === 'reload') window.location.reload();
@@ -505,7 +509,7 @@ const use_state_emoji = TERMINAL_STATUS_FLAGS.state_emoji;
 
 /** Its request to change settings waits, and the row has no worse to say. */
 function asks_settings(row: RackRow): boolean {
-    return row.asks_settings === true && !cut_off(row);
+    return row.asks_settings !== undefined && !cut_off(row);
 }
 
 function dot_class(row: RackRow): string {

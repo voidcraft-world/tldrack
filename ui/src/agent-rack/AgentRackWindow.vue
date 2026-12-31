@@ -26,7 +26,7 @@
  * The `settings` slot is the host's: whatever it renders sits in the rack's settings tray
  * (slot props `open` and `bridge_origin`). This repository fills it with nothing.
  */
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, watchPostEffect, type Ref } from 'vue';
 import RackTools from './RackTools.vue';
 import { set_office_enabled, useRackPrefs } from '../composables/useRackPrefs.ts';
 import { use_terminal_fx } from '../composables/useTerminalFx.ts';
@@ -74,13 +74,13 @@ import {
     LEAD_DECISIONS_SLOT_ID,
     NEXT_STEP_SLOT_ID,
     PLAN_SLOT_ID,
-    SETTINGS_REQUESTS_SLOT_ID,
     canvas_column_range_px,
     canvas_page_url,
     canvas_under_range_px,
     clamp_canvas_column_px,
     clamp_canvas_under_px,
     parse_canvas_sizes,
+    settings_requests_slot_id,
     type CanvasSizes,
 } from './agent-canvas.ts';
 import { bridge_origin, set_bridge_origin } from '../config/bridge-origin.ts';
@@ -645,6 +645,13 @@ watch(canvas_layout, (value) => {
     if (value !== 'column') view.value = 'normal';
 });
 const canvas_shown = computed<boolean>(() => !board.value && !narrow.value && canvas_layout.value !== 'off');
+/** The slot of the pane that is mounted. Another pane has another slot, or the Teleport would stay in the one that went; and it is
+ *  named after that pane is drawn (`post`), as a Teleport looks for its target at once. */
+const settings_requests_target = ref<string | null>(null);
+watchPostEffect(() => {
+    settings_requests_target.value =
+        canvas_shown.value && canvas_layout.value !== 'off' ? `#${settings_requests_slot_id(canvas_layout.value)}` : null;
+});
 const canvas_src = computed<string | null>(() => canvas_page_url(canvas_bridge_origin, payload.value?.focused ?? null));
 const canvas_rack = computed(() => (payload.value ? office_rack(payload.value) : null));
 /** A verb from the Canvas office's menu. The guard: owned by engine/terminal/agent-office-link.ts — see the note there. */
@@ -1073,7 +1080,7 @@ onBeforeUnmount(() => {
                         :render_options="render_options"
                         :next_step_target="canvas_shown ? `#${NEXT_STEP_SLOT_ID}` : null"
                         :lead_decisions_target="canvas_shown ? `#${LEAD_DECISIONS_SLOT_ID}` : null"
-                        :settings_requests_target="canvas_shown ? `#${SETTINGS_REQUESTS_SLOT_ID}` : null"
+                        :settings_requests_target="settings_requests_target"
                         :plan_target="canvas_shown ? `#${PLAN_SLOT_ID}` : null"
                         @inspect="inspect_session = $event"
                         @update:render_options="apply_render"

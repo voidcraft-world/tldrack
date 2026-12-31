@@ -143,7 +143,9 @@ export const settings_request_schema = z.object({
   expires_at: z.number(),
   closed_at: z.number().nullable(),
   lines: z.array(settings_request_line_schema),
-  /** Over, with no line left for a page to apply. */
+  /** Its accepted lines are still being applied: an `unknown` among them is not the last word. */
+  applying: z.boolean().optional(),
+  /** Over, with every line run and none left for a page to apply. */
   settled: z.boolean(),
   /** A line that was applied waits for the bridge's next start. Nothing here restarts it. */
   restart_due: z.boolean(),
@@ -151,13 +153,18 @@ export const settings_request_schema = z.object({
 export type SettingsRequest = z.infer<typeof settings_request_schema>;
 
 /** `GET /settings/requests`: the open ones, oldest first. */
-export const settings_requests_reply_schema = z.object({ requests: z.array(settings_request_schema) });
+export const settings_requests_reply_schema = z.object({
+  requests: z.array(settings_request_schema),
+  /** The bridge's process: another one holds no browser's report. */
+  process: z.string().optional(),
+});
 /** `GET /settings/requests?id=`: that one, whatever became of it. */
 export const settings_request_reply_schema = z.object({ request: settings_request_schema.nullable() });
 
 /** `/snapshot`'s `settings_requests`, absent when none is open. */
 export const settings_open_requests_schema = z.array(
-  z.object({ id: z.string(), session: z.string(), lines: z.int(), created_at: z.number() }),
+  /** `lineage` is the asker: its name can change, and go to another session. */
+  z.object({ id: z.string(), session: z.string(), lineage: z.string().optional(), lines: z.int(), created_at: z.number() }),
 );
 export type SettingsOpenRequest = z.infer<typeof settings_open_requests_schema>[number];
 

@@ -16,6 +16,7 @@ import {
 import {
     LOOK_MS,
     OPEN_POLL_MS,
+    REPORT_REST_LOOKS,
     create_settings_requests_owner,
     settings_press,
     type SettingsRequestsOwner,
@@ -41,10 +42,14 @@ let held: SettingsRequest[] = [];
 let answers: Record<string, (body: Record<string, unknown>) => Response> = {};
 let applied: AcceptedLine[][] = [];
 let changed = 0;
+let on_change = (): void => {};
 let owner: SettingsRequestsOwner;
 let origin = 0;
 let density = 'dense';
 let client = HERE;
+/** Whether the bridge can be reached, and what it says of one request when that is not in `held`. */
+let reach = (): boolean => true;
+let one: (() => SettingsRequest) | null = null;
 let waited = async (): Promise<void> => {};
 
 const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status });
@@ -55,10 +60,12 @@ async function bridge(input: Parameters<typeof fetch>[0], init?: RequestInit): P
     if (url.pathname === '/decision-secret') return json({ secret: 's'.repeat(43) });
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
     said.push({ path: url.pathname + url.search, body });
+    if (url.pathname === '/settings/requests' && !reach()) throw new Error('down');
     const answer = answers[body?.op ? `${url.pathname} ${String(body.op)}` : url.pathname];
     if (answer) return answer(body ?? {});
     if (url.pathname === '/settings/browser') return json({ ok: true, settings: 1 });
     const id = url.searchParams.get('id');
+    if (id && one) return json({ request: one() });
     if (id) return json({ request: held.find((each) => each.id === id) ?? null });
     return json({ requests: held.filter((each) => each.state === 'open') });
 }
@@ -71,7 +78,10 @@ function start(told = true): void {
         told,
         visible: () => true,
         wait: () => waited(),
-        on_change: () => (changed += 1),
+        on_change: () => {
+            changed += 1;
+            on_change();
+        },
         browser: {
             client: () => client,
             device: () => 'Chrome',
@@ -90,7 +100,8 @@ const first = () => owner.view()!.requests[0]!;
 beforeEach(() => {
     mock.timers.enable({ apis: ['setInterval'] });
     [said, held, answers, applied, changed, density] = [[], [], {}, [], 0, 'dense'];
-    [client, waited] = [HERE, async () => {}];
+    [reach, one] = [() => true, null];
+    [client, waited, on_change] = [HERE, async () => {}, () => {}];
 });
 afterEach(() => {
     owner.dispose();
@@ -164,6 +175,61 @@ describe('this browser’s settings are reported', () => {
         mock.timers.tick(LOOK_MS);
         await settle();
         assert.equal(sent('/settings/browser').at(-1)!.client, client);
+    });
+
+    test('again after a while when it failed, and not at every look', async () => {
+        let up = false;
+        answers['/settings/browser report'] = () => {
+            if (!up) throw new Error('stalled');
+            return json({ ok: true, settings: 1 });
+        };
+        start();
+        await settle();
+        const look = async (times: number): Promise<number> => {
+            for (let i = 0; i < times; i++) {
+                mock.timers.tick(LOOK_MS);
+                await settle();
+            }
+            return sent('/settings/browser').length;
+        };
+        assert.equal(await look(REPORT_REST_LOOKS), 1);
+        assert.equal(await look(1), 2);
+        up = true;
+        assert.equal(await look(REPORT_REST_LOOKS + 1), 3);
+        assert.equal(await look(REPORT_REST_LOOKS * 2), 3, 'it landed');
+    });
+
+    test('to a bridge that restarted between two reads, before the list is read from it', async () => {
+        let process = 'one';
+        let known = false;
+        const gone = () => mine({ gone: !known });
+        answers['/settings/browser report'] = () => {
+            known = true;
+            return json({ ok: true, settings: 1 });
+        };
+        answers['/settings/requests'] = () => json({ requests: [request('r1', [gone()])], process });
+        start(false);
+        await settle();
+        [process, known, said] = ['two', false, []];
+        const drawn: boolean[] = [];
+        on_change = () => void drawn.push(first().request.lines[0]!.gone);
+        mock.timers.tick(OPEN_POLL_MS);
+        await settle();
+        assert.deepEqual(paths().slice(0, 3), ['/settings/requests', '/settings/browser report', '/settings/requests']);
+        assert.equal(first().request.lines[0]!.gone, false);
+        assert.equal(drawn.includes(true), false, 'the line is never drawn as gone');
+    });
+
+    test('to a bridge that has the routes now, once the page says that it is a new one', async () => {
+        const old = () => json({ error: 'not found' }, 404);
+        Object.assign(answers, { '/settings/requests': old, '/settings/browser report': old });
+        start(false);
+        await settle();
+        [answers, said, held] = [{}, [], [request('r1', [line('lamp')])]];
+        owner.renewed();
+        await settle();
+        assert.deepEqual(paths(), ['/settings/browser report', '/settings/requests']);
+        assert.equal(first().request.id, 'r1');
     });
 
     test('at the start, when one changed, and to a new bridge; not when nothing did', async () => {
@@ -255,6 +321,111 @@ describe('a press', () => {
         assert.deepEqual([first().problem, first().request.lines[0]!.outcome], [null, 'applied']);
     });
 
+    /** The bridge applies the press, and nothing gets through from then on. The page asks until `outage` waits have passed. */
+    function cut_off(outage: number, landed: () => SettingsRequest): void {
+        let left = outage;
+        answers['/settings/decide'] = () => {
+            held = [landed()];
+            waited = async () => void (left -= 1);
+            throw new Error('cut off');
+        };
+        reach = () => left <= 0;
+    }
+
+    test('that landed in an outage keeps its card until the bridge says so, and then this browser’s line is applied', async () => {
+        await open(request('r1', [line('lamp'), mine()]));
+        cut_off(3, () => request('r1', [line('lamp', { outcome: 'applied' }), mine({ outcome: 'page' })], { state: 'decided' }));
+        const words: string[] = [];
+        on_change = () => {
+            const [card] = owner.view()?.requests ?? [];
+            words.push(card ? `${card.request.state} ${card.pressing} ${card.problem ?? ''}` : 'no card');
+            if (words.length === 2) owner.observe([]); // a snapshot gets through first: the request is not open any more
+        };
+        answers['/settings/browser results'] = () => {
+            held = [request('r1', [line('lamp', { outcome: 'applied' }), mine({ outcome: 'applied' })], { state: 'decided', settled: true })];
+            return json({ ok: true, request: held[0] });
+        };
+        owner.act(settings_press({ id: 'r1', accept: ['lamp', 'browser.density'] }));
+        await settle();
+        assert.equal(sent('/settings/decide').length, 1);
+        assert.equal(applied.length, 1);
+        assert.deepEqual(first().request.lines.map(({ outcome }) => outcome), ['applied', 'applied']);
+        assert.deepEqual([first().problem, first().pressing], [null, null]);
+        assert.equal(words.includes('no card'), false);
+        assert.equal(words.some((each) => /nothing|nobody/i.test(each)), false, words.join('\n'));
+        assert.match(words[1]!, /open accept .*Asking it what became/);
+    });
+
+    test('is not drawn as over while the bridge still applies its lines', async () => {
+        await open(request('r1', [line('lamp'), mine()]));
+        let reads = 0;
+        answers['/settings/decide'] = () => {
+            throw new Error('cut off');
+        };
+        const half = request('r1', [line('lamp', { outcome: 'unknown' }), mine({ outcome: 'unknown' })], { state: 'decided', applying: true });
+        const whole = request('r1', [line('lamp', { outcome: 'applied' }), mine({ outcome: 'page' })], { state: 'decided' });
+        one = () => (++reads < 3 ? half : whole);
+        const seen = new Set<string>();
+        on_change = () => {
+            for (const { outcome } of first().request.lines) seen.add(String(outcome));
+        };
+        owner.act(settings_press({ id: 'r1', accept: ['lamp', 'browser.density'] }));
+        await settle();
+        assert.equal(applied.length, 1);
+        assert.equal(seen.has('unknown'), false);
+        assert.equal(first().request.lines[0]!.outcome, 'applied');
+    });
+
+    test('that lands after it was asked about, or is found out by the next press, is still this page’s', async () => {
+        for (const found_by of ['the snapshot', 'a press']) {
+            await open(request('r1', [mine()]));
+            applied = [];
+            answers['/settings/decide'] = () => {
+                throw new Error('cut off');
+            };
+            owner.act(settings_press({ id: 'r1', accept: ['browser.density'] }));
+            await settle();
+            assert.match(first().problem ?? '', /press again/, found_by);
+            held = [request('r1', [mine({ outcome: 'page' })], { state: 'decided' })];
+            answers['/settings/browser results'] = () => json({ ok: true, request: request('r1', [mine({ outcome: 'applied' })], { state: 'decided', settled: true }) });
+            answers['/settings/decide'] = () => refused('not_open', 'decided');
+            if (found_by === 'a press') owner.act(settings_press({ id: 'r1', accept: ['browser.density'] }));
+            else owner.observe([]);
+            await settle();
+            assert.equal(applied.length, 1, found_by);
+            assert.deepEqual([first().problem, first().request.lines[0]!.outcome], [null, 'applied'], found_by);
+            owner.dispose();
+        }
+    });
+
+    test('whose request the bridge no longer has says that nobody knows, and can be closed', async () => {
+        await open(request('r1', [line('lamp')]));
+        answers['/settings/decide'] = () => {
+            held = [];
+            throw new Error('cut off');
+        };
+        owner.act(settings_press({ id: 'r1', accept: ['lamp'] }));
+        await settle();
+        assert.match(first().problem ?? '', /nobody can say/);
+        assert.equal(first().request.lines[0]!.outcome, 'unknown');
+        owner.act(settings_press({ id: 'r1', close: true }));
+        assert.equal(owner.view(), undefined);
+    });
+
+    test('that another page decided first is followed until its lines are done', async () => {
+        await open(request('r1', [mine()]));
+        held = [request('r1', [mine({ outcome: 'page' })], { state: 'decided' })];
+        answers['/settings/decide'] = () => refused('not_open', 'decided');
+        owner.act(settings_press({ id: 'r1', accept: ['browser.density'] }));
+        await settle();
+        assert.deepEqual(applied, [], 'the page that pressed applies it');
+        assert.match(first().problem ?? '', /changed nothing/);
+        held = [request('r1', [mine({ outcome: 'applied' })], { state: 'decided', settled: true })];
+        mock.timers.tick(OPEN_POLL_MS);
+        await settle();
+        assert.equal(first().request.lines[0]!.outcome, 'applied');
+    });
+
     test('that did not land says so, and the request is still there to press', async () => {
         await open(request('r1', [line('lamp')]));
         answers['/settings/decide'] = () => {
@@ -262,7 +433,7 @@ describe('a press', () => {
         };
         owner.act(settings_press({ id: 'r1', accept: ['lamp'] }));
         await settle();
-        assert.match(first().problem ?? '', /did not answer/);
+        assert.match(first().problem ?? '', /nothing changed: press again/);
         assert.deepEqual([first().pressing, first().request.state], [null, 'open']);
     });
 
@@ -278,6 +449,50 @@ describe('a press', () => {
         assert.equal(applied.length, 1);
         assert.equal(first().request.lines[0]!.outcome, 'applied');
         assert.match(first().problem ?? '', /did not hear/);
+    });
+
+    test('whose results the bridge hears at the second telling, or heard at the first, says nothing of it any more', async () => {
+        const done = request('r1', [mine({ outcome: 'applied' })], { state: 'decided', settled: true });
+        for (const second of [() => json({ ok: true, request: done }), () => json({ ok: false, code: 'invalid', error: 'no such line waiting' }, 400)]) {
+            await open(request('r1', [mine()]));
+            answers['/settings/decide'] = () => json({ ok: true, request: request('r1', [mine({ outcome: 'page' })], { state: 'decided' }) });
+            let told = 0;
+            const problems: (string | null)[] = [];
+            on_change = () => void problems.push(first().problem);
+            answers['/settings/browser results'] = () => {
+                held = [done];
+                if (++told === 1) throw new Error('cut off');
+                return second();
+            };
+            owner.act(settings_press({ id: 'r1', accept: ['browser.density'] }));
+            await settle();
+            assert.equal(told, 2);
+            assert.match(problems.join(), /did not hear/);
+            assert.deepEqual([first().problem, first().request.settled], [null, true]);
+            owner.dispose();
+        }
+    });
+
+    test('is over once it is drawn: CLOSE works while the bridge is still being told, and it is told', async () => {
+        await open(request('r1', [mine()]));
+        const over = request('r1', [mine({ outcome: 'page' })], { state: 'decided' });
+        answers['/settings/decide'] = () => json({ ok: true, request: over });
+        let told = 0;
+        let go = (): void => {};
+        answers['/settings/browser results'] = () => {
+            if (++told === 1) throw new Error('down');
+            return json({ ok: true, request: over });
+        };
+        waited = () => (told ? new Promise((resolve) => (go = resolve)) : Promise.resolve());
+        owner.act(settings_press({ id: 'r1', accept: ['browser.density'] }));
+        await settle();
+        assert.deepEqual([first().pressing, first().request.lines[0]!.outcome], [null, 'applied']);
+        owner.act(settings_press({ id: 'r1', close: true }));
+        assert.equal(owner.view(), undefined);
+        go();
+        await settle();
+        assert.equal(told, 2);
+        assert.equal(owner.view(), undefined, 'the answer does not bring the card back');
     });
 
     test('of DISMISS puts the card away', async () => {

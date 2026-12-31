@@ -21,10 +21,13 @@ however often the press arrives. Then each accepted line runs its owner's save, 
   (`POST /settings/browser`, `results`). Only the browser that holds the value can accept such a line;
 - a line that was not accepted: `declined`.
 Every claimed line reads `unknown` until it has run, so a bridge that stops half way says that it does not know, and never
-applies one twice. Nothing here restarts the bridge: `restart_due` says that one is due.
+applies one twice. While they still run, a read says `applying`, so nobody takes such an `unknown` for the last word.
+Nothing here restarts the bridge: `restart_due` says that one is due.
 
 WHERE IT IS SEEN. `/snapshot` names the open requests (`open_rows`, from memory, so no pass asks the database) and the page reads
-one when it is new. The log says who asked for which keys, and what each decision changed. Never the reason.
+one when it is new. A session can be renamed while it waits, and its old name can go to another: `lineage` says whose a request
+is, and `session` is what that lineage is called now, or was when it asked if it has ended. The log says who asked for which
+keys, and what each decision changed. Never the reason.
 """
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ from __future__ import annotations
 import json
 import secrets
 import sqlite3
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from threading import RLock
 from time import time
@@ -236,10 +239,18 @@ class SettingsDesk:
         reports: BrowserReports,
         log: Callable[[str], None],
         changed: Callable[[], None],
+        live: Callable[[], Mapping[str, str] | None],
+        process: str,
         clock: Callable[[], float] = time,
     ) -> None:
         self._entries, self._store, self._reports = entries, store, reports
         self._log, self._changed, self._clock = log, changed, clock
+        #: The live sessions by the id of their lineage. None when tmux cannot be read.
+        self._live = live
+        #: This process, as a page tells it from the next one, which holds no report of its browser.
+        self._process = process
+        #: Counts each start and each end of a decision's lines: odd while they run.
+        self._runs = 0
         #: One decision at a time: a value is compared and set with no other decision between.
         self._deciding = RLock()
 
@@ -260,29 +271,47 @@ class SettingsDesk:
             raise RequestRefused("invalid", "the query takes one `id` and nothing else")
         now = {setting.key: setting for setting in self.settings()}
         if "id" in asked:
-            held = self._store.get(asked["id"][0])
-            return {"request": self.wire(held, now) if held is not None else None}
-        return {"requests": [self.wire(held, now) for held in self._store.open()]}
+            return {"request": self._now(asked["id"][0], now)}
+        held_open = self._store.open()
+        live = (self._live() if held_open else None) or {}
+        return {"requests": [self.wire(held, now, live) for held in held_open], "process": self._process}
 
-    def open_rows(self) -> list[dict[str, Any]]:
-        """What `/snapshot` carries of the open requests. None while the database cannot be read: a pass never fails for it."""
+    def open_rows(self, rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        """What `/snapshot` carries of the open requests. None while the database cannot be read: a pass never fails for it.
+        `rows`: the pass's sessions."""
         try:
             held_open = self._store.open()
         except sqlite3.Error:
             return []
+        if not held_open:
+            return []
+        live = {
+            row["lineage"]["id"]: row["session"]
+            for row in rows
+            if row.get("live") and row.get("lineage") and not row.get("exited")
+        }
         return [
-            {"id": held.id, "session": held.session, "lines": len(held.lines), "created_at": held.created_at}
+            {
+                "id": held.id,
+                "session": live.get(held.lineage, held.session),
+                "lineage": held.lineage,
+                "lines": len(held.lines),
+                "created_at": held.created_at,
+            }
             for held in held_open
         ]
 
-    def wire(self, held: SettingsRequest, now: Mapping[str, Setting]) -> dict[str, Any]:
-        """`settings_request_schema`."""
+    def wire(
+        self, held: SettingsRequest, now: Mapping[str, Setting], live: Mapping[str, str], *, running: bool = False
+    ) -> dict[str, Any]:
+        """`settings_request_schema`. `running`: lines were being applied when `held` was read."""
         lines = [self._line(held, line, now.get(line.key)) for line in held.lines]
         due = any(line["outcome"] == "applied" and line["applies"] == RESTART and line["pending"] for line in lines)
-        settled = held.state != "open" and not any(line["outcome"] == "page" for line in lines)
+        applying = running and any(line["outcome"] == "unknown" and line["note"] is None for line in lines)
+        settled = held.state != "open" and not applying and not any(line["outcome"] == "page" for line in lines)
         return {
             "id": held.id,
-            "session": held.session,
+            "session": live.get(held.lineage, held.session),
             "lineage": held.lineage,
             "reason": held.reason,
             "state": held.state,
@@ -290,6 +319,7 @@ class SettingsDesk:
             "expires_at": held.expires_at,
             "closed_at": held.closed_at,
             "lines": lines,
+            "applying": applying,
             "settled": settled,
             "restart_due": due,
         }
@@ -348,7 +378,7 @@ class SettingsDesk:
         self._log(f"  settings: {asker.session} asks for {', '.join(line.key for line in lines)} ({made.id}); nothing changed")
         self._changed()
         now = {setting.key: setting for setting in settings}
-        return {"ok": True, "request": self.wire(made, now), "replaced": replaced, "note": NOTHING_CHANGED}
+        return {"ok": True, "request": self.wire(made, now, {}), "replaced": replaced, "note": NOTHING_CHANGED}
 
     @staticmethod
     def _asked(row: object, settings: list[Setting]) -> Line:
@@ -409,15 +439,17 @@ class SettingsDesk:
                     "other_browser", f"{elsewhere.key} is a setting of {where}: decide it there, or leave it out"
                 )
             claimed = tuple(replace(line, outcome="unknown" if line.key in accept else "declined") for line in held.lines)
-            if not self._store.close(request, "decided", claimed):
-                raise self._closed(request)
+            self._runs += 1
             try:
+                if not self._store.close(request, "decided", claimed):
+                    raise self._closed(request)
                 for line in held.lines:
                     if line.key in accept:
                         outcome, note = self._apply(line, headers)
                         self._store.settle(request, line.key, outcome, note)
                         self._say(held, line, outcome, note)
             finally:
+                self._runs += 1
                 self._changed()
         return {"ok": True, "request": self._now(request)}
 
@@ -485,9 +517,14 @@ class SettingsDesk:
         self._changed()
         return {"ok": True, "request": self._now(request)}
 
-    def _now(self, request: str) -> dict[str, Any] | None:
+    def _now(self, request: str, now: Mapping[str, Setting] | None = None) -> dict[str, Any] | None:
+        now = now if now is not None else {setting.key: setting for setting in self.settings()}
+        live = self._live() or {}
+        before = self._runs
         held = self._store.get(request)
-        return self.wire(held, {setting.key: setting for setting in self.settings()}) if held is not None else None
+        # An end between the two reads counts as running: the page then asks once more, and never keeps a half-done answer.
+        running = before % 2 == 1 or self._runs != before
+        return self.wire(held, now, live, running=running) if held is not None else None
 
     def _closed(self, request: str) -> RequestRefused:
         held = self._store.get(request)

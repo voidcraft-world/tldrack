@@ -421,7 +421,9 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
             reviews: reviews?.view(),
             votes: votes?.view(),
             settings_requests: settings_requests?.view(),
-            settings_asking: ingestor.last_snapshot()?.settings_requests?.map((request) => request.session),
+            settings_asking: Object.fromEntries(
+                (ingestor.last_snapshot()?.settings_requests ?? []).flatMap(({ lineage, id }) => (lineage ? [[lineage, id]] : []))
+            ),
             script_runner: review_counts?.runner_on(),
             for_you_rev: ingestor.last_snapshot()?.for_you_rev,
             playbooks_heard,

@@ -16,12 +16,15 @@
  * posts how each went. Before a press that accepts one, the browser's settings are reported again, so the bridge compares with
  * what is so now.
  *
- * NO ANSWER TO A PRESS means that nobody knows whether it landed, so the bridge is asked what became of that request, and a
- * decided one is carried on from there. The press itself is never sent twice; only a 403, where nothing was done, sends it
- * again with a new secret.
+ * NO ANSWER TO A PRESS means that nobody knows whether it landed. The card stays as it was pressed and the bridge is asked what
+ * became of that request, again and again until it says (`learn_fate`): through an outage, and past the moment where it still
+ * applies the lines. A decided one is carried on from there. One that reads open had not landed; should it be decided after
+ * all, it was this page's press, late (`in_doubt`). The press itself is never sent twice; only a 403, where nothing was done,
+ * sends it again with a new secret.
  *
  * THE REPORT of this browser's settings goes out at the start, when the operator comes back, when the bridge is a new process
- * (it holds them in memory), and once an hour, as it forgets them after a day. A change is found by comparing
+ * (it holds them in memory, and is then read after it has them, or a line of this browser would read as gone), and once an
+ * hour, as it forgets them after a day. One that failed goes out again after REPORT_REST_LOOKS. A change is found by comparing
  * (LOOK_MS), which needs nothing of the modules that write.
  * On a browser's first visit two pages can each make its id at the same moment, and the storage keeps one. So an id that this
  * page has not reported under is read again after CLIENT_SETTLE_MS, and an id that changed later is reported as a change.
@@ -60,13 +63,22 @@ export const OPEN_POLL_MS = 10_000;
 export const LOOK_MS = 2_000;
 export const REPORT_AGAIN_MS = 3_600_000;
 const CLIENT_SETTLE_MS = 300;
+/** Looks that pass after a report that failed: a bridge that is down is not asked every two seconds. */
+export const REPORT_REST_LOOKS = 5;
 const READ_TIMEOUT_MS = 6_000;
 /** An owner's save may wait for a process to end. */
 const DECIDE_TIMEOUT_MS = 90_000;
 /** The bridge waits five minutes for the page's word (`PAGE_SECONDS`). */
 const RESULT_WAITS_MS = [0, 1_000, 4_000, 15_000, 60_000];
+/** Between two questions after a press with no answer: the first ones, and every one after them. */
+const FATE_WAITS_MS = [1_000, 2_000, 5_000];
+const FATE_WAIT_MS = 10_000;
 
-const NO_ANSWER = 'The bridge did not answer. Nothing is known to have changed: press again.';
+const ASKING = 'The bridge did not answer. Asking it what became of your press.';
+const APPLYING = 'The bridge is still applying the lines.';
+const NOT_LANDED = 'Your press did not reach the bridge, and nothing changed: press again.';
+const OVER_BEFORE = 'This press changed nothing: the request was over before it.';
+const FORGOTTEN = 'The bridge no longer has this request, so nobody can say what became of your press.';
 const NOT_TOLD = 'The bridge did not hear how this browser’s lines went, so `tldrack settings status` cannot say.';
 
 /** One request as the card draws it. Plain data: it crosses to a framed rack. */
@@ -156,7 +168,7 @@ async function ask<T>(do_fetch: FetchImpl, url: string, schema: z.ZodType<T>, in
         const error = said.success ? said.data.error : `the bridge answered ${response.status} with nothing readable`;
         return { ok: false, status: response.status, error, body };
     } catch {
-        return { ok: false, status: 0, error: NO_ANSWER, body: null };
+        return { ok: false, status: 0, error: 'the bridge did not answer', body: null };
     }
 }
 
@@ -172,11 +184,16 @@ export function create_settings_requests_owner(deps: SettingsRequestsDeps): Sett
     const kept = new Map<string, SettingsRequest>();
     const pressing = new Map<string, 'accept' | 'dismiss'>();
     const problems = new Map<string, string>();
+    /** Pressed here with no answer, and open when asked. */
+    const in_doubt = new Map<string, 'accept' | 'dismiss'>();
+    /** Decided, and what this browser did with its lines is this page's word: the bridge may not have heard it. */
+    const own_word = new Set<string>();
+    let process = '';
+    /** This browser is being reported to a new process, which is read after that. */
+    let renewing = false;
     let told_key = '';
     /** This bridge has no such routes. */
     let absent = false;
-    /** The last read got no answer. */
-    let unanswered = false;
     let disposed = false;
     let turn = 0;
     let drawn = '';
@@ -218,35 +235,64 @@ export function create_settings_requests_owner(deps: SettingsRequestsDeps): Sett
 
     // ── reading ──
 
-    /** The bridge's list. One with a press on its way keeps its card until the answer says what became of it. */
+    /** The bridge's list. One with a press on its way, or whose press is in doubt, keeps its card until it is known what became
+     *  of it. */
     function take(requests: readonly SettingsRequest[]): void {
-        const pressed = open.filter(({ id }) => pressing.has(id) && !requests.some((request) => request.id === id));
-        open = [...requests, ...pressed];
+        const gone = open.filter(({ id }) => !requests.some((request) => request.id === id));
+        open = [...requests, ...gone.filter(({ id }) => pressing.has(id) || in_doubt.has(id))];
+        for (const { id } of gone) {
+            const pressed = in_doubt.get(id);
+            if (pressed) with_press(id, pressed, () => learn_fate(id, true));
+        }
     }
 
     async function read(): Promise<void> {
-        if (absent) return;
+        if (absent || renewing) return;
         const mine = ++turn;
         const reply = await ask(do_fetch, url(SETTINGS_REQUESTS_ROUTE), settings_requests_reply_schema, {
             signal: AbortSignal.timeout(READ_TIMEOUT_MS),
         });
         if (mine !== turn || disposed) return;
-        if (reply.ok) take(reply.data.requests);
-        else if (reply.status === 404) [absent, open] = [true, []];
-        // With no snapshot, this is how a bridge that was away is noticed: it may be a new one.
-        if (reply.ok && unanswered && !deps.told) void report(true);
-        unanswered = !reply.ok && reply.status === 0;
+        if (reply.ok) {
+            // With no snapshot, this is how a bridge that restarted is noticed.
+            const other = !deps.told && process !== '' && reply.data.process !== process;
+            process = reply.data.process ?? '';
+            if (other) return renewed();
+            take(reply.data.requests);
+        } else if (reply.status === 404) [absent, open] = [true, []];
+        show();
+        for (const { id } of [...kept.values()].filter(unfinished)) await read_kept(id);
+    }
+
+    function read_one(id: string): Promise<Reply<{ request: SettingsRequest | null }>> {
+        return ask(do_fetch, url(`${SETTINGS_REQUESTS_ROUTE}?id=${encodeURIComponent(id)}`), settings_request_reply_schema, {
+            signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+        });
+    }
+
+    /** Decided by another page, and drawn here before every line had run. */
+    const unfinished = (request: SettingsRequest): boolean => request.state === 'decided' && !request.settled && !own_word.has(request.id);
+
+    async function read_kept(id: string): Promise<void> {
+        const reply = await read_one(id);
+        const held = kept.get(id);
+        if (!reply.ok || !reply.data.request || !held || !unfinished(held)) return;
+        kept.set(id, reply.data.request);
         show();
     }
 
-    async function read_one(id: string): Promise<SettingsRequest | null> {
-        const reply = await ask(do_fetch, url(`${SETTINGS_REQUESTS_ROUTE}?id=${encodeURIComponent(id)}`), settings_request_reply_schema, {
-            signal: AbortSignal.timeout(READ_TIMEOUT_MS),
-        });
-        return reply.ok ? reply.data.request : null;
-    }
-
     // ── the operator's press ──
+
+    /** `work` with the card held as pressed. */
+    function with_press(id: string, kind: 'accept' | 'dismiss', work: () => Promise<void>): void {
+        if (pressing.has(id)) return;
+        pressing.set(id, kind);
+        void work().finally(() => {
+            pressing.delete(id);
+            show();
+            void read();
+        });
+    }
 
     async function decide(id: string, body: SettingsDecide, with_browser: boolean): Promise<void> {
         turn += 1; // a read already out is from before the press
@@ -256,16 +302,49 @@ export function create_settings_requests_owner(deps: SettingsRequestsDeps): Sett
         const reply = await operator_post(SETTINGS_DECIDE_ROUTE, body, settings_moved_reply_schema, DECIDE_TIMEOUT_MS);
         if (reply.ok) return settle(reply.data.request);
         const refusal = settings_refusal_schema.safeParse(reply.body);
-        const over = refusal.success && refusal.data.code === 'not_open';
-        const now = over || reply.status === 0 ? await read_one(id) : null;
-        // It landed and the answer was lost, or it had been over before the press.
-        if (now?.state === 'decided' && !over) return settle(now);
-        if (now && now.state !== 'open') kept.set(id, now);
-        problems.set(id, over ? 'This press changed nothing: the request was over before it.' : reply.error);
+        // It was over: by this page's earlier press, if that one is in doubt, and otherwise before any press here.
+        if (refusal.success && refusal.data.code === 'not_open') return learn_fate(id, in_doubt.has(id));
+        // An answer that cannot be read, or that broke off in the bridge, leaves the same doubt as none.
+        if (reply.status === 0 || reply.status >= 500 || (reply.status >= 200 && reply.status < 300)) {
+            in_doubt.set(id, 'accept' in body ? 'accept' : 'dismiss');
+            return learn_fate(id, true);
+        }
+        problems.set(id, reply.error);
+    }
+
+    /** Ask what became of a request until the bridge says. `ours`: a decision on it is this page's press. */
+    async function learn_fate(id: string, ours: boolean): Promise<void> {
+        for (let asked = 0; !disposed; asked += 1) {
+            const reply = await read_one(id);
+            const now = reply.ok ? reply.data.request : null;
+            if (reply.ok && !now?.applying) return conclude(id, now, ours);
+            if (!reply.ok && reply.status === 404) return conclude(id, null, ours);
+            problems.set(id, reply.ok ? APPLYING : ASKING);
+            show();
+            await wait(FATE_WAITS_MS[asked] ?? FATE_WAIT_MS);
+        }
+    }
+
+    function conclude(id: string, now: SettingsRequest | null, ours: boolean): void {
+        if (now?.state === 'open') {
+            problems.set(id, NOT_LANDED);
+            return;
+        }
+        in_doubt.delete(id);
+        if (now && ours && (now.state === 'decided' || now.state === 'dismissed')) return settle(now);
+        problems.set(id, now ? OVER_BEFORE : FORGOTTEN);
+        const held = open.find((request) => request.id === id);
+        if (now) kept.set(id, now);
+        else if (held) {
+            const lines = held.lines.map((line) => ({ ...line, outcome: 'unknown' as const }));
+            kept.set(id, { ...held, state: 'decided', settled: true, lines });
+        }
     }
 
     /** A decided request, drawn; and this browser's lines of it, applied. */
-    async function settle(request: SettingsRequest): Promise<void> {
+    function settle(request: SettingsRequest): void {
+        in_doubt.delete(request.id);
+        problems.delete(request.id);
         if (request.state === 'dismissed') {
             open = open.filter((held) => held.id !== request.id);
             return;
@@ -278,6 +357,7 @@ export function create_settings_requests_owner(deps: SettingsRequestsDeps): Sett
         const went = browser.apply(mine.map((line) => ({ key: bare(line.key), seen: line.seen, asked: line.asked })));
         const results = went.map(({ key, ok, note }) => ({ key: BROWSER_PREFIX + key, ok, note }));
         // Drawn now, whatever the bridge hears of it.
+        own_word.add(request.id);
         kept.set(request.id, {
             ...request,
             lines: request.lines.map((line) => {
@@ -285,30 +365,48 @@ export function create_settings_requests_owner(deps: SettingsRequestsDeps): Sett
                 return said ? { ...line, outcome: said.ok ? 'applied' : 'failed', note: said.note } : line;
             }),
         });
-        show();
+        void tell({ op: 'results', id: request.id, client, results });
+    }
+
+    /** Tell the bridge how this browser's lines went. The press is over by then: CLOSE works, and the telling goes on. */
+    async function tell(body: { op: 'results'; id: string; client: string; results: LineResult[] }): Promise<void> {
+        const { id, results } = body;
+        const heard = (request: SettingsRequest): void => {
+            void report(true);
+            // An answer that came after CLOSE does not bring the card back.
+            if (!kept.has(id)) return;
+            own_word.delete(id);
+            problems.delete(id);
+            kept.set(id, request);
+            show();
+        };
         for (const pause of RESULT_WAITS_MS) {
             if (pause) await wait(pause);
-            const body = { op: 'results', id: request.id, client, results };
+            if (disposed) return;
             const reply = await operator_post(SETTINGS_BROWSER_ROUTE, body, settings_moved_reply_schema);
-            if (reply.ok) {
-                // An answer that came after CLOSE does not bring the card back.
-                if (kept.has(request.id)) kept.set(request.id, reply.data.request);
-                void report(true);
-                return;
+            if (reply.ok) return heard(reply.data.request);
+            if (reply.status > 0) {
+                // It said no, and will again. If only the answer to an earlier telling was lost, it knows already.
+                const now = await read_one(id);
+                const request = now.ok ? now.data.request : null;
+                const known = (key: string): boolean =>
+                    request?.lines.some((line) => line.key === key && (line.outcome === 'applied' || line.outcome === 'failed')) === true;
+                if (request && results.every(({ key }) => known(key))) return heard(request);
+                break;
             }
-            if (reply.status > 0) break; // it said no, and will again
-            problems.set(request.id, NOT_TOLD);
+            if (kept.has(id)) problems.set(id, NOT_TOLD);
             show();
         }
-        if (kept.has(request.id)) problems.set(request.id, NOT_TOLD);
+        if (kept.has(id)) problems.set(id, NOT_TOLD);
+        show();
     }
 
     function press(wanted: SettingsPress): void {
         const { id } = wanted;
-        if (pressing.has(id)) return;
         if ('close' in wanted) {
             if (!kept.delete(id)) return;
             problems.delete(id);
+            own_word.delete(id);
             open = open.filter((held) => held.id !== id);
             show();
             return;
@@ -318,12 +416,7 @@ export function create_settings_requests_owner(deps: SettingsRequestsDeps): Sett
         const client = browser.client();
         const accepts_mine = 'accept' in wanted && held.lines.some((line) => line.scope === 'browser' && wanted.accept.includes(line.key));
         const body: SettingsDecide = accepts_mine && client !== null ? { ...wanted, client } : wanted;
-        pressing.set(id, 'accept' in wanted ? 'accept' : 'dismiss');
-        void decide(id, body, accepts_mine).finally(() => {
-            pressing.delete(id);
-            show();
-            void read();
-        });
+        with_press(id, 'accept' in wanted ? 'accept' : 'dismiss', () => decide(id, body, accepts_mine));
     }
 
     // ── this browser's report ──
@@ -331,6 +424,8 @@ export function create_settings_requests_owner(deps: SettingsRequestsDeps): Sett
     let reported = '';
     let reported_by: string | null = null;
     let reported_at = 0;
+    /** Looks to let pass. */
+    let resting = 0;
     /** A report that is out: the next one goes after it, so the bridge never keeps the older of two. */
     let reporting: Promise<void> = Promise.resolve();
 
@@ -342,18 +437,24 @@ export function create_settings_requests_owner(deps: SettingsRequestsDeps): Sett
             const settings = browser.report();
             const said = JSON.stringify([client, settings]);
             if (!again && said === reported && Date.now() - reported_at < REPORT_AGAIN_MS) return;
-            [reported, reported_at, reported_by] = [said, Date.now(), client];
             const body = { op: 'report', client, device: browser.device(), settings };
             const reply = await operator_post(SETTINGS_BROWSER_ROUTE, body, z.object({ ok: z.literal(true) }));
             if (!reply.ok && reply.status === 404) absent = true;
+            // A refusal of what it holds would be the same again. Anything else may pass.
+            const over = reply.ok || (reply.status >= 400 && reply.status < 500 && reply.status !== 403);
+            [reported, reported_at, reported_by] = over ? [said, Date.now(), client] : ['', 0, reported_by];
+            resting = over ? 0 : REPORT_REST_LOOKS;
         });
         return reporting;
     }
 
     // ── time ──
 
-    const look = setInterval(() => void (visible() && report(false)), LOOK_MS);
-    const wanted = (): boolean => !deps.told || told_key !== '' || open.length > 0;
+    const look = setInterval(() => {
+        if (resting > 0) resting -= 1;
+        else if (visible()) void report(false);
+    }, LOOK_MS);
+    const wanted = (): boolean => !deps.told || told_key !== '' || open.length > 0 || [...kept.values()].some(unfinished);
     const poll = setInterval(() => void (visible() && wanted() && read()), OPEN_POLL_MS);
     // Coming back reads and reports at once: the other half of resting while hidden (`page-return.ts` owns why).
     const stop_return = watch_page_return((how) => {
@@ -363,6 +464,17 @@ export function create_settings_requests_owner(deps: SettingsRequestsDeps): Sett
     });
     void report(true);
     if (!deps.told) void read();
+
+    async function renewed(): Promise<void> {
+        absent = false;
+        // It holds a new secret too, and a report under the old one is a refusal in the console for nothing.
+        decision_secret_cache(url, do_fetch).invalidate();
+        turn += 1; // a read already out says that this browser's lines are gone
+        renewing = true;
+        await report(true);
+        renewing = false;
+        await read();
+    }
 
     return {
         view,
@@ -381,13 +493,7 @@ export function create_settings_requests_owner(deps: SettingsRequestsDeps): Sett
             const asked = parse_press(value);
             if (asked) press(asked);
         },
-        renewed: () => {
-            absent = false;
-            // It holds a new secret too, and a report under the old one is a refusal in the console for nothing.
-            decision_secret_cache(url, do_fetch).invalidate();
-            void report(true);
-            void read();
-        },
+        renewed: () => void renewed(),
         dispose: () => {
             disposed = true;
             turn += 1;

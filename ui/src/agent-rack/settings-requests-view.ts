@@ -41,9 +41,16 @@ export interface CardRow {
     state: { label: string; text: string; tone: Tone } | null;
 }
 
+export interface SessionName {
+    session: string;
+    /** What the rack calls it, beside its name. */
+    title: string | null;
+}
+
 export interface RequestCard {
     id: string;
     session: string;
+    session_title: string | null;
     reason: string;
     title: string;
     rows: CardRow[];
@@ -131,12 +138,13 @@ function card_title({ request }: ShownRequest): string {
     return `Over, nothing changed · ${TITLES[request.state]}`;
 }
 
-/** `touched`: the ticks the operator set or cleared, by key. */
+/** `touched`: the ticks the operator set or cleared, by key. `asker`: what the session that asked is called now, if it is live. */
 export function request_card(
     shown: ShownRequest,
     client: string | null,
     first: ReadonlySet<string>,
-    touched: ReadonlyMap<string, boolean> = new Map()
+    touched: ReadonlyMap<string, boolean> = new Map(),
+    asker?: SessionName
 ): RequestCard {
     const { request, pressing, problem } = shown;
     const over = request.state !== 'open';
@@ -169,7 +177,8 @@ export function request_card(
     const keys = rows.filter((row) => (ticks ? row.ticked : row.can)).map((row) => row.key);
     return {
         id: request.id,
-        session: request.session,
+        session: asker?.session ?? request.session,
+        session_title: asker?.title ?? null,
         reason: request.reason,
         title: card_title(shown),
         rows,

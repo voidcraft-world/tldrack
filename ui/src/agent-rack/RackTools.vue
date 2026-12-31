@@ -58,7 +58,10 @@ const requests = computed(() => {
         const decisions = run ? open_decisions(run) : [];
         const reason = decisions.length ? 'Decision' : request_reason(s, data.task_groups);
         if (!reason) return [];
-        return [{ s, reason, key: JSON.stringify([identity(s), reason, s.message, decisions, s.open_work, s.work_done]) }];
+        // A settings request is one ask by its id, and hides nothing else that the session waits for.
+        const beside = s.asks_settings ? request_reason({ ...s, asks_settings: undefined }, data.task_groups) : null;
+        const ask = [identity(s), reason, s.message, decisions, s.open_work, s.work_done, s.asks_settings, beside];
+        return [{ s, reason, key: JSON.stringify(ask) }];
     });
 });
 // Reviewed is local to this window and this outstanding ask. No acknowledgement is sent to the agent.

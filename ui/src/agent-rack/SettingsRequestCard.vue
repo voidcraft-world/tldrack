@@ -6,8 +6,8 @@
  * `settings-requests-client.ts`. This file owns no transport: it emits a `SettingsPress` as JSON.
  *
  * A PRESS NEVER LANDS ON WHAT CHANGED UNDER THE FINGER. All cards are one component because of that. When anything drawn here
- * changes by itself (a request arrives, goes, is replaced, or a line of it moves), no button here takes a press for
- * `SETTLE_MS`. A tick is the operator's own change and holds nothing. The bridge is the second guard: it refuses an id that is
+ * changes by itself (a request arrives, goes, is replaced, or a line of it moves), no button and no tick here takes a press for
+ * `SETTLE_MS`. A tick is the operator's own change and starts no such hold. The bridge is the second guard: it refuses an id that is
  * not open any more, and leaves alone a line whose value is not the one the card showed.
  *
  * `aria-disabled`, never `disabled`, on what is only held for a moment: a disabled button drops the keyboard's focus.
@@ -18,7 +18,7 @@ import './rack-card.css';
 import BridgeSentence from '../settings/BridgeSentence.vue';
 import SettingRow from '../settings/SettingRow.vue';
 import { settings_press, type SettingsPress, type SettingsRequestsView } from './settings-requests-client.ts';
-import { card_words, first_ticks, request_card, type RequestCard } from './settings-requests-view.ts';
+import { card_words, first_ticks, request_card, type CardRow, type RequestCard, type SessionName } from './settings-requests-view.ts';
 
 const SETTLE_MS = 700;
 
@@ -26,8 +26,8 @@ const props = defineProps<{
     view: SettingsRequestsView;
     /** Where a restart is pressed: the Settings page's PLUGINS. */
     restart_href: string;
-    /** What the rack calls a session, beside its name. */
-    names?: Readonly<Record<string, string>>;
+    /** What the live sessions are called now, by the id of their lineage: a name can change, and go to another session. */
+    names?: Readonly<Record<string, SessionName>>;
     disabled?: boolean;
 }>();
 const emit = defineEmits<{ press: [value: string] }>();
@@ -42,7 +42,7 @@ const cards = computed(() =>
         const { id } = shown.request;
         let ticks = first.get(id);
         if (!ticks) first.set(id, (ticks = first_ticks(shown, props.view.client)));
-        return request_card(shown, props.view.client, ticks, touched.value.get(id));
+        return request_card(shown, props.view.client, ticks, touched.value.get(id), props.names?.[shown.request.lineage]);
     })
 );
 /** Every word that is drawn, less the ticks: what the operator would have to read again. */
@@ -83,9 +83,14 @@ function press(card: RequestCard, wanted: SettingsPress): void {
 function accept(card: RequestCard): void {
     if (card.accept?.keys.length) press(card, { id: card.id, accept: card.accept.keys });
 }
-function tick(card: RequestCard, key: string, event: Event): void {
+function tick(card: RequestCard, { key, ticked }: CardRow, event: Event): void {
+    const box = event.target as HTMLInputElement;
+    if (held(card)) {
+        box.checked = ticked; // meant for what stood here a moment ago
+        return;
+    }
     const next = new Map(touched.value);
-    next.set(card.id, new Map(next.get(card.id)).set(key, (event.target as HTMLInputElement).checked));
+    next.set(card.id, new Map(next.get(card.id)).set(key, box.checked));
     touched.value = next;
 }
 const row_id = (card: RequestCard, key: string): string => `settings-request-${card.id}-${key.replace(/[^\w-]/g, '-')}`;
@@ -108,7 +113,7 @@ function toggle(id: string): void {
             <header class="asks__head">
                 <strong>{{ card.title }}</strong>
                 <span class="asks__who">
-                    <code>{{ card.session }}</code><template v-if="names?.[card.session]"> · {{ names[card.session] }}</template>
+                    <code>{{ card.session }}</code><template v-if="card.session_title"> · {{ card.session_title }}</template>
                 </span>
             </header>
             <p v-if="card.reason" class="asks__reason">
@@ -135,9 +140,10 @@ function toggle(id: string): void {
                             type="checkbox"
                             :checked="row.ticked"
                             :disabled="disabled || !row.can || card.pressing !== null"
+                            :aria-disabled="held(card)"
                             :aria-label="row.name"
                             :aria-describedby="`${row_id(card, row.key)}-text`"
-                            @change="tick(card, row.key, $event)"
+                            @change="tick(card, row, $event)"
                         />
                     </label>
                     <template v-if="row.chips.length || row.cost || row.state" #under>

@@ -17,7 +17,7 @@
     "for_you_rev": "with rack.sqlite, the revision of the operator checklist and the local day",
     "closed": "when a recent close could be reopened (closed_sessions.py); omitted at 0",
     "next_step": "when the next-step suggester's mode is not `off` (next_step.py)",
-    "settings_requests": "while a session's request to change settings waits for the operator (settings_requests.py): id, session, count of lines and time"
+    "settings_requests": "while a session's request to change settings waits for the operator (settings_requests.py): id, session, lineage, count of lines and time"
   },
   "bridge": {
     "name": "always",

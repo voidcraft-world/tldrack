@@ -3,6 +3,7 @@ import { describe, test } from 'node:test';
 
 import type { SettingsRequest, SettingsRequestLine } from '@tldrack/schemas/settings.ts';
 
+import { build_rack_payload } from '../../src/engine/terminal/rack-view.ts';
 import type { ShownRequest } from '../../src/agent-rack/settings-requests-client.ts';
 import { card_words, first_ticks, request_card, type RequestCard } from '../../src/agent-rack/settings-requests-view.ts';
 
@@ -51,6 +52,18 @@ function shown(lines: SettingsRequestLine[], over: Partial<SettingsRequest> = {}
 /** The card as it first appears. */
 const card_of = (request: ShownRequest, touched?: Map<string, boolean>): RequestCard =>
     request_card(request, HERE, first_ticks(request, HERE), touched);
+
+describe('the session that asks', () => {
+    const rows = [
+        { session: 'billing', state: 'free', live: true, lineage: { id: 'l1' } },
+        { session: 'vc-3', state: 'free', live: true, lineage: { id: 'l2' } },
+        { session: 'a-shell', state: 'free', live: true },
+    ];
+    test('is marked by its lineage: a rename keeps the mark, and a session that took the name has none', () => {
+        const { sessions } = build_rack_payload({ rows: rows as never, focused: null, reachable: true, max_sessions: 9, settings_asking: { l1: 'r1' } });
+        assert.deepEqual(sessions.map(({ session, asks_settings }) => [session, asks_settings]), [['billing', 'r1'], ['vc-3', undefined], ['a-shell', undefined]]);
+    });
+});
 
 describe('one change', () => {
     test('is one button that names it, with no tick', () => {

@@ -904,8 +904,9 @@ export interface RackViewInput extends Pick<
 > {
     /** Already dead-filtered by the ingestor — see divergence 4. */
     rows: PortSnapshotRow[];
-    /** The sessions whose request to change settings is open (`PortSnapshot.settings_requests`). */
-    settings_asking?: readonly string[];
+    /** The open requests to change settings (`PortSnapshot.settings_requests`): lineage of the asker → id. By lineage, as a name
+     *  can change and go to another session. */
+    settings_asking?: Readonly<Record<string, string>>;
     /** Every non-main worktree (`WorktreeState.worktree_trees`); omit where no
      *  plugin listed them. Joined onto each session as its island here. */
     islands?: readonly WorktreeIsland[];
@@ -1157,7 +1158,10 @@ function with_island_of(session: RackSession, island_of: ReturnType<typeof islan
 export function build_rack_payload(input: RackViewInput): RackPayload {
     const island_of = island_lookup(input.islands);
     const sessions = input.rows.map((row) => with_island_of(to_rack_session(row, input.profiles, input.services), island_of));
-    for (const session of sessions) if (session.live && input.settings_asking?.includes(session.session)) session.asks_settings = true;
+    for (const session of sessions) {
+        const asks = session.live && session.lineage ? input.settings_asking?.[session.lineage.id] : undefined;
+        if (asks) session.asks_settings = asks;
+    }
     const payload: RackPayload = {
         launch_cwd: true,
         sessions,

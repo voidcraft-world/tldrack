@@ -111,7 +111,7 @@ def test_another_site_reads_and_asks_nothing(bridge):
         ("POST", "/settings/withdraw", {"id": "S-1"}),
     ):
         assert bridge.call(method, path, sent, "rs-dev-d", headers=evil)[0] == 403, path
-    assert bridge.call("GET", "/settings/requests") == (200, {"requests": []})
+    assert bridge.call("GET", "/settings/requests")[1]["requests"] == []
 
 
 def test_the_pane_is_who_asks(bridge):
@@ -248,7 +248,7 @@ def test_the_snapshot_names_the_open_requests_and_nothing_of_the_reason(bridge):
     _status, asked = bridge.ask(next_step="shadow")
     (row,) = bridge.call("GET", "/snapshot")[1]["settings_requests"]
     assert (row["id"], row["session"], row["lines"]) == (asked["request"]["id"], "rs-dev-d", 1)
-    assert set(row) == {"id", "session", "lines", "created_at"}
+    assert set(row) == {"id", "session", "lineage", "lines", "created_at"}
     bridge.call("POST", "/settings/decide", {"id": row["id"], "dismiss": True}, headers=DEV_OPERATOR)
     assert "settings_requests" not in bridge.call("GET", "/snapshot")[1]
 

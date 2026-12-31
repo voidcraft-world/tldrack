@@ -134,7 +134,7 @@ export function fold_asks(rows: readonly RackRow[], groups: readonly TaskGroup[]
     return (row) =>
         row_asks(row, groups) &&
         (row.state === 'attention' ||
-            row.asks_settings === true ||
+            row.asks_settings !== undefined ||
             worker_blocked(row, groups) ||
             !row.ancestors?.some((id) => coordinators.has(id)));
 }
