@@ -115,14 +115,14 @@ def test_wait_returns_when_the_operator_has_decided_also_past_a_restart(bridge, 
             raise BridgeUnreachable("it restarts")
         return real(*args, **kwargs)
 
-    def nap(_seconds):
+    def nap():
         naps.append(1)
         assert len(naps) < 5
         if len(naps) == 2:
             assert bridge.decide(held, "next_step")[0] == 200
 
     monkeypatch.setattr(settings_cli, "call", flaky)
-    monkeypatch.setattr(settings_cli.time, "sleep", nap)
+    monkeypatch.setattr(settings_cli, "_nap", nap)
     result = run(bridge, "wait", held)
     assert result.exit_code == 0 and len(naps) == 2 and not down
     assert "next_step: off → shadow: applied" in result.stdout and "shelf.votes: off → on: not accepted" in result.stdout
