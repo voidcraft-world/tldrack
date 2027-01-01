@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { DECISIONS_PAGE, DIAGRAM_PAGE, EVALS_PAGE, OFFICE_PAGE, PLANS_PAGE, PLAYBOOKS_PAGE, RACK_PAGE, REVIEW_PAGE, SETTINGS_PAGE, STATS_PAGE, TRAINING_PAGE } from '../../src/config/pages.ts';
+import { DECISIONS_PAGE, DIAGRAM_PAGE, EVALS_PAGE, OFFICE_PAGE, PLANS_PAGE, PLAYBOOKS_PAGE, RACK_PAGE, REVIEW_PAGE, SETTINGS_PAGE, STATS_PAGE, CODE_MAP_PAGE, TRAINING_PAGE } from '../../src/config/pages.ts';
 import { DEFAULT_TAB, SETTINGS_TABS, matching_tabs, page_links, tab_for_key, tab_from_hash, tab_hash } from '../../src/settings/settings-tabs.ts';
 
 test('the page has its ten sections, in order, and opens on the first', () => {
@@ -49,7 +49,7 @@ test('search matches keywords and arrow keys stay within visible sections', () =
 
 test('the other pages are resolved beside this one, wherever it was served from', () => {
     const at_root = page_links(`http://127.0.0.1:7682/${SETTINGS_PAGE}#features`);
-    const pages = [RACK_PAGE, OFFICE_PAGE, REVIEW_PAGE, DIAGRAM_PAGE, EVALS_PAGE, TRAINING_PAGE, PLANS_PAGE, PLAYBOOKS_PAGE, DECISIONS_PAGE, STATS_PAGE];
+    const pages = [RACK_PAGE, OFFICE_PAGE, REVIEW_PAGE, DIAGRAM_PAGE, EVALS_PAGE, TRAINING_PAGE, PLANS_PAGE, PLAYBOOKS_PAGE, DECISIONS_PAGE, STATS_PAGE, CODE_MAP_PAGE];
     assert.deepEqual(
         at_root.map((link) => link.href),
         pages.map((page) => `http://127.0.0.1:7682/${page}`),

@@ -1,4 +1,5 @@
 {
+  "code_map": 73162,
   "decisions": 88351,
   "diagram": 138918,
   "evals": 95941,
@@ -11,6 +12,6 @@
   "review": 130466,
   "settings": 99011,
   "stats": 75374,
-  "total": 2262614,
+  "total": 2279303,
   "training": 111427
 }

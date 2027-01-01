@@ -78,6 +78,8 @@ const CardList = defineAsyncComponent(() => import('./CardList.vue'));
 const LinkInspector = defineAsyncComponent(() => import('./LinkInspector.vue'));
 const inspecting = ref(false);
 const GoalMatrix = defineAsyncComponent(() => import('./GoalMatrix.vue'));
+const FeatureTimeline = defineAsyncComponent(() => import('./FeatureTimeline.vue'));
+const timeline_open = ref(false);
 const DecisionTree = defineAsyncComponent(() => import('./DecisionTree.vue'));
 
 type Failure = 'disabled' | 'offline' | 'removed';
@@ -301,6 +303,7 @@ function back(): void {
 }
 
 function reset_details(reloading?: MapAddress | null): void {
+    timeline_open.value = false;
     // Across a hidden tab keep only opaque ids. Both the selection and the path
     // have to pass their own fresh read before the event can be shown again.
     if (trace.value && history.state?.trace && reloading && !reloading.reading && same_selection(trace.value.selection, reloading)) {
@@ -698,6 +701,14 @@ onUnmounted(() => {
                         @failed="fail"
                     />
                     <button v-else-if="!trace && !status" @click="show_recap">Open project recap</button>
+                    <button v-if="!trace && !status" @click="timeline_open = true">Feature timeline</button>
+                    <FeatureTimeline
+                        v-if="timeline_open"
+                        :project="address.project"
+                        :known_at="address.known_at"
+                        @close="timeline_open = false"
+                        @failed="fail"
+                    />
                     <section aria-label="Indexed runs">
                         <button
                             ref="fold"

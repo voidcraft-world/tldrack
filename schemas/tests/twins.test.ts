@@ -24,6 +24,7 @@ import { PLAN_ASK_ABOUT_MAX, PLAN_ID, PLAN_KEY } from '../src/plan.ts';
 import { ENV_PREFIX, LEASE_SCHEDULED_ENV, LEGACY_ENV_PREFIX } from '../src/resource-lease.ts';
 import * as playbooks from '../src/playbooks.ts';
 import * as map_digest from '../src/map-digest.ts';
+import * as map_timeline from '../src/map-timeline.ts';
 import * as map_direction from '../src/map-direction.ts';
 import * as map_features from '../src/map-features.ts';
 import * as map_cases from '../src/map-cases.ts';
@@ -785,6 +786,19 @@ describe('the Python twins', () => {
       ReturnReply: map_return.map_return_reply_schema,
       MovedReply: map_return.map_moved_reply_schema,
       Current: map_return.map_return_current_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+  });
+
+  it('feature timeline fields and caller match the bridge', () => {
+    const wire = python('bridge/tldrack/project_map/timeline.py');
+    assert.deepEqual(table(wire, 'MAP_TIMELINE_OPS'), map_timeline.MAP_TIMELINE_OPS);
+    assert.equal(pattern(wire, 'MAP_FILE_ID_RE'), map_timeline.MAP_FILE_ID_RE.source);
+    const shapes = {
+      TimelineRequest: map_timeline.map_timeline_request_schema,
+      DatedFile: map_timeline.map_dated_file_schema,
+      Moment: map_timeline.map_moment_schema,
+      TimelineReply: map_timeline.map_timeline_reply_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
   });

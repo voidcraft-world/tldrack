@@ -15,6 +15,7 @@ import {
     RACK_PAGE,
     REVIEW_PAGE,
     STATS_PAGE,
+    CODE_MAP_PAGE,
     TRAINING_PAGE,
 } from '../config/pages.ts';
 
@@ -52,7 +53,7 @@ export const SETTINGS_TABS = [
         id: 'help',
         label: 'Help & tools',
         group: 'System',
-        title: 'How the rack works, diagram, review, office, evals, training, plans, playbooks, decisions, stats and keyboard shortcuts',
+        title: 'How the rack works, diagram, review, office, evals, training, plans, playbooks, decisions, stats, lines of code and keyboard shortcuts',
     },
 ] as const;
 
@@ -123,6 +124,7 @@ export function page_links(page_href: string): PageLink[] {
         { label: 'Playbooks', title: 'The procedures you repeat (experimental, off by default)', page: PLAYBOOKS_PAGE },
         { label: 'Decisions', title: 'Review and answer pending decisions from leads', page: DECISIONS_PAGE },
         { label: 'Stats', title: 'What TLDRack itself uses: model calls, Laya calls, CPU and memory', page: STATS_PAGE },
+        { label: 'Code', title: 'Your repositories drawn by lines of code', page: CODE_MAP_PAGE },
     ];
     try {
         return pages.map(({ page, ...link }) => ({ ...link, href: new URL(page, page_href).href }));
