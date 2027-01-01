@@ -406,6 +406,8 @@ class Bridge:
     # `(run, step)` → the lessons that step's brief shows, `{id, cue, lesson}` (lessons/assign.py `shown`). For the worker's
     # brief alone: that module owns why no lead may hear of them. A bridge with no lesson store has none.
     lessons_for: Callable[[str, str], list] = lambda run, step: []
+    # Only the worker's own pane, on demand. project_map/brief.py owns the lookup and its receipt.
+    shown_context: Callable[[Mapping, Mapping, int], str] | None = None
     result_hint: Callable[[Mapping, str], str | None] = lambda run, kind: None
     # `(session, pane id)` of the pane whose Claude parked this conversation into its background host, or None
     # (agent_index.py § A PARKED CONVERSATION). A bridge built without it (a test) knows no park.
@@ -3481,11 +3483,19 @@ class LeadService:
         return sum(1 for s in steps if self._worker_row(s, live) is not None or s["state"] == "spawning")
 
     def verb_brief(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
-        _, run, step = self._worker(caller, self._live())
+        worker, run, step = self._worker(caller, self._live())
         found = self.bridge.plan_for_path(run.get("plan_path"))
         notes = plan_link.notes_to_add(step, step["brief"], found["plan"] if found else None)
         resolved = self.inbox.resolved_rows(run["id"])
-        return 200, {"ok": True, "text": brief.brief_text(run, step, resolved, notes, self._lessons_for(run, step))}
+        context = None
+        if (
+            self.bridge.shown_context
+            and caller.pane == worker["session"]
+            and step.get("worker_lineage") == self._identity(worker)
+        ):
+            context = functools.partial(self.bridge.shown_context, worker, step)
+        text = brief.brief_text(run, step, resolved, notes, self._lessons_for(run, step), context)
+        return 200, {"ok": True, "text": text}
 
     def _lessons_for(self, run: Mapping, step: Mapping) -> list:
         """The step's lessons, or none when they cannot be read: a fault there never costs a worker its brief."""
