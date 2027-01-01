@@ -46,6 +46,8 @@ Who owns what here:
   still holds. `proposal_routes.py`: its ops, for the operator alone, and the Python twin of `schemas/src/map-proposals.ts`.
 - `handoff.py`: how an approved text gets to its plan step: what the operator is shown, what the CLI is given and what holds at the write.
   The Python twin of `schemas/src/map-handoff.ts`.
+- `followup.py`: what came of an approved text, beside the question that it was for, and what is still open. It keeps nothing.
+  `followup_routes.py`: its op, for the operator alone, and the Python twin of `schemas/src/map-followup.ts`.
 - `ideas.py`: an idea that the operator or a session keeps, and each decision about it.
 - `ops.py`: what an op is. `enrollment.py`, `reads.py` and `idea_routes.py`: the ops there are.
 - `cards.py`: what a turn says came of its own work, and how that is kept. `card_routes.py`: who may say it, and how one is read. The

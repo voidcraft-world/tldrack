@@ -73,7 +73,7 @@ MAP_PROPOSAL_BROKEN = ("superseded", "goal", "question", "evidence", "access", "
 
 #: Ids that name a thing of this rack alone, and the marks of a line that the rack types.
 _TRACKING = re.compile(
-    r"\b(?:prj|src|result|decision|idea|edge|goal|case|feature|proposal|entry|file|audit|review|f)-[0-9a-f]{12}(?:[0-9a-f]{4})?\b"
+    r"\b(?:prj|src|result|decision|idea|edge|goal|case|feature|proposal|question|entry|file|audit|review|f)-[0-9a-f]{12}(?:[0-9a-f]{4})?\b"
     r"|\bsha256:[0-9a-f]{8,}|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[DLP]-[0-9a-f]{8}\b"
     rf"|(?:{'|'.join(map(re.escape, RACK_TAGS))})\b",
     re.IGNORECASE,

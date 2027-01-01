@@ -183,6 +183,7 @@ class Rack(Ideas):
             {"op": "cases_at", **of},
             {"op": "revisits", **of},
             {"op": "proposals", **of},
+            {"op": "trace_followup", **of},
             {"op": "show_note", **of, "proposal": "proposal-" + "0" * 12},
             {"op": "take_note", "ref": "sha256:" + "0" * 64},
         ]

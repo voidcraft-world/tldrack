@@ -23,7 +23,8 @@ test('operator presses send only the inspected key and last event and never the 
     });
     assert.deepEqual(await inspect_links(project, record, false, signal), reply);
     assert.equal(await correct_link(project, record, row, 'reject', signal), 2);
-    assert.equal(await correct_link(project, record, { ...row, standing: 'rejected', event: 2 }, 'undo', signal), 3);
+    const rejected = { ...row, standing: 'rejected', event: 2 };
+    assert.equal(await correct_link(project, record, rejected, 'undo', signal), 3);
     for (const call of sent.slice(1)) assert.equal(new Headers(call.headers).get(DECISION_SECRET_HEADER), 'a'.repeat(32));
     const [reject, undo] = sent.slice(2).map(({ body }) => map_correction_schema.parse(JSON.parse(String(body))));
     assert.equal(reject!.link, row.link);
