@@ -396,6 +396,9 @@ Run `python3 scripts/verify.py --list` to inspect the commands without running t
 | `python3 scripts/verify.py --tests` | Unit tests. Add `--project ui`, `--project bridge` or `--project .` for one project or the root |
 | `python3 scripts/verify.py --fix` | Write safe Ruff fixes and format Python and UI source, then run lint. Review the diff |
 
+A worker's `tldrack lead ready` runs `--source` first and is refused once for a commit that fails it
+(`.claude/hooks/ready_gate.py` owns when and why).
+
 Independent checks run two at a time. Use `--jobs 1` to serialize them and `--verbose` for successful output.
 The summary sorts failures first. Use `--details` for each scanner location and symbol.
 Knip counts files separately from exported values and types. The default diagnostics keep
