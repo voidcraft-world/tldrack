@@ -139,6 +139,14 @@ test('return to the evidence without moving the review cutoff or starting work',
     await recap.getByText(new RegExp('Changes since review · r' + cutoff + ' →')).waitFor();
     await recap.getByText(/Wax/).first().waitFor();
     await inspected.waitFor();
+    const newer = recap.locator('article').first().locator('.newer');
+    assert.match(await newer.innerText(), /same session\s+Wax floated\.\s+Inspect newer · claim · Wax/);
+    const in_sight = (node: Element) =>
+        [...node.children].every((child) => {
+            const { left, top, height } = child.getBoundingClientRect();
+            return node.contains(document.elementFromPoint(left + 4, top + height / 2));
+        });
+    assert.ok(await newer.evaluate(in_sight), 'the newer result is seen at 390 pixels before anything is pressed');
     const saved = recap.locator('article').filter({ hasText: idea });
     await saved.locator('.compare').tap();
     await saved.getByText('Park', { exact: true }).tap();

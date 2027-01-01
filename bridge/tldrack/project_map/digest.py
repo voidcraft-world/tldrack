@@ -133,7 +133,7 @@ class _Beside:
 
     def grounds(self, card: wire.Result) -> tuple[Ground, ...]:
         """All that makes a card worth reading, the one that leads first. `card` is as it was written."""
-        if self._withdrawn(card["evidence"]):
+        if _withdrawn(self.items, card["evidence"]):
             return ()
         happened = card["effective_at"] if card["effective_at"] is not None else card["observed_at"]
         pins = self._pins(card)
@@ -147,7 +147,7 @@ class _Beside:
             other = self.items.get(edge["to_id"])
             if edge["relation"] != "contradicts" or edge["from_id"] != card["id"] or other is None or not _in_force(other):
                 continue
-            if not self._withdrawn(edge["evidence"]):
+            if not _withdrawn(self.items, edge["evidence"]):
                 found.append(
                     ground("assumption", edge["reason"] or other["title"], other["id"], edge["observed_at"], other["id"])
                 )
@@ -171,18 +171,8 @@ class _Beside:
             for edge in self.edges:
                 instead = self.items.get(edge["from_id"])
                 if edge["relation"] == "replaces" and edge["to_id"] == ref and edge["rev"] > card["rev"] and instead is not None:
-                    if _in_force(instead) and not self._withdrawn(edge["evidence"]):
+                    if _in_force(instead) and not _withdrawn(self.items, edge["evidence"]):
                         yield instead["title"], instead["id"], edge["observed_at"], compact_json([ref, instead["id"]])
-
-    def _withdrawn(self, refs: Iterable[str]) -> bool:
-        """Whether one of these is no longer there to be looked at, or was taken back."""
-        for item in (self.items[ref] for ref in refs if ref in self.items):
-            if "locator" in item:
-                if cast(wire.SourceRef, item)["coverage"] == {"state": "missing", "reason": "removed"}:
-                    return True
-            elif cast("dict[str, Any]", item).get("state") == "withdrawn":
-                return True
-        return False
 
     def _pins(self, card: wire.Result) -> list[str]:
         """Each commit and digest that a card was written on, or what it found when there is none."""
@@ -203,6 +193,17 @@ def _items(view: MapView, refs: Collection[str]) -> dict[str, wire.SourceRef | w
     for part in in_batches(sorted(refs), wire.MAP_REPLY_MAX):
         held.update(view.items(part))
     return held
+
+
+def _withdrawn(held: Mapping[str, wire.SourceRef | wire.Record], refs: Iterable[str]) -> bool:
+    """Whether one of these is no longer there to be looked at, or was taken back."""
+    for item in (held[ref] for ref in refs if ref in held):
+        if "locator" in item:
+            if cast(wire.SourceRef, item)["coverage"] == {"state": "missing", "reason": "removed"}:
+                return True
+        elif cast("dict[str, Any]", item).get("state") == "withdrawn":
+            return True
+    return False
 
 
 def _in_force(item: wire.SourceRef | wire.Record) -> bool:

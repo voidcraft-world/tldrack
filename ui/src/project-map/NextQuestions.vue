@@ -35,6 +35,7 @@ const ahead = {
     cost: 'Lower cost to check',
     newest: 'More recent evidence',
 };
+const makers = { session: 'same session', step: 'same step' };
 const omitted = {
     routine: 'no decision would change',
     no_check: 'no test',
@@ -55,6 +56,14 @@ function label(id: string) {
         : [record_words(item), item.title, 'r' + item.rev].join(' · ');
 }
 
+/** What came after the question, in words that only say so: owned by bridge/tldrack/project_map/questions.py, see the note there. */
+function newer_result({ newer }: MapQuestion) {
+    const item = newer && items.value.get(newer.ref);
+    if (!newer || !item || !('outcome' in item)) return undefined;
+    const said = newer.count === 1 ? 'Newer result · ' : newer.count + ' newer results · the latest: ';
+    return { id: item.id, said: said + makers[newer.by], outcome: item.outcome ?? item.limits ?? 'No outcome recorded' };
+}
+
 const expanded = ref(new Set<string>());
 const dismissed = ref(new Set<string>());
 const choices = computed(() =>
@@ -65,7 +74,7 @@ const choices = computed(() =>
             const origin = record?.evidence.find((id) => props.reply.sources.some((source) => source.id === id));
             const refs = new Set([q.id, q.at_stake.ref, q.why_now.ref, ...q.evidence, ...q.also]);
             refs.delete(q.check.ref);
-            return { q, key, index, record, origin, evidence: [...refs].filter((id) => id !== null) };
+            return { q, key, index, record, origin, newer: newer_result(q), evidence: [...refs].filter((id) => id !== null) };
         })
         .filter(({ key }) => !dismissed.value.has(key))
 );
@@ -91,8 +100,11 @@ function suggestion(q: MapQuestion) {
         <p v-if="!reply.questions.length && !reply.gap && !reply.unread && !reply.left_out.length">
             No next question yet. Older runs may have no recorded next decision. Explore the run index or search all turn cards below.
         </p>
-        <article v-for="({ q, key, index, record, origin, evidence }, position) in choices" :key="key">
-            <small>{{ index ? 'Alternative ' + index : 'First choice' }} · {{ kinds[q.kind] }}</small>
+        <article v-for="({ q, key, index, record, origin, newer, evidence }, position) in choices" :key="key">
+            <small>
+                {{ index ? 'Alternative ' + index : 'First choice' }} · {{ kinds[q.kind]
+                }}<span v-if="newer && position && !expanded.has(key)"> · Newer result</span>
+            </small>
             <h2 v-if="!position">{{ q.question }}</h2>
             <h2 v-else>
                 <button
@@ -104,6 +116,11 @@ function suggestion(q: MapQuestion) {
                 </button>
             </h2>
             <div v-show="!position || expanded.has(key)">
+                <div v-if="newer" class="newer">
+                    <b>{{ newer.said }}</b>
+                    <p>{{ newer.outcome }}</p>
+                    <button @click="$emit('open', newer.id, $event)">Inspect newer · {{ label(newer.id) }} →</button>
+                </div>
                 <p v-if="q.at_stake.text !== q.question && q.kind !== 'next_decision'"><b>At stake</b> · {{ q.at_stake.text }}</p>
                 <p v-if="q.why_now.text"><b>Why now</b> · {{ q.why_now.text }}</p>
                 <p>
@@ -171,6 +188,17 @@ article {
 article + article {
     border-top: 1px solid var(--rack-muted);
     padding-top: 16px;
+}
+.newer {
+    border: 1px solid var(--rack-muted);
+    padding: 8px;
+    margin-block: 8px;
+}
+.newer p {
+    margin: 4px 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 .outcomes {
     display: grid;
