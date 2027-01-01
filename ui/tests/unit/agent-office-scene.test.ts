@@ -6,7 +6,7 @@ const { FUI_MOTION_FLAGS } = await import('../../src/config/fui-motion-flags.ts'
 const { TERMINAL_STATUS_FLAGS } = await import('../../src/config/terminal-status-flags.ts');
 const { OFFICE_ISLAND_FLOAT, OFFICE_ISLAND_LIFT } = await import('../../src/engine/terminal/office-island.ts');
 const { build_office } = await import('../../src/engine/terminal/agent-office-logic.ts');
-const { Vector2, Vector3, PerspectiveCamera, Raycaster, ShaderLib } = await import('three');
+const { Box2, Vector2, Vector3, PerspectiveCamera, Raycaster, ShaderLib } = await import('three');
 const rows = [{ session: 'agent-a', live: true, state: 'busy' as const, repo: 'app' }, { session: 'agent-b', live: true, state: 'attention' as const, repo: 'app' }];
 /** What this test reads off a three.js object, whatever its class. */
 interface Drawn {
@@ -618,6 +618,46 @@ test('the overview keeps selection legible while quiet mode suppresses waiting b
 const { floating_layout, activity_gesture, TILE_RADIUS, FACE_HEIGHT } = await import('../../src/engine/terminal/floating-agents.ts');
 const { fit_view, focus_point, focus_view, OFFICE_CAMERA } = await import('../../src/agent-office/office-camera.ts');
 const { read_scene, create_scenery } = await import('../../src/agent-office/agent-scenery.ts');
+
+test('floating names clear the rear face screens at FIT in two projects of three', () => {
+    const team = Array.from({ length: 6 }, (_, i) => ({
+        ...rows[0], session: 'agent-demo-' + i, repo: i < 3 ? 'alpha' : 'beta', status_emoji: '💡',
+    }));
+    const layout = floating_layout(build_office(team, null, 'projects'));
+    assert.deepEqual(layout.rooms.map(room => room.desks.length), [3, 3]);
+    with_scene(scene => {
+        scene.update(layout);
+        const width = 1120, height = 650;
+        const fit = fit_view(scene.frame_points(layout), width / height, true)!;
+        const camera = new PerspectiveCamera(OFFICE_CAMERA.fov_deg, width / height, 0.1, 300);
+        camera.position.copy(fit.position);
+        camera.lookAt(new Vector3().copy(fit.target));
+        scene.update_labels(camera, width, height);
+        scene.group.updateMatrixWorld(true);
+        const screens = objects(scene, o => o.name === 'status-screen').map(screen => {
+            const panel = screen as unknown as import('three').Mesh<import('three').PlaneGeometry>;
+            const { width: w, height: h } = panel.geometry.parameters;
+            const bounds = new Box2();
+            for (const x of [-w / 2, w / 2]) for (const y of [-h / 2, h / 2]) {
+                const p = panel.localToWorld(new Vector3(x, y, 0)).project(camera);
+                bounds.expandByPoint(new Vector2(p.x, p.y));
+            }
+            return bounds;
+        });
+        const labels = objects(scene, o => o.isSprite && !o.name);
+        assert.equal(screens.length, team.length);
+        assert.equal(labels.length, team.length);
+        for (const label of labels) {
+            const center = label.getWorldPosition(new Vector3());
+            const depth = -center.clone().applyMatrix4(camera.matrixWorldInverse).z;
+            center.project(camera);
+            const scale = label.getWorldScale(new Vector3());
+            const size = new Vector2(scale.x * camera.projectionMatrix.elements[0], scale.y * camera.projectionMatrix.elements[5]);
+            const box = new Box2().setFromCenterAndSize(new Vector2(center.x, center.y), size.divideScalar(depth));
+            assert.ok(screens.every(screen => !box.intersectsBox(screen)));
+        }
+    }, true);
+});
 
 test('faces share a level floor, hold their slots and can each be picked from an angled FIT', () => {
     const team = Array.from({ length: 16 }, (_, i) => ({ ...rows[0], session: 'a' + i }));

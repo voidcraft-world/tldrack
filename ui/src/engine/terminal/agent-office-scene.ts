@@ -620,6 +620,7 @@ class OfficeRig {
             session: this.session,
             depth,
             focused: this.focused,
+            floating: !!this.bot,
             lines: this.label_lines,
             previous: this.placement,
             left: ((ndc.x + 1) * width) / 2 - w / 2,
