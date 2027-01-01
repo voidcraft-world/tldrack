@@ -371,6 +371,8 @@ class Bridge:
     git: Callable[[list[str]], tuple[int, str]]
     start_dir: str | None
     accounts: Callable[[], list[str]] = list
+    # Latest confirmed worker turn end (StatusStore.latest_turn), or None without a witness.
+    worker_turn_end: Callable[[str], float | None] = lambda session: None
     # A lead's rack label from its run's title (session_names.py `title`); the label, or None.
     label_lead: Callable[[str, str], str | None] = lambda session, title: None
     label_worker: Callable[[str, str], None] = lambda session, prompt: None
@@ -3974,6 +3976,7 @@ class LeadService:
                 brief_hold=brief_holds.get(step.get("worker_session") or ""),
                 told=told.get((step["step_id"], step.get("worker_lineage") or "")),
                 reported_at=answered.get(step["step_id"]),
+                turn_end=self.bridge.worker_turn_end(row["session"]) if row else None,
             )
             tree = trees.get(step.get("branch") or "") or {}
             error = tree.get("create_error") if tree.get("create_status") == "error" else None
