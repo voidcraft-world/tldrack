@@ -1,6 +1,6 @@
 /**
- * Journey: + NEW makes a session. On an empty sealed rack, the operator's three presses (the
- * directory, the SHELL chip, HERE) start one session: a row appears, `/snapshot` lists exactly one
+ * Journey: + NEW makes a session. On an empty sealed rack, the operator's two presses (the
+ * directory and the SHELL chip) start one session: a row appears, `/snapshot` lists exactly one
  * live session, the terminal frame's address names it, and the pane shows a shell prompt.
  *
  * The planted break: the spawn request sent to a path that does not exist (`'/spawn'` in
@@ -36,7 +36,7 @@ import {
     terminal_shows,
     watch,
 } from './harness.ts';
-import { StandIns, letter_source, open_terminal, record_terminals, type Opened } from './speed-terminal.ts';
+import { StandIns, launch_button, letter_source, open_terminal, record_terminals, type Opened } from './speed-terminal.ts';
 
 /** A line a shell prompt draws: it carries one of the prompt marks bash, zsh, fish and the common
  *  themes end or start a prompt with. The sealed rack runs the machine's own login shell, so the
@@ -53,9 +53,6 @@ describe('+ NEW makes a session', () => {
         // The chips stay out after a launch, and the directory button would put them away.
         if (!(await chip.isVisible())) await page.getByRole('button', { name: /^New session in / }).click({ timeout: UI_TIMEOUT_MS });
         await chip.click({ timeout: UI_TIMEOUT_MS });
-        // The SHELL chip forks into WHERE (the sealed rack mounts the worktree plugin): HERE is the
-        // launch directory itself, the one place a plain shell goes.
-        await page.getByRole('button', { name: 'HERE', exact: true }).click({ timeout: UI_TIMEOUT_MS });
     }
 
     before(async () => {
@@ -68,7 +65,7 @@ describe('+ NEW makes a session', () => {
         await stop_rack();
     });
 
-    test('the three presses of + NEW', () => press_new());
+    test('the two presses of + NEW', () => press_new());
 
     test('a row appears', async () => {
         const names = await eventually('a session row in the rack', async () => {
@@ -148,11 +145,8 @@ describe('a launch timed from the press to the first key', () => {
     async function launch(path: 'new' | 'tree' = 'new'): Promise<Opened> {
         await select_row(page, HOME); // the terminal has left the last launch, whose name the next one may be given
         await terminal_ready(page, HOME);
-        const chip = page.getByTitle(/^Start a new INVENTED session/);
-        if (!(await chip.isVisible())) await page.getByRole('button', { name: /^New session in / }).click({ timeout: UI_TIMEOUT_MS });
-        await chip.click({ timeout: UI_TIMEOUT_MS });
+        const button = await launch_button(page, path);
         const known = (await snapshot()).sessions.map(({ session }) => session);
-        const button = path === 'new' ? page.getByRole('button', { name: 'HERE', exact: true }) : page.locator('.rack__fork-island');
         const opened = await open_terminal({ page, heard, stand_ins, path, button, session: null, known, letters, limit_ms: 20_000 });
         const frame = await terminal_ready(page, opened.session);
         await terminal_shows(frame, 'its own stand-in', (row) => row.startsWith(`stand-in ${stand_ins.pane(opened.session)} `));

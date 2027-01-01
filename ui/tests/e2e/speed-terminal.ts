@@ -50,6 +50,22 @@ export type Path = 'switch_cold' | 'switch_return' | 'new' | 'tree';
 /** Launches that a route of the bridge answers, and that route. */
 const ROUTES: Partial<Record<Path, string>> = { new: '/spawn', tree: '/plugin/worktree/create' };
 
+/** Time the press that actually starts the session. The same driver runs against older checkouts
+ *  where the profile itself expanded into HERE and the island. */
+export async function launch_button(page: Page, path: 'new' | 'tree'): Promise<Locator> {
+    const chip = page.getByTitle(/^Start a new INVENTED session/);
+    const options = { timeout: 15_000 };
+    if (!(await chip.isVisible())) await page.getByRole('button', { name: /^New session in / }).first().click(options);
+    if (await chip.getAttribute('aria-expanded', options) !== null) {
+        await chip.click(options);
+        if (path === 'new') return page.getByRole('button', { name: 'HERE', exact: true });
+    } else {
+        if (path === 'new') return chip;
+        await page.locator('.rack__tile').filter({ has: chip }).locator('.rack__more').click(options);
+    }
+    return page.locator('.rack__fork-island');
+}
+
 const pause = (ms: number): Promise<void> => new Promise((later) => setTimeout(later, ms));
 
 async function until<T>(what: string, look: () => T | Promise<T>, limit: number, every = 50): Promise<NonNullable<T>> {
@@ -624,11 +640,7 @@ class Visit {
         this.heard.length = 0;
         await this.go_home();
         const { page } = this;
-        const chip = page.getByTitle(/^Start a new INVENTED session/); // the account's own, not AUTO's
-        // The chips stay open after a launch, and a second press on their directory closes them.
-        if (!(await chip.isVisible())) await page.getByRole('button', { name: /^New session in / }).first().click({ timeout: 15_000 });
-        await chip.click({ timeout: 15_000 });
-        const button = path === 'new' ? page.getByRole('button', { name: 'HERE', exact: true }) : page.locator('.rack__fork-island');
+        const button = await launch_button(page, path);
         const known = await this.live();
         await pause(137 * (turn % 7));
         await this.sample(path, { button, session: null, known });

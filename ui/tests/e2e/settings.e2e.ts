@@ -160,10 +160,15 @@ describe('profile display order', () => {
         assert.deepEqual((await snapshot()).sessions, []);
         assert.deepEqual((await bridge_json<{ order: string[] }>('/profile-availability')).order, ['invented-codex', 'invented']);
         await rack.reload();
+        const directory = rack.locator('.rack__project').first();
+        await directory.waitFor(options);
+        assert.equal(await rack.locator('.rack__tile').count(), 0);
+        await directory.click(options);
         await second.locator('.rack__chip-label', { hasText: 'P1' }).waitFor(options);
-        await second.locator('.rack__weekly-profile').press('Alt+ArrowRight', options);
+        await second.locator('.rack__chip').press('Alt+ArrowRight', options);
         await first.locator('.rack__chip-label', { hasText: 'P1' }).waitFor(options);
-        await first.locator('.rack__weekly-profile').click(options);
+        await first.locator('.rack__more').click(options);
+        await rack.getByRole('button', { name: 'Usage', exact: true }).click(options);
         await rack.locator('.usage-dialog').waitFor(options);
         await rack.keyboard.press('Escape');
         assert.deepEqual((await snapshot()).sessions, []);

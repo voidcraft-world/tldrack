@@ -119,6 +119,7 @@ import {
     mdiCheck,
     mdiClose,
     mdiAccountCogOutline,
+    mdiChevronDown,
     mdiConsole,
     mdiHistory,
     mdiCog,
@@ -865,13 +866,13 @@ function report_shown(rows: readonly RackRow[]): void {
 const directory_state = computed(() => payload.value?.launch_directories?.state);
 const project_icons = computed(() => directory_icons(payload.value?.sessions ?? [], directory_state.value?.directories));
 const chosen_directory = ref<string | null>(null);
-const launch_directory = computed(() =>
-    directory_state.value?.directories.find((entry) => entry.path === (chosen_directory.value ?? directory_state.value?.default_path))
-);
+const launch_directory = computed(() => directory_state.value?.directories.find((entry) => entry.path === chosen_directory.value));
+// A refreshed list must never redirect an open launch to the default directory.
 watch(directory_state, (state) => {
-    if (state && chosen_directory.value && !state.directories.some((entry) => entry.path === chosen_directory.value)) {
-        chosen_directory.value = null;
-    }
+    if (state ? launch_directory.value : chosen_directory.value === null) return;
+    launch_open.value = false;
+    chosen_directory.value = null;
+    close_fork();
 });
 const repository_launch = computed(() => !launch_directory.value || launch_directory.value.path === directory_state.value?.bridge_path);
 const repository_hint = computed(
@@ -904,6 +905,7 @@ function pick_directory(path: string, event: Event): void {
     close_fork();
     if (directory_open(path)) {
         launch_open.value = false;
+        chosen_directory.value = null;
         return;
     }
     chosen_directory.value = path;
@@ -969,50 +971,46 @@ function chip_offers_lead(chip: LaunchChip): boolean {
     return chip.kind === 'auto' ? available_profiles.value.some(fork_eligible) : !!chip.profile && fork_eligible(chip.profile);
 }
 
-/** A chip forks while it has somewhere besides MAIN to offer: 🏝, COORDINATOR, or both. */
+/** The arrow opens secondary actions without starting a session. */
 function chip_forks(chip: LaunchChip): boolean {
-    return worktrees_available.value || chip_offers_lead(chip);
+    return worktrees_available.value || chip_offers_lead(chip) || (!!chip.profile && shows_usage(chip.profile));
 }
 
 function close_fork(): void {
     fork_key.value = null;
 }
 
-function on_chip(chip: LaunchChip, event: Event): void {
+function press_profile(chip: LaunchChip): void {
+    if (!launching.value) {
+        usage_detail.value = chip.id;
+        return;
+    }
     if (frozen.value || !chip_launchable(chip)) return;
-    if (!chip_forks(chip)) {
-        launch_main(chip);
-        return;
-    }
-    if (fork_key.value === chip.key) {
-        close_fork();
-        return;
-    }
-    fork_key.value = chip.key;
-    // Read NOW: `currentTarget` is nulled once dispatch finishes. Focus lands
-    // on MAIN so a keyboard press is chip, ⏎ — the same two presses as a click.
-    const slot = (event.currentTarget as HTMLElement | null)?.parentElement;
-    void nextTick(() => slot?.querySelector<HTMLElement>('.rack__fork-main')?.focus());
-}
-
-/** Esc inside an open fork closes it and hands focus back to its chip, rather
- *  than to a button that is about to unmount. */
-function on_fork_esc(event: KeyboardEvent): void {
-    if (fork_key.value === null) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const slot = event.currentTarget as HTMLElement | null;
-    close_fork();
-    slot?.querySelector<HTMLElement>('.rack__chip')?.focus();
-}
-
-function launch_main(chip: LaunchChip): void {
     close_fork();
     send(
         'new',
         undefined,
         launch_directory.value ? JSON.stringify({ profile: chip.id, cwd: launch_directory.value.path }) : (chip.id ?? undefined)
     );
+}
+
+function toggle_fork(chip: LaunchChip, event: Event): void {
+    if (fork_key.value === chip.key) {
+        close_fork();
+        return;
+    }
+    fork_key.value = chip.key;
+    const slot = (event.currentTarget as HTMLElement | null)?.closest('.rack__launch-slot');
+    void nextTick(() => slot?.querySelector<HTMLElement>('.rack__fork-btn:not(:disabled)')?.focus());
+}
+
+function on_fork_esc(event: KeyboardEvent): void {
+    if (fork_key.value === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const slot = event.currentTarget as HTMLElement | null;
+    close_fork();
+    slot?.querySelector<HTMLElement>('.rack__more')?.focus();
 }
 
 /**
@@ -1025,7 +1023,7 @@ function launch_main(chip: LaunchChip): void {
  */
 function launch_island(chip: LaunchChip): void {
     close_fork();
-    if (frozen.value || !island_launch.value) return;
+    if (frozen.value || !chip_launchable(chip) || !island_launch.value) return;
     const branch = auto_branch('', chip.label ?? '', new Date(), known_branches.value);
     // One JSON string, because `RackAction`'s argument is one optional string by
     // design — it crosses a postMessage boundary AND a BroadcastChannel, and
@@ -1038,7 +1036,7 @@ function launch_island(chip: LaunchChip): void {
 
 function launch_lead(chip: LaunchChip): void {
     close_fork();
-    if (frozen.value || !repository_launch.value || !chip_offers_lead(chip)) return;
+    if (frozen.value || !chip_launchable(chip) || !repository_launch.value || !chip_offers_lead(chip)) return;
     // One JSON string, re-validated on every hop (`lead-client.ts::parse_lead_launch_request`).
     send('lead', undefined, JSON.stringify({ profile: chip.id ?? AUTO_PROFILE_ID }));
 }
@@ -1070,7 +1068,11 @@ function shows_usage(profile: ProfileInfo): boolean {
 const weekly_profiles = computed(() => available_profiles.value.filter(shows_usage));
 const launching = computed(() => launch_open.value && !props.usage_target);
 const visible_chips = computed(() =>
-    launching.value ? launch_chips.value : launch_chips.value.filter((chip) => chip.profile && shows_usage(chip.profile))
+    launching.value
+        ? launch_chips.value
+        : props.usage_target && payload.value?.reachable
+          ? launch_chips.value.filter((chip) => chip.profile && shows_usage(chip.profile))
+          : []
 );
 const movable = computed(() => {
     const view = payload.value?.profile_availability;
@@ -1155,14 +1157,7 @@ function chip_title(chip: LaunchChip): string {
     const profile = chip.profile;
     if (chip.kind === 'auto' && !auto_pick.value?.id) return 'AUTO: no agent profile can launch on this machine';
     if (profile && !profile.cli_found) return `${profile.label}: CLI not found on this machine`;
-    const places = [launch_directory.value?.label ?? 'MAIN (the main checkout)'];
-    if (worktrees_available.value) places.push('🏝 (its own worktree)');
-    if (chip_offers_lead(chip)) places.push('COORDINATOR (it runs workers)');
-    const parts = [
-        places.length > 1
-            ? `Start ${chip_what(chip)} — then ${places.slice(0, -1).join(', ')} or ${places[places.length - 1]}`
-            : `Start ${chip_what(chip)} and focus it`,
-    ];
+    const parts = [`Start ${chip_what(chip)} in ${launch_directory.value?.path ?? 'the main checkout'} and focus it`];
     if (chip.kind === 'auto' && auto_pick.value) parts.push(`now ${auto_pick.value.label} · ${auto_pick.value.reason}`);
     if (!profile) return parts.join(' · ');
     if (profile.subscription) parts.push(`${profile.kind} ${profile.subscription}`);
@@ -1180,8 +1175,9 @@ function chip_title(chip: LaunchChip): string {
     return parts.join(' · ');
 }
 
-function main_title(chip: LaunchChip): string {
-    return `Start ${chip_what(chip)} in ${launch_directory.value?.path ?? 'the main checkout'} and focus it`;
+function more_label(chip: LaunchChip): string {
+    const name = chip.profile ? (codes.value.get(chip.profile.id) ?? chip.profile.label) : (chip.label ?? 'New session');
+    return `More options for ${name}`;
 }
 
 function island_title(chip: LaunchChip): string {
@@ -2137,7 +2133,7 @@ function cancel_rename(): void {
 function on_document_press(event: Event): void {
     if (editing.value !== null && event.target !== rename_input.value) pressed_away = true;
     if (rename_queued.value !== null && !(event.target as Element | null)?.closest?.('.row__name')) rename_queued.value = null;
-    // Its own slot is exempt: the chip's click toggles the fork itself.
+    // The open slot handles its own clicks.
     if (fork_key.value !== null && !(event.target as Element | null)?.closest?.('.rack__launch-slot--open')) {
         close_fork();
     }
@@ -2548,14 +2544,7 @@ onUnmounted(() => {
                 </template>
             </section>
 
-            <!-- LAUNCH: the rack's one way to start an agent, in three presses:
-             directory, profile, place. The row is one button per launch directory;
-             a press picks WHERE and opens the profile chips under it (`pick_directory`).
-             The buttons share the row and wrap when the names outgrow it. ✎ opens Directories. A bridge that names no directories
-             keeps the one `+ New session` toggle.
-             A chip forks into HERE / 🏝 under it — the why, and the fallbacks, are owned
-             by the `launch` block in the script. The allowance button stays available
-             when the launch choices are closed, including in the focus toolbar. -->
+            <!-- The directory opens the profiles. Focus mode uses the same tiles for usage only. -->
             <section class="rack__create" aria-label="New session">
                 <div v-if="directory_state" class="rack__projects" role="group" aria-label="New session in a directory">
                     <button
@@ -2599,7 +2588,7 @@ onUnmounted(() => {
                 </button>
                 <Teleport :to="usage_target || 'body'" :disabled="!usage_target">
                     <div
-                        v-show="launching || (payload?.reachable && weekly_profiles.length)"
+                        v-show="launching || visible_chips.length"
                         id="rack-launch-options"
                         :class="['rack__launch-options', { 'rack__weekly--inline': usage_target }]"
                     >
@@ -2641,14 +2630,15 @@ onUnmounted(() => {
                                     ]"
                                 >
                                     <button
-                                        v-if="launching"
                                         type="button"
-                                        class="rack__chip"
-                                        :disabled="frozen || !chip_launchable(chip)"
-                                        :aria-expanded="chip_forks(chip) ? fork_key === chip.key : undefined"
-                                        :aria-label="chip_label(chip)"
-                                        :title="chip_title(chip) + drag_hint(chip)"
-                                        @click="on_chip(chip, $event)"
+                                        :class="{
+                                            rack__chip: launching,
+                                            'rack__weekly-profile': chip.profile && shows_usage(chip.profile),
+                                        }"
+                                        :disabled="launching && (frozen || !chip_launchable(chip))"
+                                        :aria-label="launching ? chip_label(chip) : weekly_title(chip.profile!)"
+                                        :title="(launching ? chip_title(chip) : weekly_title(chip.profile!)) + drag_hint(chip)"
+                                        @click="press_profile(chip)"
                                     >
                                         <template v-if="chip.profile">
                                             <svg v-if="chip.profile.kind === 'shell'" viewBox="0 0 24 24" aria-hidden="true">
@@ -2666,59 +2656,60 @@ onUnmounted(() => {
                                             >
                                         </template>
                                         <template v-else>+ NEW</template>
+                                        <template v-if="chip.profile && shows_usage(chip.profile)">
+                                            <b v-if="is_out(chip.profile)" class="rack__chip-week--out">OUT</b>
+                                            <b v-else :class="{ 'rack__chip-week--warn': (weekly(chip.profile) ?? 0) >= USAGE_WARN_PCT }">{{
+                                                weekly(chip.profile) === null ? '—' : `${Math.round(weekly(chip.profile)!)}%`
+                                            }}</b>
+                                            <i
+                                                v-if="weekly(chip.profile) !== null && !is_out(chip.profile)"
+                                                :style="{ width: weekly(chip.profile) + '%' }"
+                                            ></i>
+                                        </template>
                                     </button>
                                     <button
-                                        v-if="chip.profile && shows_usage(chip.profile)"
-                                        class="rack__weekly-profile"
+                                        v-if="launching && chip_forks(chip)"
                                         type="button"
-                                        :title="weekly_title(chip.profile) + drag_hint(chip)"
-                                        :aria-label="weekly_title(chip.profile)"
-                                        @click="usage_detail = chip.profile.id"
+                                        class="rack__more"
+                                        :aria-expanded="chip_on(chip)"
+                                        :aria-label="more_label(chip)"
+                                        :title="more_label(chip)"
+                                        @click="toggle_fork(chip, $event)"
                                     >
-                                        <span v-if="!launching" class="rack__chip-label">{{
-                                            codes.get(chip.profile.id) ?? chip.profile.label
-                                        }}</span>
-                                        <b v-if="is_out(chip.profile)" class="rack__chip-week--out">OUT</b>
-                                        <b v-else :class="{ 'rack__chip-week--warn': (weekly(chip.profile) ?? 0) >= USAGE_WARN_PCT }">{{
-                                            weekly(chip.profile) === null ? '—' : `${Math.round(weekly(chip.profile)!)}%`
-                                        }}</b>
-                                        <i
-                                            v-if="weekly(chip.profile) !== null && !is_out(chip.profile)"
-                                            :style="{ width: weekly(chip.profile) + '%' }"
-                                        ></i>
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiChevronDown" /></svg>
                                     </button>
                                 </span>
                                 <!-- The island button carries the same mark as the session it launches. -->
                                 <span v-if="launching && fork_key === chip.key" class="rack__fork">
                                     <button
-                                        type="button"
-                                        class="rack__fork-btn rack__fork-main"
-                                        :disabled="frozen"
-                                        :title="main_title(chip)"
-                                        @click="launch_main(chip)"
-                                    >
-                                        {{ launch_directory ? 'HERE' : 'MAIN' }}
-                                    </button>
-                                    <button
                                         v-if="worktrees_available"
                                         type="button"
                                         class="rack__fork-btn rack__fork-island"
-                                        :disabled="frozen || !island_launch"
+                                        :disabled="frozen || !chip_launchable(chip) || !island_launch"
                                         :title="island_title(chip)"
                                         :aria-label="island_title(chip)"
                                         @click="launch_island(chip)"
                                     >
-                                        <IslandGlyph />
+                                        <IslandGlyph /> Worktree
                                     </button>
                                     <button
                                         v-if="chip_offers_lead(chip)"
                                         type="button"
                                         class="rack__fork-btn"
-                                        :disabled="frozen || !repository_launch"
+                                        :disabled="frozen || !chip_launchable(chip) || !repository_launch"
                                         :title="lead_title(chip)"
                                         @click="launch_lead(chip)"
                                     >
-                                        COORDINATOR
+                                        Coordinator
+                                    </button>
+                                    <button
+                                        v-if="chip.profile && shows_usage(chip.profile)"
+                                        type="button"
+                                        class="rack__fork-btn"
+                                        :title="weekly_title(chip.profile)"
+                                        @click="usage_detail = chip.profile.id"
+                                    >
+                                        Usage
                                     </button>
                                 </span>
                             </span>
@@ -3825,7 +3816,7 @@ onUnmounted(() => {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 4px;
     flex: 0 0 auto;
 }
 .rack__create {
@@ -3833,7 +3824,7 @@ onUnmounted(() => {
 }
 .rack__launch-slot {
     display: flex;
-    flex: 1 1 96px;
+    flex: 1 0 auto;
     flex-wrap: wrap;
     gap: 6px;
     align-items: center;
@@ -3844,7 +3835,7 @@ onUnmounted(() => {
 .rack__tile {
     position: relative;
     display: flex;
-    flex: 1;
+    flex: 1 0 auto;
     overflow: hidden;
     border-radius: 7px;
     border: 1px solid transparent;
@@ -3883,6 +3874,7 @@ onUnmounted(() => {
     flex: 0 0 auto;
 }
 .rack__chip,
+.rack__more,
 .rack__weekly-profile,
 .rack__profile-edit {
     display: flex;
@@ -3900,9 +3892,24 @@ onUnmounted(() => {
     white-space: nowrap;
     cursor: pointer;
 }
+.rack__more {
+    flex: none;
+    min-width: 24px;
+    padding: 0;
+    border-left: 1px solid color-mix(in srgb, var(--rack-muted) 25%, transparent);
+    color: var(--rack-muted);
+}
+.rack__more svg {
+    width: 16px;
+    height: 16px;
+    fill: currentColor;
+}
+.rack__more[aria-expanded='true'] svg {
+    transform: rotate(180deg);
+}
 .rack__profile-edit {
     flex: none;
-    min-width: 34px;
+    min-width: 30px;
     border-radius: 6px;
     color: var(--rack-muted);
 }
@@ -3915,10 +3922,10 @@ onUnmounted(() => {
     opacity: 0.5;
     cursor: not-allowed;
 }
-:is(.rack__chip, .rack__weekly-profile, .rack__profile-edit):hover:not(:disabled) {
+:is(.rack__chip, .rack__weekly-profile, .rack__more, .rack__profile-edit):hover:not(:disabled) {
     background: rgba(255, 255, 255, 0.08);
 }
-:is(.rack__chip, .rack__weekly-profile, .rack__profile-edit):focus-visible {
+:is(.rack__chip, .rack__weekly-profile, .rack__more, .rack__profile-edit):focus-visible {
     outline: 2px solid var(--color-accent-green, #93ffd4);
     outline-offset: -2px;
 }
@@ -3933,9 +3940,10 @@ onUnmounted(() => {
 }
 .rack__weekly-profile > * {
     flex: 1 0 auto;
-    padding-inline: 5px;
+    padding-inline: 4px;
 }
 .rack__weekly-profile b {
+    font-size: 13px;
     border-left: 1px solid color-mix(in srgb, var(--rack-muted) 35%, transparent);
     font-variant-numeric: tabular-nums;
     color: var(--rack-muted);
@@ -3973,11 +3981,12 @@ onUnmounted(() => {
         order: 1;
     }
     .rack__launch-slot:not(.rack__launch-slot--utility, .rack__launch-slot--open) {
-        flex-basis: 30%;
+        flex-basis: max(30%, 112px);
     }
 }
 @media (pointer: coarse) {
     .rack__chip,
+    .rack__more,
     .rack__weekly-profile,
     .rack__profile-edit {
         min-width: 44px;
@@ -3998,6 +4007,8 @@ onUnmounted(() => {
 .rack__fork-btn {
     display: inline-flex;
     align-items: center;
+    gap: 5px;
+    min-height: 30px;
     cursor: pointer;
     background: transparent;
     color: #42ffa8;
@@ -4005,8 +4016,8 @@ onUnmounted(() => {
     border-radius: 2px;
     padding: 3px 8px;
     font: inherit;
-    font-size: 0.72rem;
-    letter-spacing: 0.1em;
+    font-size: 0.75rem;
+    font-weight: 600;
 }
 .rack__fork-btn:hover:not(:disabled) {
     background: rgba(66, 255, 168, 0.14);
