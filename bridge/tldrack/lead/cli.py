@@ -545,8 +545,9 @@ def tell(step_id: str, text: str, source: str | None, question: str | None, supe
     """A message to a step's worker, typed when its pane is safe. It reads as yours, never the operator's.
     The answer is a receipt: its T-id and an outcome, delivered, queued or refused, with why; a refused
     tell prints the same answer and exits 1. A tell that waits 20 minutes is dropped and you are told,
-    never typed late, unless you sent it --keep-until-delivered (a review note for a busy worker). A tell
-    to a step still spawning waits behind its brief; `lead receipt T-…` says what became of one."""
+    never typed late, unless it answers a --question or you sent it --keep-until-delivered (a review note
+    for a busy worker). A tell to a step still spawning waits behind its brief; `lead receipt T-…` says
+    what became of one."""
     body = {"step": step_id, "text": text, "from": source, "question": question, "supersede": supersede}
     if keep:
         body["keep"] = True
