@@ -96,10 +96,24 @@ class Found:
     gap: bool
 
 
-def next_questions(view: MapView, of_runs: Collection[str], focus: Focus | None) -> Found:
+@dataclass(frozen=True)
+class Projected:
+    """A worker's current evidence. All of it can answer a question, only those about `near` may be asked.
+    No history is projected, so there is no comparison with earlier criteria (`digest.worth_of`)."""
+
+    items: Mapping[str, Row]
+    edges: Mapping[str, Row]
+    near: Collection[str]
+
+
+def next_questions(view: MapView | Projected, of_runs: Collection[str], focus: Focus | None) -> Found:
     """Rank what one view asks. `of_runs` is every source that the project's runs can have now (`RunIndex.sources_of`)."""
     held = _Held(view, of_runs)
-    asked = [replace(each, order={**each.order, "near": _near(each, focus)}) for each in held.questions()]
+    asked = [
+        replace(each, order={**each.order, "near": _near(each, focus)})
+        for each in held.questions()
+        if not isinstance(view, Projected) or each.said["id"] in view.near
+    ]
     groups = sorted(((_as_one(group), group) for group in _one_each(sorted(asked, key=_place))), key=lambda pair: pair[0].place)
     top = [first for first, _group in groups[:MAP_QUESTIONS_MAX]]
     shown = []
@@ -179,14 +193,18 @@ def _words(text: str) -> tuple[str, str]:
 class _Held:
     """What a view holds that this audience may see, and what each part of it asks."""
 
-    def __init__(self, view: MapView, of_runs: Collection[str]) -> None:
+    def __init__(self, view: MapView | Projected, of_runs: Collection[str]) -> None:
         self.view = view
         self.gap = False
         self.left_out: dict[str, set[str]] = defaultdict(set)
         self.answered: dict[tuple[str, str, str | None], str] = {}
         self.items: dict[str, Row] = {}
         edges: dict[str, Row] = {}
-        self._read(of_runs, edges)
+        if isinstance(view, Projected):
+            self.items.update(view.items)
+            edges.update(view.edges)
+        else:
+            self._read(view, of_runs, edges)
         records = [item for item in self.items.values() if "locator" not in item]
         self.cards = [item for item in records if item["kind"] == "result" and item.get("card") is not None]
         self.ideas = [item for item in records if item["kind"] == "idea"]
@@ -210,12 +228,12 @@ class _Held:
                 self.last_words[self._work(card)] = card
         self.contested: set[str] = set()
 
-    def _read(self, of_runs: Collection[str], edges: dict[str, Row]) -> None:
+    def _read(self, view: MapView, of_runs: Collection[str], edges: dict[str, Row]) -> None:
         before: int | None = None
         absent: set[str] = set()
         records = 0
         while True:
-            page = visible_records(self.view, None, limit=wire.MAP_PAGE_DEFAULT, before=before)
+            page = visible_records(view, None, limit=wire.MAP_PAGE_DEFAULT, before=before)
             self.items.update({item["id"]: cast(Row, item) for item in (*page.records, *page.sources)})
             edges.update({edge["id"]: cast(Row, edge) for edge in page.edges})
             absent.update(item["id"] for item in page.absent)
@@ -227,7 +245,7 @@ class _Held:
             if records >= wire.MAP_SEARCH_LOOK_MAX:
                 self.gap = True
                 break
-        self.items.update(cast("dict[str, Row]", digest._items(self.view, absent - self.items.keys())))
+        self.items.update(cast("dict[str, Row]", digest._items(view, absent - self.items.keys())))
         held = [*self.items.values(), *edges.values()]
         here = [item for item in held if not _of_a_run(item) or item["id"] in of_runs]
         kept = audience_projection((traced(item, item.get("kind", "source")) for item in here), PROJECT)
@@ -281,7 +299,8 @@ class _Held:
                 )
 
     def _of_cards(self) -> Iterator[Question]:
-        worth = {each.card["id"]: each for each in digest.worth_of(self.view, [card["id"] for card in self.cards])}
+        cards = digest.worth_of(self.view, [card["id"] for card in self.cards]) if isinstance(self.view, MapView) else ()
+        worth = {each.card["id"]: each for each in cards}
         for card in self.cards:
             after = card["card"]["next"]
             grounds = [each for each in worth[card["id"]].grounds if each.kind != "assumption"] if card["id"] in worth else []
@@ -483,7 +502,7 @@ class _Held:
         return item.get("card") is None and item["proof"]["kind"] == "claim"
 
     def _version(self, item: Row) -> int:
-        return cast(int, item.get("rev") or self.view.version(item["id"]))
+        return cast(int, item.get("rev") or (self.view.version(item["id"]) if isinstance(self.view, MapView) else 0))
 
     @staticmethod
     def _weight(item: Row) -> str:
