@@ -28,6 +28,10 @@ test('only an explicit on shows the launcher, and conflicting identities open th
     assert.equal(session_run({ worker }), other.run);
     assert.equal(session_run({ lead, worker }), null);
     assert.equal(session_run(null), null);
+    const ended = { run: null, last_run: match.run, open_decisions: 0 };
+    assert.equal(session_run({ lead: ended }), match.run, 'a run that ended, from its lead');
+    assert.equal(session_run({ lead: { ...ended, run: other.run } }), other.run, 'the open run first');
+    assert.equal(session_run({ lead: { run: null, open_decisions: 0 } }), null, 'a lead that never led');
 });
 
 test('a press transfers just one run to the named window, and a blocked popup keeps focus', (t) => {
@@ -119,4 +123,34 @@ test('a project removed while choosing cannot fall back to the remaining one', a
     const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ projects: [project] }));
     await assert.rejects(load_rack_run('prj-aaaaaaaaaaaa', match.run, signal), { code: 'unknown_project' });
     assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('with several projects a press keeps the one already shown only when it holds the run', async (t) => {
+    const elsewhere = { ...project, id: 'prj-aaaaaaaaaaaa' };
+    const projects = [elsewhere, project];
+    const ask = async (shown: string | null, rows: object[], run: string) => {
+        const requests: { op: string; project?: string }[] = [];
+        t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+            const request = JSON.parse(String(init.body));
+            requests.push(request);
+            return Response.json(request.op === 'projects' ? { projects } : { project, runs: rows, next_before: null });
+        });
+        const view = await load_rack_run(null, run, signal, shown);
+        return { view, searched: requests.flatMap((request) => request.project ?? []) };
+    };
+    const kept = await ask(project.id, [match, other], other.run);
+    assert.equal(kept.view.selection.project, project.id);
+    assert.equal(kept.view.landing, undefined);
+    assert.deepEqual(kept.searched, [project.id], 'no other project is read');
+    for (const rows of [[match], [other, { ...match, run: other.run }]]) {
+        const { view, searched } = await ask(project.id, rows, other.run);
+        assert.equal(view.landing, 'choose');
+        assert.deepEqual(view.selection, PICK_PROJECT);
+        assert.deepEqual(searched, [project.id]);
+    }
+    for (const shown of [null, 'prj-bbbbbbbbbbbb']) {
+        const { view, searched } = await ask(shown, [match], match.run);
+        assert.equal(view.landing, 'choose', 'a project that is off, or none, is never guessed at');
+        assert.deepEqual(searched, []);
+    }
 });

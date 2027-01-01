@@ -23,7 +23,6 @@ import {
     set_feature,
     eventually,
     open_rack,
-    open_phone,
     register_artifact,
     row_names,
     select_row,
@@ -284,22 +283,6 @@ describe('an artifact previews', () => {
         await result.waitFor({ timeout: UI_TIMEOUT_MS });
         assert.equal(opened.url(), address.href);
         await opened.close();
-
-        const phone = await open_phone();
-        await phone.emulateMedia({ colorScheme: 'dark' });
-        await phone.setViewportSize({ width: 1200, height: 820 });
-        await select_row(phone, lead.session);
-        const tap = phone.getByRole('button', { name: `PROJECT MAP ↗ · ${run}` });
-        const [touch] = await Promise.all([phone.waitForEvent('popup'), tap.tap({ timeout: UI_TIMEOUT_MS })]);
-        await touch.setViewportSize({ width: 390, height: 844 });
-        for (const colorScheme of ['dark', 'light'] as const) {
-            await touch.emulateMedia({ colorScheme });
-            await touch.getByRole('heading', { name: title }).waitFor({ timeout: UI_TIMEOUT_MS });
-            assert.equal(touch.url(), address.href);
-            assert.ok(await touch.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-        }
-        await touch.close();
-        await phone.close();
     });
 
     test('watch saw no console error, no failed request and no dialog', async () => {

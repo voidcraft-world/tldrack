@@ -129,6 +129,7 @@ test('a finished worker opens its own run without touching the list, selection, 
     const done = { state: 'free' as const, work_done: { p: 0.99 } as RackSession['work_done'] };
     payload.sessions[1] = session(1, { ...done, worker: { run: 'R0101-abcd', step: 'S1' } });
     payload.sessions[2] = session(2, done);
+    payload.sessions[4] = session(4, { ...done, lead: { run: null, last_run: 'R0102-abcd', open_decisions: 0 } });
     await show(fresh(payload));
     const action = '[aria-label="Open PROJECT MAP for s01"]';
     expect(view.find(action).exists()).toBe(false);
@@ -139,7 +140,7 @@ test('a finished worker opens its own run without touching the list, selection, 
     const rows = () => view.findAll('li.row').map((item) => item.element);
     const before = rows();
     const button = view.get(action);
-    expect(view.findAll('button[aria-label^="Open PROJECT MAP"]')).toHaveLength(2);
+    expect(view.findAll('button[aria-label^="Open PROJECT MAP"]')).toHaveLength(3);
     send.mockClear();
     for (let n = 0; n < 4; n++) {
         payload.sessions[3].context_left = 50 - n;
@@ -149,6 +150,8 @@ test('a finished worker opens its own run without touching the list, selection, 
     expect(open).not.toHaveBeenCalled();
     await button.trigger('click');
     expect(take_map_run()).toBe('R0101-abcd');
+    await view.get('[aria-label="Open PROJECT MAP for s04"]').trigger('click');
+    expect(take_map_run(), 'a run that ended, from the row of its lead').toBe('R0102-abcd');
     expect(rows()).toEqual(before);
     expect(view.get('.row--focused .row__name').text()).toContain('s00');
     open.mockReturnValue(null);

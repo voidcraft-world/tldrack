@@ -29,6 +29,7 @@ describe('an overdue LEAD wake', () => {
 
     it('reads an older bridge, which sends neither, as never stalled', () => {
         assert.equal(session_lead_schema.parse({ run: null, open_decisions: 0 }).stalled, undefined);
+        assert.equal(session_lead_schema.parse({ run: null, open_decisions: 0 }).last_run, undefined);
         assert.equal(lead_run_schema.parse(run).stalled, undefined);
         assert.equal(session_lead_schema.parse({ run: null, open_decisions: 0, stalled: null }).stalled, null);
     });

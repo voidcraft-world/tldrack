@@ -448,6 +448,9 @@ class LeadService:
         self.models = models
         self._roles: dict[str, tuple] = {}
         self._lead_ids: dict[str, str] = {}  # live lead session → its identity, which keys its merge setting
+        self._met: frozenset[tuple[str, str | None]] | None = None  # the sessions `meet` last read the roles for
+        self._meeting = threading.Lock()  # held by `meet` across its look and its read, so no older one lands last
+        self._last_runs: dict[str, str] = {}  # identity of a live lead with no open run → the run it ended last
         # (session, pane id) → the conversations that pane's own relay named, newest last: a rebind's evidence.
         self._heard: dict[tuple[str, str], list[str]] = {}
         self._grants: dict[str, tuple[str, float]] = {}  # lead identity → (the session REKEY granted, when)
@@ -3202,6 +3205,7 @@ class LeadService:
                 del self._spawns[key]
         # The key goes with the run, and no rebind brings it back (lead/keys.py § WHEN IT CHANGES).
         self.keys.revoke(run["lead_identity"], ENDED)
+        self._refresh_roles(self._live())  # with this the last open run, no tick would take its role off the lead's row
         said = {"final_review": reviewed[0], "note": reviewed[1]} if reviewed is not None else {}
         return 200, {"ok": True, "run": ended["id"], "state": ended["state"], **said}
 
@@ -3678,12 +3682,27 @@ class LeadService:
                     row = live[s["worker_session"]]
                     if s.get("worker_lineage") in (None, self._identity(row)):
                         roles[s["worker_session"]] = ("worker", run["id"], s["step_id"])
+        last_runs = self.runs.last_ended(ident for session, ident in lead_ids.items() if roles[session] == ("lead", None))
         capped = {session for session, role in roles.items() if role[0] == "lead" and live[session].get("subagent_model")}
         with self._lock:
             self._roles = roles
             self._lead_ids = lead_ids
+            self._last_runs = last_runs
             self._capped = capped
             self._progress = progress
+
+    def meet(self, rows: Iterable[Mapping]) -> None:
+        """A snapshot's rows, before `row_fields` is asked of them. The watcher reads the roles on its tick only while a
+        run is open. With none open they are read here, when the sessions are not the ones they were read for: the first
+        snapshot after a restart still knows an idle lead, and a reused name drops the role of the session before it."""
+        live = {row["session"]: dict(row) for row in rows if row.get("live")}
+        now = frozenset((session, self._identity(row)) for session, row in live.items())
+        with self._meeting:
+            with self._lock:
+                if self._progress or now == self._met:
+                    return
+            self._refresh_roles(live)
+            self._met = now
 
     def role_of(self, session: str) -> tuple | None:
         with self._lock:
@@ -3730,6 +3749,8 @@ class LeadService:
         if role[0] == "lead":
             with self._lock:
                 progress = self._progress.get(role[1]) if role[1] else None
+                # By the row's own lineage, never its name: a reused name must not open the older session's run.
+                last_run = None if role[1] else self._last_runs.get(self._identity(row) or "")
             # The armed flag can outlive a wait. Require the actual shell and exclude open background agents too.
             wait_only = wait_shell and row.get("background_jobs") == 1 and role[1] and self._wait_armed(role[1])
             return {
@@ -3738,6 +3759,9 @@ class LeadService:
                 **({"plan": dict(progress)} if progress is not None else {}),
                 "lead": {
                     "run": role[1],
+                    # The run this session led last, once it leads none: what PROJECT MAP opens from its row. Apart from
+                    # `run`, which every client reads as an open run.
+                    **({"last_run": last_run} if last_run else {}),
                     **({"wait_only": True} if wait_only else {}),
                     "open_decisions": len(self.inbox.open_rows(role[1])) if role[1] else 0,
                     # The pane toggle's value (runs.py § THE MERGE SETTING): `auto` or `manual`.

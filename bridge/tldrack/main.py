@@ -1861,6 +1861,8 @@ def build_status_handler(
         graded, labelled = store.graded_open_work(), store.labelled_open_work()
         judged = store.open_work_states()
         held = study_held(capability("laya"), judged.values())
+        if lead_service is not None:
+            lead_service.meet(sessions)
         for row in sessions:
             if not row.get("live"):
                 continue
