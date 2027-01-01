@@ -622,6 +622,8 @@ export interface AgentSession {
     /** Replace `before`, which is in the file once and is whole lines, by `now`. */
     edit: (path: string, before: string, now: string) => void;
     write: (path: string, content: string) => void;
+    /** The hook before a command runs: what the bridge knows of it while nothing has been printed. */
+    runs: (command: string) => Promise<void>;
     /** A command that ran and what it printed. */
     ran: (command: string, printed: string, began?: number) => void;
     /** Commit these paths, and answer the commit's id. */
@@ -651,6 +653,9 @@ export function agent_session(session: string, cwd: string): AgentSession {
     return {
         transcript,
         ran,
+        async runs(command) {
+            await hook('PreToolUse', { tool_name: 'Bash', tool_input: { command } });
+        },
         async ask(text) {
             entry('user', { content: text });
             await hook('UserPromptSubmit', { prompt: text });
@@ -699,6 +704,8 @@ export interface MergeablePull {
     title?: string;
     body?: string;
     files?: string[];
+    /** When it was opened, as GitHub says it. */
+    opened?: string;
 }
 
 /** The reviewer of a rack started with one, which also reads finished runs for their lessons. What each file does: owned by `scripts/review_double.py`. */
