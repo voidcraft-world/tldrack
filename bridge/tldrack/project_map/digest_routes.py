@@ -27,7 +27,7 @@ from tldrack.project_map.digest import (
     worth_of,
     worth_reading,
 )
-from tldrack.project_map.ops import MapCall, Op
+from tldrack.project_map.ops import MapCall, Op, for_no_session
 from tldrack.project_map.return_point import still_open
 from tldrack.project_map.store import MapRefused, MapView
 from tldrack.wire_checks import Checks
@@ -92,6 +92,7 @@ class LimitReply(TypedDict):
 
 _CHECKS = Checks(wire.MapInvalid)
 _fields, _match, _whole, _bool, _one_of = _CHECKS.fields, _CHECKS.match, _CHECKS.whole, _CHECKS.boolean, _CHECKS.one_of
+_count, _ok = wire._count, wire._ok
 
 
 # ── A request ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -172,15 +173,6 @@ def check_limit_reply(value: object) -> LimitReply:
     return cast(LimitReply, reply)
 
 
-def _ok(reply: Mapping[str, Any]) -> None:
-    if reply["ok"] is not True:
-        raise wire.MapInvalid("reply.ok", "is true")
-
-
-def _count(at: str, value: object) -> None:
-    _whole(at, value, 0, wire.MAP_REV_MAX)
-
-
 # ── What answers ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -248,15 +240,6 @@ def _digest_limit(call: MapCall, asked: LimitRequest) -> LimitReply:
     return {"ok": True, "limit": asked["limit"]}
 
 
-def _for_no_session(answer: Callable[[MapCall, Any], object]) -> Callable[[MapCall, Any], object]:
-    def answered(call: MapCall, asked: Any) -> object:
-        if call.caller.pane:  # a session's, whatever else it carries: owned by visibility.py, see the note there
-            raise MapRefused("not_operator", NOT_A_SESSION)
-        return answer(call, asked)
-
-    return answered
-
-
 _ANSWERS: Mapping[str, tuple[Callable[[MapCall, Any], object], Callable[[object], object]]] = MappingProxyType(
     {
         "digest": (_digest, check_digest_reply),
@@ -267,7 +250,13 @@ _ANSWERS: Mapping[str, tuple[Callable[[MapCall, Any], object], Callable[[object]
 )
 OPS: Mapping[str, Op] = MappingProxyType(
     {
-        name: Op(MAP_DIGEST_OPS[name], check_digest_request, _for_no_session(answer), check, scoped=name != "digest_limit")
+        name: Op(
+            MAP_DIGEST_OPS[name],
+            check_digest_request,
+            for_no_session(answer, NOT_A_SESSION),
+            check,
+            scoped=name != "digest_limit",
+        )
         for name, (answer, check) in _ANSWERS.items()
     }
 )

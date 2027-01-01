@@ -81,7 +81,7 @@ class Thread:
 
 
 @contextmanager
-def _ledger(call: MapCall) -> Iterator[sqlite3.Connection | None]:
+def open_ledger(call: MapCall) -> Iterator[sqlite3.Connection | None]:
     """The ledger to read, or None when there is none that knows which turn is which."""
     call.check_on()
     root = call.rack.ledger()
@@ -96,7 +96,7 @@ def _ledger(call: MapCall) -> Iterator[sqlite3.Connection | None]:
 def find_thread(call: MapCall, locator: Mapping[str, str]) -> tuple[Thread | None, wire.Coverage]:
     """The turn that `locator` names, and how the look went."""
     try:
-        with _ledger(call) as conn:
+        with open_ledger(call) as conn:
             if conn is None:
                 return None, NOT_CHECKED
             found = _thread(conn, locator["conversation"], locator["turn"])
@@ -105,11 +105,17 @@ def find_thread(call: MapCall, locator: Mapping[str, str]) -> tuple[Thread | Non
     return found, COVERED if found is not None else NONE_RECORDED
 
 
-def _thread(conn: sqlite3.Connection, conversation: str, turn: str) -> Thread | None:
+def files_of(conn: sqlite3.Connection, conversation: str) -> dict[int, str]:
+    """The files of a conversation and of every resume of it, each with the conversation id that it has."""
     named: dict[int, str] = {}
     for row in conn.execute("SELECT file_id FROM sessions WHERE session_id = ? AND kind = 'main'", (conversation,)).fetchall():
         if row["file_id"] not in named:
             named.update((file["file_id"], file["session_id"]) for file in thread_files(conn, row["file_id"]))
+    return named
+
+
+def _thread(conn: sqlite3.Connection, conversation: str, turn: str) -> Thread | None:
+    named = files_of(conn, conversation)
     rows = conn.execute(
         "SELECT file_id, idx, prompt_ts, end_ts, interrupted, turn_id, ended FROM turns"
         " WHERE file_id IN (SELECT value FROM json_each(?)) ORDER BY prompt_ts IS NULL, prompt_ts, file_id, idx",
@@ -335,7 +341,7 @@ def words_of(call: MapCall, asked: cards.WordsRequest) -> cards.WordsReply:
     thread, coverage = find_thread(call, source["locator"])
     if thread is not None:
         try:
-            with _ledger(call) as conn:
+            with open_ledger(call) as conn:
                 if conn is not None:
                     rows = conn.execute(
                         "SELECT seq, ts, role, text FROM messages WHERE file_id = ? AND role IN (SELECT value FROM json_each(?))"

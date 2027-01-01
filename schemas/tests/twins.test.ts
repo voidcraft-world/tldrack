@@ -27,6 +27,7 @@ import * as map_digest from '../src/map-digest.ts';
 import * as map_near from '../src/map-near.ts';
 import * as map_questions from '../src/map-questions.ts';
 import * as map_return from '../src/map-return.ts';
+import * as map_trial from '../src/map-trial.ts';
 import * as map_tried from '../src/map-tried.ts';
 import * as project_map from '../src/project-map.ts';
 import { CHANGE_DOMAINS } from '../src/rack-events.ts';
@@ -519,6 +520,43 @@ describe('the Python twins', () => {
       DigestReply: map_digest.map_digest_reply_schema,
       SeenReply: map_digest.map_seen_reply_schema,
       LimitReply: map_digest.map_digest_limit_reply_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+  });
+
+  it('the trial of a project: bridge/tldrack/project_map/trial_routes.py, trial.py and metrics.py bounds, words, ops and fields', () => {
+    const wire = python('bridge/tldrack/project_map/trial_routes.py');
+    assert.deepEqual(tuple(python('bridge/tldrack/project_map/trial.py'), 'VIEWS'), [...map_trial.MAP_TRIAL_VIEWS]);
+    assert.deepEqual(tuple(python('bridge/tldrack/project_map/metrics.py'), 'RATINGS'), [...map_trial.MAP_TRIAL_RATINGS]);
+    assert.deepEqual(tuple(wire, 'MAP_TRIAL_CHOICES'), [...map_trial.MAP_TRIAL_CHOICES]);
+    assert.deepEqual(tuple(wire, 'MAP_TRIAL_LACKS'), [...map_trial.MAP_TRIAL_LACKS]);
+    assert.deepEqual(tuple(wire, 'MAP_TRIAL_SINCE'), [...map_trial.MAP_TRIAL_SINCE]);
+    assert.equal(integer(wire, 'MAP_TRIAL_SECONDS_MAX'), map_trial.MAP_TRIAL_SECONDS_MAX);
+    assert.equal(integer(wire, 'MAP_TRIAL_OPENS_MAX'), map_trial.MAP_TRIAL_OPENS_MAX);
+    assert.deepEqual(table(wire, 'MAP_TRIAL_OPS'), map_trial.MAP_TRIAL_OPS);
+    const { shape: inventory } = map_trial.map_trial_inventory_schema;
+    const shapes = {
+      TrialRequest: map_trial.map_trial_request_schema,
+      AllowRequest: map_trial.map_trial_allow_request_schema,
+      ExposureRequest: map_trial.map_trial_exposure_request_schema,
+      RatingRequest: map_trial.map_trial_rating_request_schema,
+      SampleRequest: map_trial.map_trial_sample_request_schema,
+      Rules: map_trial.map_trial_rules_schema,
+      Found: inventory.found,
+      Lack: inventory.missing.element,
+      Workers: inventory.workers,
+      Case: map_trial.map_trial_case_schema,
+      Turn: inventory.reading.element,
+      Inventory: map_trial.map_trial_inventory_schema,
+      Since: map_trial.map_trial_batch_reply_schema.shape.later.element,
+      Kept: map_trial.map_trial_kept_schema,
+      TrialReply: map_trial.map_trial_reply_schema,
+      BatchReply: map_trial.map_trial_batch_reply_schema,
+      WithdrawnReply: map_trial.map_trial_withdrawn_reply_schema,
+      AllowReply: map_trial.map_trial_allow_reply_schema,
+      ExposureReply: map_trial.map_trial_exposure_reply_schema,
+      RatingReply: map_trial.map_trial_rating_reply_schema,
+      SampleReply: map_trial.map_trial_sample_reply_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
   });

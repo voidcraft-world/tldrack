@@ -1563,6 +1563,16 @@ def _at(at: str, value: object) -> None:
     _whole(at, value, 0, MAP_REV_MAX)
 
 
+def _count(at: str, value: object) -> None:
+    _whole(at, value, 0, MAP_REV_MAX)
+
+
+def _ok(reply: Mapping[str, Any]) -> None:
+    """That a receipt is one."""
+    if reply["ok"] is not True:
+        raise MapInvalid("reply.ok", "is true")
+
+
 def _rev(at: str, value: object) -> None:
     _whole(at, value, 1, MAP_REV_MAX)
 
