@@ -21,6 +21,7 @@ import {
     move_steps,
     paste,
     parallel_runs,
+    after_run,
     redo,
     tidy,
     wrap_board,
@@ -209,6 +210,13 @@ test('duplicate has its own ids, valid bounded title, settings, positions, lines
         ...step, id: second.body.steps[index].id, after: index === 2 ? [one.id, two.id] : [],
     })) });
     assert.ok(body.steps.every(step => !second.body.steps.some(copy => copy.id === step.id)));
+});
+
+test('changing how the playbook learns after a run is an undoable edit', () => {
+    const start = open_book(UPDATE);
+    const auto = after_run(start, 'auto');
+    assert.deepEqual(auto.body, { ...UPDATE, learn: 'auto' });
+    assert.deepEqual(undo(auto).body, UPDATE);
 });
 
 test('parallel runs are opt-in and undo restores the original body', () => {
