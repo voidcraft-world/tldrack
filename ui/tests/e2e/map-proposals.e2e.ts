@@ -14,7 +14,6 @@ import {
     bridge_json,
     current_rack,
     open_page,
-    post_from_pane,
     push_plan,
     set_feature,
     snapshot,
@@ -22,7 +21,7 @@ import {
     stop_rack,
     watch,
 } from './harness.ts';
-import { ask_map, enroll_project, measuring_session, serve_map } from './map-desk.ts';
+import { ask_map, bell_question, enroll_project, serve_map } from './map-desk.ts';
 
 const { base } = JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/plan-vectors.json', import.meta.url), 'utf8'));
 const MINE = 'Ring the bell once on the phone while three are queued.\nStop when one ring takes longer than a second.';
@@ -40,73 +39,7 @@ test('a follow-up is previewed, edited, approved and taken back, and starts noth
     const project = (await ask_map(page, { op: 'projects' })).projects[0].id;
     const step = base.steps.find((each: { state: string }) => each.state === 'todo').id as string;
     const plan = await push_plan(join(current_rack().root, 'docs/plans/endings.html'), base);
-    const { goals } = await ask_map(page, {
-        op: 'create_goal',
-        project,
-        press: 'the-goal',
-        state: 'active',
-        reason: null,
-        says: {
-            title: 'Ring in time',
-            owner: null,
-            intent: 'One second or less',
-            revisit: null,
-            features: [],
-            decisions: [],
-            plans: [{ plan, step }],
-            exclusions: [],
-            cases: [{ id: 'new-1', title: 'Ring once', conditions: 'Phone, three queued' }],
-        },
-    });
-    const goal = goals[0];
-    const [suggests, other] = [await measuring_session('bells-1'), await measuring_session('bells-2')];
-    async function result(measure: typeof suggests, title: string, outcome: string, verdict: string) {
-        await measure(title, outcome, 'Phone, three queued');
-        const ref = (await ask_map(page, { op: 'search', project, text: title, known_at: null })).records[0].id;
-        await ask_map(page, {
-            op: 'read_case',
-            project,
-            press: 'read-' + verdict,
-            goal: goal.id,
-            goal_rev: goal.rev,
-            case: goal.cases[0].id,
-            ref,
-            if_read: 0,
-            verdict,
-            reason: outcome,
-            conditions: 'Phone, three queued',
-        });
-        return ref;
-    }
-    const late = await result(suggests, 'Late bell', 'Six seconds', 'contradicts');
-    await result(other, 'Prompt bell', 'Under a second', 'supports');
-    const [{ idea }] = (await post_from_pane('bells-1', '/map', [
-        {
-            op: 'propose',
-            project,
-            press: 'suggest-1',
-            title: 'Does a shorter queue ring in time?',
-            detail: null,
-            test: 'Ring it with one queued.',
-            owner: null,
-            scope: null,
-            origin: null,
-            revisit: 'Two rings in time',
-            evidence: [late],
-        },
-    ])) as any[];
-    await ask_map(page, {
-        op: 'decide',
-        press: 'take-the-idea',
-        project,
-        idea: idea.id,
-        if_rev: idea.rev,
-        decision: 'accept',
-        reason: null,
-        scope: null,
-        revisit: null,
-        evidence: [],
-    });
+    const { late } = await bell_question(page, project, plan, step);
     async function others() {
         const { sessions } = await snapshot();
         const [fixes, reviews, plans] = await Promise.all(['/fixes', '/reviews', '/plans'].map((path) => bridge_json<any>(path)));

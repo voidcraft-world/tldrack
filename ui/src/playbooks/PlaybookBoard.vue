@@ -96,7 +96,8 @@ import {
 } from './board-model.ts';
 import { create_playbooks_desk, desk_problem } from './playbooks-client.ts';
 import type { RackSession } from '../engine/terminal/multi-terminal-layout.ts';
-import { directory_holding, take_address, type RackBoard } from './run-address.ts';
+import { directory_holding, take_address } from './board-address.ts';
+import type { RackBoard } from './run-address.ts';
 
 /** `heard`: the rack's count of the `playbooks` hints (`RackPayload.playbooks_heard`), undefined while it hears nothing. */
 const props = defineProps<{ target?: RackBoard; sessions?: RackSession[]; heard?: number }>();
@@ -498,7 +499,7 @@ const marked = computed(() =>
     ])
 );
 
-/** The rack or a terminal sent this page somewhere: owned by `run-address.ts` — see the note there. */
+/** The rack or a terminal sent this page somewhere: owned by `board-address.ts` — see the note there. */
 async function go_to_address() {
     const address = props.target ? { playbook: props.target.playbook, run: props.target.run ?? null, directory: null } : take_address();
     if (!address) return;

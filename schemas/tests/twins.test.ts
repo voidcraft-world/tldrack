@@ -32,6 +32,7 @@ import * as map_goals from '../src/map-goals.ts';
 import * as idea_links from '../src/map-idea-links.ts';
 import * as map_links from '../src/map-links.ts';
 import * as map_near from '../src/map-near.ts';
+import * as handoff from '../src/map-playbook.ts';
 import * as map_proposals from '../src/map-proposals.ts';
 import * as map_questions from '../src/map-questions.ts';
 import * as map_return from '../src/map-return.ts';
@@ -805,6 +806,22 @@ describe('the Python twins', () => {
       DismissRequest: map_revisit.map_dismiss_revisit_request_schema,
       RevisitsReply: map_revisit.map_revisits_reply_schema,
       Receipt: map_revisit.map_revisit_receipt_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+  });
+
+  it('an approved check offered to PLAYBOOKS', () => {
+    const wire = python('bridge/tldrack/project_map/playbook_handoff.py');
+    assert.equal(pattern(wire, 'MAP_HANDOFF_RE'), handoff.MAP_HANDOFF_RE.source);
+    assert.deepEqual(table(wire, 'MAP_PLAYBOOK_OPS'), handoff.MAP_PLAYBOOK_OPS);
+    const shapes = {
+      ChoicesRequest: handoff.choices_request,
+      PrepareRequest: handoff.prepare_request,
+      DeliveryRequest: handoff.delivery_request,
+      Choice: handoff.book_choice,
+      ChoicesReply: handoff.choices_reply,
+      Prepared: handoff.prepared,
+      Receipt: handoff.receipt,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
   });

@@ -376,6 +376,7 @@ from tldrack.project_map.cards import MAP_CARD_ROUTE
 from tldrack.project_map.cli import map_group
 from tldrack.project_map.history_sources import Coordinator, HistoryOwners, PrIndex
 from tldrack.project_map.ops import MapRack, TriedStores
+from tldrack.project_map.playbook_handoff import Handoffs
 from tldrack.project_map.routes import MapRoutes
 from tldrack.project_map.scope import Repository
 from tldrack.project_map.store import MapStore
@@ -3566,6 +3567,7 @@ def build_status_handler(
             on=lambda: switches.on(PROJECT_MAP),
             ledger=ledger_dir,
             tried=tried_stores,
+            handoffs=Handoffs(playbook_routes) if playbook_routes is not None else None,
             # Whoever else holds evidence of a project (project_map/history_sources.py), each only while its own part is on.
             owners=lambda: HistoryOwners(
                 index=saved_pull_index,
