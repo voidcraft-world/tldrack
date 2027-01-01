@@ -70,7 +70,7 @@ const promote = (key: string, rev: number): void =>
 </script>
 
 <template>
-    <IdeasTab v-if="tab.id === 'ideas'" @gone="gone" />
+    <IdeasTab v-if="tab.id === 'ideas'" :has_memory="has_memory" @gone="gone" />
     <div v-else class="section-tab" :class="{ 'section-tab--own': lessons }">
         <p v-if="said" class="section-tab__line" role="status">{{ said }}</p>
         <p v-if="!ready" class="section-tab__line" role="status">
