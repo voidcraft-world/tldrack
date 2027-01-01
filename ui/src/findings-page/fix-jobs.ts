@@ -33,6 +33,7 @@ import {
     fix_finish_reply_schema,
     fix_limit_reply_schema,
     fix_page_reply_schema,
+    fix_start_now_reply_schema,
     fix_start_reply_schema,
     fix_stop_queued_reply_schema,
     fix_stop_reply_schema,
@@ -66,9 +67,10 @@ const CHECKS_TIMEOUT_MS = 30_000;
 /** Sessions in one request to close: each takes tmux a moment, and a request has five seconds. */
 export const CLOSE_AT_ONCE = 10;
 
-/** Which press is out: one of these, the id of the job that is being stopped, or `finishing` of the one that is to finish by itself or not. */
+/** Which press is out: one of these, the id of the job that is being stopped, or `finishing` or `starting_now` of the one that it is about. */
 type FixActing = 'start' | 'limit' | 'stop_queued' | 'close' | 'finish_off' | FixJob['id'];
 export const finishing = (id: FixJob['id']): FixActing => `finish ${id}`;
+export const starting_now = (id: FixJob['id']): FixActing => `start_now ${id}`;
 
 export interface FixJobsView {
     status: 'loading' | 'ready' | 'missing' | 'failed';
@@ -100,6 +102,8 @@ export interface FixJobs {
     start: (press: FixStart) => Promise<Started | null>;
     /** What came of it; null when it was not sent. */
     stop: (job: FixJob) => Promise<FixJobsView['said']>;
+    /** Have a queued job wait for no pull request. What came of it, as of a stop. */
+    start_now: (job: FixJob) => Promise<FixJobsView['said']>;
     stop_queued: () => Promise<void>;
     /** Have a job finish by itself, or not. */
     finish: (job: FixJob, on: boolean) => Promise<void>;
@@ -282,6 +286,12 @@ export function create_fix_jobs(deps: FixJobsDeps): FixJobs {
                 return job.session === null
                     ? 'Stopped before it was started.'
                     : `Stopped. The session ${readable_name(job.session.name)} stays open, and is told to do no more for it.`;
+            }),
+        start_now: ({ id }) =>
+            tell(starting_now(id), { action: 'start_now', job: id }, fix_start_now_reply_schema, ({ job }) => {
+                show([job]);
+                if (job.state !== 'queued') return 'It had started already.';
+                return 'It waits for no pull request any more, and starts when its turn comes.';
             }),
         stop_queued: async () => {
             await tell(

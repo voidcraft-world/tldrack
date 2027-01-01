@@ -48,7 +48,7 @@ from tldrack.claude_cli import (
     plan_of,
 )
 from tldrack.review_clients import recorded_client
-from tldrack.review_plan import FiveHourLimit, Usage, nothing_said, plan_room
+from tldrack.review_plan import REVIEW_STOPS, FiveHourLimit, Usage, nothing_said, plan_room
 from tldrack.review_sandbox import Ended, Isolation, Room, Seatbelt, canary_holds
 from tldrack.shared_memory import MEMORY_REV_MAX
 
@@ -143,8 +143,8 @@ def is_proven(client: str, version: str) -> bool:
 class CallSetup:
     """What this machine calls with. `client` is the CLI as it was found, a link or not. `login_refused`: there is a login
     file, and it is not one to use. `plans` and `usage` are the two readings of how full the login's plan is
-    (`review_plan.py`), and `five_hour_limit` is what its profile says of the plan. `proven` is asked of
-    the file about to be launched; only `review_prove.py` brings another. The rest is what a test replaces."""
+    (`review_plan.py`), `five_hour_limit` is what its profile says of the plan, and `stops` how full it may be:
+    asked before the capability and again right before the launch. `proven` is asked of the file about to be launched; only `review_prove.py` brings another. The rest is what a test replaces."""
 
     client: str | None
     login: CallLogin | None = None
@@ -152,6 +152,7 @@ class CallSetup:
     plans: PlanLedger = field(default_factory=PlanLedger)
     usage: Usage = lambda _account: None
     five_hour_limit: FiveHourLimit = nothing_said
+    stops: Mapping[str, float] = field(default_factory=lambda: REVIEW_STOPS)
     isolation: Isolation = field(default_factory=Seatbelt)
     canary: Callable[[Isolation], bool] = canary_holds
     clock: Callable[[], float] = time.time
@@ -188,7 +189,7 @@ def missing_part(setup: CallSetup) -> str | None:
         return "no_login"
     if SUBSCRIPTION_TOKEN_RE.fullmatch(setup.login.token) is None:
         return "not_subscription"
-    return plan_room(setup.login.account, setup.plans, setup.usage, setup.clock(), setup.five_hour_limit).reason
+    return plan_room(setup.login.account, setup.plans, setup.usage, setup.clock(), setup.five_hour_limit, setup.stops).reason
 
 
 def proven_client(setup: CallSetup, on: Callable[[], bool]) -> tuple[str | None, str]:

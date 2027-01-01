@@ -1,6 +1,6 @@
 /**
  * Journey: a coordinator's reviews, from its run's start to its end, on the PLANS page. Its launch chose one step and the final
- * review. The bridge restarts while the step's review runs: the step closes as it would have, that call stays used, and nobody
+ * review. The bridge is stopped while the step's review runs: the step closes as it would have, that call stays used, and nobody
  * asks for it again. The run ends, and its plan still shows both reviews, the report and what each one used.
  *
  * Beside it: a run whose launch chose nothing, on a plan that asks for a review in its own text, starts none and its plan says
@@ -21,8 +21,8 @@ import { after, before, describe, test } from 'node:test';
 import type { Locator, Page } from 'playwright';
 import { DECISIONS_PAGE, PLANS_PAGE } from '../../src/config/pages.ts';
 import {
-    UI_TIMEOUT_MS, close_session, close_step, eventually, launched_lead, open_page, push_plan, restart_bridge, review_double, set_feature, spawned_worker, start_rack,
-    stop_rack, watch, type RunSession,
+    UI_TIMEOUT_MS, close_session, close_step, eventually, held_restart, launched_lead, open_page, push_plan, restart_bridge, review_double, set_feature, spawned_worker, start_rack,
+    stop_and_start_bridge, stop_rack, watch, type RunSession,
 } from './harness.ts';
 
 const { base } = JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/plan-vectors.json', import.meta.url), 'utf8'));
@@ -82,7 +82,7 @@ describe('a coordinator’s reviews', () => {
         assert.deepEqual(review_double.packets(), []);
     });
 
-    test('a restart cuts a step’s review off: it stays used, and the step closes', async () => {
+    test('a restart waits for a step’s review; a bridge that is stopped cuts it off: it stays used, and the step closes', async () => {
         const path = '/work/app/plans/chosen.html';
         chosen = await launched_lead('chosen', { plan_key: await push_plan(path, PLAN), choice: CHOICE });
         const { worker } = await run_on(chosen, path);
@@ -91,7 +91,8 @@ describe('a coordinator’s reviews', () => {
         await report(worker);
         await eventually('the step’s review was sent', async () => review_double.packets().length === 1);
         await shows((await reviews_on('chosen.html')).locator(`[data-target="${STEP}"]`), 'Running');
-        await restart_bridge();
+        assert.match(await held_restart(), /because it is busy: reviewing/);
+        stop_and_start_bridge();
         review_double.hold(false);
         const reviews = await reviews_on('chosen.html');
         await shows(reviews.locator(`[data-target="${STEP}"]`), 'Incomplete: the bridge stopped while it ran · cost not known');
@@ -111,6 +112,7 @@ describe('a coordinator’s reviews', () => {
         await shows(final, /Clean: every claim held.* · \$0(\.00)? at list price/);
         assert.equal(review_double.packets().length, 2);
         const [opened] = await Promise.all([page.waitForEvent('popup', { timeout: 3_000 }).catch(() => page), final.getByRole('link').click()]);
+        await opened.locator('.reviews__more > summary').click({ timeout: UI_TIMEOUT_MS });
         await shows(opened.locator('.reviews'), /CLAIMS CHECKED/);
         assert.deepEqual(watch(page).dialogs, []);
     });

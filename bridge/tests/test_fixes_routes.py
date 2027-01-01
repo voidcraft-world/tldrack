@@ -28,7 +28,14 @@ from tldrack import main as main_module
 from tldrack.closed_sessions import ClosedSessionStore
 from tldrack.decision_secret import SECRET_HEADER
 from tldrack.features import LEAD_LESSONS, SHARED_MEMORY
-from tldrack.findings import FINDING_REPEATS_MAX, FindingStore, compact_json
+from tldrack.findings import (
+    FINDING_REPEATS_MAX,
+    FindingObserver,
+    FindingProducer,
+    FindingStore,
+    compact_json,
+    submission_request,
+)
 from tldrack.fixes import cli, wire
 from tldrack.fixes import worktrees as fix_worktrees
 from tldrack.fixes.engine import FIRST_LINE
@@ -420,6 +427,7 @@ def test_whatever_makes_room_or_work_wakes_the_engine_and_a_read_does_not(fixes)
     fixes.engine.advance()
     sessions = [session_name(job) for job in jobs]
     assert woken(lambda: fixes.act(action="limit", limit=2)) == both
+    assert woken(lambda: fixes.act(action="start_now", job=jobs[0])) == both
     assert woken(lambda: fixes.act(action="stop_queued")) == both
     assert woken(lambda: fixes.verb(sessions[0], verb="ready", pr=PULL)) == both
     assert woken(lambda: fixes.verb(sessions[1], verb="cannot", reason="It is on purpose")) == both
@@ -693,6 +701,112 @@ def test_a_brief_has_the_heads_own_report_first_and_then_the_newest_of_its_group
     assert set(brief["reports"][0]) == {"finding", "at", "description", "impact", "evidence", "next_check"}
 
 
+ITS_PULL = "https://github.com/sample-org/recipe-box/pull/690"
+
+
+def audited(fixes: Fixes, number: int = 690, session: str = "rs-dev-a", **changes) -> str:
+    """A finding of a reviewer that read this pull request: no request can make one."""
+    lineage = EXCHANGE["sessions"][session]["lineage"]
+    observer = FindingObserver("reviewer", f"audit-{number:012d}", "Reviewer (opus)")
+    pull = ITS_PULL.replace("690", str(number))
+    producer = FindingProducer(observer, lineage, session, turn=f"pr-{number}", revision=HEAD, pull=pull)
+    return fixes.rack.handler.findings.store.capture(
+        submission_request(report(f"audit-{number:012d}.concern-1", **changes)), producer
+    ).id
+
+
+def test_a_finding_of_an_open_pull_request_waits_for_it_and_its_brief_names_it(build, monkeypatch):
+    """From the operator's press to the brief, with the bridge's own read of GitHub."""
+    pull = {"number": 690, "state": "OPEN", "headRefOid": HEAD, "mergeCommit": None}
+    asked: list[list[str]] = []
+
+    def github(argv: list[str], _seconds: float = 0) -> tuple[int, str]:
+        asked.append(argv)
+        if argv[1] == "api":
+            return 0, json.dumps({"status": "behind", "base": "c" * 40})
+        return 0, json.dumps(pull)
+
+    fixes = build(github)
+    clock = [1000.0]
+    fixes.engine.monotonic = fixes.engine.pulls.monotonic = lambda: clock[0]
+    monkeypatch.setattr(fixes.rack.handler.findings.landed, "_clock", lambda: clock[0])
+    finding = audited(fixes)
+    (job,) = fixes.pressed(finding)
+    fixes.engine.advance()
+    assert asked == [] and fixes.plugin.made == []
+    fixes.engine.pulls.advance()
+    assert fixes.woken[-1] == "engine" and [argv[3] for argv in asked] == ["690"]
+    fixes.engine.advance()
+    assert fixes.read(f"subjects={finding}")["jobs"][0]["job"]["held"] == "pull_open" and fixes.plugin.made == []
+    pull.update(state="MERGED", mergeCommit={"oid": "c" * 40})
+    clock[0] += 900
+    fixes.engine.pulls.advance()
+    fixes.engine.advance()
+    session = session_name(job)
+    monkeypatch.setitem(PANES, "%78", session)
+    fixes.panes.invalidate()
+    brief = fixes.verb(session, verb="brief")[1]["problem"]
+    assert [one["pull"] for one in brief["reports"]] == [{"url": ITS_PULL, "revision": HEAD}]
+    assert f"> {ITS_PULL} at {HEAD}\n" in fixes.says(session, "brief").stdout
+
+
+@pytest.mark.parametrize("decision", ["defer", "dismiss"])
+@pytest.mark.parametrize("whole", [False, True], ids=["the finding", "the problem"])
+def test_a_decision_on_the_page_ends_the_queued_job_once_it_is_stored(fixes, decision, whole):
+    finding = audited(fixes)
+    (job,) = fixes.pressed(finding)
+    said = decide(decision, finding, 7) | ({"group": True, "members": []} if whole else {})
+    fixes.woken.clear()
+    status, reply = fixes.ask("POST", "/findings/action", said, headers=OPERATOR)
+    assert status == 409, reply
+    assert fixes.store.jobs([job])[job]["state"] == "queued" and fixes.woken == []  # it was refused, and nothing is lost
+    fixes.decided({**said, "if_rev": 1})
+    assert fixes.store.jobs([job])[job]["state"] == "stopped" and fixes.woken == ["engine", "finisher", "pages"]
+    fixes.engine.advance()
+    fixes.engine.pulls.advance()
+    fixes.engine.advance()
+    assert fixes.plugin.made == []
+
+
+def test_fix_on_a_problem_that_was_put_off_still_starts(fixes):
+    finding = fixes.reported()
+    fixes.woken.clear()
+    fixes.decided(decide("defer", finding, 1))
+    assert fixes.woken == ["engine"]
+    (job,) = fixes.pressed(finding)
+    fixes.engine.advance()
+    assert fixes.store.jobs([job])[job]["state"] == "starting" and len(fixes.plugin.made) == 1
+
+
+@pytest.mark.parametrize("decision", ["dismiss", "defer"])
+def test_a_decision_stands_when_the_jobs_cannot_be_read(fixes, monkeypatch, decision):
+    finding = fixes.reported()
+    (job,) = fixes.pressed(finding)
+
+    def breaks(*_asked) -> int:
+        raise sqlite3.OperationalError("quagga")
+
+    monkeypatch.setattr(type(fixes.store), "decided", breaks)
+    logged: list[str] = []
+    fixes.engine.rack = replace(fixes.engine.rack, log=logged.append)
+    fixes.woken.clear()
+    fixes.decided(decide(decision, finding, 1))
+    assert logged == ["fixes: the queued jobs of a decided problem could not be stopped (OperationalError)"]
+    assert fixes.woken == ["engine"]  # which stops it
+    fixes.engine.advance()
+    assert fixes.store.jobs([job])[job]["state"] == "stopped" and fixes.plugin.made == []
+
+
+def test_only_the_reports_of_a_pull_request_name_one_in_the_brief(fixes):
+    finding = audited(fixes)
+    fixes.reported("sub-label-02", repeats=finding)
+    _job, session = fixes.working(finding)  # an agent saw it too, so it waits for nothing
+    assert [one.get("pull") for one in fixes.verb(session, verb="brief")[1]["problem"]["reports"]] == [
+        {"url": ITS_PULL, "revision": HEAD},
+        None,
+    ]
+
+
 def test_a_brief_leaves_out_the_oldest_and_counts_them(fixes):
     clock = iter(range(1000, 2000))
     store: FindingStore = fixes.rack.handler.findings.store
@@ -729,6 +843,18 @@ def test_a_problem_is_about_the_repository_that_all_its_reports_came_from(fixes)
     assert [fixes.suggested(one) for one in (ours, theirs, unserved, "f-0123456789ab", "L-00000001")] == [BOX, TIDE] + [None] * 3
     fixes.reported("sub-label-04", "rs-dev-b", repeats=ours)
     assert fixes.suggested(ours) is None
+
+
+def test_a_pull_request_says_which_repository_a_problem_is_about(fixes):
+    origins, asked = {BOX: "Sample-Org/recipe-box", TIDE: "sample-org/tide-table"}, []
+    fixes.finisher.rack = replace(fixes.finisher.rack, slug=lambda key: asked.append(key) or origins[key])
+    theirs, ours = audited(fixes, session="rs-dev-b"), fixes.reported("sub-label-02", "rs-dev-b")
+    assert fixes.suggested(ours) == TIDE and asked == []  # no pull request, no question
+    assert fixes.suggested(theirs) == BOX and asked == [BOX, TIDE]
+    origins[TIDE] = origins[BOX]  # two clones of one: its session says which
+    assert fixes.suggested(theirs) == TIDE
+    origins.update({BOX: None, TIDE: None})
+    assert fixes.suggested(theirs) == TIDE
 
 
 def test_a_session_that_is_gone_is_remembered_by_what_it_left(build, tmp_path):

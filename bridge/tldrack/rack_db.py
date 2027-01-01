@@ -1652,9 +1652,85 @@ WHEN NEW.kind = 'delivery' AND NEW.bytes IS NULL AND (OLD.kind <> 'delivery' OR 
 BEGIN SELECT RAISE(ABORT, 'a delivery needs its size'); END;
 """
 
+#: Automatic reviews, one row for each pull request that was opened while they ran: owned by auto_reviews.py — see the note there.
+#: `repo` is in lower case, for the unique index is what keeps a pull request at one review. A row in state `bound` says the rest
+#: through its audit, so the two can never disagree, and the triggers hold what must be true whatever the code above them does: a
+#: pull request that was skipped, or whose review was sent, is settled for good. One whose attempt ended unsent may wait again.
+#: `at` is when the row last moved. `seat` is what was copied of the session while it was live, as JSON (auto_reviews.py § A SEAT), so
+#: that a restart loses none. It names places on this machine, so the triggers drop it once nothing will read it: the row was
+#: skipped, its review was sent and is over, or the operator cancelled that review. `auto_review_switch` has when they were last
+#: switched on (NULL: they are off), and `auto_review_limit` the operator's own number a day.
+#:
+#: `review_audits.pull` is the link of the pull request an audit is of, for the findings it makes: once the session is closed
+#: nothing else says which repository a `pr-<number>` was in. `fix_jobs.held_for` has the reasons of the wire's `held` that came
+#: after V28, whose CHECK takes four words and cannot be changed: it names none, so a new one needs no rung. A job has one of the
+#: two, and only while it is queued. An older bridge moves and holds jobs without a word of `held_for`: a CHECK would refuse it
+#: every one, and its queue would stand still, so a trigger clears the column instead. `start_now` is when the operator said that a
+#: job waits for no pull request (`start_now` of fixes.ts).
+_SCHEMA_V48 = """
+CREATE TABLE auto_reviews (
+    seq INTEGER PRIMARY KEY,
+    repo TEXT NOT NULL CHECK (repo = lower(repo)),
+    number INTEGER NOT NULL CHECK (number > 0),
+    url TEXT NOT NULL,
+    title TEXT NOT NULL,
+    lineage TEXT NOT NULL,
+    opened_at REAL NOT NULL,
+    seen_at REAL NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('waiting', 'bound', 'skipped')),
+    reason TEXT CHECK (reason IN (
+        'docs_only', 'reviewed', 'cancelled', 'session_gone', 'unsupported', 'no_evidence', 'too_large', 'too_old', 'day_full',
+        'closed', 'gave_up'
+    )),
+    audit TEXT REFERENCES review_audits(id),
+    tries INTEGER NOT NULL DEFAULT 0 CHECK (tries >= 0),
+    at REAL NOT NULL,
+    seat TEXT CHECK (seat IS NULL OR json_valid(seat)),
+    CHECK ((reason IS NOT NULL) = (state = 'skipped')),
+    CHECK ((audit IS NOT NULL) = (state = 'bound'))
+);
+CREATE UNIQUE INDEX auto_reviews_pull ON auto_reviews(repo, number);
+CREATE UNIQUE INDEX auto_reviews_audit ON auto_reviews(audit) WHERE audit IS NOT NULL;
+CREATE INDEX auto_reviews_state ON auto_reviews(state, seq);
+CREATE TABLE auto_review_switch (
+    one INTEGER PRIMARY KEY CHECK (one = 1),
+    since REAL
+);
+CREATE TABLE auto_review_limit (
+    one INTEGER PRIMARY KEY CHECK (one = 1),
+    a_day INTEGER NOT NULL CHECK (a_day BETWEEN 1 AND 200)
+);
+CREATE TRIGGER auto_reviews_never_removed BEFORE DELETE ON auto_reviews
+BEGIN SELECT RAISE(ABORT, 'an automatic review is never removed'); END;
+CREATE TRIGGER auto_reviews_pull_fixed BEFORE UPDATE OF seq, repo, number, opened_at, seen_at ON auto_reviews
+BEGIN SELECT RAISE(ABORT, 'an automatic review stays of its pull request'); END;
+CREATE TRIGGER auto_reviews_skipped_once BEFORE UPDATE OF url, title, lineage, state, reason, audit, tries, at ON auto_reviews
+WHEN OLD.state = 'skipped'
+BEGIN SELECT RAISE(ABORT, 'a skipped pull request stays skipped'); END;
+CREATE TRIGGER auto_reviews_sent_once BEFORE UPDATE OF url, title, lineage, state, reason, audit, tries, at ON auto_reviews
+WHEN OLD.state = 'bound' AND EXISTS (
+    SELECT 1 FROM review_audits WHERE id = OLD.audit AND (sent_at IS NOT NULL OR state IN ('reserved', 'running'))
+)
+BEGIN SELECT RAISE(ABORT, 'a pull request whose review was sent gets no other'); END;
+CREATE TRIGGER auto_reviews_skipped_seat AFTER UPDATE OF state ON auto_reviews WHEN NEW.state = 'skipped' AND NEW.seat IS NOT NULL
+BEGIN UPDATE auto_reviews SET seat = NULL WHERE seq = NEW.seq; END;
+CREATE TRIGGER auto_reviews_over_seat AFTER UPDATE OF state ON review_audits
+WHEN NEW.ended_at IS NOT NULL AND (NEW.sent_at IS NOT NULL OR NEW.reason = 'cancelled')
+BEGIN UPDATE auto_reviews SET seat = NULL WHERE audit = NEW.id AND seat IS NOT NULL; END;
+ALTER TABLE review_audits ADD COLUMN pull TEXT CHECK (pull IS NULL OR scope = 'pull_request');
+CREATE TRIGGER review_audits_pull_once BEFORE UPDATE OF pull ON review_audits
+WHEN OLD.pull IS NOT NULL AND NEW.pull IS NOT OLD.pull
+BEGIN SELECT RAISE(ABORT, 'an audit stays of its pull request'); END;
+ALTER TABLE fix_jobs ADD COLUMN held_for TEXT;
+CREATE TRIGGER fix_jobs_held_for_gives_way AFTER UPDATE ON fix_jobs
+WHEN NEW.held_for IS NOT NULL AND (NEW.state <> 'queued' OR NEW.held IS NOT NULL)
+BEGIN UPDATE fix_jobs SET held_for = NULL WHERE seq = NEW.seq; END;
+ALTER TABLE fix_jobs ADD COLUMN start_now REAL;
+"""
+
 #: The features of a project, each with the id and the place that it keeps for good, and every version of the operator's list of them:
 #: owned by project_map/features.py — see the note there.
-_SCHEMA_V48 = """
+_SCHEMA_V49 = """
 CREATE TABLE map_features (
     project TEXT NOT NULL REFERENCES map_projects(id),
     id TEXT NOT NULL,
@@ -1731,6 +1807,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V46,
     _SCHEMA_V47,
     _SCHEMA_V48,
+    _SCHEMA_V49,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

@@ -1,4 +1,4 @@
-"""Reviews, joined: one press becomes one attempt, one report or a reason, and its confirmed defects become findings.
+"""Reviews, joined: one start becomes one attempt, one report or a reason, and its confirmed defects become findings.
 
 THE WIRE is `schemas/src/reviews.ts`. Each part owns its why: the evidence `review_evidence.py` and
 `review_pulls.py`, the launch `reviewer.py`,
@@ -7,12 +7,14 @@ answers. The guards that need the request itself (Host, Origin, the decision sec
 
 OFF BY DEFAULT. `on` is the operator's switch (`features.py` `adversarial_review`), asked on every request and, through the
 setup, before each launch (`reviewer.py`). Off, the capability says `off` and every other route refuses with it, before a
-transcript, git or the login file is touched. Switching it off ends what runs (`switched_off`). What is stored stays.
+transcript, git or the login file is touched. Only the automatic reviews' view and their daily limit answer all the same. Switching it off ends what runs (`switched_off`). What is stored stays.
 
-ONLY THE OPERATOR STARTS ONE. By a press: `start` and `rerun`, which only the operator's route calls. Both answer a second
-press with the attempt that is there, before anything is read. Or by the choice they made at a LEAD's launch:
-`start_for_run`, which only `lead/reviews.py` calls, with a call it reserved against that choice. No timer, hook, restart or
-read starts one. The two ways share everything after the evidence is pinned: one capability, one launch, one store.
+EVERY START IS THE OPERATOR'S YES. By a press: `start` and `rerun`, which only the operator's route calls. Both answer a second
+press with the attempt that is there, before anything is read. By the choice they made at a LEAD's launch: `start_for_run`, which
+`lead/reviews.py` calls with a call it reserved against that choice. Or by the switch `auto_reviews`: the same `start_for_run`,
+which `auto_reviews.py` calls once for each new pull request, inside the daily limit. That one runs on a timer, woken by hooks;
+no request of a session, no restart and no read starts one. The three ways share everything after the evidence is pinned: one
+capability, one launch, one store.
 
 THE ORDER OF A START. On the request's thread: the target's own audit, the capability, the evidence (read twice and held
 to the target), the reservation, the digest. A refusal there stored nothing. Then a thread of its own: the capability
@@ -20,7 +22,7 @@ again, the work once more, `send`, the client. `send` commits before the client 
 
 THE REPORT FIRST. It is stored whole before the first finding is tried, so findings that are off, full or unreachable
 cost nothing but their `saves`. One concern's failure is its own: the rest are still tried. `retry_save` tries the
-unsaved ones again from the stored report, and has no way to the reviewer. Nothing retries by itself, so what a stopped
+unsaved ones again from the stored report, and has no way to the reviewer. No save is retried by itself, so what a stopped
 bridge left `not_tried` waits for the operator.
 
 WHO SAYS WHAT. The reviewer's answer names tasks and evidence. The audit's id, the reviewer as observer, the session the
@@ -58,7 +60,7 @@ from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import Future
 from contextlib import suppress
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, Protocol
 
 from tldrack.checklists import LINEAGE
 from tldrack.claude_cli import MODEL_ALIASES
@@ -80,11 +82,14 @@ from tldrack.review_evidence import (
     collect_evidence,
     resolve_target,
 )
-from tldrack.review_pulls import PullReviews
+from tldrack.review_pulls import PinnedPull, PullReviews, pull_number
 from tldrack.review_store import Allowed, Bind, NoReportEnd, ReportEnd, ReviewStatus, ReviewStore, ReviewWrite
 from tldrack.review_wire import (
+    REVIEW_AUTO_LIMIT_MAX,
+    REVIEW_AUTO_LIMIT_MIN,
     REVIEW_ID_RE,
     REVIEW_REFUSALS,
+    REVIEWS_AUTO_ROUTE,
     REVIEWS_CAPABILITY_ROUTE,
     REVIEWS_OFFER_ROUTE,
     REVIEWS_PAGE_DEFAULT,
@@ -127,18 +132,21 @@ UNAVAILABLE = {
 
 @dataclass(frozen=True)
 class RunAudit:
-    """A review a LEAD run asks for. The run brings its own evidence, because its target can be more than one turn; who
-    reserved the call for it, and how `bind` and `allowed` hold it to the approval: owned by `lead/reviews.py`."""
+    """A review that a LEAD run or the bridge itself asks for, with its own evidence: a run's target can be more than one turn, and
+    a new pull request's session can be gone. How `bind` and `allowed` hold it to what the operator said yes to: owned by
+    `lead/reviews.py` and `auto_reviews.py`."""
 
     pinned: PinnedEvidence
     label: str
     model: str
-    #: The most this one call may use, at list price. Never above the bridge's own limit.
-    list_usd: float
+    #: The most this one call may use, at list price. Never above the bridge's own limit, which is what None says.
+    list_usd: float | None
     #: Asked just before it is sent: whether the work is no longer what was pinned.
     moved: Callable[[], bool]
     bind: Bind
     allowed: Allowed
+    #: How full the plan may be for it, where that is less than for a press (`review_plan.py`, A CALLER THAT CAN WAIT).
+    stops: Mapping[str, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -149,6 +157,15 @@ class _Job:
     moved: Callable[[], bool]
     allowed: Allowed | None = None
     list_usd: float | None = None
+    stops: Mapping[str, float] | None = None
+
+
+class AutoDesk(Protocol):
+    """What the routes ask of the automatic reviews: `auto_reviews.py` has the rest."""
+
+    def view(self) -> Json: ...
+
+    def set_limit(self, limit: int) -> int: ...
 
 
 class _NotSent(Exception):
@@ -170,22 +187,31 @@ class ReviewService:
         on: Callable[[], bool],
         findings_on: Callable[[], bool],
         pulls: PullReviews | None = None,
+        leaving: Callable[[], bool] = lambda: False,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """`setup` is asked before each capability reading and each launch, so a client that moved is found. `on` is the switch
         of reviews, whatever a setup says of it. `findings_on` is the Shared memory switch, asked before each save. `pulls`: a
-        session's pull requests, None where nobody can ask GitHub."""
+        session's pull requests, None where nobody can ask GitHub. `leaving`: whether this bridge is about to stop or restart."""
         self.store = store
         self._sources = sources
         self._pulls = pulls
+        self._leaving = leaving
         self._on = on
         self._setup: Callable[[], ReviewSetup] = lambda: replace(setup(), on=on)
         self._findings = findings
         self._findings_on = findings_on
         self._clock = clock
+        #: Called on an attempt's own thread once it is over, whoever asked for it, while it still counts as busy. Set once,
+        #: before anything starts.
+        self.ended: Callable[[], None] = lambda: None
+        #: The automatic reviews' two requests, or None on a bridge that has none (`auto_reviews.py`).
+        self.auto: AutoDesk | None = None
         self._lock = threading.Lock()
         #: Attempts with a thread, and what ends their client.
         self._running: dict[str, tuple[threading.Thread, threading.Event]] = {}
+        #: Of those, the ones that were sent, in words.
+        self._sent: dict[str, str] = {}
         self._stopping = threading.Event()
         #: Every session id a reviewer was given. Kept: a hook can arrive after its process is gone.
         self._reviewers: set[str] = set()
@@ -218,6 +244,12 @@ class ReviewService:
             for _thread, cancel in running.values():
                 cancel.set()
         self.wait(STOP_SECONDS)
+
+    def busy_reasons(self) -> list[str]:
+        """What a restart of the bridge would lose (`freshness.py`, The busy seam): a review that was sent is paid for, until its
+        report and its defects are stored. One that was not sent yet costs nothing."""
+        with self._lock:
+            return list(self._sent.values())
 
     def switched_off(self) -> None:
         """The operator switched reviews off: end every attempt, as a cancel does. One that starts beside this finds the
@@ -257,9 +289,14 @@ class ReviewService:
     # ── Reads ──
 
     def read(self, path: str, query: str) -> Json:
-        """The body of a 200 for one of the four `GET` routes. Raises ReviewRefused."""
+        """The body of a 200 for one of the five `GET` routes. Raises ReviewRefused."""
         if path == REVIEWS_CAPABILITY_ROUTE:
             return self.capability()
+        if path == REVIEWS_AUTO_ROUTE:  # also while it is off: a page says what is missing
+            if self.auto is None:
+                raise _unavailable("off")
+            _only("the automatic reviews", _query(query), ())
+            return self.auto.view()
         self._need_on()
         raw = _query(query)
         if path == REVIEWS_OFFER_ROUTE:
@@ -283,6 +320,13 @@ class ReviewService:
             if self._capability is not None and self._clock() - self._capability[0] < CAPABILITY_SECONDS:
                 return self._capability[1]
             return self._read_capability()
+
+    def last_reason(self) -> str | None:
+        """Why nothing could be sent for a press at the last reading, or None; None too before the first. It reads nothing."""
+        if not self._on():
+            return "off"
+        known = self._capability
+        return known[1].get("reason") if known is not None else None
 
     def offer(self, lineage: str) -> Json:
         """What of one session can be reviewed now."""
@@ -336,8 +380,12 @@ class ReviewService:
 
     def act(self, body: object) -> Json:
         """`POST /reviews/action`, once the caller has checked the decision secret. Raises ReviewRefused."""
-        self._need_on()
         action = body.get("action") if isinstance(body, dict) else None
+        if action == "auto_limit" and self.auto is not None:  # also while it is off: what they may cost is said before
+            asked = _only("a daily limit", body, ("action", "limit"))
+            least, most = REVIEW_AUTO_LIMIT_MIN, REVIEW_AUTO_LIMIT_MAX
+            return {"ok": True, "limit": self.auto.set_limit(_int("limit", asked["limit"], most, least))}
+        self._need_on()
         if action == "start":
             asked = _only("a start", body, ("action", "target", "model"))
             target = clean_target(asked["target"])
@@ -352,7 +400,7 @@ class ReviewService:
         elif action == "retry_save":
             write = ReviewWrite(self.retry_save(_id(_only("a save retry", body, ("action", "id"))["id"])), changed=False)
         else:
-            raise _invalid("an action is one of start, cancel, rerun, retry_save")
+            raise _invalid("an action is one of start, cancel, rerun, retry_save, auto_limit")
         return {"ok": True, "started": write.changed, "review": write.review.wire()}
 
     def start(self, target: Mapping[str, str], model: str) -> ReviewWrite:
@@ -374,21 +422,22 @@ class ReviewService:
         pinned = self._eligible(before.target)
         return self._launch(self.store.rerun(audit_id, model=model), self._pressed(before.target, pinned))
 
-    def unavailable(self) -> str | None:
-        """Why nothing can be sent, read now, or None. A LEAD run asks before it reserves a call."""
+    def unavailable(self, stops: Mapping[str, float] | None = None) -> str | None:
+        """Why nothing can be sent, read now, or None: asked before a LEAD run's call is reserved and before an automatic review.
+        With `stops` of the caller's own the answer is the caller's alone: a page is never told that a press has no room."""
         if not self._on():
             return "off"
         with self._capability_lock:
-            capability = self._read_capability()
+            capability = self._read_capability() if stops is None else review_capability(replace(self._setup(), stops=stops))
         return capability["reason"] if capability["state"] != "available" else None
 
     def start_for_run(self, asked: RunAudit) -> ReviewWrite:
-        """The attempt of a call a LEAD run reserved. Before it is sent, `run_review` reads the capability once more, as for
-        a press, so nothing here goes round the switch, the login or the plan."""
+        """The attempt of a call that a LEAD run reserved or an automatic review bound. Before it is sent, `run_review` reads the
+        capability once more, as for a press, so nothing here goes round the switch, the login or the plan."""
         self._need_on()
         target = asked.pinned.packet["target"]
         write = self.store.claim(target, label=asked.label, model=asked.model, bind=asked.bind)
-        return self._launch(write, _Job(asked.pinned, asked.moved, asked.allowed, asked.list_usd))
+        return self._launch(write, _Job(asked.pinned, asked.moved, asked.allowed, asked.list_usd, asked.stops))
 
     def cancel(self, audit_id: str) -> ReviewStatus:
         review = self.store.cancel(audit_id).review
@@ -467,7 +516,8 @@ class ReviewService:
         if not write.changed:
             return write
         try:
-            named = self.store.pin(audit.id, job.pinned.digest)
+            pull = job.pinned.pull if isinstance(job.pinned, PinnedPull) else None
+            named = self.store.pin(audit.id, job.pinned.digest, pull=pull)
             if not named.changed:
                 return ReviewWrite(named.review, changed=True)  # made by this press, and cancelled since
             cancel = threading.Event()
@@ -495,8 +545,12 @@ class ReviewService:
         except sqlite3.Error:
             pass  # what was stored stands: a defect not marked is unsaved, and an attempt left open is closed by `recover`
         finally:
-            with self._lock:
-                self._running.pop(audit.id, None)
+            try:
+                self.ended()
+            finally:
+                with self._lock:
+                    self._running.pop(audit.id, None)
+                    self._sent.pop(audit.id, None)
 
     def _attempt(self, audit: ReviewStatus, job: _Job, cancel: threading.Event) -> bool:
         """Run the reviewer and close the attempt, whatever happens. Whether this left a report."""
@@ -506,6 +560,10 @@ class ReviewService:
                 raise _NotSent("evidence_changed")
             if not self._on():
                 raise _NotSent("off")
+            with self._lock:  # before it is so, for a restart asks at any moment
+                self._sent[audit.id] = _in_words(audit)
+            if self._leaving():  # only after the line above: owned by `update.py`, THE LAST LOOK IS ONE OF TWO
+                raise _NotSent("interrupted")
             sent = self.store.send(audit.id, allowed=job.allowed) if job.allowed is not None else self.store.send(audit.id)
             if not sent.changed:
                 raise _NotSent(None)
@@ -517,6 +575,8 @@ class ReviewService:
             if job.list_usd is not None:
                 limits = replace(setup.limits, list_usd=min(setup.limits.list_usd, job.list_usd))
                 setup = replace(setup, limits=limits)
+            if job.stops is not None:
+                setup = replace(setup, stops=job.stops)
             run = run_review(job.pinned.packet, audit.model, setup, session_id=conversation, on_sending=sending, cancel=cancel)
         except _NotSent as stopped:
             if stopped.reason is not None:
@@ -604,6 +664,7 @@ class ReviewService:
             source_label=audit.label,
             turn=audit.target["turn"],
             revision=audit.target["revision"],
+            pull=self.store.pull_of(audit.id),
         )
         taken = None
         for known in (repeats, None):
@@ -626,6 +687,11 @@ class ReviewService:
                 if concern["id"] in saved:
                     found.setdefault(_words(concern), saved[concern["id"]])
         return found
+
+
+def _in_words(audit: ReviewStatus) -> str:
+    number = pull_number(audit.target)
+    return f"reviewing pull request #{number}" if number is not None else f"reviewing {audit.label}"
 
 
 def _words(concern: Mapping[str, Any]) -> tuple[str, ...]:
@@ -704,7 +770,7 @@ def _model(value: object) -> str:
     return value
 
 
-def _int(name: str, value: object, high: int) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= high:
-        raise _invalid(f"{name} is an integer from 1 to {high}")
+def _int(name: str, value: object, high: int, low: int = 1) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise _invalid(f"{name} is an integer from {low} to {high}")
     return value

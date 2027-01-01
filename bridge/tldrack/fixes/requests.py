@@ -83,8 +83,8 @@ def fix_action(body: object) -> dict[str, Any]:
         _must(fields.get("finish", True) is True, "finish is true, or it is left out")
         _must("finish" not in fields or not any(map(wire.fix_is_lesson, ids)), "only a problem's fix job finishes by itself")
         return fields
-    if action == "stop":
-        fields = _fields("a stop", body, "action", "job")
+    if action in ("stop", "start_now"):
+        fields = _fields("a stop" if action == "stop" else "a start now", body, "action", "job")
         _must(_matches(wire.FIX_JOB_RE, fields["job"]), "job is the id of a fix job")
         return fields
     if action == "stop_queued":

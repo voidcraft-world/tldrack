@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from functools import partial
+
 import pytest
 from test_reviewer import reported
 
 from tldrack import main as main_module
 from tldrack import review_cli
+from tldrack.auto_reviews import STOPS
 from tldrack.claude_cli import PLAN_STOP_UTILIZATION, PlanLedger, plan_block
 from tldrack.profiles import Profile, ProfileRegistry
 from tldrack.review_plan import PLAN_READING_MAX_AGE_SECONDS, plan_room
@@ -123,3 +126,18 @@ def test_both_setups_read_the_setting_of_the_logins_profile(monkeypatch, tmp_pat
         assert setup.five_hour_limit("said") is False
         assert [setup.five_hour_limit(name) for name in ("unsaid", "other", "gone", "")] == [None] * 4
     assert main_module.bridge_review_setup(None, NONE, no_usage).five_hour_limit("said") is None
+
+
+@pytest.mark.parametrize(
+    ("five_hour", "seven_day", "waits", "press"),
+    [
+        (69.0, 79.0, None, None),
+        (70.0, 5.0, "plan_window", None),
+        (12.0, 80.0, "plan_window", None),
+        (98.0, 5.0, "plan_window", "plan_window"),
+    ],
+)
+def test_a_caller_that_can_wait_leaves_more_of_the_plan(five_hour, seven_day, waits, press) -> None:
+    usage = reported(five_hour, seven_day)
+    asked = partial(plan_room, "one", NONE, lambda _account: usage, NOW)
+    assert (asked(stops=STOPS).reason, asked().reason) == (waits, press)

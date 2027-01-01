@@ -139,6 +139,14 @@ export class ReferenceFixes {
         for (const job of queued) this.move(job, 'stop', at);
         return ok({ ok: true, stopped: queued.length });
       }
+      case 'start_now': {
+        const job = this.jobs.find(({ id }) => id === action.job);
+        if (job === undefined) return refuse('unknown_job');
+        if (!is_one_of([...FIX_UNSETTLED, 'ready'], job.state)) return refuse('bad_state', { state: job.state });
+        // The hold that a pull request makes ends. That no later one comes is the engine's, which is not in the exchange.
+        if (job.held?.startsWith('pull_')) job.held = null;
+        return ok({ ok: true, job: { ...job } });
+      }
       case 'finish': {
         const job = this.jobs.find(({ id }) => id === action.job);
         if (job === undefined) return refuse('unknown_job');

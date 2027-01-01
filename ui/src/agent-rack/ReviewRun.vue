@@ -58,22 +58,22 @@ function run(): void {
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 10.5px;
+    font-size: 12px;
     letter-spacing: 0.08em;
     color: var(--rack-muted);
 }
 .review-run select {
-    min-height: 24px;
+    min-height: 30px;
     background: var(--rack-raised);
     border: 1px solid color-mix(in srgb, var(--rack-muted) 40%, transparent);
     color: var(--rack-text);
     font: inherit;
-    font-size: 12.5px;
+    font-size: 14px;
 }
 .review-run__note {
     flex: 1 1 100%;
     margin: 0;
-    font-size: 11.5px;
+    font-size: 13px;
     color: var(--rack-muted);
 }
 .review-run__press + .review-run__note {

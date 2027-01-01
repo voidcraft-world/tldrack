@@ -437,6 +437,46 @@ def test_the_start_lock_refuses_a_link_in_its_place(port_pair, tmp_path):
     assert target.read_text() == "keep"
 
 
+def test_only_a_bridge_that_is_its_own_is_stopped_and_started_again(root, port_pair, tmp_path):
+    port, status_port = port_pair
+    go, ready, marks = tmp_path / "go", tmp_path / "ready", tmp_path / "marks"
+    dev_rack.sealed_env(root, port, status_port, base={})
+    fake = [sys.executable, "-c", FAKE_TLDRACK, str(go), str(ready), str(marks)]
+    rack = dev_rack.Rack(str(root.resolve()), port, status_port, fake)
+    stand_in = subprocess.Popen([sys.executable, "-c", STAND_IN, str(go), str(ready), str(port), str(status_port)])
+    try:
+        go.write_text("go")
+        while not ready.exists():
+            time.sleep(0.02)
+        with pytest.raises(dev_rack.RackError, match="another rack holds the dev ports"):
+            dev_rack.again(rack, say=lambda _: None)
+        rack.isolated = True
+        with pytest.raises(dev_rack.RackError, match="isolated"):
+            dev_rack.again(rack, say=lambda _: None)
+        assert not marks.exists() and stand_in.poll() is None
+    finally:
+        stand_in.kill()
+        stand_in.wait()
+
+
+def test_ports_that_change_hands_while_again_waits_for_the_lock_are_left_alone(root, port_pair, monkeypatch):
+    dev_rack.sealed_env(root, *port_pair, base={})
+    foreign: list[str] = []
+    killed: list[str] = []
+    real_lock = dev_rack.start_lock
+
+    def lock_after_a_wait(*args, **kwargs):
+        foreign.append("another rack took them")
+        return real_lock(*args, **kwargs)
+
+    monkeypatch.setattr(dev_rack, "not_own", lambda _rack: foreign)
+    monkeypatch.setattr(dev_rack, "start_lock", lock_after_a_wait)
+    monkeypatch.setattr(dev_rack, "_bridge_kill", lambda *_: killed.append("kill"))
+    with pytest.raises(dev_rack.RackError, match="another rack took them"):
+        dev_rack.again(dev_rack.Rack(str(root.resolve()), *port_pair), say=lambda _: None)
+    assert killed == [] and lock_is_free(*port_pair)
+
+
 def test_a_free_port_is_not_this_racks_own(root):
     dev_rack.sealed_env(root, base={})
     rack = dev_rack.Rack(str(root.resolve()), free_port(), free_port(), ["tldrack"], None)

@@ -158,7 +158,10 @@ NOT_A_REPOSITORY = "this directory is not a git repository, so it has no branche
 #: cost is the repo's real size; a list that FILLS it may have been cut, and
 #: says so (`pr_list_truncated`).
 PR_LIST_CEILING = 5000
-PR_LIST_FIELDS = ("number", "headRefName", "headRefOid", "baseRefName", "state", "url", "isDraft", "mergedAt", "updatedAt")
+PR_LIST_FIELDS = (
+    *("number", "headRefName", "headRefOid", "baseRefName", "state", "url", "isDraft"),
+    *("mergedAt", "updatedAt", "createdAt"),
+)
 
 #: The open-PR watch (`harbor.PR_OPEN_WATCH_SECONDS`) asks for at most this
 #: many. A list that FILLS it may have been cut, and then says nothing: a
@@ -575,6 +578,7 @@ def parse_pr_list(text: object) -> dict[str, dict]:
             "draft": item.get("isDraft") is True,
             "merged_at": item.get("mergedAt") if isinstance(item.get("mergedAt"), str) else None,
             "updated_at": item.get("updatedAt") if isinstance(item.get("updatedAt"), str) else "",
+            "created_at": item.get("createdAt") if isinstance(item.get("createdAt"), str) else None,
             "head_oid": head_oid if is_full_oid(head_oid) else None,
             "base_ref": base_ref if isinstance(base_ref, str) and base_ref else None,
         }

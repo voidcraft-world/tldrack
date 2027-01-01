@@ -33,7 +33,16 @@ from threading import Lock
 from time import time
 from typing import TYPE_CHECKING, Any
 
-from tldrack import launch_directories, next_step, notify, profile_availability, profile_launch_settings, rack_metrics
+from tldrack import (
+    auto_reviews,
+    launch_directories,
+    next_step,
+    notify,
+    profile_availability,
+    profile_launch_settings,
+    rack_metrics,
+)
+from tldrack.review_wire import REVIEW_AUTO_LIMIT_DEFAULT, REVIEW_AUTO_LIMIT_MAX, REVIEW_AUTO_LIMIT_MIN
 from tldrack.features import (
     ACTS,
     NOW,
@@ -50,6 +59,7 @@ from tldrack.features import (
 )
 
 if TYPE_CHECKING:
+    from tldrack.auto_reviews import AutoReviews
     from tldrack.launch_directories import LaunchDirectories
     from tldrack.next_step import NextSteps
     from tldrack.notify import NotifyDaemon
@@ -281,6 +291,25 @@ def next_step_setting(steps: NextSteps, save: Callable[[str], object]) -> Settin
         choices=tuple(Choice(mode, mode, next_step.MODE_NOTES[mode]) for mode in next_step.MODES),
         apply=lambda value, _headers: _run(save, value),
     )
+
+
+def auto_review_limit_settings(auto: AutoReviews) -> list[Setting]:
+    setting = Setting(
+        key=auto_reviews.SETTING_KEY,
+        title=auto_reviews.SETTING_TITLE,
+        tab="features",
+        kind="number",
+        value=auto.store.limit(),
+        default=REVIEW_AUTO_LIMIT_DEFAULT,
+        minimum=REVIEW_AUTO_LIMIT_MIN,
+        maximum=REVIEW_AUTO_LIMIT_MAX,
+        does=auto_reviews.SETTING_DOES,
+        cost=auto_reviews.SETTING_COST,
+        marks=(SPENDS, SENDS),
+        ordinary=lambda now, asked: asked <= now,  # fewer of them
+        apply=lambda value, _headers: _run(auto.set_limit, value),
+    )
+    return [setting]
 
 
 def notify_setting(daemon: NotifyDaemon, save: Callable[[bool], object]) -> Setting:

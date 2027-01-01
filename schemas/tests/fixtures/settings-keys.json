@@ -4,6 +4,8 @@
     "adversarial_review",
     "auto_cleanup",
     "auto_pr",
+    "auto_review_limit",
+    "auto_reviews",
     "auto_update",
     "cloud_hosts",
     "code_watch",

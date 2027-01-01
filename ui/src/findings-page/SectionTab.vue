@@ -4,30 +4,27 @@
  * drawn folded. The page draws this for the tab that is shown and for no other, with the tab as its key: one mount is one section, and leaving it ends every read.
  *
  * WHAT THE RACK HAS BESIDE A SECTION. A session's row is on the rack, so a press on one goes there (`rack-focus-ask.ts`). A
- * finding, and a memory key that a script touched, are other tabs of this page (`go`). A review is asked for on a session's
- * row, which opens this page on what of it can be reviewed (`review_in_hash`); from there on, everything is here.
+ * finding, and a memory key that a script touched, are other tabs of this page (`go`). Reviews are on FINDINGS (`ReviewDesk.vue`).
  */
 import { computed, defineAsyncComponent, ref } from 'vue';
 
 import { create_findings_owner } from '../agent-rack/findings-client.ts';
 import { create_lessons_owner } from '../agent-rack/lessons-client.ts';
 import { focus_text, show_on_rack } from '../agent-rack/rack-focus-ask.ts';
-import { create_review_owner, type ReviewsCommand } from '../agent-rack/review-client.ts';
 import { create_script_runs_owner } from '../agent-rack/script-runs-client.ts';
 import { create_memory_owner } from '../agent-rack/shared-memory-client.ts';
-import { review_in_hash, type PageTab, type PageTabId } from './page-tabs.ts';
+import type { PageTab, PageTabId } from './page-tabs.ts';
 import { base_url, use_late, use_live_rows, use_section } from './use-section.ts';
 
 // One chunk each: a tab reads the code of its own section.
 const IdeasTab = defineAsyncComponent(() => import('./IdeasTab.vue'));
 const LessonsTab = defineAsyncComponent(() => import('./LessonsTab.vue'));
-const ReviewPanel = defineAsyncComponent(() => import('../agent-rack/ReviewPanel.vue'));
 const SharedMemoryBar = defineAsyncComponent(() => import('../agent-rack/SharedMemoryBar.vue'));
 const ScriptRunsBar = defineAsyncComponent(() => import('../agent-rack/ScriptRunsBar.vue'));
 
 const props = defineProps<{
     tab: PageTab;
-    /** What was asked to be seen here: in LESSONS, a lesson; in MEMORY, a key; in REVIEWS, the address that asked. */
+    /** What was asked to be seen here: in LESSONS, a lesson; in MEMORY, a key. */
     target: string | null;
     /** MEMORY has a tab, so a key can open in it. FINDINGS and the fix jobs have the same switch. */
     has_memory: boolean;
@@ -38,21 +35,17 @@ const gone = (): void => emit('gone');
 const only = <T,>(ids: readonly PageTabId[], start: () => T): T | null => (ids.includes(props.tab.id) ? start() : null);
 
 const lessons = only(['lessons'], () => use_section(create_lessons_owner, gone));
-const reviews = only(['reviews'], () => use_section(create_review_owner, gone));
 const memory = only(['memory'], () => use_section(create_memory_owner, gone));
 /** PROMOTE keeps a note as a finding. Folded, so it reads counts and no finding. */
 const findings = only(['memory'], () => use_section(create_findings_owner, () => {}));
 const script_runs = only(['script-runs'], () => use_section(create_script_runs_owner, gone));
 
-const rows = only(['lessons', 'reviews', 'script-runs'], use_live_rows);
+const rows = only(['lessons', 'script-runs'], use_live_rows);
 const labels = computed(() => Object.fromEntries((rows?.value ?? []).map(({ session, label }) => [session, label])));
-const sources = computed(() =>
-    Object.fromEntries((rows?.value ?? []).flatMap(({ session, label, lineage }) => (lineage ? [[lineage, { session, label }]] : [])))
-);
 
-/** Something is drawn. Without the live rows every session of REVIEWS and SCRIPT RUNS would read as closed, so those two wait for them. */
+/** Something is drawn. Without the live rows every session of SCRIPT RUNS would read as closed, so that one waits for them. */
 const ready = computed(() => {
-    const section = lessons ?? reviews ?? memory ?? script_runs;
+    const section = lessons ?? memory ?? script_runs;
     return section?.view.value !== undefined && (lessons !== null || rows?.value !== null);
 });
 const late = use_late();
@@ -72,13 +65,6 @@ function act_memory(action: string): void {
     memory?.act('all');
     reveal.value = { key: props.target, at: Date.now() };
 }
-/** The section opens itself, once, with no session named: then it opens on what the address asked for. */
-let review_ask = props.target === null ? null : review_in_hash(props.target);
-function act_reviews(command: ReviewsCommand): void {
-    const opening = command.do === 'open' && command.lineage === undefined;
-    reviews?.act(JSON.stringify((opening && review_ask) || command));
-    if (opening) review_ask = null;
-}
 const promote = (key: string, rev: number): void =>
     findings?.act(JSON.stringify({ do: 'send', action: { action: 'promote', scope: 'rack', key, rev } }));
 </script>
@@ -96,16 +82,6 @@ const promote = (key: string, rev: number): void =>
             :target="target"
             :live="rows ?? null"
             :has_fixes="has_memory"
-            @select="select"
-            @show_finding="(id) => emit('go', 'findings', id)"
-        />
-        <ReviewPanel
-            v-else-if="reviews?.view.value"
-            :reviews="reviews.view.value"
-            :sources="sources"
-            :has_findings="has_memory"
-            always_open
-            @act="act_reviews"
             @select="select"
             @show_finding="(id) => emit('go', 'findings', id)"
         />

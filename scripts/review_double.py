@@ -50,8 +50,8 @@ WHAT A TEST CONTROLS, in `<root>/review-double/`:
   anything else that `gh` is asked, fails as what the login cannot see does. The bridge keeps an answer that is not `landed` for
   a minute (`fixes/landed.py`), and until a restart. One that a fix job may merge is described instead: `{"state": "open",
   "branch": "FIX-…", "head": "<40 hex>"}`, with `checks` (`green`, `red`, `running` or `none`), `merges: false` for a conflict and
-  the `files` it changes, where a test wants another than green, true and one source file, and the `title` and `body` a review
-  of it reads. Its merge makes it `landed`;
+  the `files` it changes, where a test wants another than green, true and one source file, the `title` and `body` a review
+  of it reads, and `opened` (GitHub's `createdAt`), without which no automatic review takes it. Its merge makes it `landed`;
 - `index.json` is GitHub's own list of the repository's pull requests, as rows of `gh pr list --json`: while it is there `gh` is
   logged in and answers that list, open or all, the open one with an ETag too, and the merge words of those in it. `index-answers.jsonl` gets a line for each
   list it gave, with the states in it and when, on the clock of `time.monotonic_ns`. Absent, both fail, as they always did here;
@@ -338,7 +338,7 @@ def answer():
         said.update(headRefName=one["branch"], headRefOid=one["head"], baseRefName="main", isDraft=False, isCrossRepository=False)
         said.update(mergeable="MERGEABLE" if merges else "CONFLICTING", mergeStateStatus="CLEAN" if merges else "DIRTY")
         said.update(statusCheckRollup=rollup(one), changedFiles=len(files(one)))
-        said.update(title=one.get("title", ""), body=one.get("body", ""))
+        said.update(title=one.get("title", ""), body=one.get("body", ""), createdAt=one.get("opened"))
     return json.dumps(said)
 
 

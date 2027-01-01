@@ -12,6 +12,7 @@ from tldrack.findings import FindingSighting
 from tldrack.fixes.repository import _PATH_RE, repository_at, suggested
 
 BOX, TIDE = "recipe-box-0123abcd", "tide-table-4567cdef"
+ITS_PULL = "https://github.com/sample-org/tide-table/pull/690"
 SESSIONS = {"box": "recipe-box", "tide": "tide-table", "tree": "trees/recipe-box/one", "map": "garden-map", "notes": "notes"}
 
 
@@ -51,7 +52,8 @@ def said(text: str = "It is slow", session: str = "gone", run: str | None = None
 def about(served, tmp_path):
     directories = {name: str(tmp_path / path) for name, path in SESSIONS.items()}
     runs = {"R0101-0a0a": TIDE, "R0101-0b0b": "garden-map-89ab0123"}
-    return lambda *reports: suggested(reports, served, directories, runs.get)
+    pulls = {ITS_PULL: TIDE}
+    return lambda *reports: suggested(reports, served, directories, runs.get, pulls.get)
 
 
 @pytest.mark.parametrize(
@@ -65,6 +67,10 @@ def about(served, tmp_path):
         ([said(session="box", run="R0101-0a0a")], TIDE),
         ([said(session="box", run="R0101-0b0b")], None),
         ([said(session="box", run="R0101-0c0c")], BOX),
+        ([said(session="gone", pull=ITS_PULL)], TIDE),
+        ([said(session="box", run="R0101-0c0c", pull=ITS_PULL)], TIDE),
+        ([said(session="box", pull=f"{ITS_PULL}1")], BOX),
+        ([said(session="box"), said(session="box", pull=ITS_PULL)], None),
         ([said(session="gone")], None),
         ([said(session="notes")], None),
         ([], None),
@@ -78,6 +84,10 @@ def about(served, tmp_path):
         "its run, whatever the session does now",
         "a run of one that is not served",
         "a run that nobody knows",
+        "its pull request, with its session gone",
+        "its pull request, wherever its session worked",
+        "a pull request of no served repository",
+        "a pull request of another one than a session",
         "nobody knows",
         "in no repository",
         "no report",

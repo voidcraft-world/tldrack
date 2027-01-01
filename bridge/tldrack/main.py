@@ -169,6 +169,7 @@ from tldrack.settings_catalogue import (
     Setting,
     SettingOffers,
     SettingRefused,
+    auto_review_limit_settings,
     feature_settings,
     launch_folder_settings,
     next_step_setting,
@@ -233,7 +234,7 @@ from tldrack.presence import PresenceStore, parse_presence
 from tldrack.closed_sessions import ClosedSessionStore, is_closed_id, reopen_name, resolve_closed_path
 from tldrack.restore import find_transcript, open_conversations, plan_restore, restore_argv
 from tldrack.session_engine import DoneSessions
-from tldrack.session_lineage import LESSON_STAMP, lineage_args
+from tldrack.session_lineage import LESSON_STAMP, clean_lineage, lineage_args
 from tldrack.decision_secret import (
     NO_OPERATOR_PROOF,
     SECRET_HEADER,
@@ -277,7 +278,7 @@ from tldrack.review_evidence import ReviewSources
 from tldrack.review_pulls import PullReviews
 from tldrack.review_service import ReviewService
 from tldrack.review_store import ReviewStore
-from tldrack.review_wire import REVIEW_BODY_MAX_BYTES, REVIEWS_ACTION_ROUTE, ReviewRefused
+from tldrack.review_wire import REVIEW_AUTO_NEEDS, REVIEW_BODY_MAX_BYTES, REVIEWS_ACTION_ROUTE, ReviewRefused
 from tldrack.reviewer import ReviewSetup
 from tldrack.review_cli import review as review_group
 from tldrack.review_plan import Usage
@@ -327,6 +328,7 @@ from tldrack.features import (
     SHARED_MEMORY,
     SESSION_INSPECTOR,
     ADVERSARIAL_REVIEW,
+    AUTO_REVIEWS,
     LEAD_LESSONS,
     PLAYBOOK_CLOSE,
     PLAYBOOKS,
@@ -411,6 +413,7 @@ from tldrack.transcript import (
     normalize_transcript_path,
 )
 from tldrack.account_standing import AccountStandingStore, resolve_standing_path
+from tldrack.auto_reviews import AutoReviews, AutoReviewStore
 from tldrack.usage import UsageLimitsStore, parse_usage_limits, resolve_usage_path
 from tldrack.images import MAX_IMAGE_BODY_BYTES, save_image
 from tldrack.session_images import Prompt, SessionImages, Source, find_source, read_prompt, record_kind
@@ -1539,7 +1542,15 @@ def build_status_handler(
     # A domain is advertised by the change that makes its last writer call `changed` (events.py): so far `plans` alone. `lead`
     # is told of and never advertised: owned by lead/shown.py — see the note there.
     change_hints = ChangeHints(broker)
-    lead_changed = partial(change_hints.changed, "lead")
+    auto_reviews: AutoReviews | None = None  # made below; a hint can come before that
+
+    def domain_changed(domain: str) -> None:
+        """`ChangeHints.changed` of a domain that the automatic reviews listen to: a pull request may be there now."""
+        change_hints.changed(domain)
+        if auto_reviews is not None:
+            auto_reviews.heard(domain)
+
+    lead_changed = partial(domain_changed, "lead")
     if rack_db is not None:
         rack_db.watch(lead_shown.triggers, lead_changed)
     if plans is not None:
@@ -1552,7 +1563,7 @@ def build_status_handler(
         plans.watch(plans_changed)
         change_hints.advertise("plans")
     if plugin_changes is not None:
-        plugin_changes.bind(change_hints.changed)
+        plugin_changes.bind(domain_changed)
     transitions = TransitionLog()
     ledger_status_cache: dict[str, object] = {}
     # The rack search's folded live-transcript tails (ledger/rack_search.py owns why).
@@ -1580,6 +1591,11 @@ def build_status_handler(
             return view(path) if callable(view) else None
         except Exception:  # noqa: BLE001 — a plugin bug is an agent not asked, never a hook without its state
             return None
+
+    def worked_pulls(watch: bool) -> list[dict]:
+        """The pull requests the worktree plugin knows (its `worked_pulls`), asked in process. What it raises is the caller's."""
+        worked = getattr(capability("worktree"), "worked_pulls", None)
+        return worked(watch=watch) if callable(worked) else []
 
     # Which agents have been asked to open their pull request (pr_ask.py).
     pr_asks = pr_ask.PrAsks(pull_request_view)
@@ -1707,6 +1723,8 @@ def build_status_handler(
         stuck.forget(session)
         finding_cues.forget(session)
         pr_asks.forget(session)
+        if auto_reviews is not None:
+            auto_reviews.forget(session)
         verdict_landed.pop(session, None)
 
     # cwd → repo name, cached for the life of the server. A session's repo is
@@ -1756,7 +1774,7 @@ def build_status_handler(
 
     def engines_look() -> None:
         """A session ended, was renamed or ended its turn: an engine with open work looks at once (session_engine.py)."""
-        for engine in (playbook_engine, fix_engine, fix_finisher, reflection_closer):
+        for engine in (playbook_engine, fix_engine, fix_finisher, reflection_closer, auto_reviews):
             if engine is not None:
                 engine.session_moved()
 
@@ -3161,6 +3179,8 @@ def build_status_handler(
         diagnostics.clear_if_off()
         if review_service is not None and not switches.on(ADVERSARIAL_REVIEW):
             review_service.switched_off()
+        if auto_reviews is not None:
+            auto_reviews.switched()
         if lesson_service is not None:
             lesson_service.switched()
         if fix_finisher is not None:
@@ -3211,6 +3231,8 @@ def build_status_handler(
                     lambda body: save_profile(lambda registry: registry.availability.save(body)),
                 )
             )
+        if auto_reviews is not None:
+            readers.append(partial(auto_review_limit_settings, auto_reviews))
         if setting_offers is not None:
             readers.append(setting_offers.entries)
         found: list[Setting] = []
@@ -3264,6 +3286,7 @@ def build_status_handler(
             turn_of=running_turn,
             summaries=lambda: checklists.summaries() if checklists is not None else {},
             landed=landed_fixes,
+            decided=lambda finding: fix_service.decided(finding) if fix_service is not None else None,
         )
         if rack_db is not None
         else None
@@ -3287,6 +3310,9 @@ def build_status_handler(
         kind_of=profiles.kind_of if profiles is not None else (lambda _profile: None),
         rollout_of=rollout_of,
     )
+    review_pulls = PullReviews(
+        review_sources, run_gh, known=lambda row: auto_reviews.known(row) if auto_reviews is not None else ()
+    )
     review_service = (
         ReviewService(
             ReviewStore(rack_db),
@@ -3295,11 +3321,30 @@ def build_status_handler(
             FindingStore(rack_db),
             on=lambda: switches.on(ADVERSARIAL_REVIEW),
             findings_on=lambda: switches.on(SHARED_MEMORY),
-            pulls=PullReviews(review_sources, run_gh),
+            pulls=review_pulls,
+            leaving=lambda: control.requested or (updater is not None and updater.leaving()),
         )
         if rack_db is not None
         else None
     )
+
+    # A review of each new pull request, with no press (auto_reviews.py), on a switch of its own. STARTED only by
+    # start_status_server, as every engine is.
+    if rack_db is not None and review_service is not None:
+        auto_reviews = AutoReviews(
+            AutoReviewStore(rack_db),
+            review_service,
+            review_sources,
+            review_pulls,
+            switches.on,
+            worked=worked_pulls,
+            lead=lambda: lead_service.reviews if lead_service is not None else None,
+            restart_held=updater.restart_held if updater is not None else lambda: False,
+            log=lambda message: click.echo(message, err=True),
+        )
+        review_service.auto, review_service.ended = auto_reviews, auto_reviews.review_ended
+    if freshness is not None and review_service is not None:
+        freshness.also_busy("reviews", review_service)
 
     # Lessons from finished LEAD runs (lessons/service.py), in the same file, on a switch of their own. The LEAD service has two
     # things of them, what a worker's own brief shows and that worker's word that one is wrong: a run ends the same whatever
@@ -3596,6 +3641,7 @@ def build_status_handler(
                 tell=lambda session, lineage: typist.queue(session, lineage, FIRST_BRIEF_KIND, FIX_FIRST_LINE),
                 untell=lambda session: typist.drop_pending(session, "superseded", typed_too=True),
                 close=lambda session, still: kill_session_now(session, "CLOSE SESSIONS of fix jobs", still),
+                pulls=landed_fixes.answers,
                 on=lambda: switches.on(SHARED_MEMORY),
                 changed=notify_snapshot,
                 log=lambda message: click.echo(message, err=True),
@@ -3764,6 +3810,7 @@ def build_status_handler(
             "/reviews/capability": "_handle_get_reviews",
             "/reviews/offer": "_handle_get_reviews",
             "/reviews/status": "_handle_get_reviews",
+            "/reviews/auto": "_handle_get_reviews",
             # Lessons from finished LEAD runs (lessons/service.py): what is stored, how many wait for the operator, and
             # whether they helped.
             "/lessons": "_handle_get_lessons",
@@ -3980,6 +4027,7 @@ def build_status_handler(
                 "/reviews/capability",
                 "/reviews/offer",
                 "/reviews/status",
+                "/reviews/auto",
                 "/reviews/action",
                 "/lessons",
                 "/lessons/counts",
@@ -4533,7 +4581,8 @@ def build_status_handler(
             # renaming ONTO a live session is the one failure a user hits by
             # accident, and "duplicate session" deserves a status code the client
             # can branch on.
-            if new in list_tmux_sessions():
+            panes = list_tmux_sessions()
+            if new in panes:
                 self._send_json(409, {"error": f"a session named '{new}' already exists"})
                 return
             # '=' prefix = exact match, for the same reason kill-session uses it:
@@ -4581,6 +4630,9 @@ def build_status_handler(
             stuck.rename(old, new)
             finding_cues.rename(old, new)
             pr_asks.rename(old, new)
+            if auto_reviews is not None:
+                stamp = clean_lineage((panes.get(old) or {}).get("lineage"))
+                auto_reviews.rename(old, new, stamp["id"] if stamp is not None else None)
             if playbook_engine is not None:
                 playbook_engine.questions.renamed(old, new)
             engines_look()  # a look at tmux that began before the rename is taken again
@@ -6305,7 +6357,7 @@ def build_status_handler(
                 self._send_json(*read(fixes, urlsplit(self.path).query))
 
         def _handle_fix_action(self) -> None:
-            """POST /fixes/action {action: start|stop|stop_queued|limit|close_sessions|finish|finish_off, …}: the operator's, and no session's."""
+            """POST /fixes/action {action: start|stop|stop_queued|start_now|limit|close_sessions|finish|finish_off, …}: the operator's, and no session's."""
             fixes = self._fixes_ready() if self._origin_allowed() else None
             if fixes is None:
                 return
@@ -6343,14 +6395,15 @@ def build_status_handler(
 
         def _handle_get_reviews(self) -> None:
             """GET /reviews?[lineage=][&limit=][&before=] (a page, newest first) or ?id= (one, with its report) ·
-            /reviews/status?id= · /reviews/offer?lineage= · /reviews/capability. An id that is not there is null."""
+            /reviews/status?id= · /reviews/offer?lineage= · /reviews/capability · /reviews/auto. An id that is not there is
+            null."""
             if not self._expensive_route_guard() or self._unavailable(review_service, "review store") or review_service is None:
                 return
             asked = urlsplit(self.path)
             self._answer_review(partial(review_service.read, asked.path, asked.query))
 
         def _handle_review_action(self) -> None:
-            """POST /reviews/action {action: start|cancel|rerun|retry_save, …}: the operator's, and no session's."""
+            """POST /reviews/action {action: start|cancel|rerun|retry_save|auto_limit, …}: the operator's, and no session's."""
             if not self._origin_allowed() or self._unavailable(review_service, "review store") or review_service is None:
                 return
             why = answer_refusal(self.headers, secret, self._allows_origin)
@@ -6798,6 +6851,8 @@ def build_status_handler(
                 work_trees.observe(session, found, turn=store.turn_began(session))
             if event == "PreToolUse" and not is_subagent_hook(payload):
                 pr_asks.note_tool(session, payload)
+            if auto_reviews is not None and event == "PreToolUse":  # a subagent's pull request is its session's
+                auto_reviews.note_tool(session, payload)
             # A rebind's evidence: which conversation THIS pane's relay named (lead/keys.py § WHEN IT CHANGES).
             # The pane-resolved path only: a `?session=` hook is anyone's word.
             if lead_service is not None and pane_resolved and pane is not None:
@@ -7259,6 +7314,7 @@ def build_status_handler(
     StatusHandler.inbox = decision_inbox
     StatusHandler.findings = finding_routes
     StatusHandler.reviews = review_service
+    StatusHandler.auto_reviews = auto_reviews
     StatusHandler.lessons = lesson_service
     StatusHandler.playbooks = playbook_engine
     StatusHandler.project_map = map_routes
@@ -7367,7 +7423,7 @@ def start_status_server(
         threading.Thread(target=profiles.probe_subscriptions, daemon=True, name="subscription-labels").start()
     if handler.reviews is not None:
         # After the bind: a second bridge that could not have this port must not end the first one's reviews.
-        open_reviews(handler.reviews, handler.lead.reviews if handler.lead is not None else None)
+        open_reviews(handler.reviews, handler.lead.reviews if handler.lead is not None else None, handler.auto_reviews)
     if handler.lessons is not None:
         open_lessons(handler.lessons)
     handler.arbiter.start()
@@ -7375,7 +7431,7 @@ def start_status_server(
     if handler.lead is not None:
         handler.lead.start()
         click.echo(f"  LEAD + inbox:      {rack_path}")
-    for engine in (handler.playbooks, handler.fixes, handler.finisher, handler.reflections):
+    for engine in (handler.playbooks, handler.fixes, handler.finisher, handler.reflections, handler.auto_reviews):
         if engine is not None:
             engine.start()
             atexit.register(engine.stop)
@@ -7411,18 +7467,21 @@ def bridge_review_setup(profiles: ProfileRegistry | None, plans: PlanLedger, usa
     )
 
 
-def open_reviews(reviews: ReviewService, of_runs: LeadReviews | None = None) -> None:
+def open_reviews(reviews: ReviewService, of_runs: LeadReviews | None = None, auto: AutoReviews | None = None) -> None:
     """A starting bridge's one look at its reviews: end what the last bridge left open, and stop with this one. `of_runs`,
-    what LEAD runs reserved, comes second: it reads how each audit ended, before a lead can act."""
+    what LEAD runs reserved, and `auto`, the automatic ones, come after: each reads how its audits ended."""
     try:
         interrupted = reviews.recover()
         if of_runs is not None:
             of_runs.recover()
+        if auto is not None:
+            auto.recover()
+            auto.switched()  # the file may have been changed while no bridge ran
     except sqlite3.Error as err:
         click.echo(f"  reviews:           could not be recovered ({type(err).__name__})", err=True)
     else:
         if interrupted:
-            click.echo(f"  reviews:           {interrupted} interrupted by the last stop; none is sent again by itself")
+            click.echo(f"  reviews:           {interrupted} interrupted by the last stop; what was sent is not sent again")
     atexit.register(reviews.stop)
 
 
@@ -8552,6 +8611,7 @@ def doctor_facts(
         switches = FeatureSwitches(plugins=(path.name for path in source.dirs))
     tools = doctor_mod.find_tools()
     reviews_on = switches is not None and switches.on(ADVERSARIAL_REVIEW)
+    auto_reviews_on = switches is not None and all(map(switches.on, (AUTO_REVIEWS, *REVIEW_AUTO_NEEDS)))
     lessons_on = switches is not None and switches.on(LEAD_LESSONS)
     checkout = update_mod.checkout_root()
     behind = None if checkout is None else tuple(str(package) for package in locked_deps.drift(checkout) if package.behind)
@@ -8575,6 +8635,7 @@ def doctor_facts(
         node_version=node_version(tools.get("node")),
         script_runner_on=switches is not None and switches.on(SCRIPT_RUNNER),
         reviews_on=reviews_on,
+        auto_reviews_on=auto_reviews_on,
         lessons_on=lessons_on,
         review_login=review_login,
         # Asking the client starts it, so it is asked only where something may use it.

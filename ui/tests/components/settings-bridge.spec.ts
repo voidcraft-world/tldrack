@@ -1,6 +1,10 @@
+import { readFileSync } from 'node:fs';
+
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi } from 'vitest';
 import { h, type Component } from 'vue';
+
+import type { ReviewAuto, ReviewAutoNeed } from '@tldrack/schemas/reviews.ts';
 
 import { FUI_MOTION_FLAGS } from '../../src/config/fui-motion-flags.ts';
 import { DEFAULT_RACK_PREFS, LITE_RACK_PREFS, RACK_PREFS_KEY, load_rack_prefs } from '../../src/config/rack-prefs.ts';
@@ -12,6 +16,7 @@ import LayaCard from '../../src/settings/LayaCard.vue';
 import OptionalParts from '../../src/settings/OptionalParts.vue';
 import ProfilesTab from '../../src/settings/ProfilesTab.vue';
 import { ARMED_READ_MS } from '../../src/settings/armed-notes.ts';
+import { AUTO_POLL_MS } from '../../src/settings/use-auto-reviews.ts';
 import { LAYA_POLL_MS } from '../../src/settings/laya-install-client.ts';
 import { provide_page_bridge } from '../../src/settings/page-bridge.ts';
 import type { ProfileLaunch } from '../../src/settings/profile-launch-client.ts';
@@ -334,6 +339,130 @@ test('the automatic cleanup shows its wait, saves a new one and puts back a refu
     expect(writes).toEqual([
         ['/plugin/worktree/auto-cleanup', { wait_hours: 48 }],
         ['/plugin/worktree/auto-cleanup', { wait_hours: 0 }],
+    ]);
+});
+
+const auto_views = (JSON.parse(readFileSync('../schemas/tests/fixtures/reviews-auto.json', 'utf8')) as { views: { reply: ReviewAuto }[] }).views;
+const [unused, , idle, no_login, busy] = auto_views.map(({ reply }) => reply);
+
+/** FEATURES over a bridge whose three switches are `on`. Both routes read them, as the bridge's do, and `auto` is the rest. */
+async function open_auto_reviews(on: Record<ReviewAutoNeed | 'auto_reviews', boolean>, auto: () => Partial<ReviewAuto> | Response) {
+    const features = () => Response.json({ features: Object.entries(on).map(([key, value]) => ({ ...watch, key, title: key, on: value, default: false })) });
+    const { page, writes } = open_tab(FeaturesTab, {
+        'GET /features': features,
+        'GET /reviews/auto': () => {
+            const rest = auto();
+            if (rest instanceof Response) return rest;
+            const needs = (['adversarial_review', 'shared_memory'] as const).filter((need) => !on[need]);
+            return Response.json({ ...idle, ...rest, on: on.auto_reviews, needs });
+        },
+        'POST /features': () => {
+            Object.assign(on, (writes.at(-1)![1] as { set: object }).set);
+            return features();
+        },
+    });
+    await flushPromises();
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    return {
+        page,
+        writes,
+        word: () => page.get('.st-switch__word--own').text(),
+        is_held: () => page.find('.st-switch--held').exists(),
+        row: () => page.get('.auto-setting').text(),
+        turn_on: () => page.findAll('.auto-setting button').find((one) => one.text() === 'TURN ON'),
+    };
+}
+
+test('automatic reviews that another page paused, ran or took a switch from read so here too, with no press and no reload', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const on = { auto_reviews: true, adversarial_review: true, shared_memory: true };
+    const tab = await open_auto_reviews(on, () => ({}));
+    const later = async () => {
+        await vi.advanceTimersByTimeAsync(AUTO_POLL_MS);
+        await flushPromises();
+    };
+    expect(tab.word()).toBe('RUNNING');
+    on.auto_reviews = false;
+    await later();
+    expect(tab.word()).toBe('PAUSED');
+    on.auto_reviews = true;
+    await later();
+    expect(tab.word()).toBe('RUNNING');
+    on.shared_memory = false;
+    await later();
+    expect(tab.word()).toBe('WAITING');
+    expect(tab.page.get<HTMLInputElement>('input[aria-label="shared_memory"]').element.checked).toBe(false);
+    expect(tab.writes).toEqual([]);
+});
+
+test('automatic reviews that are held never read RUNNING, and TURN ON turns on what they need', async () => {
+    const free = { auto_reviews: true, adversarial_review: true, shared_memory: true };
+    const held = await open_auto_reviews({ ...free }, () => ({ waits: no_login.waits }));
+    expect([held.word(), held.is_held()]).toEqual(['WAITING', true]);
+    expect(held.row()).toContain('WAITING · Needs a login');
+    expect(held.turn_on()).toBeUndefined();
+    const tab = await open_auto_reviews({ ...free, shared_memory: false }, () => ({}));
+    expect([tab.word(), tab.is_held()]).toEqual(['WAITING', true]);
+    expect(tab.row()).toContain('WAITING · Needs Shared memory');
+    await tab.turn_on()!.trigger('click');
+    await vi.waitFor(() => expect(tab.word()).toBe('RUNNING'));
+    expect(tab.is_held()).toBe(false);
+    expect(tab.turn_on()).toBeUndefined();
+    expect(tab.writes).toEqual([['/features', { set: { auto_reviews: true, shared_memory: true } }]]);
+});
+
+test('with the automatic reviews unread, the row still says what RUN turns on, and that it could not read them', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let broken = true;
+    const answer = () => (broken ? Response.json({ error: 'the review store cannot be used right now' }, { status: 500 }) : { limit: 25 });
+    const tab = await open_auto_reviews({ auto_reviews: false, adversarial_review: false, shared_memory: false }, answer);
+    expect(tab.row()).toContain('RUN also turns on Adversarial review and Shared memory.');
+    expect(tab.row()).toContain('Could not read them: the review store cannot be used right now');
+    for (broken of [false, true]) {
+        await vi.advanceTimersByTimeAsync(AUTO_POLL_MS);
+        await flushPromises();
+        expect(tab.row().includes('Could not read them again')).toBe(broken);
+        expect(tab.page.find('[data-setting=auto_review_limit]').exists()).toBe(true);
+    }
+});
+
+test('automatic reviews: RUN turns on what they need in one press, and the row has today’s numbers and the limit', async () => {
+    const on = { auto_reviews: false, adversarial_review: true, shared_memory: false };
+    const rows = () => Object.entries(on).map(([key, value]) => ({ ...watch, key, title: key, on: value, default: false }));
+    let limit = 40;
+    const { page, writes } = open_tab(FeaturesTab, {
+        'GET /features': () => Response.json({ features: rows() }),
+        'GET /reviews/auto': () => Response.json(on.auto_reviews ? { ...busy, limit } : { ...unused, needs: ['shared_memory'], limit }),
+        'POST /features': () => {
+            Object.assign(on, (writes.at(-1)![1] as { set: object }).set);
+            return Response.json({ features: rows() });
+        },
+        'POST /reviews/action': () => {
+            limit = 60;
+            return Response.json({ ok: true, limit });
+        },
+    });
+    await flushPromises();
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    const row = page.get('.auto-setting');
+    expect(row.text()).toContain('RUN also turns on Shared memory.');
+    expect(row.get('a').attributes('href')).toMatch(/findings\.html#reviews$/);
+    const lamp = page.get<HTMLInputElement>('input[aria-label="auto_reviews"]');
+    expect(page.findAll('.st-switch__word--own').map((one) => one.text())).toEqual(['PAUSED']);
+    await lamp.setValue(true);
+    await flushPromises();
+    await vi.waitFor(() => expect(row.text()).toContain('4/40 today'));
+    expect(page.get('.st-switch__word--own').text()).toBe('RUNNING');
+    await row.get('[data-setting=auto_review_limit]').setValue('60');
+    await vi.waitFor(() => expect(row.text()).toContain('4/60 today'));
+    await lamp.setValue(false);
+    await flushPromises();
+    expect(writes).toEqual([
+        ['/features', { set: { auto_reviews: true, shared_memory: true } }],
+        ['/reviews/action', { action: 'auto_limit', limit: 60 }],
+        ['/features', { set: { auto_reviews: false } }],
     ]);
 });
 

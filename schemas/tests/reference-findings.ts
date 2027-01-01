@@ -31,7 +31,7 @@ import type { MemoryRecord, MemoryWriteRequest } from '../src/shared-memory.ts';
 /** What the bridge resolves for a caller, never the request: who saw it, and where. */
 export interface Producer {
   observer: FindingObserver;
-  place: Pick<FindingRecord, 'source' | 'run' | 'turn' | 'revision'>;
+  place: Pick<FindingRecord, 'source' | 'run' | 'turn' | 'revision' | 'pull'>;
 }
 export interface Answer {
   status: number;

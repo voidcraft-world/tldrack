@@ -2,7 +2,7 @@
  * Journey: one bug that agents reported 25 times is one row on the findings page, and one press settles it. The operator
  * selects the rows and groups them, an agent claims a pull request for one of the reports, and RESOLVE takes it as the reason
  * for all 25. SOLVED then shows the problem and that pull request. A page that has not heard that another report joined is
- * refused, shows the problem as it stands, and keeps what was typed.
+ * refused, shows the problem as it stands, and keeps what was typed. LATER in a row is one press, and UNDO takes it back.
  *
  * The planted break: `undefined` for `named` in `decide_problem` (`src/findings-page/problems-view.ts`), which decides about
  * the head alone, fails this at "one press resolves all 25".
@@ -77,8 +77,8 @@ describe('one bug, reported 25 times', () => {
         await says('Recorded: Resolved.');
         assert.deepEqual(await states(), { open: 1, resolved: REPORTS });
         await page.locator('[data-view="solved"]').click({ timeout });
-        await says('SOLVED · 1');
-        assert.match(await row(BUG).innerText(), /resolved .*by example\/shop#12/s);
+        await page.locator('[data-view="solved"]', { hasText: /SOLVED\s*1$/ }).waitFor({ timeout });
+        assert.equal(await row(BUG).locator('.problems__pull', { hasText: '#12' }).getAttribute('href'), PULL);
         assert.equal(await page.locator('.pane').getByRole('link', { name: 'example/shop#12' }).getAttribute('href'), PULL);
         assert.deepEqual(watch(page).problems(), []);
     });
@@ -106,12 +106,25 @@ describe('one bug, reported 25 times', () => {
         await says(/1 report joined/);
         assert.equal(await reason.inputValue(), 'The server was an hour behind');
         assert.deepEqual(await states(), { open: 2, resolved: REPORTS });
-        await page.locator(`.pane [data-report="${late}"]`).waitFor({ timeout });
+        await page.locator(`.pane [data-report="${late}"]`).waitFor({ state: 'attached', timeout });
         await answer_reads();
         await press('accept');
         await press('dismiss');
         await says('Recorded: Dismissed.');
         assert.deepEqual(await states(), { dismissed: 2, resolved: REPORTS });
+        await page.locator('.pane__head button').click({ timeout });
+        await page.locator('[data-act="more"]').click({ timeout });
+        await page.locator('.more__items [data-view="dismissed"]').click({ timeout });
+        await row(OTHER_BUG).locator('[data-act="reopen"]').click({ timeout });
+        await says('Back in Waiting.');
+        await page.locator('[data-view="waiting"]').click({ timeout });
+        await row(OTHER_BUG).locator('[data-act="defer"]').click({ timeout });
+        await says('Moved to Later.');
+        await listed(0, 'the row is gone');
+        assert.deepEqual(await states(), { deferred: 2, resolved: REPORTS });
+        await page.locator('[data-act="undo"]').click({ timeout });
+        await listed(1, 'the row is back');
+        assert.deepEqual(await states(), { open: 2, resolved: REPORTS });
         const refused = watch(page).problems();
         assert.ok(refused.length > 0 && refused.every((line) => /409/.test(line) && line.includes('/findings/action')), refused.join('\n'));
     });

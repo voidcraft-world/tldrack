@@ -218,7 +218,8 @@ it, each session's own checklist: synced from its Markdown, ticked by it or a ve
 progress. And findings, behind the same switch: a session reports a bug, or claims that a pull request fixes one, from its
 pane. The rack only counts what waits. On the findings page the operator groups reports of one
 problem and decides about them. A fix job is one agent on one problem, or on one kept lesson: only the operator starts it, and it
-ends in a pull request that waits, or in why there is none. It settles nothing: the operator resolves the problem, or marks the
+ends in a pull request that waits, or in why there is none. One on a problem that was only seen in open pull requests starts once one of
+them lands, or when the operator presses START NOW. LATER and NOT A BUG end one that has not started. It settles nothing: the operator resolves the problem, or marks the
 lesson fixed, once GitHub says that the change has landed. When a
 problem's START asked for it, the bridge does both: it merges, proves it, resolves and closes.
 
@@ -264,13 +265,14 @@ flowchart TD
     landed -->|"only while a page asks, bounded"| github
     findingroute --> findings
     fixroute["/fixes · /fixes/counts · /fixes/action · /fixes/session (bridge)<br/>which job is its agent's pane's to tell"]
-    fixjobs["FixStore and FixEngine (rack.sqlite)<br/>at most the limit at once, one worktree and session each"]
+    fixjobs["FixStore and FixEngine (rack.sqlite)<br/>at most the limit at once, one worktree and session each<br/>a bug of an open pull request waits until it lands, or for START NOW"]
     fixer["A fix job's agent<br/>tldrack fix brief · ready · cannot"]
     switch -->|"off: 503"| fixroute
-    page -->|"POST /fixes/action: start · stop · limit · close · finish, with the decision secret"| fixroute
+    page -->|"POST /fixes/action: start · start_now · stop · limit · close · finish, with the decision secret"| fixroute
     page -->|"GET /fixes · counts, every 5 s on screen<br/>checks, before START · THEN MERGE"| fixroute
     fixer -->|"POST /fixes/session"| fixroute
     fixroute --> fixjobs
+    findingroute -->|"defer · dismiss, once stored: ends a queued job"| fixjobs
     fixjobs -->|"starts it, through the worktree plugin"| fixer
     fixjobs -->|"ready: the fix claim, in the same transaction"| findings
     finisher["FixFinisher (bridge)<br/>only a job whose START asked for it"]
@@ -287,13 +289,17 @@ flowchart TD
 
 The operator has a session's pull request, its branch or its last finished turn challenged by a model that can only return a
 report. A pull request is its commits in the local git, with what GitHub says of it and its checks. The branch is what a pull request of it would show, read from the local git alone, against everything the session was asked.
-Nothing else starts one. The report is stored before its defects are tried as findings, so with Shared memory off it is still whole, and the unsaved
+Two things start one without a press: a LEAD run, for the steps and the end the operator chose at its launch (`lead/reviews.py`), and, with
+`auto_reviews` on, each new pull request of the rack's sessions (`auto_reviews.py`). The report is stored before its defects are tried as findings, so with Shared memory off it is still whole, and the unsaved
 ones can be saved later without running the reviewer again. Reviews start off: until the operator switches them on and adds a login, every start is refused.
+A restart of the bridge waits for one that was sent, and no automatic one starts meanwhile.
 
 ```mermaid
 flowchart TD
-    page["Findings page › REVIEWS<br/>REVIEW on a row opens it, and starts nothing<br/>offer · start · cancel · rerun · retry save"]
+    page["Findings page › FINDINGS<br/>REVIEW on a row opens it, and starts nothing<br/>offer · start · cancel · rerun · retry save<br/>the strip: what the automatic ones did, their daily limit"]
     route["/reviews (bridge)<br/>loopback, no-store, no session's door"]
+    auto["AutoReviews<br/>one per new pull request, a limit a day<br/>off by default"]
+    lead["A LEAD run<br/>the steps and the end chosen at its launch"]
     service["ReviewService<br/>reserve → pin → send → report → findings"]
     evidence["Pinned evidence<br/>transcript, commits, files, checklist<br/>whether its list of changed files is complete<br/>read twice, digests checked again"]
     github["GitHub, by gh<br/>a pull request's head, words and checks"]
@@ -301,8 +307,10 @@ flowchart TD
     store["ReviewStore (rack.sqlite)<br/>one attempt, one report or a reason"]
     findings["FindingStore (rack.sqlite)<br/>stable audit and concern ids"]
     page -->|"POST /reviews/action, with the decision secret"| route
-    page -->|"GET /reviews · capability · offer · status"| route
+    page -->|"GET /reviews · capability · offer · status · auto"| route
     route --> service
+    auto -->|"the same start"| service
+    lead -->|"the same start"| service
     service --> evidence -->|"the packet, on stdin"| reviewer
     github -->|"gh pr view, on an offer, a start and an end"| evidence
     reviewer -->|"a strict answer, on stdout"| service

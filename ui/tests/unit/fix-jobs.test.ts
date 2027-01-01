@@ -11,8 +11,8 @@ import { FIX_HELD, FIX_SUBJECTS_MAX, type FixJob, type FixStart } from '@tldrack
 
 import { CLOSE_AT_ONCE, FIX_EVERY_POLLS, create_fix_jobs, new_press, send_starts, sent_text as sent_text_of, type FixJobs, type SentStarts } from '../../src/findings-page/fix-jobs.ts';
 import {
-    finished_jobs, job_text, jobs_of, open_pulls, pick_start, read_picks, repository_name, short_text as short_text_of, start_presses, start_rows, start_text,
-    subject_fixes, type StartPicks, type StartRow, type SubjectFix,
+    finished_jobs, is_out_of_reach, job_text, jobs_of, merge_press, needs_operator, open_pulls, pick_start, read_picks, repository_name, row_can_stop, short_text as short_text_of, start_presses, start_rows, start_text,
+    subject_fixes, waits_for_pull, type StartPicks, type StartRow, type SubjectFix,
 } from '../../src/findings-page/fix-rows.ts';
 import { LESSON_WORDS, PROBLEM_WORDS } from '../../src/findings-page/fix-words.ts';
 import { problem_subjects } from '../../src/findings-page/problem-fixes.ts';
@@ -111,6 +111,24 @@ describe('where the fix of a problem stands', () => {
         assert.equal(job_text(make_job(1, id_of(1), over(1, { state: 'ready', pr: pull(1) }))), '');
     });
 
+    test('a job has only the presses that can still do something', () => {
+        const ready = (more: Partial<FixJob> = {}) => make_job(1, id_of(1), over(1, { state: 'ready', pr: pull(1), ...more }));
+        const said = (job: FixJob, word?: string) => [merge_press(job, word), row_can_stop(job, word)];
+        assert.deepEqual(said(make_job(1, id_of(1), at_work(1))), [null, true]); // a bridge that finishes nothing by itself
+        assert.deepEqual(said(ready({ finish: null })), ['ask', false]);
+        assert.deepEqual(said(ready({ finish: null }), 'landed'), [null, false]);
+        assert.deepEqual(said(ready({ finish: null }), 'pull request closed'), [null, true]);
+        assert.deepEqual(said(ready({ finish: finish_of({ waits: 'checks' }) })), ['take_back', false]);
+        assert.deepEqual(said(ready({ finish: finish_of({ waits: 'flagged' }) })), ['take_back', true]);
+    });
+
+    test('what the operator has to see to is told from what goes on by itself', () => {
+        const queued = (held: FixJob['held']) => make_job(1, id_of(1), { held });
+        assert.deepEqual([null, 'pull_open', 'pull_closed', 'no_account'].map((held) => needs_operator(queued(held as FixJob['held']))), [false, false, true, true]);
+        assert.deepEqual((['busy', 'idle', 'asks'] as const).map((now) => needs_operator(make_job(1, id_of(1), at_work(1, now)))), [false, false, true]);
+        assert.equal(needs_operator(make_job(1, id_of(1), over(1, { state: 'ready', pr: pull(1), finish: finish_of({ waits: 'flagged' }) }))), true);
+    });
+
     test('only an idle session whose pull request has landed is finished', () => {
         const ready = (seq: number, now: 'busy' | 'idle' | 'gone') => make_job(seq, id_of(seq), over(seq, { state: 'ready', pr: pull(seq) }, now));
         const jobs = [ready(1, 'idle'), ready(2, 'busy'), ready(3, 'idle'), ready(4, 'gone'), make_job(5, id_of(5), at_work(5, 'idle'))];
@@ -172,6 +190,26 @@ describe('what START would start', () => {
         ]);
         const again = pick_start(rows.get(id_of(1))!, { on: true }, picks);
         assert.equal(rows_of(now, where(now), again).find(({ id }) => id === id_of(1))!.ticked, true);
+    });
+
+    test('one that was found only in a pull request says what its job waits for, once that is known', () => {
+        const seen = finding(1, { author: { kind: 'reviewer', name: 's1', audit_id: 'audit-0123456789ab' }, pull: pull(9) });
+        const problems = listed(seen);
+        const waits = (word?: string) => {
+            const [row] = start_rows([seen.id], problem_subjects(problems), problem_fixes(problems, []), where(problems), new Map(), PROBLEM_WORDS, new Map(word ? [[pull(9), word]] : []));
+            return row!.waits;
+        };
+        assert.deepEqual([waits(), waits('landed')], [null, null]);
+        assert.equal(waits('pull request open'), 'Starts once example/shop#9 is merged: it was found only there.');
+        assert.equal(waits('pull request closed'), 'Found only in example/shop#9, which was closed. It may be not a bug.');
+    });
+
+    test('one that came back in another pull request waits for that one, although the first has landed', () => {
+        const reviewed = (seq: number, more: Partial<FindingRecord>) => finding(seq, { author: { kind: 'reviewer', name: 's1', audit_id: 'audit-0123456789ab' }, pull: pull(seq), ...more });
+        const problems = listed(reviewed(1, { state: 'resolved', decided_at: 5 }), reviewed(9, { same_as: id_of(1) }));
+        const landed = new Map([[pull(1), 'landed'], [pull(9), 'pull request open']]);
+        const [row] = start_rows([id_of(1)], problem_subjects(problems), problem_fixes(problems, []), where(problems), new Map(), PROBLEM_WORDS, landed);
+        assert.equal(row!.waits, 'Starts once example/shop#9 is merged: it was found only there.');
     });
 
     test('a repository is named without its hash unless two would read the same', () => {
@@ -363,6 +401,27 @@ describe('a press', () => {
         assert.deepEqual(await desk.suggest([id_of(1)]), { ok: false, error: 'the bridge answered about other problems' });
         answer.with = () => new Response(null, { status: 404 });
         assert.deepEqual(await desk.suggest([id_of(1)]), { ok: false, error: 'this bridge cannot tell' });
+    });
+
+    test('START NOW ends the wait for a pull request, and says so when the job had started already', async () => {
+        const { desk, bridge } = await open((one) => {
+            one.jobs = [make_job(3, id_of(3), at_work(3)), make_job(2, id_of(2), { held: 'pull_elsewhere' })];
+        });
+        const job = (seq: number) => desk.view().jobs.find((one) => one.seq === seq)!;
+        assert.equal(waits_for_pull(job(2)), true);
+        assert.deepEqual(await desk.start_now(job(2)), { ok: true, text: 'It waits for no pull request any more, and starts when its turn comes.' });
+        assert.deepEqual([job(2).held, waits_for_pull(job(2))], [null, false]);
+        assert.equal((await desk.start_now(job(3)))?.text, 'It had started already.');
+        assert.deepEqual(bridge.actions, [2, 3].map((seq) => ({ action: 'start_now', job: job(seq).id })));
+        bridge.instead = [Response.json({ ok: false, code: 'bad_state', state: 'stopped', error: 'it is over' }, { status: 422 })];
+        assert.deepEqual(await desk.start_now(job(2)), { ok: false, text: 'Nothing was done: it is over' });
+    });
+
+    test('a job whose pull request GitHub has not told of says so, and is no alarm', () => {
+        const job = make_job(1, id_of(1), { held: 'pull_unknown' });
+        assert.equal(job_text(job), 'queued: GitHub has not said yet whether the pull request it was found in is merged');
+        assert.deepEqual([waits_for_pull(job), is_out_of_reach(job), needs_operator(job)], [true, false, false]);
+        assert.equal(needs_operator({ ...job, held: 'pull_closed' }), true);
     });
 
     test('a job is asked to finish by itself and taken back, and one whose merge was sent is left', async () => {

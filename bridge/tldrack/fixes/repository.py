@@ -1,7 +1,9 @@
 """Which repository a problem is about: suggested when FIX is pressed, and only when its reports say so.
 
-A finding names no repository. What says it is where each report came from: the repository of the LEAD run it was made in, else
-the one that holds its session's directory. When every report has one and all are the same, that is the answer.
+A finding names no repository. What says it is where each report came from: the one that the pull request is in that an audit read,
+else the repository of the LEAD run it was made in, else the one that holds its session's directory. When every report has one and
+all are the same, that is the answer. A pull request in no served repository says nothing: it may be in the one that a served fork
+came from.
 
 A session can be forgotten, and then nobody knows where it worked. Then the paths that the reports write are asked: the one
 repository in which every one of them is a file. A report whose place is known still has its say, so the two never disagree.
@@ -11,7 +13,7 @@ in two: the answer is None, and the operator picks. A bug can be in another repo
 why a page shows the suggestion before anything starts.
 
 A PATH IS TEXT THAT AN AGENT WROTE. It is only looked up, never opened, and one with `..` in it is a file nowhere. No process
-is started here: a checkout is read off git's own files (`checkouts.py`).
+is started here: a checkout is read off git's own files (`checkouts.py`), and whose a pull request is, is the caller's to say.
 """
 
 from __future__ import annotations
@@ -38,14 +40,18 @@ def suggested(
     served: Served,
     directory_of: Mapping[str, str],
     repository_of_run: Callable[[str], str | None],
+    repository_of_pull: Callable[[str], str | None],
 ) -> str | None:
     """The key of the served repository that these reports are about, or None. `served`: the worktree plugin's rows by key.
-    `directory_of`: where each session that is still known works or worked, by its lineage."""
+    `directory_of`: where each session that is still known works or worked, by its lineage.
+    `repository_of_pull`: the key of the served repository that a pull request is in, by its link."""
     found: set[str | None] = set()
     paths: set[str] = set()
     for report in reports:
-        run = report.said.get("run")
-        place = repository_of_run(run["id"]) if run is not None else None
+        pull, run = report.said.get("pull"), report.said.get("run")
+        place = repository_of_pull(pull) if pull is not None else None
+        if place is None and run is not None:
+            place = repository_of_run(run["id"])
         if place is None:
             directory = directory_of.get(report.said["source"]["lineage"])
             place = repository_at(directory, served) if directory is not None else None
