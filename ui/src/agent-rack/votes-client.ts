@@ -37,6 +37,7 @@ import {
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 import { decision_secret_cache, decision_secret_headers, with_decision_secret } from './decision-secret.ts';
 import { watch_page_return } from './page-return.ts';
+import { press_fate } from './press-fate.ts';
 import { on_votes_graded } from './votes-channel.ts';
 import type { BaseUrl, FetchImpl } from './worktree-client.ts';
 
@@ -109,7 +110,10 @@ async function ask(do_fetch: FetchImpl, url: string, init: RequestInit): Promise
         if (response.status === 404) return { kind: 'absent' };
         const refused = response.status === 403;
         const parsed = votesStatusResultSchema.safeParse(await response.json().catch(() => null));
-        if (!parsed.success) return { kind: 'failed', message: `the bridge answered ${response.status} with nothing readable`, refused };
+        if (!parsed.success) {
+            const so = press_fate(response.status, false) === 'unknown' ? ', so the press may not have landed' : '';
+            return { kind: 'failed', message: `the bridge answered ${response.status} with nothing readable${so}`, refused };
+        }
         const { ok, message, voters, ungraded } = parsed.data;
         if (response.ok && ok && voters) return { kind: 'said', voters, ungraded };
         return { kind: 'failed', message, refused };

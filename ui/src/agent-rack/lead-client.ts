@@ -35,6 +35,7 @@ import {
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 import { decision_secret_cache, decision_secret_headers, with_decision_secret } from './decision-secret.ts';
 import { create_plugin_poller, fetch_or_absent, fetch_plugin_state, type PluginPoller } from './plugin-poller.ts';
+import { MAY_HAVE_LANDED, press_fate } from './press-fate.ts';
 import type { LaunchNotice } from './spawn-client.ts';
 import type { BaseUrl, FetchImpl, IslandFocus, PollerIoDeps } from './worktree-client.ts';
 
@@ -428,18 +429,26 @@ export function reopened_steps(body: unknown): string[] {
 
 export interface DecisionResult {
     ok: boolean;
+    /** Nobody knows whether it was recorded (`press-fate.ts`). */
+    unknown?: true;
     error?: string;
     reopened: string[];
 }
 
+/** A refusal in the bridge's own words, or null when the body holds none. */
+function error_words(body: unknown, chars: number): string | null {
+    const error = (body as { error?: unknown } | null)?.error;
+    return typeof error === 'string' && error ? error.slice(0, chars) : null;
+}
+
 /** A verb's answer, read the one way both surfaces need it. */
 export function decision_outcome(status: number, body: unknown): DecisionResult {
-    if (status === 0) return { ok: false, error: 'Bridge not reachable', reopened: [] };
     if (status === 404) return { ok: false, error: RESTART_BRIDGE, reopened: [] };
-    const reply = body as { ok?: unknown; error?: unknown } | null;
-    if (status >= 200 && status < 300 && reply?.ok !== false) return { ok: true, reopened: reopened_steps(body) };
-    const error = typeof reply?.error === 'string' && reply.error ? reply.error.slice(0, 160) : `bridge responded ${status}`;
-    return { ok: false, error, reopened: [] };
+    const words = error_words(body, 160);
+    const fate = press_fate(status, words !== null);
+    if (fate === 'unknown') return { ok: false, unknown: true, error: MAY_HAVE_LANDED, reopened: [] };
+    if (fate === 'landed' && (body as { ok?: unknown } | null)?.ok !== false) return { ok: true, reopened: reopened_steps(body) };
+    return { ok: false, error: words ?? `bridge responded ${status}`, reopened: [] };
 }
 
 /** The rack's POST of one verb. Any other surface posts the same route with the same secret. */
@@ -461,6 +470,7 @@ export async function post_decision(
 /** The line a verb leaves on the rack's notice strip: a refusal, or the steps an answer reopened. */
 export function decision_notice(result: DecisionResult, verb?: DecisionRequest['verb']): string | null {
     if (verb === 'reveal') return result.ok ? null : `Could not show in Finder — ${result.error ?? 'the bridge refused it'}`;
+    if (result.unknown) return `${MAY_HAVE_LANDED}. If it is still listed here in a moment, press again`;
     if (!result.ok) return `decision not recorded — ${result.error ?? 'the bridge refused it'}`;
     return result.reopened.length > 0 ? `answered — reopened ${result.reopened.join(', ')}` : null;
 }
@@ -494,7 +504,7 @@ export function parse_lead_launch_request(value: unknown): LeadLaunchRequest | n
 
 export type LeadLaunchResult =
     /** `unconfirmed`: it started, and the bridge did not answer with the reviews that were asked for. In words, to be said. */
-    { ok: true; session: string; profile: string; run: string | null; unconfirmed?: string } | { ok: false; error: string };
+    { ok: true; session: string; profile: string; run: string | null; unconfirmed?: string } | { ok: false; error: string; unknown?: true };
 
 /** Every field, compared exactly: a choice that came back wider or narrower is not the one the operator confirmed. */
 function same_reviews(asked: LeadReviewChoice, bound: LeadReviewChoice | undefined): boolean {
@@ -511,15 +521,15 @@ const UNCONFIRMED = 'The bridge did not confirm the reviews you chose, so do not
 
 /** What the bridge answered to a launch. Status 0 is no answer. */
 function launch_outcome(request: LeadLaunchRequest, status: number, body: unknown): LeadLaunchResult {
-    if (status === 0) return { ok: false, error: 'the bridge did not answer' };
     if (status === 404) return { ok: false, error: RESTART_BRIDGE };
+    const error = error_words(body, 200);
+    if (press_fate(status, error !== null) === 'unknown') return { ok: false, unknown: true, error: MAY_HAVE_LANDED };
     const parsed = status >= 200 && status < 300 ? lead_launch_response_schema.safeParse(body) : null;
     if (parsed?.success) {
         const { reviews, ...launched } = parsed.data;
         return request.reviews && !same_reviews(request.reviews, reviews) ? { ...launched, unconfirmed: UNCONFIRMED } : launched;
     }
-    const error = (body as { error?: unknown } | null)?.error;
-    return { ok: false, error: typeof error === 'string' && error ? error.slice(0, 200) : `bridge responded ${status}` };
+    return { ok: false, error: error ?? `bridge responded ${status}` };
 }
 
 /**
@@ -537,6 +547,13 @@ export async function post_lead_launch(
         (result) => result.status === 403
     );
     return sent.ok ? launch_outcome(request, sent.result.status, sent.result.body) : { ok: false, error: sent.error };
+}
+
+/** Why there is no session to go to, as a whole sentence. `unknown`: one may be up, and a second press would start another. */
+export function launch_failure_text(result: Extract<LeadLaunchResult, { ok: false }>): string {
+    return result.unknown
+        ? `Coordinator may have started: ${result.error}. Look for it on the rack before you press again`
+        : `Coordinator not started: ${result.error}`;
 }
 
 export interface LeadLaunchHooks {
@@ -557,7 +574,7 @@ export async function launch_lead(value: unknown, hooks: LeadLaunchHooks): Promi
     const request = parse_lead_launch_request(value);
     if (!request) return;
     const result = await post_lead_launch(hooks.base_url, request, hooks.fetch_impl);
-    if (!result.ok) return hooks.on_failure(`Coordinator not started — ${result.error}`);
+    if (!result.ok) return hooks.on_failure(launch_failure_text(result));
     hooks.on_launched(result.session);
     if (result.unconfirmed) hooks.on_failure(`Coordinator started — ${result.unconfirmed}`);
 }
