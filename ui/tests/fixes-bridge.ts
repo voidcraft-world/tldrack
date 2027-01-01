@@ -5,7 +5,7 @@
 import {
     FIX_AT_WORK, FIX_LIMIT_DEFAULT, FIX_UNSETTLED, fix_action_schema, fix_can_start, fix_checks_reply_schema, fix_closed_reply_schema, fix_counts_reply_schema,
     fix_finish_off_reply_schema, fix_finish_reply_schema, fix_job_holds,
-    fix_job_schema, fix_page_reply_schema, fix_start_reply_schema, fix_suggest_reply_schema, parse_fixes_query,
+    fix_job_schema, fix_page_reply_schema, fix_start_now_reply_schema, fix_start_reply_schema, fix_suggest_reply_schema, parse_fixes_query,
     type FixAction, type FixFinish, type FixJob, type FixStanding,
 } from '@tldrack/schemas/fixes.ts';
 
@@ -97,6 +97,10 @@ export function fixes_bridge(stands: Stands): FixesBridge {
                 const queued = bridge.jobs.filter(({ state }) => state === 'queued');
                 for (const { subject } of queued) bridge.move(subject, { state: 'stopped', held: null, settled_at: 1_797_009_000 });
                 return { ok: true, stopped: queued.length };
+            }
+            case 'start_now': {
+                const job = by_id(action.job)!;
+                return fix_start_now_reply_schema.parse({ ok: true, job: job.held?.startsWith('pull_') ? bridge.move(job.subject, { held: null }) : job });
             }
             case 'finish': {
                 const job = by_id(action.job)!;

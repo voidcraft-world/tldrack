@@ -14,8 +14,7 @@
  */
 import { computed, nextTick, ref, watch } from 'vue';
 
-import type { FindingAction, FindingDecision, FindingFix, FindingRecord } from '@tldrack/schemas/findings.ts';
-import type { FixJob } from '@tldrack/schemas/fixes.ts';
+import type { FindingDecision, FindingFix, FindingRecord } from '@tldrack/schemas/findings.ts';
 
 import { closed_ago } from '../agent-rack/ago.ts';
 import type { FindingsCommand, FindingsDetail, FindingsOutcome } from '../agent-rack/findings-client.ts';
@@ -23,7 +22,7 @@ import { STATE_WORDS, type SessionLabel, actor_text, entry_text, link_text, make
 import { head_and_rest } from '../agent-rack/first-sentence.ts';
 import { mdiBug } from '../config/icons.ts';
 import CodeText from './CodeText.vue';
-import type { FixesView } from './fix-rows.ts';
+import type { FixesView, FixStateEmits } from './fix-rows.ts';
 import { PROBLEM_WORDS } from './fix-words.ts';
 import FixState from './FixState.vue';
 import FoundBy from './FoundBy.vue';
@@ -70,17 +69,14 @@ const props = defineProps<{
     reviews_on?: boolean;
 }>();
 const draft = defineModel<ProblemDraft | undefined>('draft');
-const emit = defineEmits<{
-    act: [command: FindingsCommand];
-    decide: [decision: FindingDecision, action: FindingAction];
-    close: [];
-    select_both: [id: string];
-    show_session: [session: string, label: string];
-    show_review: [review: ReviewOf];
-    fix: [];
-    stop: [job: FixJob];
-    finish: [job: FixJob, on: boolean];
-}>();
+const emit = defineEmits<
+    FixStateEmits & {
+        act: [command: FindingsCommand];
+        close: [];
+        select_both: [id: string];
+        show_review: [review: ReviewOf];
+    }
+>();
 
 const head = computed(() => props.problem.findings[0]);
 const report = computed(() => props.problem.findings.find(({ id }) => id === props.reading.id) ?? head.value);
@@ -118,6 +114,7 @@ const reason = computed({
     },
 });
 const buttons = computed(() => pane_buttons(props.problem, progress.value, reason.value));
+/** They are drawn with the problem's id as their key, so that one that waits for its second press does not wait on the next problem. */
 const acts = computed(() => ({ buttons: buttons.value, review: review.value, line: one_line(title.value), disabled: locked.value }));
 function decide(decision: FindingDecision): void {
     if (locked.value) return;
@@ -128,7 +125,7 @@ function decide(decision: FindingDecision): void {
         return;
     }
     draft.value ??= { text: '', revs: revs_of(props.problem) };
-    emit('decide', decision, made.action);
+    emit('act', { do: 'send', action: made.action });
 }
 function accept(): void {
     draft.value = reason.value === '' ? undefined : { text: reason.value, revs: revs_of(props.problem) };
@@ -234,13 +231,14 @@ function read(finding: FindingRecord): void {
                 :landed="landed"
                 @fix="emit('fix')"
                 @stop="(job) => emit('stop', job)"
+                @start_now="(job) => emit('start_now', job)"
                 @finish="(job, on) => emit('finish', job, on)"
                 @show_session="(session, label) => emit('show_session', session, label)"
             >
-                <PaneActs v-bind="acts" @decide="decide" @show_review="emit('show_review', $event)" />
+                <PaneActs :key="problem.id" v-bind="acts" @decide="decide" @show_review="emit('show_review', $event)" />
             </FixState>
             <div v-else class="pane__acts">
-                <PaneActs v-bind="acts" @decide="decide" @show_review="emit('show_review', $event)" />
+                <PaneActs :key="problem.id" v-bind="acts" @decide="decide" @show_review="emit('show_review', $event)" />
             </div>
             <label v-if="presses_for(problem).length" class="pane__field">
                 Why? You can leave it empty.

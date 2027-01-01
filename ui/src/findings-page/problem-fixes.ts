@@ -11,12 +11,11 @@ import {
     change_since,
     counted,
     decide_problem,
-    is_only_in_pulls,
     offered_reason,
     one_line,
+    only_in_pulls,
     presses_for,
     revs_of,
-    seen_in_pulls,
     title_of,
     waiting_fix,
     type Problem,
@@ -43,7 +42,7 @@ function problem_subject(problem: Problem): FixSubject {
         startable: !headless,
         fix,
         waits: waiting_fix(problem) !== null,
-        found_in: is_only_in_pulls(problem) ? seen_in_pulls(problem) : [],
+        found_in: only_in_pulls(problem),
         settles: offered_reason(problem) !== null && presses_for(problem).some(({ decision }) => decision === 'resolve'),
     };
 }

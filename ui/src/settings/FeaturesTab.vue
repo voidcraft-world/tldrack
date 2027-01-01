@@ -200,13 +200,21 @@
                         :data-setting="feature.key"
                         :disabled="saving.has(feature.key)"
                         :describedby="`st-feature-${group_index}-${index}-text`"
-                        :words="feature.key === AUTO_REVIEWS_KEY ? AUTO_SWITCH_WORDS : undefined"
+                        :words="feature.key === AUTO_REVIEWS_KEY ? switch_words(auto_said) : undefined"
+                        :held="feature.key === AUTO_REVIEWS_KEY && auto_said?.held != null"
                         :knobs="feature.key === AUTO_REVIEWS_KEY ? AUTO_KNOBS : undefined"
                         @set="(on) => void write(changes_of(feature.key, on))"
                     />
                     <template v-if="feature.key === AUTO_CLEANUP_KEY" #under><AutoCleanupWait /></template>
                     <template v-else-if="feature.key === AUTO_REVIEWS_KEY" #under>
-                        <AutoReviewsSetting :on="feature.on" :needs="auto_needs" />
+                        <AutoReviewsSetting
+                            :on="feature.on"
+                            :needs="auto_needs"
+                            :saving="saving.has(feature.key)"
+                            @state="(said) => (auto_said = said)"
+                            @moved="reread_switches"
+                            @turn_on="() => void write(changes_of(feature.key, true))"
+                        />
                     </template>
                 </SettingRow>
             </ul>
@@ -284,7 +292,7 @@ import SettingRow from './SettingRow.vue';
 import SettingSwitch from './SettingSwitch.vue';
 import StatusNotes from './StatusNotes.vue';
 import { AUTO_CLEANUP_KEY } from './auto-cleanup-client.ts';
-import { AUTO_REVIEWS_KEY, AUTO_SWITCH_WORDS, needs_of, switch_changes } from './auto-reviews-words.ts';
+import { AUTO_REVIEWS_KEY, needs_of, switch_changes, switch_words, type AutoState } from './auto-reviews-words.ts';
 import { BROWSER_SETTINGS as words } from './browser-settings.ts';
 import { cost_readout, feature_lines, group_tally, preset_plan, preset_tip, type PresetId } from './feature-rows.ts';
 import {
@@ -345,12 +353,18 @@ onBeforeUnmount(stop_watching);
 
 // ── the bridge ───────────────────────────────────────────────────────────────
 // The list, its reads and its writes: owned by use-feature-switches.ts — see the note there.
-const { view: features, loading, problem, saving, write_error, write } = use_feature_switches();
+const { view: features, loading, problem, saving, write_error, write, reload } = use_feature_switches();
 
 /** What Automatic reviews need and is off. Running them turns it on in the same write, and the row says so beforehand. */
 const auto_needs = computed(() => needs_of(features.value?.features ?? []));
 const changes_of = (key: string, on: boolean): Record<string, boolean> =>
     key === AUTO_REVIEWS_KEY ? switch_changes(on, auto_needs.value) : { [key]: on };
+/** Whether Automatic reviews are at work, as their own part of the row reads it; null until that is there. */
+const auto_said = ref<AutoState | null>(null);
+/** Their part of the row read another answer than the switches here. A press that is out brings the list itself. */
+function reread_switches(): void {
+    if (saving.value.size === 0) reload();
+}
 
 const all_groups = computed(() => group_features(features.value?.features ?? []));
 /** The groups this tab draws as cards: every group but the plugins, which PLUGINS draws. */

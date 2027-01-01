@@ -1,5 +1,5 @@
 <template>
-    <label class="st-switch">
+    <label class="st-switch" :class="{ 'st-switch--held': held }">
         <input
             type="checkbox"
             role="switch"
@@ -37,6 +37,8 @@ const props = defineProps<{
     words?: readonly [on: string, off: string];
     /** The icon on its knob when it is on, and when it is off (`config/icons.ts`). */
     knobs?: readonly [on: string, off: string];
+    /** It is on and something keeps it from its work: it is drawn in amber, and `words` say so. */
+    held?: boolean;
 }>();
 const emit = defineEmits<{ set: [on: boolean] }>();
 
@@ -59,6 +61,11 @@ function on_change(event: Event): void {
     gap: 8px;
     min-height: 34px;
     cursor: pointer;
+}
+.st-switch--held {
+    --fui-accent: var(--lr-amber);
+    --lr-on-fill: color-mix(in srgb, var(--lr-amber) 16%, transparent);
+    --lr-ink-2: var(--lr-amber);
 }
 .st-switch input {
     position: absolute;

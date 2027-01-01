@@ -80,6 +80,12 @@ const change = (id: string, more: Partial<FindingRecord>) => {
     store = store.map((one) => (one.id === id ? { ...one, rev: one.rev + 1, updated_at: now, ...more } : one));
 };
 
+/** LATER and NOT A BUG end a job that is still queued. */
+function end_queued(ids: string[]): void {
+    for (const { subject, state } of fixes?.jobs ?? [])
+        if (state === 'queued' && ids.includes(subject)) fixes!.move(subject, { state: 'stopped', held: null, settled_at: now });
+}
+
 function act(action: FindingAction): Response {
     actions.push(action);
     now += 10;
@@ -103,6 +109,7 @@ function act(action: FindingAction): Response {
         history[id] = [{ kind: 'decided', rev: held(id).rev + 1, at: now, actor: { kind: 'operator' }, decision: action.action, from: state, to, reason: action.reason, group: action.id }];
         change(id, { state: to, decided_at: now });
     }
+    if (action.action === 'defer' || action.action === 'dismiss') end_queued(stands.map(({ id }) => id));
     return Response.json({ ok: true, finding: held(action.id), members: members_of(action.id) });
 }
 
@@ -391,6 +398,67 @@ test('one press at a time: while it is out no row can be pressed', async () => {
     expect([notice(), line_row(2).get('[data-act="defer"]').attributes('disabled')]).toEqual(['Moved to Later.', undefined]);
 });
 
+/** A press of the mouse: `detail` is how many came in a row. */
+async function mouse(button: Element, detail: number): Promise<void> {
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
+    await settle();
+}
+test('a double-click decides about one problem, not about the next one that comes under the pointer', async () => {
+    store = [report(1), report(2), report(3)];
+    await open();
+    const under_pointer = () => page.findAll('.problems__row')[0]!.get('[data-act="defer"]').element;
+    await mouse(under_pointer(), 1);
+    await mouse(under_pointer(), 2);
+    expect([actions.length, rows().length]).toEqual([1, 2]);
+    await mouse(under_pointer(), 1);
+    expect([actions.length, rows().length]).toEqual([2, 1]);
+});
+
+test('a press that waits for its second one does not wait on the next problem that is opened', async () => {
+    store = [fixed(1), fixed(2)];
+    await open();
+    await click(`[data-problem="${HEAD}"]`);
+    await click('.pane [data-act="dismiss"]');
+    expect(pane().get('[data-act="dismiss"]').text()).toBe('NOT A BUG? PRESS AGAIN');
+    await click(`[data-problem="${id_of(2)}"]`);
+    expect([pane().get('.pane__title').text(), pane().get('[data-act="dismiss"]').text()]).toEqual(['Bug 2', 'NOT A BUG']);
+    await click('.pane [data-act="dismiss"]');
+    expect(actions).toEqual([]);
+});
+
+const written = () => page.get<HTMLTextAreaElement>('.pane__decide textarea').element.value;
+const WHY = 'Only on the old schema';
+
+test('what was written where a problem is open goes with a press in its row', async () => {
+    store = [report(1), report(2)];
+    await open();
+    await click(`[data-problem="${HEAD}"]`);
+    await write(WHY);
+    await click('.pane__head button');
+    instead = () => Promise.reject(new TypeError('Failed to fetch'));
+    await press_in(1, 'defer');
+    await press_in(1, 'defer');
+    expect(actions).toMatchObject([{ action: 'defer', id: HEAD, reason: WHY }]);
+    await press_in(2, 'defer');
+    expect(actions[1]).toMatchObject({ id: id_of(2), reason: 'Later' });
+});
+
+test('a press in a row sends nothing when the problem moved since its reason was begun, and shows that instead', async () => {
+    store = [report(1)];
+    await open();
+    await click(`[data-problem="${HEAD}"]`);
+    await write(WHY);
+    change(HEAD, { repeats: 1, seen_at: now });
+    await poll();
+    // It is open already, as on a narrow page, where the row has its presses too.
+    await press_in(1, 'dismiss');
+    expect([actions, document.activeElement?.className]).toEqual([[], expect.stringContaining('pane__title')]);
+    await click('.pane__head button');
+    await press_in(1, 'dismiss');
+    expect([actions, written(), has('accept')]).toEqual([[], WHY, true]);
+    expect(document.activeElement?.className).toContain('pane__title');
+});
+
 // ── found by a review ────────────────────────────────────────────────────────
 
 const AUDIT = 'audit-0123456789ab';
@@ -413,7 +481,7 @@ test('a problem that a review found says in which pull request, and shows its re
     expect(has('show-review')).toBe(false);
 });
 
-test('a job that waits for its pull request says so, and NOT A BUG ends one whose pull request was closed', async () => {
+test('a job that waits for its pull request says so, and only a decision that was stored ends it', async () => {
     store = [of_review(1), of_review(2, { pull: pull(41) })];
     landed = { [pull(40)]: 'closed', [pull(41)]: 'open' };
     const bridge = with_fixes();
@@ -422,24 +490,50 @@ test('a job that waits for its pull request says so, and NOT A BUG ends one whos
     await view('fixing').trigger('click');
     expect(line_row(1).get('.fix').text()).toContain('the pull request it was found in was closed');
     expect(line_row(2).get('.fix').text()).toContain('starts once the pull request it was found in is merged');
-    expect([acts(1), acts(2)]).toEqual([['stop-fix', 'dismiss'], ['stop-fix']]);
+    expect([acts(1), acts(2)]).toEqual([['start-now', 'stop-fix', 'dismiss'], ['start-now', 'stop-fix']]);
 
-    bridge.instead = [status(500)];
+    const states = () => bridge.jobs.map(({ state }) => state);
+    instead = () => Promise.reject(new TypeError('Failed to fetch'));
     await press_in(1, 'dismiss');
-    expect([actions, notice()]).toEqual([[], expect.stringMatching(/^Nothing was decided, because its fix job goes on: /)]);
+    expect([states(), notice()]).toEqual([['queued', 'queued'], expect.stringMatching(/^Not confirmed/)]);
+    change(HEAD, { repeats: 1 }); // reported again, and this page has not polled since
     await press_in(1, 'dismiss');
-    expect(bridge.jobs[0]!.state).toBe('stopped');
-    expect(actions).toMatchObject([{ action: 'dismiss', id: HEAD, reason: 'Not a bug' }]);
-    expect(rows().map(([id]) => id)).toEqual([id_of(2)]);
+    expect([states(), notice()]).toEqual([['queued', 'queued'], 'Not recorded: it has changed']);
 
-    bridge.move(id_of(2), { held: 'pull_closed' });
-    await poll();
+    // Stored: the row is gone without a poll, and REOPEN would not bring its job back.
+    await press_in(1, 'dismiss');
+    expect([states(), rows().map(([id]) => id)]).toEqual([['stopped', 'queued'], [id_of(2)]]);
+    expect([notice(), has('undo')]).toEqual(['Moved to Not a bug. REOPEN is there.', false]);
+    expect(bridge.actions).toEqual([]);
+});
+
+test('LATER where the problem is open ends its queued job, and the job is gone from the page at once', async () => {
+    store = [of_review(1)];
+    const bridge = with_fixes();
+    bridge.jobs = [make_job(1, HEAD, { held: 'pull_open' })];
+    await open_fixes();
+    await view('fixing').trigger('click');
+    await click(`[data-problem="${HEAD}"]`);
+    change(HEAD, { repeats: 1 });
+    await click('.pane [data-act="defer"]');
+    expect([bridge.jobs[0]!.state, pane().get('.pane__said').text()]).toEqual(['queued', 'Not recorded: it has changed']);
+    await click('.pane [data-act="accept"]');
+    await click('.pane [data-act="defer"]');
+    expect([bridge.jobs[0]!.state, pane().get('.pane__said').text()]).toEqual(['stopped', 'Recorded: Deferred.']);
+    expect([rows(), pane().get('.pane__word').text(), pane().find('[data-act="stop-fix"]').exists()]).toEqual([[], 'Deferred', false]);
+    expect(bridge.actions).toEqual([]);
+});
+
+test('START NOW is pressed in the row and where the problem is open', async () => {
+    store = [of_review(1), of_review(2)];
+    const bridge = with_fixes();
+    bridge.jobs = [1, 2].map((seq) => make_job(seq, id_of(seq), { held: 'pull_open' }));
+    await open_fixes();
+    await view('fixing').trigger('click');
+    await press_in(1, 'start-now');
     await click(`[data-problem="${id_of(2)}"]`);
-    bridge.instead = [status(500)];
-    await click('.pane [data-act="dismiss"]');
-    expect([actions.length, notice()]).toEqual([1, expect.stringMatching(/^Nothing was decided/)]);
-    await click('.pane [data-act="dismiss"]');
-    expect([actions.length, bridge.jobs[1]!.state, pane().get('.pane__said').text()]).toEqual([2, 'stopped', 'Recorded: Dismissed.']);
+    await click('.pane [data-act="start-now"]');
+    expect(bridge.actions).toEqual(bridge.jobs.map(({ id }) => ({ action: 'start_now', job: id })));
 });
 
 test('the box that starts says which would wait for a pull request', async () => {
@@ -656,6 +750,30 @@ test('a stale one is left and named, and an open pull request or one nobody can 
     await click('[data-act="resolve-fixed"]');
     await vi.waitFor(() => expect(page.get('.fixed__said').text()).toBe('Resolved 1 of 1 problem.'));
     expect(rows()).toEqual([[id_of(4), '1']]);
+});
+
+test('RESOLVE ALL FIXED has reasons of its own, and leaves what was written', async () => {
+    store = [fixed(1)];
+    landed = { [pull(1)]: 'landed' };
+    await open_landed();
+    await click(`[data-problem="${HEAD}"]`);
+    await write(WHY);
+    await click('[data-act="show-fixed"]');
+    await until_resolved();
+    expect([actions.length, written()]).toEqual([1, WHY]);
+});
+
+test('RESOLVE ALL FIXED from the menu closes that, and gives the focus back to its button', async () => {
+    store = [fixed(1)];
+    landed = { [pull(1)]: 'open' };
+    await open();
+    await open_menu();
+    await vi.waitFor(() => page.get('.more__items [data-act="show-fixed"]'), { timeout: 5_000, interval: 10 });
+    page.get<HTMLElement>('[data-act="show-fixed"]').element.focus();
+    await click('.more__items [data-act="show-fixed"]');
+    expect([page.find('.more__items').exists(), document.activeElement?.className]).toEqual([false, expect.stringContaining('fixed__title')]);
+    await click('[data-act="close-fixed"]');
+    expect([page.find('.fixed__panel').exists(), document.activeElement?.getAttribute('data-act')]).toEqual([false, 'more']);
 });
 
 test('it stops at a press without an answer, and a second one goes on from there', async () => {

@@ -41,7 +41,10 @@ type Reading = NonNullable<ReviewsPanel['report']>;
 const reading = ({ review, report }: Audit): Reading => ({ id: review.id, status: 'ready', review, report });
 
 const offer_card = (source: ReviewsSource, more = {}) =>
-    mount(ReviewOfferCard, { props: { source, label: 'Rename board', capability: can!, disabled: false, ...more }, attachTo: document.body });
+    mount(ReviewOfferCard, {
+        props: { source, label: 'Rename board', capability: can!, disabled: false, reviews: [], has_older: false, reading_older: false, now_ms: 0, ...more },
+        attachTo: document.body,
+    });
 const report_card = (report: Reading, more = {}) =>
     mount(ReviewReportCard, { props: { report, capability: can!, sources, pull: null, has_findings: false, disabled: false, ...more }, attachTo: document.body });
 type Panel = ReturnType<typeof offer_card>;

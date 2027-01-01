@@ -17,6 +17,8 @@ defineProps<{
     /** Older ones can be read. */
     more?: boolean;
     more_loading?: boolean;
+    /** Whose they are, when not everyone's. */
+    label?: string;
 }>();
 const emit = defineEmits<{ read: [id: string]; more: [] }>();
 
@@ -40,7 +42,7 @@ const attributes = ({ review, url }: ReviewRow) =>
 </script>
 
 <template>
-    <ul v-if="rows.length" class="review-list" aria-label="Recent reviews">
+    <ul v-if="rows.length" class="review-list" :aria-label="label ?? 'Recent reviews'">
         <li v-for="row in rows" :key="row.key" :data-mark="row.mark">
             <component
                 :is="tag(row)"

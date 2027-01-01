@@ -10,6 +10,10 @@
  * STOP takes two presses. Of a ready job it sets the pull request aside, and is called that. A row offers it only when the pull
  * request was closed. The open one offers it always, because GitHub may not have said.
  *
+ * START NOW is there while a job waits for the pull request that its problem was found in, and ends that wait for good. GitHub cannot
+ * always say that a bug is on the default branch, so without it such a job would wait for ever. It takes one press: FIX has shown
+ * already what starts, and STOP is beside it.
+ *
  * MERGE WHEN GREEN takes two presses too, because a merge cannot be taken back. DON'T MERGE takes one. Which job has either, and
  * what is said of one that finishes by itself: owned by `fix-finish.ts`. When it waits for the operator, the row has what an ordinary
  * pull request has where it is open: its link and SET ASIDE.
@@ -22,10 +26,21 @@ import type { FixJob } from '@tldrack/schemas/fixes.ts';
 
 import type { SessionLabel } from '../agent-rack/findings-view.ts';
 import { useArmedAction } from '../composables/useArmedAction.ts';
-import { mdiClose, mdiConsole, mdiSourceBranch, mdiWrench } from '../config/icons.ts';
+import { mdiClose, mdiConsole, mdiPlay, mdiSourceBranch, mdiWrench } from '../config/icons.ts';
 import { FINISH_NOTICE, finish_step, is_by_commit } from './fix-finish.ts';
-import { finishing } from './fix-jobs.ts';
-import { ARM_MS, is_unsettled, job_text, merge_press, needs_operator, row_can_stop, short_text, type SubjectFix } from './fix-rows.ts';
+import { finishing, starting_now } from './fix-jobs.ts';
+import {
+    ARM_MS,
+    is_unsettled,
+    job_text,
+    merge_press,
+    needs_operator,
+    row_can_stop,
+    short_text,
+    waits_for_pull,
+    type FixStateEmits,
+    type SubjectFix,
+} from './fix-rows.ts';
 import type { FixWords } from './fix-words.ts';
 import PathIcon from './PathIcon.vue';
 import { LANDED_WORD, fix_text, one_line } from './problems-view.ts';
@@ -46,12 +61,7 @@ const props = defineProps<{
     row?: boolean;
     full?: boolean;
 }>();
-const emit = defineEmits<{
-    fix: [];
-    stop: [job: FixJob];
-    finish: [job: FixJob, on: boolean];
-    show_session: [session: string, label: string];
-}>();
+const emit = defineEmits<FixStateEmits>();
 
 const { armed, press } = useArmedAction(ARM_MS);
 const row_of = ({ session }: FixJob): LiveRow | undefined => props.live?.find(({ lineage }) => lineage === session?.lineage);
@@ -146,6 +156,18 @@ const cut = (text: string): string => (props.full ? text : one_line(text, 200));
                     @click="show_session(job)"
                 >
                     <PathIcon :path="mdiConsole" />OPEN
+                </button>
+                <button
+                    v-if="waits_for_pull(job)"
+                    type="button"
+                    class="rack-panel-action"
+                    data-act="start-now"
+                    title="Does not wait for the pull request. An agent starts on the default branch as it is now, when its turn comes."
+                    :aria-label="`START NOW: ${line}`"
+                    :disabled="acting !== null"
+                    @click="emit('start_now', job)"
+                >
+                    <PathIcon :path="mdiPlay" />{{ acting === starting_now(job.id) ? 'STARTING…' : 'START NOW' }}
                 </button>
                 <button
                     v-if="finish_press(job)"

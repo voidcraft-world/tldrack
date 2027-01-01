@@ -28,7 +28,7 @@ import '../agent-rack/rack-panel-action.css';
 import './boxes.css';
 import { computed, defineAsyncComponent, nextTick, reactive, ref, shallowRef, watch } from 'vue';
 
-import type { FindingAction, FindingDecision } from '@tldrack/schemas/findings.ts';
+import type { FindingDecision } from '@tldrack/schemas/findings.ts';
 
 import { create_findings_owner, type FindingsCommand } from '../agent-rack/findings-client.ts';
 import { readable_name, type SessionLabel } from '../agent-rack/findings-view.ts';
@@ -66,7 +66,7 @@ import {
     type ReviewOf,
 } from './problems-view.ts';
 import type { FixedRow } from './resolve-fixed.ts';
-import { DECISION_WORDS, can_undo, decide, job_to_stop, undo } from './row-decisions.ts';
+import { DECISION_WORDS, can_undo, decide, undo } from './row-decisions.ts';
 import { base_url, settled_send, use_late, use_live_rows, use_section } from './use-section.ts';
 
 // Read once a file is picked, which most visits never do.
@@ -190,6 +190,7 @@ watch([view_id, query, order], () => {
 const elsewhere = computed(() => (query.value.trim() && view.value.id !== 'all' ? found.value.length - listed.value.length : 0));
 
 const menu = ref<InstanceType<typeof MoreMenu> | null>(null);
+const menu_open = ref(false);
 /** Where the desk and RESOLVE ALL FIXED draw their presses: owned by `FixDesk.vue` — see the note there. */
 const bar_spot = ref<HTMLElement | null>(null);
 const more_spot = ref<HTMLElement | null>(null);
@@ -313,7 +314,8 @@ const alike = computed(() => {
 
 /** Text being written, by the finding it was begun on. It outlives a closed pane, and a head that is grouped elsewhere. */
 const drafts = reactive(new Map<string, ProblemDraft>());
-const draft_id = computed(() => open.value?.findings.find(({ id }) => drafts.has(id))?.id ?? open.value?.id ?? '');
+const draft_of = ({ id, findings }: Problem): string => findings.find((one) => drafts.has(one.id))?.id ?? id;
+const draft_id = computed(() => (open.value ? draft_of(open.value) : ''));
 const draft = computed({
     get: () => drafts.get(draft_id.value),
     set: (next) => void (next ? drafts.set(draft_id.value, next) : drafts.delete(draft_id.value)),
@@ -329,7 +331,8 @@ watch(
         if (now.action === 'link' || now.action === 'ungroup') {
             // The operator's own press moved it, so what they are writing still stands on what they read.
             for (const [id, held] of drafts) if (problem?.findings.some((one) => one.id === id)) held.revs = revs_of(problem);
-        } else {
+        } else if (!by_many.value) {
+            // What was written went with the press. A box above the list sends reasons of its own.
             for (const { id } of problem?.findings ?? []) drafts.delete(id);
         }
         if (now.batch) selected.value = [];
@@ -389,6 +392,10 @@ function close_file(): void {
     picked_file.value = null;
     menu.value?.focus();
 }
+/** RESOLVE ALL FIXED may have been pressed in the menu. That is closed by now, and the button in it is gone. */
+function fixed_closed(): void {
+    if (document.activeElement === document.body) menu.value?.focus();
+}
 const send_settled = settled_send(
     (command: FindingsCommand) => {
         act(command);
@@ -409,17 +416,6 @@ interface Notice {
 }
 const notice = shallowRef<Notice | null>(null);
 const notice_line = ref<HTMLElement | null>(null);
-/** A press that is out, from its first request to what is said of it. */
-const deciding = ref(false);
-
-/** NOT A BUG ends the job that waits for a closed pull request first. False: it did not, and nothing was decided. */
-async function stop_before(problem: Problem, decision: FindingDecision): Promise<string> {
-    const job = job_to_stop(decision, progress_of(problem.id));
-    if (!job || !fixes.value) return '';
-    const stopped = await fixes.value.stop(job);
-    if (stopped?.ok) return '';
-    return `Nothing was decided, because its fix job goes on: ${stopped?.text ?? 'another press is out. Try again.'}`;
-}
 async function say(next: Notice): Promise<void> {
     notice.value = next;
     // The button that was pressed went away with its row.
@@ -429,8 +425,6 @@ async function say(next: Notice): Promise<void> {
 const failed = (text: string): Notice => ({ text, ok: false, undo: null });
 async function send_one(problem: Problem, decision: FindingDecision, made: ReturnType<typeof decide>, undoes: boolean): Promise<Notice> {
     if (!made.ok) return failed(made.error);
-    const short = await stop_before(problem, decision);
-    if (short) return failed(short);
     const result = await send_settled({ do: 'send', action: made.action });
     if (result === null) return failed('Nothing was sent, because another press is out. Try again.');
     if (result.status !== 'done') return failed(outcome_line(result));
@@ -440,39 +434,35 @@ async function send_one(problem: Problem, decision: FindingDecision, made: Retur
     if (undoes && now) return { text: moved, ok: true, undo: { id: now.id, revs: revs_of(now) } };
     return { text: decision === 'reopen' ? moved : `${moved} REOPEN is there.`, ok: true, undo: null };
 }
-/** One at a time. What is sent is what was on screen at the press, whatever is read while a job is stopped. */
-async function decide_row(problem: Problem, decision: FindingDecision, is_undo = false): Promise<void> {
-    if (deciding.value || sending.value) return;
-    deciding.value = true;
+async function press_one(problem: Problem, decision: FindingDecision, made: ReturnType<typeof decide>): Promise<void> {
+    if (sending.value) return;
     notice.value = null;
-    const undoes = can_undo(problem, decision, progress_of(problem.id));
-    const said_of = await send_one(problem, decision, is_undo ? undo(problem) : decide(problem, decision), undoes);
-    deciding.value = false;
-    await say(said_of);
+    await say(await send_one(problem, decision, made, can_undo(problem, decision, progress_of(problem.id))));
+}
+/** What was written where it is open goes with a press in its row. When the problem moved since, nothing is sent: it says so there. */
+function decide_row(problem: Problem, decision: FindingDecision): void {
+    const written = drafts.get(draft_of(problem));
+    if (!written?.text.trim() || change_since(written.revs, problem) === null)
+        void press_one(problem, decision, decide(problem, decision, written?.text));
+    else if (open.value?.id === problem.id) void focus_on('.pane__title');
+    else open_problem(problem.id);
 }
 function take_back(): void {
     const held = notice.value?.undo;
     if (!held) return;
     const problem = problem_with(problems.value, held.id);
     const changed = problem ? change_since(held.revs, problem) : 'it is not in the list any more';
-    if (problem && changed === null) void decide_row(problem, 'reopen', true);
+    if (problem && changed === null) void press_one(problem, 'reopen', undo(problem));
     else void say(failed(`It moved since, so it was not taken back: ${changed}.`));
 }
 function put_away(): void {
     notice.value = null;
     void focus_on('.problems__search');
 }
-/** The same press where the problem is open, which says itself what came of it. */
-async function decide_open(problem: Problem, decision: FindingDecision, action: FindingAction): Promise<void> {
-    if (job_to_stop(decision, progress_of(problem.id))) {
-        if (deciding.value) return;
-        deciding.value = true;
-        const short = await stop_before(problem, decision);
-        deciding.value = false;
-        if (short) return say(failed(short));
-    }
-    notice.value = null;
-    act({ do: 'send', action });
+/** A press where the problem is open, which says itself what came of it. */
+function act_open(command: FindingsCommand): void {
+    if (command.do === 'send') notice.value = null;
+    act(command);
 }
 
 // ── what is said, and the rack ───────────────────────────────────────────────
@@ -538,7 +528,7 @@ async function show_session(session: string, label: string): Promise<void> {
                     spellcheck="false"
                 />
                 <div ref="bar_spot" class="problems__go"></div>
-                <MoreMenu ref="menu" class="problems__menu" :marked="order === 'recent' || raw || picking">
+                <MoreMenu ref="menu" v-model:open="menu_open" class="problems__menu" :marked="order === 'recent' || raw || picking">
                     <button
                         v-for="one in more_views"
                         :key="one.id"
@@ -616,6 +606,8 @@ async function show_session(session: string, label: string): Promise<void> {
                 :bar="bar_spot"
                 :more="more_spot"
                 @landed="landed_words = $event"
+                @opened="menu_open = false"
+                @closed="fixed_closed"
             />
             <GroupingFile
                 v-if="picked_file"
@@ -679,7 +671,7 @@ async function show_session(session: string, label: string): Promise<void> {
                             :picking="picking"
                             :mixed="view.id === 'all'"
                             :acting="fixes?.acting ?? null"
-                            :sending="sending || deciding"
+                            :sending="sending"
                             :live="live"
                             :session_label="session_label"
                             :landed="landed_words"
@@ -687,6 +679,7 @@ async function show_session(session: string, label: string): Promise<void> {
                             @decide="decide_row(problem, $event)"
                             @fix="ask_fix([problem.id])"
                             @stop="(job) => fixes?.stop(job)"
+                            @start_now="(job) => fixes?.start_now(job)"
                             @finish="(job, on) => fixes?.finish(job, on)"
                             @show_session="show_session"
                         />
@@ -706,21 +699,21 @@ async function show_session(session: string, label: string): Promise<void> {
                     :problem="open"
                     :reading="reading"
                     :outcome="in_pane ? outcome : null"
-                    :sending="sending || deciding"
+                    :sending="sending"
                     :alike="alike"
                     :live="live"
                     :session_label="session_label"
                     :fixes="fixes"
                     :landed="landed_words"
                     :reviews_on="reviews_on"
-                    @act="act"
-                    @decide="(decision, action) => decide_open(open!, decision, action)"
+                    @act="act_open"
                     @close="close_problem"
                     @select_both="select_both"
                     @show_session="show_session"
                     @show_review="emit('show_review', $event)"
                     @fix="ask_fix([open.id])"
                     @stop="(job) => fixes?.stop(job)"
+                    @start_now="(job) => fixes?.start_now(job)"
                     @finish="(job, on) => fixes?.finish(job, on)"
                 >
                     <MakeLesson

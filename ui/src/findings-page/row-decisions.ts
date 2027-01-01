@@ -11,23 +11,24 @@
  * takes two presses for anything but what it waits for, because a fix that waited does not wait again after REOPEN. Everything
  * else that applies is where the problem is open.
  *
- * UNDO IS A REOPEN, so it is offered only when that brings back exactly what was there: every report was open, and no fix waited.
+ * UNDO IS A REOPEN, so it is offered only when that brings back exactly what was there: every report was open, no fix waited, and no
+ * job was there. LATER and NOT A BUG end a job that is still queued, and REOPEN does not queue it again. That is the bridge's to do,
+ * once the decision is stored: owned by `bridge/tldrack/fixes/store.py`.
  *
  * Pure: it runs under bare `node --test`.
  */
 import type { FindingDecision } from '@tldrack/schemas/findings.ts';
 
-import { has_job_press, is_out_of_reach, waits_for_pull, type SubjectFix } from './fix-rows.ts';
+import { has_job_press, is_out_of_reach, type SubjectFix } from './fix-rows.ts';
 import {
     CLOSED_WORD,
     LANDED_WORD,
     counted,
     decide_problem,
     fix_text,
-    is_only_in_pulls,
     offered_reason,
+    only_in_pulls,
     presses_for,
-    seen_in_pulls,
     waiting_fix,
     type Problem,
 } from './problems-view.ts';
@@ -68,7 +69,8 @@ export const is_ready = (problem: Problem, fix: SubjectFix | null): boolean =>
 /** Every pull request it was found in was closed and not merged, so the bug may be nowhere. */
 function is_gone_with_its_pull(problem: Problem, fix: SubjectFix | null, landed: Landed): boolean {
     if (fix?.jobs.some(is_out_of_reach)) return true;
-    return is_only_in_pulls(problem) && seen_in_pulls(problem).every((ref) => landed.get(ref) === CLOSED_WORD);
+    const pulls = only_in_pulls(problem);
+    return pulls.length > 0 && pulls.every((ref) => landed.get(ref) === CLOSED_WORD);
 }
 
 function button(decision: FindingDecision, look: PressLook, twice = false): DecisionButton {
@@ -122,10 +124,9 @@ export const decide = (problem: Problem, decision: FindingDecision, written = ''
 
 /** Whether REOPEN would bring back exactly what was there before `decision`. */
 export const can_undo = (problem: Problem, decision: FindingDecision, fix: SubjectFix | null): boolean =>
-    (decision === 'defer' || decision === 'dismiss') && !is_ready(problem, fix) && problem.findings.every(({ state }) => state === 'open');
+    (decision === 'defer' || decision === 'dismiss') &&
+    !is_ready(problem, fix) &&
+    !fix?.jobs.length &&
+    problem.findings.every(({ state }) => state === 'open');
 
 export const undo = (problem: Problem): ReturnType<typeof decide_problem> => decide_problem(problem, 'reopen', UNDO_REASON);
-
-/** The job to stop before NOT A BUG: it waits for a pull request, which may never land. */
-export const job_to_stop = (decision: FindingDecision, fix: SubjectFix | null): SubjectFix['jobs'][number] | null =>
-    (decision === 'dismiss' && fix?.jobs.find(waits_for_pull)) || null;

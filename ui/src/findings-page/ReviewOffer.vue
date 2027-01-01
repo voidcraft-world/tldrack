@@ -8,6 +8,8 @@
  * again. What is left out of the choice stands above START.
  *
  * WORK THAT HAS A REVIEW SHOWS IT in place of START. Once automatic reviews run, that is what REVIEW on a pull request mostly finds.
+ * The session's other reviews are folded at the end: what an unanswered press is told to look at, and what there is when nothing can
+ * be reviewed now.
  *
  * Every text here is whatever a session or a branch was named: interpolated, never bound as HTML.
  */
@@ -32,6 +34,8 @@ import {
 } from '../agent-rack/review-view.ts';
 import ReviewLine from '../agent-rack/ReviewLine.vue';
 import ReviewRun from '../agent-rack/ReviewRun.vue';
+import ReviewList from './ReviewList.vue';
+import type { ReviewRow } from './review-rows.ts';
 
 const props = defineProps<{
     source: ReviewsSource;
@@ -40,8 +44,13 @@ const props = defineProps<{
     capability: ReviewsCapability;
     /** A press is out. START waits for it, so two quick ones are one review. */
     disabled: boolean;
+    /** The session's own reviews, newest first. `has_older`: there are older ones than those. */
+    reviews: readonly ReviewRow[];
+    has_older: boolean;
+    reading_older: boolean;
+    now_ms: number;
 }>();
-const emit = defineEmits<{ act: [command: ReviewsCommand] }>();
+const emit = defineEmits<{ act: [command: ReviewsCommand]; read: [id: string] }>();
 
 /** One target of one press: a choice made for an older offer does not carry over to the next. */
 const target_key = ({ target }: OfferedTarget): string => [props.source.asked, target.turn, target.scope, target.revision].join(' ');
@@ -158,6 +167,18 @@ function start(model: ReviewModel): void {
                 CHECK AGAIN
             </button>
         </div>
+        <details v-if="reviews.length" :key="source.lineage" class="reviews__fold reviews__its">
+            <summary>Its reviews · {{ reviews.length }}{{ has_older ? '+' : '' }}</summary>
+            <ReviewList
+                :rows="reviews"
+                :now_ms="now_ms"
+                :more="has_older"
+                :more_loading="reading_older"
+                label="Its reviews"
+                @read="(id) => emit('read', id)"
+                @more="emit('act', { do: 'more' })"
+            />
+        </details>
     </article>
 </template>
 

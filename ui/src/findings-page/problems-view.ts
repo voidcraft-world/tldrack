@@ -139,11 +139,21 @@ export const found_by = ({ findings: [{ author, run }] }: Problem): FoundBy =>
 export const seen_in_pulls = ({ findings }: Problem): string[] => [...new Set(findings.flatMap(({ pull }) => pull ?? []))];
 
 /**
- * It was seen in pull requests and nowhere else, as far as this page has read: who sent a repeat is in the history only, so one
- * with a repeat is not said to be. What its fix waits for is the bridge's to say: owned by `schemas/src/fixes.ts` (`FIX_HELD`).
+ * The pull requests that it was seen in, when it was seen nowhere else; else none. Of one that came back only what was reported since
+ * it was resolved counts: owned by `bridge/tldrack/findings.py` `FindingProblems.pulls` — see the note there. This is as far as the
+ * page has read: who sent a repeat is in the history only, so one that counts and has a repeat is not said to be. What its fix
+ * waits for is the bridge's to say: owned by `schemas/src/fixes.ts` (`FIX_HELD`).
  */
-export const is_only_in_pulls = ({ findings }: Problem): boolean =>
-    findings.every(({ author, pull, repeats }) => author.kind === 'reviewer' && Boolean(pull) && repeats === 0);
+export function only_in_pulls(problem: Problem): string[] {
+    const resolved = Math.max(
+        ...problem.findings.map(({ state, decided_at }) => (state === 'resolved' ? (decided_at ?? -Infinity) : -Infinity))
+    );
+    const since = problem.findings.filter(({ created_at, seen_at = created_at }) => seen_at > resolved);
+    const counts = since.length ? since : problem.findings;
+    const is_only = counts.every(({ author, pull, repeats }) => author.kind === 'reviewer' && Boolean(pull) && repeats === 0);
+    return is_only ? [...new Set(counts.flatMap(({ pull }) => pull ?? []))] : [];
+}
+export const is_only_in_pulls = (problem: Problem): boolean => only_in_pulls(problem).length > 0;
 
 /** A review's report, and the concern in it that became a finding; null when that is not said. */
 export interface ReviewOf {

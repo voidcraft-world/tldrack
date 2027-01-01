@@ -13,11 +13,12 @@ import {
     type ReviewStatus,
 } from '@tldrack/schemas/reviews.ts';
 
-import { pull_of_review, review_label, review_rows } from '../../src/findings-page/review-rows.ts';
+import { pull_of_review, review_label, review_rows, rows_of_session } from '../../src/findings-page/review-rows.ts';
 import { SECTION_SWITCHES } from '../../src/findings-page/page-tabs.ts';
 import {
     AUTO_REVIEWS_KEY,
     HELD_WORDS,
+    LIST_PRICE_ABOUT,
     NEED_TITLES,
     SKIP_WORDS,
     also_on_text,
@@ -27,14 +28,18 @@ import {
     duration_text,
     is_unused,
     needs_of,
+    not_read_text,
     price_text,
     switch_changes,
+    switch_words,
+    time_text,
+    tokens_text,
     unknown_text,
 } from '../../src/settings/auto-reviews-words.ts';
 
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`../../../schemas/tests/fixtures/${name}.json`, import.meta.url), 'utf8'));
 const views: ReviewAuto[] = fixture('reviews-auto').views.map(({ reply }: { reply: unknown }) => review_auto_schema.parse(reply));
-const [unused, paused, idle, no_login, busy, full] = views as [ReviewAuto, ReviewAuto, ReviewAuto, ReviewAuto, ReviewAuto, ReviewAuto];
+const [unused, paused, idle, no_login, busy, billed] = views as [ReviewAuto, ReviewAuto, ReviewAuto, ReviewAuto, ReviewAuto, ReviewAuto];
 
 test('the switch is the bridge’s, and RUN turns on exactly what is off of what it needs', () => {
     assert.equal(AUTO_REVIEWS_KEY, REVIEW_AUTO_FEATURE);
@@ -53,7 +58,7 @@ test('the switch is the bridge’s, and RUN turns on exactly what is off of what
 });
 
 test('RUNNING is said only of reviews that would start, and everything that holds them has its words', () => {
-    assert.deepEqual([unused, paused, idle, no_login, busy, full].map((view) => auto_state(view).word), ['PAUSED', 'PAUSED', 'RUNNING', 'WAITING', 'RUNNING', 'WAITING']);
+    assert.deepEqual([unused, paused, idle, no_login, busy, billed].map((view) => auto_state(view).word), ['PAUSED', 'PAUSED', 'RUNNING', 'WAITING', 'RUNNING', 'WAITING']);
     assert.deepEqual(auto_state(no_login).held?.commands, ['claude setup-token', 'tldrack review login']);
     assert.equal(auto_state(no_login).held?.text, 'Needs a login');
     assert.equal(auto_state({ ...idle, waits: 'plan_window' }).held?.text, 'Plan is nearly full');
@@ -67,6 +72,31 @@ test('RUNNING is said only of reviews that would start, and everything that hold
         assert.ok(text.length <= 40 && !text.endsWith('.'), text);
         assert.ok(!about.includes('undefined') && /^[A-Z]/.test(about), about);
     }
+});
+
+test('the switch reads what is so: RUNNING is the word of nothing that is held', () => {
+    assert.deepEqual([null, auto_state(idle), auto_state(no_login), auto_state(paused)].map(switch_words), [
+        ['RUNNING', 'PAUSED'],
+        ['RUNNING', 'PAUSED'],
+        ['WAITING', 'PAUSED'],
+        ['RUNNING', 'PAUSED'],
+    ]);
+});
+
+test('what does not pass by itself says so, and a review that may have been billed says that and what to check', () => {
+    assert.match(HELD_WORDS.store_full.about, /will not start again by themselves/);
+    assert.doesNotMatch(HELD_WORDS.store_full.about, /their share/, 'the store counts every review, whoever asked for it');
+    const { held } = auto_state(billed);
+    assert.match(`${held!.text} ${held!.about}`, /may have been billed.*outside your Claude plan.*extra usage/);
+    assert.notEqual(held, HELD_WORDS.failing);
+    assert.match(LIST_PRICE_ABOUT, /Billed only if extra usage is on/);
+});
+
+test('a read that failed says whether there is an older answer under it', () => {
+    assert.equal(not_read_text({ view: null, missing: false, unread: null }), null);
+    assert.equal(not_read_text({ view: null, missing: false, unread: 'the disk is full' }), 'Could not read them: the disk is full');
+    assert.equal(not_read_text({ view: idle, missing: false, unread: 'the disk is full' }), 'Could not read them again: the disk is full. This is the last answer.');
+    assert.match(not_read_text({ view: null, missing: true, unread: 'no route' })!, /older than they are/);
 });
 
 test('only one that never ran is unused', () => {
@@ -83,6 +113,18 @@ test('a price nobody reported is never a zero', () => {
     assert.equal(unknown_text({ unknown: 0 }), null);
 });
 
+test('time and tokens that nobody reported are never a zero either', () => {
+    const nothing = { duration_ms: 0, input_tokens: 0, output_tokens: 0 };
+    const some = { duration_ms: 223_500, input_tokens: 61_000, output_tokens: 2400 };
+    const both = (day: Parameters<typeof time_text>[0] & Parameters<typeof tokens_text>[0]) => [time_text(day), tokens_text(day)];
+    assert.deepEqual(both({ ...some, list_usd: 0.5, unknown: 0 }), ['3m 44s', '61k tokens in, 2.4k out']);
+    assert.deepEqual(both({ ...some, list_usd: 0.5, unknown: 1 }), ['at least 3m 44s', 'at least 61k tokens in, 2.4k out']);
+    assert.deepEqual(both({ ...nothing, duration_ms: 180_000, list_usd: null, unknown: 1 }), ['at least 3m 0s', 'tokens unknown']);
+    assert.deepEqual(both({ ...nothing, list_usd: null, unknown: 1 }), ['time unknown', 'tokens unknown']);
+    assert.deepEqual(both({ ...nothing, list_usd: null, unknown: 0 }), ['time not in yet', 'tokens not in yet'], 'the first of the day is under way');
+    assert.deepEqual(both({ ...nothing, list_usd: 0, unknown: 0 }), ['0s', '0 tokens in, 0 out'], 'a day without a review used nothing');
+});
+
 test('numbers are short and never round into the next unit wrongly', () => {
     assert.deepEqual([0, 950, 999, 1000, 4800, 9949, 9950, 38_400, 412_000, 999_499, 999_500, 1_200_000, 12_000_000].map(count_text),
         ['0', '950', '999', '1k', '4.8k', '9.9k', '10k', '38k', '412k', '999k', '1M', '1.2M', '12M']);
@@ -94,8 +136,8 @@ test('the days are drawn against the busiest one, by the day the bridge says and
     assert.deepEqual(bars.map(({ name }) => name), ['Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun', 'Today']);
     assert.deepEqual(bars.map(({ share }) => share), [0, 0, 0, 0, 0.5, 0.25, 1]);
     assert.equal(bars[0]!.about, 'Tue: 0 reviews');
-    assert.equal(bars[5]!.about, 'Sun: 1 review, 0 bugs, 0s, 0 tokens in, 0 out, price unknown');
-    assert.match(bars[6]!.about, /^Today: 4 reviews, 1 bug, 1m 27s, .*at least \$1\.00$/);
+    assert.equal(bars[5]!.about, 'Sun: 1 review, 0 bugs, time unknown, tokens unknown, price unknown');
+    assert.match(bars[6]!.about, /^Today: 4 reviews, 1 bug, at least 1m 27s, at least 122k tokens in, 4\.8k out, at least \$1\.00$/);
     assert.ok(day_bars(unused.days).every(({ share }) => share === 0));
 });
 
@@ -118,6 +160,24 @@ test('each row says how it ended, what it took, and where a press goes', () => {
     assert.equal(pull_of_review(busy, 'audit-000000000073')?.number, 693);
     assert.equal(pull_of_review(busy, 'audit-00000000ffff'), null);
     assert.equal(pull_of_review(null, 'audit-000000000073'), null);
+});
+
+test('a review that did not say what it used has its time, but for one that was interrupted', () => {
+    assert.deepEqual(review_rows(from({ auto: billed }), now_ms).map(({ number, time, price }) => [number, time, price]), [[697, '44s', '$0.50'], [696, '3m 0s', '$?']]);
+});
+
+test('a bug that is not on FINDINGS is said in the word, where a phone shows it', () => {
+    const { audits } = fixture('reviews');
+    const word = (name: string) => review_rows(from({ auto: null, reviews: [audits[name].review] }), now_ms)[0]!.word;
+    assert.deepEqual(['unsaved', 'partly_saved', 'stale'].map(word), ['2 bugs, not saved', '2 bugs, 1 not saved', '2 bugs']);
+});
+
+test('one session’s own reviews go by their pull request, and bring nobody else’s', () => {
+    const [mine, , other] = [busy.recent[2]!.review!, null, busy.recent[3]!.review!];
+    const rows = rows_of_session(busy, [mine], null, now_ms);
+    assert.deepEqual(rows.map(({ review, title }) => [review, title]), [[mine.id, busy.recent[2]!.title]]);
+    assert.deepEqual(rows_of_session(null, [other], null, now_ms).map(({ review }) => review), [other.id]);
+    assert.deepEqual(rows_of_session(busy, [], null, now_ms), []);
 });
 
 test('a review that both reads have is one row with the newer state, and one the operator asked for stands among them', () => {

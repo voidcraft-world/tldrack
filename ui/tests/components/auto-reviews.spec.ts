@@ -96,9 +96,9 @@ test('closed it is one line: today against the limit, the days, bugs before cost
     expect(lamp().element.checked).toBe(true);
     const facts = strip.findAll('.auto-meter li').map((one) => one.text());
     expect(facts.map((text) => text.replace(/\s+/g, ' '))).toEqual([
-        '4/40 today', '1 bug', 'Time 1m 27s', 'Tokens 122k in 4.8k out', expect.stringContaining('at least $1.00 list price'),
+        '4/40 today', '1 bug', 'Time: at least 1m 27s', 'at least 122k tokens in, 4.8k out', expect.stringContaining('at least $1.00 list price'),
     ]);
-    expect(strip.findAll('.auto-meter li').at(-1)!.attributes('title')).toContain('Counts against your Claude plan. Not billed separately.');
+    expect(strip.findAll('.auto-meter li').at(-1)!.attributes('title')).toContain('Counts against your Claude plan. Billed only if extra usage is on and the plan is full.');
     expect(strip.get('[role=img]').attributes('aria-label')).toBe('Reviews a day. Tue 0, Wed 0, Thu 0, Fri 0, Sat 2, Sun 1, Today 4');
     expect(strip.find('.strip__dot--busy').exists()).toBe(true);
     expect(head()).toContain('#694 Keep the label on a rename');
@@ -136,6 +136,7 @@ test('on and held it is amber, never RUNNING: the short reason in the line, and 
     expect(strip.get('.st-switch__word').text()).toBe('WAITING');
     expect(strip.get('.strip__held').text()).toBe('Needs a login');
     expect(strip.find('.strip__dot--held').exists()).toBe(true);
+    expect(strip.find('.st-switch--held').exists()).toBe(true);
     await chevron().trigger('click');
     await settle();
     expect(strip.findAll('.auto-held code').map((one) => one.text())).toEqual(['claude setup-token', 'tldrack review login']);
@@ -198,7 +199,7 @@ test('its list has every review, and one that was skipped goes to its pull reque
     await chevron().trigger('click');
     await settle();
     const rows = strip.findAll('.review-list li');
-    expect(rows.map((one) => one.get('.review-list__word').text())).toEqual(expect.arrayContaining(['Waiting', 'Reviewing', '1 bug', 'No bug', 'Only docs', 'No report', '2 bugs']));
+    expect(rows.map((one) => one.get('.review-list__word').text())).toEqual(expect.arrayContaining(['Waiting', 'Reviewing', '1 bug', 'No bug', 'Only docs', 'No report', '2 bugs, 1 not saved']));
     const skipped = rows.find((one) => one.text().includes('Only docs'))!;
     expect(skipped.get('a').attributes('href')).toBe('https://github.com/Sample-Org/Recipe-Box/pull/691');
     expect(skipped.find('button').exists()).toBe(false);
@@ -283,19 +284,94 @@ test('an offer opens and starts nothing; two quick presses of START are one; BAC
 
 test('a press beside the dialog closes it, and one inside it does not', async () => {
     await open({ ask: ask({ do: 'read', id: audit.review.id }) });
+    await strip.get('.reviews__sheet').trigger('pointerdown');
     await strip.get('.reviews__sheet').trigger('click');
     expect(strip.find('dialog').exists()).toBe(true);
+    // A selection dragged past the edge: the browser sends the click to what holds both ends, which is the dialog.
+    await strip.get('.reviews__sheet').trigger('pointerdown');
+    await strip.get('dialog').trigger('click');
+    await settle();
+    expect(strip.find('dialog').exists()).toBe(true);
+    await strip.get('dialog').trigger('pointerdown');
     await strip.get('dialog').trigger('click');
     await settle();
     expect(strip.find('dialog').exists()).toBe(false);
 });
 
+test('asked for every review, the strip comes into view with the keyboard on it, however often it is asked', async () => {
+    await open({ ask: ask({ do: 'list' }) });
+    expect(document.activeElement).toBe(chevron().element);
+    for (const at of [2, 3]) {
+        (document.activeElement as HTMLElement).blur();
+        vi.mocked(Element.prototype.scrollIntoView).mockClear();
+        await strip.setProps({ ask: ask({ do: 'list' }, null, at) });
+        await settle();
+        expect(chevron().attributes('aria-expanded')).toBe('true');
+        expect(document.activeElement).toBe(chevron().element);
+        expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toEqual([strip.get('.strip__head').element]);
+    }
+});
+
+/** Older reviews, `count` of them down from the one numbered `from`. */
+const page = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+        ...audits.clean.review, id: `audit-${String(from - i).padStart(12, '0')}`, seq: from - i, requested_at: 1_700_000_000 + from - i,
+    }));
+
+test('MORE stays where it was pressed while it reads, and while that fails', async () => {
+    routes['/reviews/auto'] = () => paused;
+    const newest = { reviews: page(100, 25), next_before: 76 };
+    routes['/reviews'] = () => newest;
+    await open({ ask: ask({ do: 'list' }) });
+    let answer: (reply: Response) => void;
+    routes['/reviews'] = () => new Promise<Response>((resolve) => (answer = resolve));
+    await button('MORE')!.trigger('click');
+    await settle();
+    expect(button('READING…')).toBeDefined();
+    answer!(refuse(500, 'disk'));
+    await settle();
+    expect(strip.text()).toContain('Could not read reviews: disk. Trying again.');
+    expect(button('READING…')).toBeDefined(); // the press is still owed, and the next read pays it
+    routes['/reviews'] = (query) => (query.has('before') ? { reviews: page(75, 3), next_before: null } : newest);
+    await wait(5_000);
+    expect(strip.find('[data-review="audit-000000000073"]').exists()).toBe(true);
+    expect(button('READING…') ?? button('MORE')).toBeUndefined();
+});
+
+test('an offer has the session’s own reviews folded under it, also when there is nothing to review now', async () => {
+    routes['/reviews/offer'] = () => offers[2].reply;
+    await open({ ask: ask({ do: 'open', lineage }) });
+    const its = strip.get<HTMLDetailsElement>('.reviews__its');
+    expect(its.element.open).toBe(false);
+    expect(its.get('summary').text()).toBe('Its reviews · 1');
+    await its.get(`[data-review="${audit.review.id}"]`).trigger('click');
+    await settle();
+    expect(strip.get('.reviews__verdict').text()).toContain('2 defects found');
+    await button('← BACK')!.trigger('click');
+    await settle();
+    expect(strip.get('.reviews__title').text()).toBe('Review Rename board');
+});
+
+test('the older ones of the session are read there too', async () => {
+    routes['/reviews'] = (query) => (query.has('before') ? { reviews: page(75, 3), next_before: null } : { reviews: page(100, 25), next_before: 76 });
+    await open({ ask: ask({ do: 'open', lineage }) });
+    const its = strip.get('.reviews__its');
+    expect(its.get('summary').text()).toBe('Its reviews · 25+');
+    await its.findAll('button').find((one) => one.text() === 'MORE')!.trigger('click');
+    await settle();
+    expect(its.get('summary').text()).toBe('Its reviews · 28');
+    expect(asked.at(-1)!.path).toBe('/reviews');
+});
+
+test('a session that was never reviewed has no such list', async () => {
+    routes['/reviews'] = () => ({ reviews: [], next_before: null });
+    await open({ ask: ask({ do: 'open', lineage }) });
+    expect(strip.get('.reviews__title').text()).toBe('Review Rename board');
+    expect(strip.find('.reviews__its').exists()).toBe(false);
+});
+
 test('MORE reads older reviews, and a report closes back to all that was read', async () => {
     const at = audit.review.seq + 100;
-    const page = (from: number, count: number) =>
-        Array.from({ length: count }, (_, i) => ({
-            ...audits.clean.review, id: `audit-${String(from - i).padStart(12, '0')}`, seq: from - i, requested_at: 1_700_000_000 + from - i,
-        }));
     routes['/reviews/auto'] = () => paused;
     routes['/reviews'] = (query) => {
         if (query.has('id')) return audit;

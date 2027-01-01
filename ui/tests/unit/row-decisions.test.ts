@@ -12,7 +12,7 @@ import type { FixJob } from '@tldrack/schemas/fixes.ts';
 import { subject_fixes, type SubjectFix } from '../../src/findings-page/fix-rows.ts';
 import { problem_subjects } from '../../src/findings-page/problem-fixes.ts';
 import { problems_in, type Problem } from '../../src/findings-page/problems-view.ts';
-import { can_undo, decide, is_ready, job_to_stop, pane_buttons, row_buttons, undo, type DecisionButton } from '../../src/findings-page/row-decisions.ts';
+import { can_undo, decide, is_ready, pane_buttons, row_buttons, undo, type DecisionButton } from '../../src/findings-page/row-decisions.ts';
 import { at_work, finish_of, make_job, over } from '../fixes-bridge.ts';
 
 const { steps } = JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/findings-exchange.json', import.meta.url), 'utf8')) as {
@@ -82,6 +82,12 @@ describe('in a row', () => {
         assert.deepEqual(drawn(row_buttons(elsewhere, null, landed('pull request closed'))), ['defer', 'dismiss?']);
         const held = make_job(1, id_of(1), { held: 'pull_closed' });
         assert.deepEqual(drawn(row_buttons(seen, fix_of(seen, held), NOTHING)), ['dismiss']);
+        // It was fixed once and came back: where it was seen before that says nothing of it now.
+        const solved = finding(1, { ...of_review(pull(1)), state: 'resolved', decided_at: 2000 });
+        const again = problem_of(solved, finding(2, { ...of_review(pull(2)), same_as: id_of(1), created_at: 3000, seen_at: 3000 }));
+        const both = (now: string): Map<string, string> => new Map([...landed('landed'), [pull(2), now]]);
+        assert.ok(drawn(row_buttons(again, null, both('pull request closed'))).includes('dismiss'));
+        assert.ok(drawn(row_buttons(again, null, both('pull request open'))).includes('dismiss?'));
     });
 });
 
@@ -122,9 +128,13 @@ describe('one press', () => {
         assert.equal(can_undo(mixed, 'dismiss', null), false);
     });
 
-    test('NOT A BUG ends a job that waits for a pull request, and no other', () => {
-        const [closed, waits, queued] = (['pull_closed', 'pull_open', null] as const).map((held) => make_job(1, id_of(1), { held }));
-        assert.deepEqual([closed!, waits!, queued!].map((job) => job_to_stop('dismiss', fix_of(open, job)) === job), [true, true, false]);
-        assert.deepEqual([job_to_stop('defer', fix_of(open, closed!)), job_to_stop('dismiss', null)], [null, null]);
+    test('there is no UNDO once a job had it, because REOPEN does not queue that again', () => {
+        const merging = over(1, { state: 'ready', pr: pull(1), finish: finish_of({ waits: 'checks' }) });
+        for (const more of [{ held: 'pull_closed' }, { held: 'pull_open' }, { held: null }, at_work(1), merging] as Partial<FixJob>[]) {
+            const fix = fix_of(open, make_job(1, id_of(1), more));
+            assert.deepEqual([can_undo(open, 'defer', fix), can_undo(open, 'dismiss', fix)], [false, false], JSON.stringify(more));
+        }
+        const stopped = make_job(1, id_of(1), { state: 'stopped', settled_at: 2000 });
+        assert.equal(can_undo(open, 'defer', fix_of(open, stopped)), true);
     });
 });

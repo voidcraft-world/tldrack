@@ -3,7 +3,8 @@
  * get past it, what they used, and why a pull request got none. What each word of the wire means: owned by
  * `schemas/src/reviews.ts` — see the notes there. When it is read: owned by `use-auto-reviews.ts`.
  *
- * A PRICE NOBODY REPORTED IS NEVER A ZERO. A sum that misses one says "at least"; with no price known it says so and is no number.
+ * WHAT NOBODY REPORTED IS NEVER A ZERO. A sum of a day, be it time, tokens or price, that misses a review says "at least"; with
+ * nothing known it says so and is no number.
  *
  * Pure, and it loads no schema: FEATURES reads the switch's own words from here before it draws anything of the rest.
  */
@@ -22,8 +23,6 @@ import { UNAVAILABLE_WORDS } from '../agent-rack/review-words.ts';
 /** The row of `GET /features` they stand in. */
 export const AUTO_REVIEWS_KEY: typeof REVIEW_AUTO_FEATURE = 'auto_reviews';
 export const AUTO_REVIEWS_NAME = 'Auto-reviews';
-/** The switch's two words, on then off. */
-export const AUTO_SWITCH_WORDS = ['RUNNING', 'PAUSED'] as const;
 
 /** The switches they need, as Settings titles them. */
 export const NEED_TITLES: Readonly<Record<ReviewAutoNeed, string>> = {
@@ -44,13 +43,19 @@ export function switch_changes(on: boolean, needs: readonly ReviewAutoNeed[]): R
 
 const needs_text = (needs: readonly ReviewAutoNeed[]): string => needs.map((need) => NEED_TITLES[need]).join(' and ');
 
+/** Whether they are on, and the switches they need that are off: of the bridge's answer, or as Settings shows them. */
+interface Switches {
+    on: boolean;
+    needs: readonly ReviewAutoNeed[];
+}
+
 /** What RUN turns on beside them, said before the press; null when it is nothing. */
-export function also_on_text({ on, needs }: Pick<ReviewAuto, 'on' | 'needs'>): string | null {
+export function also_on_text({ on, needs }: Switches): string | null {
     return on || !needs.length ? null : `RUN also turns on ${needs_text(needs)}.`;
 }
 
 export const PITCH = 'Checks each new pull request for bugs. Uses your Claude plan.';
-export const LIST_PRICE_ABOUT = 'Counts against your Claude plan. Not billed separately.';
+export const LIST_PRICE_ABOUT = 'Counts against your Claude plan. Billed only if extra usage is on and the plan is full.';
 
 /** Off, and nothing to show of an earlier day: one line says what it is in place of the numbers. */
 export function is_unused({ on, days, recent, now }: Pick<ReviewAuto, 'on' | 'days' | 'recent' | 'now'>): boolean {
@@ -96,13 +101,18 @@ export const HELD_WORDS: Readonly<Record<ReviewAutoWait, Held>> = {
     busy: { text: 'Another review is running', about: 'They run one at a time, and start when it is over.', commands: [] },
     store_full: {
         text: 'No room for more reports',
-        about: 'They have used their share of the reviews this machine keeps. REVIEW on a session still works.',
+        about: 'This machine keeps every review, and has as many as automatic ones may add to. They will not start again by themselves. REVIEW on a session still works until no room is left.',
         commands: [],
     },
     failing: {
         text: 'The last reviews failed',
         about: 'They were sent and brought no report, so no more are sent. Pause and run them again to try once more.',
         commands: [],
+    },
+    billed: {
+        text: 'The last review may have been billed',
+        about: 'It may have been charged outside your Claude plan, so no more are sent. Check the login, and whether extra usage is on in your Claude account, before you pause and run them again.',
+        commands: ['tldrack review status'],
     },
 };
 
@@ -113,7 +123,7 @@ export interface AutoState {
 }
 
 /** RUNNING is said only of ones that would start. One under way is no hold, and neither is another's while none waits for it. */
-export function auto_state({ on, needs, waits, now, waiting }: Pick<ReviewAuto, 'on' | 'needs' | 'waits' | 'now' | 'waiting'>): AutoState {
+export function auto_state({ on, needs, waits, now, waiting }: Switches & Pick<ReviewAuto, 'waits' | 'now' | 'waiting'>): AutoState {
     if (!on) return { word: 'PAUSED', held: null };
     if (needs.length) {
         const text = `Needs ${needs_text(needs)}`;
@@ -121,6 +131,26 @@ export function auto_state({ on, needs, waits, now, waiting }: Pick<ReviewAuto, 
     }
     if (waits === null || (waits === 'busy' && (now !== null || waiting === 0))) return { word: 'RUNNING', held: null };
     return { word: 'WAITING', held: HELD_WORDS[waits] };
+}
+
+/** The switch's two words, on then off. On is what the operator wants, so its word is what is so. `state` is null until it is read. */
+export function switch_words(state: AutoState | null): readonly [on: string, off: string] {
+    return [state?.held ? 'WAITING' : 'RUNNING', 'PAUSED'];
+}
+
+/** Why the numbers are not there, or are not the newest; null when the last read brought them. */
+export function not_read_text({
+    view,
+    missing,
+    unread,
+}: {
+    view: ReviewAuto | null;
+    missing: boolean;
+    unread: string | null;
+}): string | null {
+    if (missing) return 'This bridge is older than they are. Restart it to have them.';
+    if (unread === null) return null;
+    return view === null ? `Could not read them: ${unread}` : `Could not read them again: ${unread}. This is the last answer.`;
 }
 
 // ── what they used ───────────────────────────────────────────────────────────
@@ -141,10 +171,31 @@ export function count_text(count: number): string {
     return `${part < 9.95 && unit > 1 ? Number(part.toFixed(1)) : Math.round(part)}${mark}`;
 }
 
-/** The day's price at list price, with what is not known of it. */
+/** One sum of a day with what is not known of it. `sum` is null when no review has said anything of it. */
+function sum_text(what: string, sum: string | null, unknown: number): string {
+    if (sum === null) return unknown ? `${what} unknown` : `${what} not in yet`;
+    return `${unknown ? 'at least ' : ''}${sum}`;
+}
+/** Reviews were sent and one of them said nothing, or none has yet: then a 0 is no number. */
+const is_unsaid = ({ list_usd, unknown }: Pick<ReviewAutoDay, 'list_usd' | 'unknown'>, sum: number): boolean =>
+    sum === 0 && (unknown > 0 || list_usd === null);
+
+/** The day's price at list price. */
 export function price_text({ list_usd, unknown }: Pick<ReviewAutoDay, 'list_usd' | 'unknown'>): string {
-    if (list_usd === null) return unknown ? 'price unknown' : 'price not in yet';
-    return `${unknown ? 'at least ' : ''}${usd(list_usd)}`;
+    return sum_text('price', list_usd === null ? null : usd(list_usd), unknown);
+}
+
+/** The time of a review that did not say what it used is known, but for one that a stop of the bridge interrupted. */
+export function time_text(day: Pick<ReviewAutoDay, 'duration_ms' | 'list_usd' | 'unknown'>): string {
+    return sum_text('time', is_unsaid(day, day.duration_ms) ? null : duration_text(day.duration_ms), day.unknown);
+}
+
+export function tokens_text(day: Pick<ReviewAutoDay, 'input_tokens' | 'output_tokens' | 'list_usd' | 'unknown'>): string {
+    const { input_tokens, output_tokens, unknown } = day;
+    const sum = is_unsaid(day, input_tokens + output_tokens)
+        ? null
+        : `${count_text(input_tokens)} tokens in, ${count_text(output_tokens)} out`;
+    return sum_text('tokens', sum, unknown);
 }
 
 /** Why a day's numbers are short of the whole, or null when they are not. */
@@ -169,10 +220,10 @@ export interface DayBar {
 export function day_bars(days: readonly ReviewAutoDay[]): DayBar[] {
     const most = Math.max(1, ...days.map(({ reviews }) => reviews));
     return days.map((day, index) => {
-        const { reviews, bugs, input_tokens, output_tokens, duration_ms } = day;
+        const { reviews, bugs } = day;
         const today = index === days.length - 1;
         const name = today ? 'Today' : WEEKDAY.format(new Date(`${day.day}T00:00:00Z`));
-        const used = `${plural(bugs, 'bug')}, ${duration_text(duration_ms)}, ${count_text(input_tokens)} tokens in, ${count_text(output_tokens)} out, ${price_text(day)}`;
+        const used = `${plural(bugs, 'bug')}, ${time_text(day)}, ${tokens_text(day)}, ${price_text(day)}`;
         const about = `${name}: ${plural(reviews, 'review')}${reviews ? `, ${used}` : ''}`;
         return { day: day.day, name, reviews, bugs, today, share: reviews / most, about };
     });
@@ -183,6 +234,10 @@ export function day_bars(days: readonly ReviewAutoDay[]): DayBar[] {
 export const SKIP_WORDS: Readonly<Record<ReviewAutoSkip, { text: string; about: string }>> = {
     docs_only: { text: 'Only docs', about: 'It changes only docs and pictures.' },
     reviewed: { text: 'Already reviewed', about: 'This work already has a review, or its LEAD run has one planned.' },
+    cancelled: {
+        text: 'You cancelled it',
+        about: 'You cancelled a review of it, so no other starts by itself. REVIEW on its session still works.',
+    },
     session_gone: { text: 'Session closed', about: 'Its session closed before its work could be read.' },
     unsupported: { text: 'Agent not supported', about: 'Reviews read Claude Code and Codex sessions, and another agent made it.' },
     no_evidence: { text: 'Could not read it', about: 'GitHub or the checkout did not give its changes.' },

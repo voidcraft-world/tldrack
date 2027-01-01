@@ -14,13 +14,12 @@
 import { computed } from 'vue';
 
 import type { FindingDecision } from '@tldrack/schemas/findings.ts';
-import type { FixJob } from '@tldrack/schemas/fixes.ts';
 
 import { closed_ago } from '../agent-rack/ago.ts';
 import type { SessionLabel } from '../agent-rack/findings-view.ts';
 import { mdiUndo } from '../config/icons.ts';
 import DecisionButtons from './DecisionButtons.vue';
-import type { SubjectFix } from './fix-rows.ts';
+import type { FixStateEmits, SubjectFix } from './fix-rows.ts';
 import { PROBLEM_WORDS } from './fix-words.ts';
 import FixState from './FixState.vue';
 import FoundBy from './FoundBy.vue';
@@ -48,14 +47,7 @@ const props = defineProps<{
     landed: ReadonlyMap<string, string>;
 }>();
 const selected = defineModel<string[]>('selected', { required: true });
-const emit = defineEmits<{
-    open: [];
-    decide: [decision: FindingDecision];
-    fix: [];
-    stop: [job: FixJob];
-    finish: [job: FixJob, on: boolean];
-    show_session: [session: string, label: string];
-}>();
+const emit = defineEmits<FixStateEmits & { open: []; decide: [decision: FindingDecision] }>();
 
 /** A name in backticks is code where the problem is open. Here the line is read as one. */
 const line = computed(() => one_line(title_of(props.problem)[0]).replaceAll('`', ''));
@@ -179,6 +171,7 @@ const times = computed(() => {
             :landed="landed"
             @fix="emit('fix')"
             @stop="(job) => emit('stop', job)"
+            @start_now="(job) => emit('start_now', job)"
             @finish="(job, on) => emit('finish', job, on)"
             @show_session="(session, label) => emit('show_session', session, label)"
         >

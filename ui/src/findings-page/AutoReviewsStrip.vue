@@ -19,11 +19,12 @@ import AutoReviewsLimit from '../settings/AutoReviewsLimit.vue';
 import AutoReviewsMeter from '../settings/AutoReviewsMeter.vue';
 import {
     AUTO_REVIEWS_NAME,
-    AUTO_SWITCH_WORDS,
     LIST_PRICE_ABOUT,
     also_on_text,
     auto_state,
     is_unused,
+    not_read_text,
+    switch_words,
 } from '../settings/auto-reviews-words.ts';
 import SettingSwitch from '../settings/SettingSwitch.vue';
 import { use_auto_reviews } from '../settings/use-auto-reviews.ts';
@@ -51,7 +52,7 @@ const emit = defineEmits<{ taken: []; switched: []; show_finding: [id: string] }
 const auto = use_auto_reviews();
 const view = computed(() => auto.view.value);
 const state = computed(() => (view.value ? auto_state(view.value) : null));
-const words = computed(() => (state.value?.word === 'WAITING' ? (['WAITING', AUTO_SWITCH_WORDS[1]] as const) : AUTO_SWITCH_WORDS));
+const not_read = computed(() => not_read_text({ view: view.value, missing: auto.missing.value, unread: auto.unread.value }));
 const KNOBS = [mdiPlay, mdiPause] as const;
 
 async function press(on: boolean): Promise<void> {
@@ -61,20 +62,28 @@ async function press(on: boolean): Promise<void> {
 watch(() => props.reviews_on, auto.reread);
 
 const open = ref(false);
+const head = ref<HTMLElement | null>(null);
+const chevron = ref<HTMLButtonElement | null>(null);
+/** An address that asks for every review: the page may be far down its problems, and the strip open already. */
+async function show_list(): Promise<void> {
+    open.value = true;
+    await nextTick();
+    chevron.value?.focus({ preventScroll: true });
+    head.value?.scrollIntoView?.({ block: 'nearest' });
+}
 const asked = ref<{ review: Exclude<ReviewsAsk, { do: 'list' }>; concern: string | null; at: number } | null>(null);
 watch(
     () => props.ask,
     (ask) => {
         if (ask === null) return;
         const { reviews, concern, at } = ask;
-        if (reviews.do === 'list') open.value = true;
+        if (reviews.do === 'list') void show_list();
         else asked.value = { review: reviews, concern, at };
         emit('taken');
     },
     { immediate: true }
 );
 
-const chevron = ref<HTMLButtonElement | null>(null);
 /** What an address opened has no press to give the keyboard back to. */
 function on_closed(): void {
     asked.value = null;
@@ -88,7 +97,7 @@ const rows = computed(() => review_rows({ auto: view.value, reviews: [], more: f
 
 <template>
     <section class="strip" aria-label="Automatic reviews">
-        <div class="strip__head">
+        <div ref="head" class="strip__head">
             <i
                 class="strip__dot"
                 :class="{ 'strip__dot--busy': view?.now, 'strip__dot--on': state?.word === 'RUNNING', 'strip__dot--held': state?.held }"
@@ -97,11 +106,11 @@ const rows = computed(() => review_rows({ auto: view.value, reviews: [], more: f
             <strong class="strip__name">{{ AUTO_REVIEWS_NAME }}</strong>
             <template v-if="view">
                 <SettingSwitch
-                    :class="{ 'strip__switch--held': state?.held }"
                     :on="view.on"
                     :label="AUTO_REVIEWS_NAME"
                     data-setting="auto_reviews"
-                    :words="words"
+                    :words="switch_words(state)"
+                    :held="state?.held != null"
                     :knobs="KNOBS"
                     :disabled="auto.saving.value"
                     describedby="auto-reviews-said"
@@ -123,11 +132,7 @@ const rows = computed(() => review_rows({ auto: view.value, reviews: [], more: f
                 </button>
                 <AutoReviewsMeter class="strip__meter" :view="view" />
             </template>
-            <span v-else class="strip__said" role="status">
-                <template v-if="auto.missing.value">This bridge is older than they are. Restart it to have them.</template>
-                <template v-else-if="auto.unread.value">Could not read them: {{ auto.unread.value }}</template>
-                <template v-else>reading…</template>
-            </span>
+            <span v-else class="strip__said" role="status">{{ not_read ?? 'reading…' }}</span>
             <button
                 ref="chevron"
                 type="button"
@@ -142,9 +147,7 @@ const rows = computed(() => review_rows({ auto: view.value, reviews: [], more: f
             </button>
         </div>
         <p v-if="auto.refused.value" class="strip__line strip__line--bad" role="alert">Not changed: {{ auto.refused.value }}</p>
-        <p v-if="view && auto.unread.value" class="strip__line" role="status">
-            Could not read them again: {{ auto.unread.value }}. This is the last answer.
-        </p>
+        <p v-if="view && not_read" class="strip__line" role="status">{{ not_read }}</p>
         <p v-if="(asked || open) && !reviews_on" class="strip__line" role="status">
             Adversarial review is off, so its reports cannot be read. Switch it on in <a :href="settings">Settings → Features</a>.
         </p>
@@ -237,13 +240,8 @@ const rows = computed(() => review_rows({ auto: view.value, reviews: [], more: f
     font-size: 15px;
     font-weight: 600;
 }
-.strip .st-switch {
+.strip .st-switch:not(.st-switch--held) {
     --fui-accent: var(--color-accent-green);
-}
-.strip .strip__switch--held {
-    --fui-accent: var(--fui-warn);
-    --lr-on-fill: color-mix(in srgb, var(--fui-warn) 16%, transparent);
-    --lr-ink-2: var(--fui-warn);
 }
 .strip__said {
     flex: 1 1 0;

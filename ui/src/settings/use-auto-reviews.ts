@@ -1,6 +1,7 @@
 /**
  * The automatic reviews for as long as a component is on the page: the strip on FINDINGS (`findings-page/AutoReviewsStrip.vue`) and
- * the row in Settings (`AutoReviewsSetting.vue`) each mount one, so the two never say different things.
+ * the row in Settings (`AutoReviewsSetting.vue`) each mount one, so what one says the other says by its next read. The switch in
+ * Settings is of another list, which that row asks for again when it reads that the switch moved.
  *
  * WHEN IT READS. At once, then every AUTO_POLL_MS, sooner while one is under way or waits for its turn. A hidden page rests, and
  * reads when the operator comes back. Reading costs the bridge nothing: it answers from what it has.

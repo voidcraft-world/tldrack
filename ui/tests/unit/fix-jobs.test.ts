@@ -12,7 +12,7 @@ import { FIX_HELD, FIX_SUBJECTS_MAX, type FixJob, type FixStart } from '@tldrack
 import { CLOSE_AT_ONCE, FIX_EVERY_POLLS, create_fix_jobs, new_press, send_starts, sent_text as sent_text_of, type FixJobs, type SentStarts } from '../../src/findings-page/fix-jobs.ts';
 import {
     finished_jobs, job_text, jobs_of, merge_press, needs_operator, open_pulls, pick_start, read_picks, repository_name, row_can_stop, short_text as short_text_of, start_presses, start_rows, start_text,
-    subject_fixes, type StartPicks, type StartRow, type SubjectFix,
+    subject_fixes, waits_for_pull, type StartPicks, type StartRow, type SubjectFix,
 } from '../../src/findings-page/fix-rows.ts';
 import { LESSON_WORDS, PROBLEM_WORDS } from '../../src/findings-page/fix-words.ts';
 import { problem_subjects } from '../../src/findings-page/problem-fixes.ts';
@@ -204,6 +204,14 @@ describe('what START would start', () => {
         assert.equal(waits('pull request closed'), 'Found only in example/shop#9, which was closed. It may be not a bug.');
     });
 
+    test('one that came back in another pull request waits for that one, although the first has landed', () => {
+        const reviewed = (seq: number, more: Partial<FindingRecord>) => finding(seq, { author: { kind: 'reviewer', name: 's1', audit_id: 'audit-0123456789ab' }, pull: pull(seq), ...more });
+        const problems = listed(reviewed(1, { state: 'resolved', decided_at: 5 }), reviewed(9, { same_as: id_of(1) }));
+        const landed = new Map([[pull(1), 'landed'], [pull(9), 'pull request open']]);
+        const [row] = start_rows([id_of(1)], problem_subjects(problems), problem_fixes(problems, []), where(problems), new Map(), PROBLEM_WORDS, landed);
+        assert.equal(row!.waits, 'Starts once example/shop#9 is merged: it was found only there.');
+    });
+
     test('a repository is named without its hash unless two would read the same', () => {
         assert.equal(repository_name(SHOP, [SHOP, TIDES]), 'shop');
         assert.equal(repository_name(SHOP, [SHOP, 'shop-ffffffff']), SHOP);
@@ -393,6 +401,20 @@ describe('a press', () => {
         assert.deepEqual(await desk.suggest([id_of(1)]), { ok: false, error: 'the bridge answered about other problems' });
         answer.with = () => new Response(null, { status: 404 });
         assert.deepEqual(await desk.suggest([id_of(1)]), { ok: false, error: 'this bridge cannot tell' });
+    });
+
+    test('START NOW ends the wait for a pull request, and says so when the job had started already', async () => {
+        const { desk, bridge } = await open((one) => {
+            one.jobs = [make_job(3, id_of(3), at_work(3)), make_job(2, id_of(2), { held: 'pull_elsewhere' })];
+        });
+        const job = (seq: number) => desk.view().jobs.find((one) => one.seq === seq)!;
+        assert.equal(waits_for_pull(job(2)), true);
+        assert.deepEqual(await desk.start_now(job(2)), { ok: true, text: 'It waits for no pull request any more, and starts when its turn comes.' });
+        assert.deepEqual([job(2).held, waits_for_pull(job(2))], [null, false]);
+        assert.equal((await desk.start_now(job(3)))?.text, 'It had started already.');
+        assert.deepEqual(bridge.actions, [2, 3].map((seq) => ({ action: 'start_now', job: job(seq).id })));
+        bridge.instead = [Response.json({ ok: false, code: 'bad_state', state: 'stopped', error: 'it is over' }, { status: 422 })];
+        assert.deepEqual(await desk.start_now(job(2)), { ok: false, text: 'Nothing was done: it is over' });
     });
 
     test('a job is asked to finish by itself and taken back, and one whose merge was sent is left', async () => {

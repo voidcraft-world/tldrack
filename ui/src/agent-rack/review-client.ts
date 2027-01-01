@@ -129,6 +129,7 @@ interface ReviewsList {
     error?: string;
     /** Newest first: the source's own, or everyone's when there is none. */
     reviews: readonly ReviewStatus[];
+    /** There are older ones than those, also while a reread is out or failed. */
     more: boolean;
     more_loading: boolean;
 }
@@ -701,7 +702,7 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
                 status,
                 ...(error !== undefined ? { error } : {}),
                 reviews: pages.items.map(as_held),
-                more: status === 'ready' && pages.next_before !== null,
+                more: pages.next_before !== null,
                 more_loading: more_out === generation,
             },
             report: report && { ...report, review: held.get(report.id) ?? null },

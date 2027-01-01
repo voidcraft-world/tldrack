@@ -103,6 +103,15 @@ export interface SubjectFix {
     proof: string | null;
 }
 
+/** What `FixState.vue` asks for, and what the row and the open problem around it pass on. */
+export type FixStateEmits = {
+    fix: [];
+    stop: [job: FixJob];
+    start_now: [job: FixJob];
+    finish: [job: FixJob, on: boolean];
+    show_session: [session: string, label: string];
+};
+
 /** What the desk tells the list. */
 export interface FixesView {
     /** By the subject's id. */
@@ -111,6 +120,8 @@ export interface FixesView {
     acting: string | null;
     /** What came of it; null when it was not sent. */
     stop: (job: FixJob) => Promise<{ ok: boolean; text: string } | null>;
+    /** Have a queued job wait for no pull request; the answer is as a stop's. */
+    start_now: (job: FixJob) => Promise<{ ok: boolean; text: string } | null>;
     /** Have a job finish by itself, or not. */
     finish: (job: FixJob, on: boolean) => void;
 }
@@ -183,6 +194,7 @@ const HELD_WORDS: Readonly<Record<FixHeld, string>> = {
     failed: 'its last start failed',
     pull_open: 'starts once the pull request it was found in is merged',
     pull_closed: 'the pull request it was found in was closed, so it may be not a bug',
+    pull_elsewhere: 'the pull request it was found in was merged into another branch, and is not in the default branch yet',
 };
 const SESSION_WORDS = {
     busy: '',
@@ -198,8 +210,9 @@ export function job_text({ state, held, session }: FixJob): string {
     return state === 'working' && session?.now ? SESSION_WORDS[session.now] : '';
 }
 
-/** The job waits for the pull request that its subject was found in. Once that is closed, nothing starts it. */
-export const waits_for_pull = ({ state, held }: FixJob): boolean => state === 'queued' && (held === 'pull_open' || held === 'pull_closed');
+const PULL_HOLDS: readonly (FixHeld | null)[] = ['pull_open', 'pull_closed', 'pull_elsewhere'];
+/** The job waits for the pull request that its subject was found in. Once that is closed, nothing but the operator starts it. */
+export const waits_for_pull = ({ state, held }: FixJob): boolean => state === 'queued' && PULL_HOLDS.includes(held);
 export const is_out_of_reach = (job: FixJob): boolean => waits_for_pull(job) && job.held === 'pull_closed';
 /** Something is wrong, or the operator has to answer: what is said of the job is drawn to be seen. */
 export const needs_operator = (job: FixJob): boolean =>

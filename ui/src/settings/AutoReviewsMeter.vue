@@ -19,14 +19,13 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiBug" /></svg>
             <span class="auto-meter__value">{{ view.today.bugs }}</span> {{ view.today.bugs === 1 ? 'bug' : 'bugs' }}
         </li>
-        <li title="Time they ran today">
+        <li :title="['Time they ran today', unknown].filter(Boolean).join('. ')">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiClockOutline" /></svg>
-            <span class="auto-meter__sr">Time </span><span class="auto-meter__value">{{ duration_text(view.today.duration_ms) }}</span>
+            <span class="auto-meter__sr">Time: </span><span class="auto-meter__value">{{ time_text(view.today) }}</span>
         </li>
         <li :title="['Tokens they used today', unknown].filter(Boolean).join('. ')">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiText" /></svg>
-            <span class="auto-meter__sr">Tokens </span><span class="auto-meter__value">{{ count_text(view.today.input_tokens) }}</span> in
-            <span class="auto-meter__value">{{ count_text(view.today.output_tokens) }}</span> out
+            <span class="auto-meter__value">{{ tokens_text(view.today) }}</span>
         </li>
         <li :title="[LIST_PRICE_ABOUT, unknown].filter(Boolean).join(' ')">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiTagOutline" /></svg>
@@ -50,7 +49,7 @@ import type { ReviewAuto } from '@tldrack/schemas/reviews.ts';
 
 import { plural } from '../agent-rack/review-basics.ts';
 import { mdiBug, mdiClockOutline, mdiTagOutline, mdiText } from '../config/icons.ts';
-import { LIST_PRICE_ABOUT, PITCH, count_text, day_bars, duration_text, is_unused, price_text, unknown_text } from './auto-reviews-words.ts';
+import { LIST_PRICE_ABOUT, PITCH, day_bars, is_unused, price_text, time_text, tokens_text, unknown_text } from './auto-reviews-words.ts';
 
 const props = defineProps<{ view: ReviewAuto }>();
 

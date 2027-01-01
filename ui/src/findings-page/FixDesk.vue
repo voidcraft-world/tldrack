@@ -118,6 +118,16 @@ async function stop_one(job: FixJob): ReturnType<FixesView['stop']> {
     told.value = props.tells;
     return desk.stop(job);
 }
+async function start_one_now(job: FixJob): ReturnType<FixesView['start_now']> {
+    const answer = await desk.start_now(job);
+    await focus_said();
+    return answer;
+}
+/** The button that was pressed went away, and what came of it is said here. */
+async function focus_said(): Promise<void> {
+    await nextTick();
+    if (document.activeElement === document.body) said_line.value?.focus();
+}
 watch(
     () => view.value !== null && view.value.status !== 'loading' && (view.value.whole || view.value.status !== 'ready'),
     (is_in) => {
@@ -127,7 +137,7 @@ watch(
 );
 const fixes = computed(() => (known.value ? subject_fixes(props.subjects, jobs.value) : null));
 watch([fixes, acting], () =>
-    emit('fixes', fixes.value && { rows: fixes.value, acting: acting.value, stop: stop_one, finish: desk.finish })
+    emit('fixes', fixes.value && { rows: fixes.value, acting: acting.value, stop: stop_one, start_now: start_one_now, finish: desk.finish })
 );
 watch(
     () => open_pulls(jobs.value).join('\n'),
@@ -137,11 +147,12 @@ watch(
 // ── the line ─────────────────────────────────────────────────────────────────
 
 const counts = computed(() => view.value?.counts ?? null);
-// A fix that waited and was decided is not ready any more, and the line would say so until the next poll.
+const is_queued = (id: string): boolean => fixes.value?.get(id)?.jobs.some(({ state }) => state === 'queued') === true;
+// A decision settles a fix that waited and ends a job that was queued, and the line and the row would not say so until the next poll.
 watch(
-    () => new Set(props.subjects.filter(({ waits }) => waits).map(({ id }) => id)),
-    (waiting, before) => {
-        if ([...before].some((id) => !waiting.has(id))) desk.refresh();
+    () => new Map(props.subjects.map(({ id, waits, standing }) => [id, waits ? 'waits' : standing])),
+    (now, before) => {
+        if ([...before].some(([id, stood]) => now.get(id) !== stood && (stood === 'waits' || is_queued(id)))) desk.refresh();
     }
 );
 const line = computed(() => {
@@ -170,9 +181,7 @@ const finished = computed(() => finished_jobs(jobs.value, props.landed));
 const can_take_all_back = computed(() => is_problems && jobs.value.some(can_take_back));
 async function take_all_back(): Promise<void> {
     await desk.finish_off();
-    // The button went away with the last of them.
-    await nextTick();
-    if (document.activeElement === document.body) said_line.value?.focus();
+    await focus_said();
 }
 
 const { armed, press, disarm } = useArmedAction(ARM_MS);

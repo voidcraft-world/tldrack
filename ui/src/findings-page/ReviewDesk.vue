@@ -29,7 +29,7 @@ import type { ReviewAsk } from './page-tabs.ts';
 import ReviewList from './ReviewList.vue';
 import ReviewOffer from './ReviewOffer.vue';
 import ReviewReport from './ReviewReport.vue';
-import { pull_of_review, review_label, review_rows } from './review-rows.ts';
+import { pull_of_review, review_label, review_rows, rows_of_session } from './review-rows.ts';
 import { base_url, use_late, use_live_rows, use_section } from './use-section.ts';
 
 const props = defineProps<{
@@ -71,7 +71,10 @@ const statuses = computed<readonly ReviewStatus[]>(() => {
     const older = own_list.value?.reviews ?? [];
     return [...new Map([...older, ...recent].map((review) => [review.id, review])).values()];
 });
-const more = computed(() => own_list.value?.more ?? (view.value?.recent.length ?? 0) >= REVIEWS_PAGE_DEFAULT);
+/** That list knows once it holds a page. Until then a full newest page says so, and MORE stays where it was pressed. */
+const more = computed(() =>
+    own_list.value?.reviews.length ? own_list.value.more : (view.value?.recent.length ?? 0) >= REVIEWS_PAGE_DEFAULT
+);
 function read_more(): void {
     deep.value = true;
     if (own_list.value?.status === 'ready') return act({ do: 'more' });
@@ -131,6 +134,9 @@ const source_label = computed(() => {
     const known = panel.value?.list.reviews[0];
     return sources.value?.[lineage]?.label ?? (known ? review_label(known, sources.value) : 'a closed session');
 });
+/** What the offered session has had reviewed: the client reads that list while its offer is open. */
+const its_list = computed(() => (source.value === null ? null : (panel.value?.list ?? null)));
+const its_rows = computed(() => rows_of_session(props.auto, its_list.value?.reviews ?? [], sources.value, now_ms.value));
 const said = ref('');
 
 const dialog = ref<HTMLDialogElement | null>(null);
@@ -138,6 +144,14 @@ watch(dialog, (now) => now?.showModal(), { flush: 'post' });
 function read(id: string): void {
     concern.value = null;
     act({ do: 'read', id });
+}
+/** A selection dragged out of the sheet ends on the dialog too, and is no press beside it. */
+let began_beside = false;
+function press_began({ target }: Event): void {
+    began_beside = target === dialog.value;
+}
+function press_beside(): void {
+    if (began_beside) dialog.value?.close();
 }
 /** However it was closed: CLOSE, Escape, a press beside it, or OPEN FINDING. */
 function on_close(): void {
@@ -201,7 +215,15 @@ watch(
             />
         </template>
 
-        <dialog v-if="open" ref="dialog" class="reviews" aria-label="Review" @close="on_close" @click.self="dialog?.close()">
+        <dialog
+            v-if="open"
+            ref="dialog"
+            class="reviews"
+            aria-label="Review"
+            @close="on_close"
+            @pointerdown="press_began"
+            @click.self="press_beside"
+        >
             <div class="reviews__sheet">
                 <div class="reviews__bar">
                     <button v-if="report && source" type="button" class="rack-panel-action" @click="act({ do: 'unread' })">← BACK</button>
@@ -230,7 +252,12 @@ watch(
                     :label="source_label"
                     :capability="view.capability"
                     :disabled="sending"
+                    :reviews="its_rows"
+                    :has_older="its_list?.more ?? false"
+                    :reading_older="its_list?.more_loading ?? false"
+                    :now_ms="now_ms"
                     @act="act"
+                    @read="read"
                 />
                 <p v-else class="reviews__title reviews__note" tabindex="-1">
                     {{ late ? 'The bridge has not answered for its reviews. An older bridge does not have them.' : 'reading…' }}

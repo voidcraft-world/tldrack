@@ -18,9 +18,10 @@ const emit = defineEmits<{ decide: [decision: FindingDecision] }>();
 
 const ICONS: Readonly<Record<FindingDecision, string>> = { resolve: mdiCheck, defer: mdiClockOutline, dismiss: mdiCancel, reopen: mdiUndo };
 const { armed, press } = useArmedAction(ARM_MS);
-function pressed({ decision, twice }: DecisionButton): void {
+function pressed({ decision, twice }: DecisionButton, { detail }: MouseEvent): void {
     if (twice) press(decision, () => emit('decide', decision));
-    else emit('decide', decision);
+    // The second click of a double-click: the row went away with the first, and the next one is under the pointer. A key has detail 0.
+    else if (detail <= 1) emit('decide', decision);
 }
 const text_of = ({ decision, text }: DecisionButton): string => (armed.value === decision ? `${text}? PRESS AGAIN` : text);
 </script>
@@ -36,7 +37,7 @@ const text_of = ({ decision, text }: DecisionButton): string => (armed.value ===
         :title="one.title"
         :aria-label="`${text_of(one)}: ${line}`"
         :disabled="disabled"
-        @click="pressed(one)"
+        @click="pressed(one, $event)"
     >
         <PathIcon :path="ICONS[one.decision]" />{{ text_of(one) }}
     </button>

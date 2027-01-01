@@ -57,6 +57,8 @@ const props = defineProps<{
 /** What to say beside each fix in the list, by its `ref`. */
 const emit = defineEmits<{
     landed: [words: ReadonlyMap<string, string>];
+    /** The box is open, and takes the focus. */
+    opened: [];
     /** The list was put away, after `settled` of the ticked ones were settled. */
     closed: [settled: readonly string[]];
 }>();
@@ -134,6 +136,7 @@ async function open(): Promise<void> {
     result.value = null;
     settled.value = [];
     shown.value = true;
+    emit('opened');
     reader.refresh();
     // The button that was pressed is gone, and the next press is not to be the one that resolves.
     await nextTick();

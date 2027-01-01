@@ -11,7 +11,14 @@
  *
  * Pure: it runs under bare `node --test`.
  */
-import { review_outcome, review_pull_number, type ReviewAuto, type ReviewAutoRow, type ReviewStatus } from '@tldrack/schemas/reviews.ts';
+import {
+    review_outcome,
+    review_pull_number,
+    review_unsaved,
+    type ReviewAuto,
+    type ReviewAutoRow,
+    type ReviewStatus,
+} from '@tldrack/schemas/reviews.ts';
 
 import { plural, usd } from '../agent-rack/review-basics.ts';
 import { status_text, subject_text, unsaved_text, type ReviewSources } from '../agent-rack/review-view.ts';
@@ -46,19 +53,27 @@ export function review_label({ target, label }: Pick<ReviewStatus, 'target' | 'l
     return sources[target.lineage]?.label ?? `${label} (closed)`;
 }
 
+/** A bug that is not on FINDINGS is said in the word itself: a phone shows no `about`. */
+function bugs_word(defects: number, unsaved: number): string {
+    if (!unsaved) return plural(defects, 'bug');
+    return `${plural(defects, 'bug')}, ${unsaved < defects ? `${unsaved} ` : ''}not saved`;
+}
+
 function result_of(review: ReviewStatus, now_ms: number): Pick<ReviewRow, 'mark' | 'word' | 'about' | 'time' | 'price'> {
     const about = [status_text(review, now_ms / 1000), unsaved_text(review)].filter(Boolean).join(' · ');
-    const { counts, usage, sent_at, ended_at } = review;
+    const { counts, usage, sent_at, ended_at, reason } = review;
     if (ended_at === null) {
         const time = sent_at === null ? '' : duration_text(now_ms - sent_at * 1000);
         return { mark: 'running', word: sent_at === null ? 'Starting' : 'Reviewing', about, time, price: '' };
     }
-    // Sent, and nobody said what it used: that is no zero, so it has a sign of its own.
-    const time = usage ? duration_text(usage.duration_ms) : '';
+    // Sent, and nobody said what it used: that is no zero, so its price has a sign of its own. Its time is known, but for one that was
+    // interrupted: why is owned by `schemas/src/reviews.ts` `review_auto_day_schema` — see the note there.
+    const ran_ms = usage?.duration_ms ?? (sent_at === null || reason === 'interrupted' ? null : (ended_at - sent_at) * 1000);
+    const time = ran_ms === null ? '' : duration_text(ran_ms);
     const price = sent_at === null ? '' : usage?.list_usd != null ? usd(usage.list_usd) : '$?';
     const used = { about, time, price };
-    if (counts === null) return { ...used, mark: 'none', word: review.reason === 'cancelled' ? 'Cancelled' : 'No report' };
-    if (counts.defects) return { ...used, mark: 'bug', word: plural(counts.defects, 'bug') };
+    if (counts === null) return { ...used, mark: 'none', word: reason === 'cancelled' ? 'Cancelled' : 'No report' };
+    if (counts.defects) return { ...used, mark: 'bug', word: bugs_word(counts.defects, review_unsaved(review).length) };
     return review_outcome(review) === 'clean'
         ? { ...used, mark: 'ok', word: 'No bug' }
         : { ...used, mark: 'unsure', word: 'No bug, not all proven' };
@@ -104,6 +119,18 @@ export function review_rows({ auto, reviews, more, sources }: ReviewRowsFrom, no
         .filter(({ at }) => at >= oldest)
         .sort((a, b) => b.at - a.at)
         .map((row) => (can_read ? row : { ...row, review: null }));
+}
+
+/** One session's own, as `reviews` has them: an automatic one goes by its pull request here too. */
+export function rows_of_session(
+    auto: ReviewRowsFrom['auto'],
+    reviews: readonly ReviewStatus[],
+    sources: ReviewSources | null,
+    now_ms: number
+): ReviewRow[] {
+    const ids = new Set(reviews.map(({ id }) => id));
+    const recent = (auto?.recent ?? []).filter(({ review }) => review !== null && ids.has(review.id));
+    return review_rows({ auto: { recent }, reviews, more: false, sources }, now_ms);
 }
 
 /** The automatic review's pull request, which its report is headed by. */

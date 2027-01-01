@@ -614,6 +614,11 @@ describe('a report', () => {
         await r.answer('/reviews/capability', CAN);
         await r.answer('/reviews', page([newer], 6));
         assert.equal(r.panel().list.more, true);
+        await r.poll();
+        await r.fail('/reviews');
+        assert.deepEqual([r.panel().list.status, r.panel().list.more], ['failed', true], 'what was read still has older ones');
+        await r.poll();
+        await r.answer('/reviews', page([newer], 6));
         await r.act({ do: 'more' });
         await r.act({ do: 'more' });
         await r.answer('/reviews', page([older]), 200, { before: '6' });

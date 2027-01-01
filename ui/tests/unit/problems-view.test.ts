@@ -21,6 +21,7 @@ import {
     in_view,
     is_only_in_pulls,
     offered_reason,
+    only_in_pulls,
     outcome_line,
     presses_for,
     problem_with,
@@ -115,6 +116,19 @@ describe('where it was found', () => {
         assert.equal(is_only_in_pulls(only(reviewed(1), finding(2, joined))), false);
         assert.equal(is_only_in_pulls(only(reviewed(1), reviewed(2, { ...joined, pull: null }))), false);
         assert.equal(is_only_in_pulls(only(reviewed(1, { repeats: 1 }))), false);
+    });
+
+    test('of one that came back only what was reported since it was resolved counts', () => {
+        const NEXT = 'https://github.com/example/shop/pull/13';
+        const solved = reviewed(1, { state: 'resolved', decided_at: 1005 });
+        const again = (created_at: number) => reviewed(2, { same_as: id_of(1), pull: NEXT, created_at });
+        const back = only(solved, again(1009));
+        assert.equal(back.standing, 'came_back');
+        assert.deepEqual([only_in_pulls(back), seen_in_pulls(back)], [[NEXT], [NEXT, PULL].sort()]);
+        const by_agent = finding(1, { state: 'resolved', decided_at: 1005, repeats: 3 });
+        assert.deepEqual(only_in_pulls(only(by_agent, again(1009))), [NEXT]);
+        assert.deepEqual(only_in_pulls(only({ ...solved, repeats: 1, seen_at: 1008 }, again(1009))), []);
+        assert.deepEqual(only_in_pulls(only({ ...solved, state: 'open' }, again(1009))).sort(), [PULL, NEXT]);
     });
 
     test('its review is that of the report being read, else of another, else of a repeat, and nothing else leads anywhere', () => {
