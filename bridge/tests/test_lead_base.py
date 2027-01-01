@@ -122,6 +122,15 @@ def test_a_step_the_group_never_had_is_abandoned_all_the_same(tmp_path):
     ok(service.handle("abandon", {"step": "S2", "reason": "never started"}, lead))
 
 
+def test_a_step_is_abandoned_and_its_run_ends_when_the_plugin_no_longer_serves_the_repository(tmp_path):
+    service, fake, lead, run_id = ready_run(tmp_path)
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    fake.worktree.withdraw_fault = 404
+    for step in service.runs.steps(run_id):
+        ok(service.handle("abandon", {"step": step["step_id"], "reason": "its repository was removed"}, lead))
+    assert ok(service.handle("end", {}, lead))["state"] == "ended"
+
+
 @pytest.mark.parametrize("name", ["--force", "HEAD", "", None, 7])
 def test_a_base_that_is_no_branch_name_is_refused(tmp_path, name):
     service, _fake, lead, _ = ready_run(tmp_path)
