@@ -8,7 +8,8 @@
  * EVERY PART OF THE WAY IS THE BRIDGE'S OWN, from the hook to the row. THE REVIEWER AND GITHUB ARE DOUBLES: owned by
  * `scripts/review_double.py` — see the note there. `bridge/tests/test_auto_reviews.py` has the cases that a browser adds nothing to.
  *
- * The planted break: `self.enabled() and` taken off `allowed` and off `tick` in `bridge/tldrack/auto_reviews.py` fails this at "paused".
+ * The planted break: `self._arm(session, called=True)` taken out of `note_tool` in `bridge/tldrack/auto_reviews.py` fails this at
+ * "its review starts with no press". A pause is held in more than one place, so each has its own case in the bridge's tests.
  */
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -151,6 +152,16 @@ describe('a pull request is reviewed by itself', () => {
         await eventually('the next one is reviewed', async () => (await row_of(24))?.state === 'sent', { timeout_ms: PASS_MS });
         assert.equal(await row_of(23), undefined);
         assert.equal(review_double.packets().length, 2, 'one launch for each of the two that were opened while they ran');
+    });
+
+    test('START NOW ends the wait, and the button goes with it', async () => {
+        const row = page.locator('.problems__row', { hasText: BUG });
+        await row.getByRole('button', { name: 'START NOW' }).click({ timeout: UI_TIMEOUT_MS });
+        await row.getByText('starts once the pull request it was found in is merged').waitFor({ state: 'detached', timeout: PASS_MS });
+        assert.equal(await row.getByRole('button', { name: 'START NOW' }).count(), 0);
+        const { jobs } = await bridge_json<{ jobs: { state: string; held: string | null }[] }>('/fixes');
+        assert.equal(jobs.length, 1);
+        assert.ok(!jobs[0]!.held?.startsWith('pull_'), `held: ${jobs[0]!.held}`);
     });
 
     test('Settings has the same switch and the same numbers', async () => {
