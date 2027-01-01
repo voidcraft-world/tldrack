@@ -45,6 +45,16 @@ def history(tmp_path):
     return root
 
 
+def test_unicode_search_keeps_the_original_snippet(history):
+    conn = connect(history)
+    conn.execute("UPDATE messages SET text = ? WHERE file_id = 2", ("x" * 500 + " ÉMILE",))
+    conn.commit()
+    conn.close()
+    status, body = read_history(history, "search", {"q": ["émile"]})
+    assert status == 200 and len(body["hits"]) == 1
+    assert "ÉMILE" in body["hits"][0]["snippet"]
+
+
 def test_literal_search_and_context_snippet(history):
     for text in ("a_b%", "/path/[file].ts", '"quoted"', "<script>"):
         status, body = read_history(history, "search", {"q": [text]})

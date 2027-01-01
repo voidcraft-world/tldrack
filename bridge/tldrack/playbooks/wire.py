@@ -15,11 +15,12 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from types import MappingProxyType
-from typing import Any, NamedTuple, NotRequired, TypedDict, cast
+from typing import Any, NamedTuple, TypedDict, cast
 
 from tldrack.findings import compact_json, utf8_bytes
 from tldrack.lessons.wire import LESSON_LINE_RE
 from tldrack.shared_memory import MEMORY_REV_MAX, query_fields
+from tldrack.wire_checks import NotRequired
 
 PLAYBOOK_FORMAT = "tldrack-playbook/1"
 

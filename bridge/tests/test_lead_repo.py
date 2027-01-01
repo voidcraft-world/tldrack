@@ -72,6 +72,14 @@ def test_a_path_inside_a_repository_names_it(tmp_path):
     assert ok(start(service, lead, repo="/srv/beta/bridge/tldrack"))["repo"] == "beta-2222"
 
 
+def test_a_nested_checkout_wins_even_when_its_parent_is_listed_first(tmp_path):
+    service, fake, _ = build(tmp_path)
+    fake.worktree.repos = [repo_row("alpha-1111", "/srv/alpha", default=True), repo_row("beta-2222", "/srv/alpha/beta")]
+    fake.git.mains = {"/srv/alpha": A_MAIN, "/srv/alpha/beta": B_MAIN}
+    lead = launch(service)
+    assert ok(start(service, lead, repo="/srv/alpha/beta/bridge"))["repo"] == "beta-2222"
+
+
 def test_a_path_in_a_worktree_elsewhere_is_asked_of_git(tmp_path):
     service, fake, _ = build(tmp_path)
     two_repos(fake)

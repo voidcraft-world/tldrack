@@ -373,18 +373,18 @@ def _thread_rows(conn: sqlite3.Connection, row: _Row) -> list[sqlite3.Row]:
     ).fetchall()
 
 
-def _phrase_at(text: str | None, term: str) -> int:
-    """`instr` for a phrase: where the text says it, from 1, or 0."""
+def _term_at(text: str | None, term: str) -> int:
+    """`instr` for a phrase or non-ASCII word: where the text says it, from 1, or 0."""
     return find_term((text or "").lower(), term) + 1
 
 
 def _at(term: str) -> str:
     """The SQL position of a term in `text`, from 1, or 0. Its one parameter is the term."""
-    return "phrase_at(text, ?)" if is_phrase(term) else "instr(lower(text), lower(?))"
+    return "term_at(text, ?)" if is_phrase(term) or not term.isascii() else "instr(lower(text), lower(?))"
 
 
 def _says(term: str) -> tuple[str, list[str]]:
-    """The SQL condition that `text` says a term, and its parameters. A phrase is decided by `phrase_at`, which is
+    """The SQL condition that `text` says a term, and its parameters. A phrase is decided by `term_at`, which is
     Python and called once per message, so its two longest words narrow the messages first. ASCII words only:
     SQLite's `lower()` folds no others."""
     if not is_phrase(term):
@@ -475,8 +475,7 @@ def plan_rows(
             rows.append(_Row(binding, wanted, _conversation_of(binding)))
     if conn is None:
         return rows, {}
-    if any(map(is_phrase, terms)):
-        conn.create_function("phrase_at", 2, _phrase_at, deterministic=True)
+    conn.create_function("term_at", 2, _term_at, deterministic=True)
     for row in rows:
         row.threads = _thread_rows(conn, row)
     hits = _ledger_hits(conn, rows)

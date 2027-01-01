@@ -77,16 +77,15 @@ def test_only_the_end_is_read_and_what_is_no_text_asks_nothing():
     "text", ["`" * 20000, "- " * 20000, "> " * 20000, '"' * 20000, "?" * 20000, "[" * 20000, "* " * 20000 + "x"]
 )
 def test_an_odd_text_is_read_at_once(text):
-    import time
-
-    started = time.monotonic()
+    # Measure the matching work, excluding time descheduled on a busy runner.
+    started = time.thread_time()
     closing_asks(text)
-    assert time.monotonic() - started < 1
+    assert time.thread_time() - started < 1
 
 
 @pytest.mark.parametrize("again", ["if it ", "if you, ", "still now ", "and so then ", "- ", "want me to ", "`", "[", '"a '])
 def test_a_text_that_repeats_itself_is_read_at_once(again):
-    started = time.perf_counter()
+    started = time.thread_time()
     closing_asks(again * 6000 + "?")
     closing_asks((again * 6000)[:5990] + " x")
-    assert time.perf_counter() - started < 1
+    assert time.thread_time() - started < 1

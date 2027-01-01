@@ -39,7 +39,10 @@ CLIENT = """
 here = {here!r}
 open(here + "/packets", "a").write(json.dumps(packet) + "\\n")
 open(here + "/launches", "a").write(" ".join(sys.argv[1:]).replace("\\n", " ") + "\\n")
+deadline = time.monotonic() + 120
 while os.path.exists(here + "/hold"):
+    if os.getppid() == 1 or time.monotonic() >= deadline:
+        sys.exit("review test parent gone or hold expired")
     time.sleep(0.01)
 read = [packet["evidence"][0]["id"]]
 first = packet["tasks"][0]["id"]

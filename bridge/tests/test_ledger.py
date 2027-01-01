@@ -493,7 +493,8 @@ def test_search_json_preserves_matches_and_limit(tmp_path, monkeypatch):
     assert run("ledger", "--limit", "1").endswith(f" s-1  {rows[0]['snippet']}\n")
 
 
-def test_relay_marks_prompts_another_agent_typed(tmp_path: Path):
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_relay_marks_prompts_another_agent_typed(tmp_path: Path, monkeypatch, interrupted):
     root = tmp_path / ".claude"
     proj = root / "projects" / "-repo"
     proj.mkdir(parents=True)
@@ -526,11 +527,25 @@ def test_relay_marks_prompts_another_agent_typed(tmp_path: Path):
     (proj / "a.jsonl").write_bytes(b"".join(line(r) for r in sender))
     (proj / "b.jsonl").write_bytes(b"".join(line({**r, "sessionId": "s-2"}) for r in receiver))
     ledger = tmp_path / "agent-ledger"
-    totals = ingest(ledger, roots=[Root("claude", "claude", root, ("projects",))], side=[])
+    roots = [Root("claude", "claude", root, ("projects",))]
+    if interrupted:
+
+        def interrupt(_conn):
+            raise RuntimeError("stopped before relay")
+
+        with monkeypatch.context() as patch:
+            patch.setattr("tldrack.ledger.ingest.mark_relayed_prompts", interrupt)
+            with pytest.raises(RuntimeError, match="stopped before relay"):
+                ingest(ledger, roots=roots, side=[])
+    totals = ingest(ledger, roots=roots, side=[])
+    if interrupted:
+        assert totals["files_changed"] == 0
     assert totals["relayed"] == 1
     conn = connect(ledger, readonly=True)
     rows = conn.execute("SELECT actor, scope, text FROM events WHERE kind = 'prompt' ORDER BY ts").fetchall()
     assert [(r["actor"], r["scope"]) for r in rows] == [("human", None), ("machine", "relay"), ("human", None), ("human", None)]
+    origins = conn.execute("SELECT origin FROM turns JOIN sessions USING (file_id) WHERE session_id = 's-2' ORDER BY idx")
+    assert [row[0] for row in origins] == ["relay", "human", "human"]
     assert conn.execute("SELECT human_turns FROM sessions WHERE session_id = 's-2'").fetchone()[0] == 2
     conn.close()
 

@@ -586,6 +586,8 @@ def ingest(
             )
         conn = connect(root_dir)
         started = now()
+        # A stopped pass may have committed the files before marking their relayed prompts.
+        previous = conn.execute("SELECT finished_at FROM ingest_runs ORDER BY id DESC LIMIT 1").fetchone()
         # `note` names a partial run's scope: a full run is what last walked EVERY transcript.
         run_id = conn.execute(
             "INSERT INTO ingest_runs (started_at, note) VALUES (?, ?)", (started, f"only:{only}" if only else None)
@@ -667,7 +669,7 @@ def ingest(
                     conn.rollback()
                     totals["errors"] += 1
                     say(f"ledger · ! session costs: {type(exc).__name__}: {exc}")
-            if totals["files_changed"]:
+            if totals["files_changed"] or (previous is not None and previous[0] is None):
                 totals["relayed"] = mark_relayed_prompts(conn)
                 conn.commit()
             if not only or only == "bridge":

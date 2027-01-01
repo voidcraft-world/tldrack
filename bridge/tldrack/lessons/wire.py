@@ -16,13 +16,13 @@ import json
 import re
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import Any, NotRequired, TypedDict, cast
+from typing import Any, TypedDict, cast
 
 from tldrack.findings import FINDING_ID_RE, FINDING_STANDINGS, compact_json, is_link, utf8_bytes
 from tldrack.lead.runs import KINDS, RUN_ID_RE, STATES, STEP_ID_RE
 from tldrack.review_wire import REVIEW_DIGEST_RE, digest_of
 from tldrack.shared_memory import MEMORY_REV_MAX, query_fields
-from tldrack.wire_checks import Checks, WireInvalid
+from tldrack.wire_checks import Checks, NotRequired, WireInvalid
 
 LESSON_PACKET_MAX_BYTES = 256 * 1024
 LESSON_TITLE_MAX = 200

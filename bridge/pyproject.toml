@@ -6,6 +6,7 @@ requires-python = ">=3.10.1,<4"
 readme = "README.md"
 dependencies = [
     "click>=8.1.7,<9",
+    "typing-extensions>=4.4; python_version < '3.11'",
     # The public core, from PyPI: guards, plugin host, /snapshot, the built-in local-llm. This
     # bridge subclasses its handler and adds the terminal, agent and status routes on top. 0.1.4
     # is the floor: a host passes its own browser origins (`BridgeHandler.ALLOWED_ORIGINS`), which

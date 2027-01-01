@@ -36,6 +36,7 @@ def test_a_fresh_codex_worker_on_unknown_gets_its_brief_once(tmp_path):
     service.tick()
     assert len(fake.typed) == 1 and fake.typed[0][0] == session
     assert "lead brief" in fake.typed[0][1] and fake.typed[0][1].startswith("<lead-message")
+    assert "Never push or land PRs. Merge only the base into your branch" in fake.typed[0][1]
     service.tick()
     assert len(fake.typed) == 1 and service.typist.pending() == []
     assert names == [(session, "art\nb")]

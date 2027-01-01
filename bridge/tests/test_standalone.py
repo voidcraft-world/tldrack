@@ -3,7 +3,7 @@ and no hosted site is allowed until the operator names one."""
 
 import http.client
 import json
-import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -59,7 +59,13 @@ def test_an_empty_home_is_a_whole_bridge(tmp_path):
     home = tmp_path / "home"
     home.mkdir()
     status_port = free_port()
-    env = {"HOME": str(home), "PATH": os.environ.get("PATH", ""), "TMUX_TMPDIR": str(tmp_path)}
+    # Probing an installed agent can populate HOME before the bridge ever serves a request.
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for name in ("tmux", "git", "sh"):
+        if binary := shutil.which(name):
+            (tools / name).symlink_to(binary)
+    env = {"HOME": str(home), "PATH": str(tools), "TMUX_TMPDIR": str(tmp_path)}
     proc = subprocess.Popen(
         [sys.executable, "-c", RUNNER, str(free_port()), str(status_port), str(tmp_path)],
         env=env,
