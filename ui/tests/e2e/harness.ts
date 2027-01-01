@@ -532,8 +532,18 @@ export async function ended_run(name: string, question: string): Promise<{ run: 
     await lead.lead('step', { steps: [{ id: 'S1', title: 'Who reads the column', brief: 'List what reads it.', kind: 'report' }] });
     const worker = await spawned_worker(`${name}-s1`, lead, run, 'S1');
     const asked = await worker.lead<{ question: string }>('ask', { text: question, blocking: false, assume: 'I list it' });
-    await lead.lead('tell', { step: 'S1', question: asked.question, text: 'Yes, in the same commit.' });
-    await worker.lead('report', { text: '# Found\n\nThe weekly menu reads it.\n' });
+    const answer = 'Yes, in the same commit.';
+    await lead.lead('tell', { step: 'S1', question: asked.question, text: answer });
+    const report = { text: '# Found\n\nThe weekly menu reads it.\n' };
+    // A pending tell reaches this worker in the first report refusal (lead/service.py).
+    const { error } = await bridge_json<{ error: string }>('/lead/report', {
+        ...post_json(report), headers: pane_headers(worker.session),
+    }, [409]);
+    const tell = `<lead-message from="${lead.session}" run="${run}" step="S1"/> ${answer}`;
+    const [reason, message, extra] = error.split('\n\n');
+    if (!reason?.startsWith('not reported: your lead wrote') || message !== tell || extra !== undefined)
+        throw new Error(`Unexpected report refusal: ${error}`);
+    await worker.lead('report', report);
     await close_step(lead, worker, 'S1');
     const { run: ended, ...told } = await lead.lead<{ run: string }>('end');
     if (ended !== run) throw new Error(`the lead of ${run} ended ${ended}`);

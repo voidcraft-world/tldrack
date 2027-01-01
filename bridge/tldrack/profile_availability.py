@@ -17,6 +17,7 @@ from threading import RLock
 from voidcraft_world_bridge.shape import typed
 
 from tldrack import paths
+from tldrack.profile_state import profile_request
 
 
 #: A pause in words, for `settings_catalogue.py`.
@@ -62,10 +63,7 @@ class ProfileAvailability:
             return {"paused": sorted(self._paused), "order": self._order.copy(), "error": self.error}
 
     def save(self, body: object) -> dict:
-        data = typed(body, dict, {})
-        profile_id = data.get("profile")
-        if not isinstance(profile_id, str) or profile_id not in self.ids:
-            raise ValueError("Choose a known profile")
+        data, profile_id = profile_request(body, self.ids, "Choose a known profile")
         with self._lock:
             updated, order = self._paused.copy(), self._order.copy()
             if "position" in data:

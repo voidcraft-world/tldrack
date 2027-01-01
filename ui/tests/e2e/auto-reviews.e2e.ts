@@ -151,6 +151,8 @@ describe('a pull request is reviewed by itself', () => {
         review_double.answers(null);
         await eventually('the next one is reviewed', async () => (await row_of(24))?.state === 'sent', { timeout_ms: PASS_MS });
         assert.equal(await row_of(23), undefined);
+        // The row says `sent` once the launch is under way; the double's packet comes a moment later.
+        await eventually('its packet is there', async () => review_double.packets().length >= 2, { timeout_ms: PASS_MS });
         assert.equal(review_double.packets().length, 2, 'one launch for each of the two that were opened while they ran');
     });
 
