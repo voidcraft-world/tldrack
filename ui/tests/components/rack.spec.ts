@@ -498,18 +498,20 @@ test('active profiles stay consecutive across launches, usage and every session 
     const launch_pick = { id: 'third', label: 'Third', reason: 'free', spent: false };
     const labels = (selector: string) => view.findAll(selector).map((node) => node.text());
     await update({ profiles, sessions, launch_pick });
+    expect(labels('.rack__chip-label')).toEqual([]);
+    await view.get('.rack__create-toggle').trigger('click');
     expect(labels('.rack__chip-label')).toEqual(['P1', 'P2', 'P3']);
     const row_codes = () => Object.fromEntries(view.findAll('.row--session').map(row => [row.get('.row__name').text(), row.get('.row__profile').text()]));
     expect(row_codes()).toEqual({ alpha: 'P2', beta: 'P3' });
     expect(view.get('.row__profile[title="Launched as Second"]').text()).toBe('P2');
-    await view.get('.rack__create-toggle').trigger('click');
     await update({ sessions, launch_pick, profiles: [first!, shell, { ...second!, paused: true },
         { ...third!, usage: { seven_day: { used_percentage: 24, resets_at: null }, age_seconds: 0 } }] });
     expect(labels('.rack__chip-label')).toEqual(['P1', 'P2']);
     expect(row_codes()).toEqual({ alpha: 'P3', beta: 'P2' });
     expect(view.get('.rack__chip-target').text()).toBe('→ P2');
-    expect(labels('.rack__weekly-profile')).toEqual(['—', '24%']);
-    await view.findAll('.rack__weekly-profile')[1]!.trigger('click');
+    expect(labels('.rack__weekly-profile b')).toEqual(['—', '24%']);
+    await view.get('[aria-label="More options for P2"]').trigger('click');
+    await view.get('.rack__fork-btn').trigger('click');
     expect(view.get('.usage-dialog strong').text()).toBe('P2 · Third');
     expect(send.mock.calls.some(([action]) => action === 'new')).toBe(false);
     await view.get('.usage-dialog').trigger('close');
@@ -532,6 +534,7 @@ test('a move uses the target position through paused profiles and follows the sa
         profile_availability: { state: { paused: ['paused'], order, error: null }, error: null, saving: false, saved: false },
     });
     await render(['one', 'paused', 'two']);
+    await view.get('.rack__create-toggle').trigger('click');
     await view.get('[data-profile-id="one"] button').trigger('keydown', { key: 'ArrowRight', altKey: true });
     expect(send).toHaveBeenCalledWith('profile_move', undefined, JSON.stringify({ profile: 'one', position: 3 }));
     await render(['paused', 'two', 'one']);
@@ -591,6 +594,52 @@ test('a refreshed directory heading keeps its image when one session worked in a
     expect(view.get('[aria-label="New session in Project"] img').attributes('src')).toBe(heading());
 });
 
+test('only a picked directory reveals profiles and the entire profile starts a session there', async () => {
+    const { view } = list();
+    const main = { label: 'Project', path: '/work/project' };
+    const docs = { label: 'Docs', path: '/work/docs' };
+    const profiles = [{ ...rows.profiles![0]!, id: 'agent', label: 'Agent', kind: 'claude' as const }];
+    const show = (directories = [main, docs]) => update({
+        profiles, launch_cwd: true, worktrees: [], lead: { runs: [] },
+        launch_pick: { id: 'agent', label: 'Agent', reason: 'free', spent: false },
+        launch_directories: {
+            state: { directories, default_path: main.path, bridge_path: main.path },
+            saving: false, error: null, saved: false,
+        },
+    });
+    const pick = (label: string) => view.get(`[aria-label="New session in ${label}"]`).trigger('click');
+    const more = () => view.get('[aria-label="More options for P1"]').trigger('click');
+    await show();
+    expect(view.find('.rack__tile').exists()).toBe(false);
+    await pick('Project');
+    await more();
+    expect(view.get('.rack__fork').text()).toContain('Coordinator');
+    await pick('Docs');
+    expect(view.find('.rack__fork').exists()).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    await view.get('[aria-label="Launch P1 Agent"] b').trigger('click');
+    expect(send.mock.calls.filter(([action]) => action === 'new')).toEqual([
+        ['new', undefined, JSON.stringify({ profile: 'agent', cwd: docs.path })],
+    ]);
+    await view.get('[aria-label="Auto → Agent"]').trigger('click');
+    expect(send).toHaveBeenLastCalledWith('new', undefined, JSON.stringify({ profile: 'auto', cwd: docs.path }));
+    await pick('Docs');
+    expect(view.find('.rack__tile').exists()).toBe(false);
+    await pick('Docs');
+    await more();
+    await show([main]);
+    expect(view.find('.rack__tile').exists()).toBe(false);
+    await pick('Project');
+    expect(view.find('.rack__fork').exists()).toBe(false);
+    await more();
+    await view.get('.rack__fork-island').trigger('keydown', { key: 'Escape' });
+    expect(view.find('.rack__fork').exists()).toBe(false);
+    await more();
+    await view.findAll('.rack__fork-btn').find(button => button.text() === 'Coordinator')!.trigger('click');
+    expect(send).toHaveBeenLastCalledWith('lead', undefined, JSON.stringify({ profile: 'agent' }));
+    view.unmount();
+});
+
 test('launch requests name the chosen profile and directory, then a detached feed disables them', async () => {
     const { view } = list();
     const path = '/work/docs';
@@ -604,7 +653,7 @@ test('launch requests name the chosen profile and directory, then a detached fee
     await view.get('[aria-label="New session in Docs"]').trigger('click');
     await view.get('.rack__chip').trigger('click');
     expect(send).toHaveBeenCalledWith('new', undefined, JSON.stringify({ profile: 'shell', cwd: path }));
-    await update({ attached: false });
+    await update({ launch_directories, launch_cwd: true, attached: false });
     expect(view.get('.rack__chip').attributes('disabled')).toBeDefined();
 });
 
@@ -1090,10 +1139,11 @@ test('rack views keep one terminal, profile usage, both lower sections and the p
     expect(view.get('.terminal-info').text()).toContain('68% context left');
     expect(view.get('.terminal-info b').text()).toBe('P1');
     expect(view.get('.terminal-info b').attributes('title')).toBe('A');
-    expect(view.get('.rack__weekly-profile--current').text()).toContain('41%');
+    expect(view.find('.rack__weekly-profile').exists()).toBe(false);
     await click('.workspace button:nth-child(2)');
     await nextTick();
     expect(view.get('.rack-window__list').isVisible()).toBe(false);
+    expect(view.get('.focus-usage .rack__weekly-profile--current').text()).toContain('41%');
     expect(view.get('.focus-usage .rack__chip-label').text()).toBe('P1');
     await click('.focus-usage .rack__weekly-profile');
     expect(view.get('.usage-dialog').text()).toContain('15% used');

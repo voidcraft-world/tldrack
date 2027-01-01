@@ -992,7 +992,7 @@ def probe_agent(busy: BusyRack, session: str) -> dict[str, Any]:
 
 
 def launch_here(busy: BusyRack, session: str) -> dict[str, Any]:
-    """Start the stand-in in the repository itself, as an account's chip and HERE do, and prove that it takes input."""
+    """Start the stand-in in the repository itself, as a profile button does, and prove that it takes input."""
     busy.client.need("/spawn", {"name": session, "profile": AGENT_PROFILE, "cwd": str(busy.repository.main)})
     return probe_agent(busy, session)
 

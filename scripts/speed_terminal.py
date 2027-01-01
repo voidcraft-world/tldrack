@@ -9,8 +9,8 @@ puts the rack back after each launch. How a press, a painted screen and an accep
 THE PATHS. Each is the operator's own press, on the busy rack:
 
 - `switch`: a row of the list. `switch_cold` is the first time a page opens that session, `switch_return` the next time;
-- `new`: an account's chip, then HERE. The press that is timed is HERE;
-- `tree`: the same chip, then the island, which makes a worktree on a branch of its own and starts the session there.
+- `new`: the profile button that starts a session in the selected directory (HERE on older pages);
+- `tree`: the island in that profile's options, which makes a worktree on a branch of its own and starts the session there.
 
 WHAT EACH GIVES, from that press, once with the rack's 3D view on (`_3d`, which is the default) and once with it off (`_flat`):
 
@@ -63,7 +63,7 @@ PATHS = ("switch_cold", "switch_return", *LAUNCHES)
 WHAT = {
     "switch_cold": "a press on a row this page has not opened yet",
     "switch_return": "a press on a row this page has opened before",
-    "new": "a press on HERE",
+    "new": "a press to launch in the selected directory",
     "tree": "a press on the island",
 }
 PARTS = {
