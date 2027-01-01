@@ -648,7 +648,7 @@ onUnmounted(() => {
                     As of {{ new Date(address.known_at * 1000).toLocaleString() }} · Show latest
                 </button>
                 <button
-                    v-if="address.project"
+                    v-if="address.project && $slots.split"
                     ref="split_button"
                     :aria-pressed="split_open"
                     :aria-controls="split_open ? 'map-scene' : undefined"
@@ -971,10 +971,8 @@ onUnmounted(() => {
                         </aside>
                     </div>
                 </div>
-                <MapSplit v-if="split_open" v-model="split_width" :opener="split_button" @close="close_split">
-                    <slot v-if="!status" name="split" :selection="address" :select="select_record">
-                        <p class="map-notice">3D view unavailable.</p>
-                    </slot>
+                <MapSplit v-if="split_open && $slots.split" v-model="split_width" :opener="split_button" @close="close_split">
+                    <slot v-if="!status" name="split" :selection="address" :select="select_record" />
                 </MapSplit>
             </div>
             <SourceDrawer

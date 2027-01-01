@@ -135,6 +135,22 @@ test('a switch clears the old index immediately and an aborted read cannot resto
     expect(page.text()).not.toContain(records[0].title);
 });
 
+test('a populated map without a split slot offers no toggle and never imports the split', async () => {
+    visit(first);
+    const load_split = vi.fn(() => ({ default: { template: '<aside />' } }));
+    vi.doMock('../../src/project-map/MapSplit.vue', load_split);
+    try {
+        const page = mount(ProjectMapPage, { props: { load } });
+        await flushPromises();
+        await vi.dynamicImportSettled();
+        expect(page.get('.map-run[aria-current=true]').text()).toContain(records[0].title);
+        expect(page.find('[aria-label="3D view"], .map-scene, .map-grip').exists()).toBe(false);
+        expect(load_split).not.toHaveBeenCalled();
+    } finally {
+        vi.doUnmock('../../src/project-map/MapSplit.vue');
+    }
+});
+
 test('the optional 3D slot leaves the index in place, returns focus and closes across projects', async () => {
     visit(first);
     vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(1440);
@@ -176,7 +192,7 @@ test('the optional 3D slot leaves the index in place, returns focus and closes a
 
 test('the grip previews a single pointer, rolls back a canceled drag and keeps the requested size through stacking', async () => {
     visit(first);
-    const page = mount(ProjectMapPage, { attachTo: document.body, props: { load } });
+    const page = mount(ProjectMapPage, { attachTo: document.body, props: { load }, slots: { split: 'Evidence' } });
     await flushPromises();
     const viewport = vi.spyOn(window, 'innerWidth', 'get');
     async function size(width: number) {
@@ -226,7 +242,7 @@ test('the grip previews a single pointer, rolls back a canceled drag and keeps t
 
 test('denied storage still allows resizing and reopening the column at its chosen width', async () => {
     visit(first);
-    const page = mount(ProjectMapPage, { props: { load } });
+    const page = mount(ProjectMapPage, { props: { load }, slots: { split: 'Evidence' } });
     await flushPromises();
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Blocked'); });
     const toggle = page.get('[aria-label="3D view"]');
@@ -854,8 +870,7 @@ test('a run opened from the rack over an open path shows its own card, and each 
     await flushPromises();
     await vi.dynamicImportSettled();
     expect(page.get('article h2').text()).toBe(merge.title);
-    expect(page.find('.trace').exists()).toBe(false);
-    expect(page.findAll('header button').map(button => button.text())).toEqual(['+ 3D']);
+    expect(page.find('.trace, header button').exists()).toBe(false);
     expect(location.hash).toBe(map_hash({ project, ref: merge.id, known_at: null }));
     expect(fetches.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).op)).toEqual(['projects', 'runs', 'select']);
     await page.get('[aria-label=Selection] > button').trigger('click');
