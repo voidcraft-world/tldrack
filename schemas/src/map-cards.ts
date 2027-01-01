@@ -17,7 +17,7 @@
  */
 import { z } from 'zod';
 
-import { finding_link_schema, finding_submission_id_schema } from './findings.ts';
+import { finding_link_schema, finding_submission_id_schema } from './finding-parts.ts';
 import {
   MAP_CARD_STANDINGS,
   MAP_EVIDENCE_MAX,

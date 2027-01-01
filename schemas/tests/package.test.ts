@@ -16,6 +16,7 @@ const LEAVES = [
   'cloud-host',
   'decide',
   'decision-secret',
+  'finding-parts',
   'findings',
   'fixes',
   'launch-directories',

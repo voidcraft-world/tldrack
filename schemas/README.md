@@ -44,6 +44,7 @@ and on-disk rows are strict. `project-map` is strict in its replies too: its hea
 | `shared-memory` | Scoped, revisioned values the rack's sessions share (`/memory`), and how the browser pages them |
 | `stats` | What TLDRack itself uses (`/stats`): its model calls, Laya's calls, CPU and memory |
 | `findings` | Bugs kept until the operator decides (`/findings`): submissions, promoted notes, problems (findings grouped under one head), fix claims, decisions, matches, history and counts |
+| `finding-parts` | The parts of `findings` that the project map's wire shares: text, links, ids, revisions and paging. `findings` exports it too |
 | `fixes` | One agent's job on one problem or lesson (`/fixes`), and whether a fix has landed: the job and its states, the operator's start, stop and limit, the verbs of a job's session with its brief, the suggested repository, pages and counts. No route serves it yet |
 | `reviews` | Reviews of a finished turn (`/reviews`): the pinned target and packet with what its list of changed files is worth, the reviewer's strict answer, the report, its status, freshness and saves |
 | `review-summary` | The part of `reviews` a LEAD run's wire shares: ids, limits, counts and reasons. `reviews` exports it too |
