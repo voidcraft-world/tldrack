@@ -455,24 +455,34 @@ function move(event: KeyboardEvent, index: number): void {
     buttons[targets[event.key]]?.focus();
 }
 
+// Back within the map keeps the frozen batch. A new link in the same window
+// and a restored tab both require another press before opening runs.
+function restore(event: Event): void {
+    if (event.type === 'visibilitychange' || !history.state) {
+        recap_project.value = undefined;
+        recap_opener = undefined;
+    }
+    void refresh();
+}
+
 function offline(): void {
     clear('offline');
 }
 
 onMounted(() => {
     window.addEventListener('popstate', popped);
-    window.addEventListener('hashchange', refresh);
+    window.addEventListener('hashchange', restore);
     window.addEventListener('offline', offline);
-    document.addEventListener('visibilitychange', refresh);
+    document.addEventListener('visibilitychange', restore);
     void refresh();
 });
 onUnmounted(() => {
     stop_opening();
     pending?.abort();
     window.removeEventListener('popstate', popped);
-    window.removeEventListener('hashchange', refresh);
+    window.removeEventListener('hashchange', restore);
     window.removeEventListener('offline', offline);
-    document.removeEventListener('visibilitychange', refresh);
+    document.removeEventListener('visibilitychange', restore);
 });
 </script>
 

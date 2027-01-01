@@ -994,3 +994,45 @@ test('a repeated event on a later page cannot fill a batch or replace the first 
     expect(page.text()).toContain('1 of 2');
     expect(page.get('.bar button[disabled]').text()).toContain('Mark reviewed');
 });
+
+test('only a press reads the recap, including after a new link in the same window or a restored tab', async () => {
+    const project = overnight.project!;
+    const selection = { project: project.id, ref: null, known_at: null };
+    const ops: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+        if (String(url).endsWith('/decision-secret')) return Response.json({ secret });
+        const { op } = JSON.parse(String(init?.body));
+        ops.push(op);
+        if (op === 'changes_since') return Response.json(morning);
+        if (op === 'return_point') return Response.json(changed);
+        return Response.json({ ...overnight, rev: 52 });
+    });
+    visit(selection);
+    const page = mount(ProjectMapPage, { props: { load: async (selection: MapAddress) =>
+        ({ selection, projects: [project], runs: [], record: null }) } });
+    await flushPromises();
+    const press = async () => {
+        const button = page.get('.map-flat > button');
+        expect(button.text()).toBe('Open project recap');
+        await button.trigger('click');
+        await vi.dynamicImportSettled();
+        await flushPromises();
+        expect(page.find('.recap').exists()).toBe(true);
+        expect(ops.splice(0)).toEqual(['changes_since', 'return_point', 'next_questions']);
+    };
+    expect(ops).toEqual([]);
+    await press();
+    visit({ ...selection, known_at: 1000510 });
+    await flushPromises();
+    expect(ops).toEqual([]);
+    await press();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(page.find('.recap').exists()).toBe(false);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(ops).toEqual([]);
+    await press();
+});
