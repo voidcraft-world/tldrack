@@ -406,9 +406,10 @@ async function press_step(id: string, event?: MouseEvent) {
     select(id);
     if (props.target) return;
     const owner = run.value?.id;
-    const name = progress.value.get(id)?.session?.name;
+    const session = progress.value.get(id)?.session;
+    const name = session?.name;
     if (!name) return;
-    const answer = await show_on_rack(name, { base_url });
+    const answer = await show_on_rack(name, { base_url, lineage: session.lineage });
     if (owner === run.value?.id && picked.value === id) said.value = focus_text(answer, name);
 }
 

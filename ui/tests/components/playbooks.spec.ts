@@ -517,7 +517,7 @@ test('a press on a step opens its session on the rack, and one with no session o
     await page.findAll('.step')[1].trigger('click');
     expect(bridge.log.some(({ path }) => path === '/focus')).toBe(false);
     await page.get('.step').trigger('click');
-    await vi.waitFor(() => expect(open).toHaveBeenCalledWith(expect.stringMatching(/index\.html#session=vc-fern$/), 'tldrack-rack'), {
+    await vi.waitFor(() => expect(open).toHaveBeenCalledWith(expect.stringMatching(/index\.html#session=vc-fern&lineage=[0-9a-f-]{36}$/), 'tldrack-rack'), {
         timeout: 2000,
     });
     expect(bridge.log.find(({ path }) => path === '/focus')?.query).toEqual({ session: 'vc-fern', target: 'rack' });

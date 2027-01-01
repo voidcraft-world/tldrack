@@ -77,7 +77,8 @@ import { create_closed_list } from './closed-client.ts';
 import { watch_page_return } from './page-return.ts';
 import { create_chat_search } from './chat-search.ts';
 import { create_repo_owner } from './repo-owner.ts';
-import { follow_focus, take_addressed_session } from './rack-focus.ts';
+import { create_asked_session } from './asked-session.ts';
+import { addressed_session, clear_addressed_session, follow_focus, watch_address, type AskedAddress } from './rack-focus.ts';
 import { create_lead_poller, handle_lead_action, type LeadActionDeps } from './lead-client.ts';
 import { followed_by_live, followed_key, handle_plan_action } from './plan-client.ts';
 import { create_plans_poller } from './plan-poller.ts';
@@ -107,12 +108,20 @@ export interface RemoteRackTransport extends RackTransport {
     refresh: () => void;
 }
 
+/** What the window does with the terminal's place. */
+export interface RackPane {
+    visible: () => boolean;
+    reveal: () => void;
+    /** `reveal`, past whatever else covers the terminal: an address asked for a session in a page that was already open. */
+    arrive?: () => void;
+}
+
 /**
  * @param config Validated origins. **Must** have come from
  *   `rack-remote.ts::normalize_remote_origin` — nothing here re-checks them,
  *   and this module both fetches from and frames whatever it is handed.
  */
-export function create_http_transport(config: RemoteConfig, pane?: { visible: () => boolean; reveal: () => void }): RemoteRackTransport {
+export function create_http_transport(config: RemoteConfig, pane?: RackPane): RemoteRackTransport {
     const watching = () => !document.hidden && (pane?.visible() ?? true);
     const listeners = new Set<(payload: RackPayload) => void>();
 
@@ -125,8 +134,10 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
     let last_focus: string | null = null;
     let restored: string | null = null;
 
-    /** The session this page was opened at (`rack-focus.ts`). It outranks the saved one, once. */
-    let addressed = take_addressed_session();
+    /** The session the address asks for. It outranks the saved one, and while it is held no other is adopted: `asked-session.ts`. */
+    const asked = create_asked_session();
+    const opened_at = addressed_session(window.location?.hash ?? '');
+    if (opened_at) asked.ask(opened_at);
 
     function saved_focus(): string | null {
         for (const store of focus_stores) {
@@ -368,6 +379,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
         return build_rack_payload({
             rows,
             focused,
+            asked: asked.view(),
             reachable: ingestor.last_snapshot()?.reachable ?? false,
             max_sessions: MULTI_TERMINAL_FLAGS.scroll_max_sessions,
             // The port the bridge says its ttyd holds. The page frames `config.ttyd_origin`, and on
@@ -437,6 +449,10 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
      *  each poll, which is what the ages on a quiet rack move with and what an action asks for when it is done. */
     function emit(pushed = false): void {
         if (disposed) return;
+        if (focused !== null && asked.view()) {
+            asked.drop();
+            clear_addressed_session();
+        }
         if (focused !== restored) restored = null;
         if (focused && focused !== last_focus) {
             last_focus = focused;
@@ -526,15 +542,14 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
             const eligible = snapshot.reachable
                 ? live.filter((session) => (listed.includes(session) || session === focused) && !leaving.has(session))
                 : [];
-            if (focused === null && eligible.length) {
-                const name = [addressed, last_focus ?? saved_focus()].find((saved) => saved && eligible.includes(saved));
-                if (name) {
-                    focused = name;
-                    restored = name;
+            if (focused === null) {
+                const wanted = asked.view() ? look_for_asked(snapshot, leaving) : (last_focus ?? saved_focus());
+                if (wanted && eligible.includes(wanted)) {
+                    focused = wanted;
+                    restored = wanted;
                 }
-                addressed = null;
             }
-            focused = adopt_focus(focused, eligible, pending_new, renames);
+            if (focused !== null || !asked.view()) focused = adopt_focus(focused, eligible, pending_new, renames);
             renames.observe(live);
             // An answer that lands on the pane already on screen is being read as it arrives.
             if (watching()) mark_answer_read(focused);
@@ -558,6 +573,33 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
                 },
             }),
     });
+
+    /** The name of the session the address asks for, once the bridge lists it. */
+    function look_for_asked(snapshot: PortSnapshot, leaving: ReadonlySet<string>): string | null {
+        if (!snapshot.reachable) return null;
+        const rows = snapshot.sessions.filter((row) => is_live(row) && !leaving.has(row.session));
+        const is_up = ({ session }: { session: string }): boolean => listed.includes(session) && session !== spawning;
+        const found = asked.observe({
+            running: rows.filter(is_up),
+            starting: rows.filter((row) => !is_up(row)).map((row) => row.session),
+        });
+        if (asked.unsettled()) ingestor.refresh();
+        return found;
+    }
+
+    /** Another address in this tab: a link, or the window that `rack-focus-ask.ts` opens by its name. The list that is held can be
+     *  seconds old, and the session may have ended since, so the bridge is asked. The terminal on screen goes at once: a bridge that is
+     *  slow to answer must not leave it there to be taken for the one asked for. */
+    function follow_address(next: AskedAddress): void {
+        island_focus.cancel();
+        if (spawning !== pending_new) pending_new = null; // left, as a press on another row leaves it
+        asked.ask(next);
+        focused = null;
+        pane?.arrive?.();
+        emit();
+        ingestor.refresh();
+    }
+    const stop_address = watch_address(follow_address);
 
     /** The operator has `session`'s pane open: read its answer, if its row holds one
      *  (`has_unread_answer`). The bridge clears the mark and repaints every client. */
@@ -890,6 +932,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
         dispose: () => {
             disposed = true;
             stop_return();
+            stop_address();
             listeners.clear();
             launch_notice.clear();
             ingestor.stop();
