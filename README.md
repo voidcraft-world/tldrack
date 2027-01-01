@@ -168,8 +168,8 @@ only when you press, and it merges and resolves nothing. [How findings work](bri
 **Adversarial review**, also off by default, has a second model challenge what a session did: a pull request it
 opened or merged, its whole branch, or its last finished turn. A review is one call on your own login, at
 most 2.00 USD at list price, and nothing is sent until you switch it on, add a login and press REVIEW. Or switch on
-**Automatic reviews** too, and each pull request the rack's sessions open gets one review, at most 40 a day. A
-call past the plan's limit would be billed if extra usage is on in your Claude account: the rack refuses near the limit, and
+**Automatic reviews** too, and each pull request the rack's sessions open gets one review, at most 40 a day
+([how they work](bridge/README.md#automatic-reviews)). A call past the plan's limit would be billed if extra usage is on in your Claude account: the rack refuses near the limit, and
 switching extra usage off there is the sure way. **LEAD lessons**, off by default too, starts a session that reads a finished
 LEAD run and drafts at most one lesson from it, which you keep or drop. It is a session like any other, on your own plan, and
 only your press on REFLECT, or on MAKE A LESSON in a problem that keeps being reported, starts one. **FIX** has an agent turn a
