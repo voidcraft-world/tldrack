@@ -1146,8 +1146,8 @@
         "case": "case-000000000005",
         "ref": "result-1b572b1c9f69",
         "if_read": 10,
-        "verdict": null,
-        "reason": null,
+        "verdict": "elsewhere",
+        "reason": "It was quiet.",
         "conditions": null
       },
       "status": 200,
@@ -1329,6 +1329,30 @@
         "ok": false,
         "code": "unknown_ref",
         "error": "this project has none of it"
+      }
+    },
+    {
+      "note": "One of a bug that is switched off is taken back",
+      "request": {
+        "op": "read_case",
+        "press": "press-0109",
+        "project": "prj-0a0a0a0a0a0a",
+        "goal": "goal-000000000002",
+        "goal_rev": 1,
+        "case": "case-000000000007",
+        "ref": "f-000000000007",
+        "if_read": 12,
+        "verdict": "elsewhere",
+        "reason": "It was another bug.",
+        "conditions": null
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "rev": 14,
+        "case": "case-000000000007",
+        "ref": "f-000000000007",
+        "replayed": false
       }
     }
   ],
@@ -1517,24 +1541,14 @@
       "refused_at": "request.reason"
     },
     {
-      "why": "a reason to take back",
+      "why": "a reading that says nothing",
       "step": "A reading is taken back",
       "of": "request",
       "at": [
-        "reason"
+        "verdict"
       ],
-      "value": "It was wrong.",
-      "refused_at": "request.reason"
-    },
-    {
-      "why": "conditions of no reading",
-      "step": "A reading is taken back",
-      "of": "request",
-      "at": [
-        "conditions"
-      ],
-      "value": "quiet",
-      "refused_at": "request.conditions"
+      "value": null,
+      "refused_at": "request.verdict"
     },
     {
       "why": "no press",
@@ -1790,6 +1804,30 @@
       ],
       "value": "contradicts",
       "refused_at": "reply.evidence.0.group"
+    },
+    {
+      "why": "the title of a bug that is switched off",
+      "step": "What is left of a bug",
+      "of": "reply",
+      "at": [
+        "evidence",
+        0,
+        "title"
+      ],
+      "value": "It was late",
+      "refused_at": "reply.evidence.0.title"
+    },
+    {
+      "why": "what a bug that is switched off held",
+      "step": "What is left of a bug",
+      "of": "reply",
+      "at": [
+        "evidence",
+        0,
+        "said"
+      ],
+      "value": "It was late",
+      "refused_at": "reply.evidence.0.said"
     },
     {
       "why": "a conflict that is not said",

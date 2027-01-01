@@ -58,12 +58,12 @@ export async function read_case_evidence(place: CasePlace, known_at: number | nu
     return reply;
 }
 
-/** What the operator makes of one record. No `verdict` takes the last reading back. */
+/** What the operator makes of one record. */
 export interface CaseReading {
     ref: string;
     if_read: number;
-    verdict: MapCaseVerdict | null;
-    reason: string | null;
+    verdict: MapCaseVerdict;
+    reason: string;
     conditions: string | null;
 }
 

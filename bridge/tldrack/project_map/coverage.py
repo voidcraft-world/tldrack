@@ -9,7 +9,8 @@ scrolling. What is near a case and was not read against it is `unread`, with why
 no gap, and a case that nothing shows is no proof that work is needed.
 
 EACH RECORD IS IN ONE GROUP (`MAP_CASE_GROUPS`). One that cannot be read now is `unavailable` whatever its verdict was, and is neither for
-the case nor missing from it. Of a finding or a review that is gone or switched off only its id is left.
+the case nor missing from it. What it held is not said again: its id is left, why it cannot be read, the way to its source, and the
+operator's own reading of it.
 
 WHAT A CASE COMES TO, the first that holds (`state_of`):
 
@@ -23,7 +24,10 @@ WHAT A CASE COMES TO, the first that holds (`state_of`):
 measured is never added up.
 
 STALE (`MAP_CASE_STALE`): the `case` says something else since, the `record` does, or its source or revision does, or another `replaced` it.
-The reading stands until the operator reads it again or takes it back. Work that came after a measurement does not make it stale by itself.
+The reading stays in sight until the operator makes another. Work that came after a measurement does not make it stale by itself.
+
+THE LAST READING OF A RECORD AGAINST A CASE IS THE ONE THAT COUNTS, and those before it stay in the project's events. A mistaken one is
+taken back by reading the record as `elsewhere`, also when it cannot be read any more: that is the one thing to say of such a record.
 
 A READING IS OF THE OPERATOR ALONE, an event like a goal (`store.py` § OWN_KINDS): none is edited or removed, and a case keeps its own when it
 moves to another goal. AT ANOTHER TIME the goals, the readings and the results are those of then, and what came later is not there. Whether a
@@ -34,7 +38,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import Any, TypedDict, cast
 
@@ -47,7 +51,7 @@ from tldrack.project_map.ops import MapCall
 from tldrack.project_map.run_sources import NOT_CHECKED, REMOVED, area_of
 from tldrack.project_map.store import MapRefused, MapView, Own
 
-#: Readings of one project, those that were taken back or made anew too.
+#: Readings of one project, those that were made anew too.
 MAP_CASE_CHANGES_MAX = 2000
 #: Records that one case is read against.
 MAP_CASE_READ_MAX = 100
@@ -109,6 +113,10 @@ class Item:
         """A claim that nothing proves is not lost: its words are there, and `state` says what it is."""
         return self.coverage["state"] == "unavailable" or self.coverage["reason"] == "removed"
 
+    def shown(self) -> Item:
+        """The record, or when it cannot be read now what may be said of it (module note)."""
+        return self if not self.lost else Item(self.ref, self.kind, None, self.coverage, source=self.source, seen=self.seen)
+
 
 @dataclass(frozen=True)
 class Found:
@@ -125,13 +133,10 @@ def kind_of(ref: str) -> str:
 
 
 def readings_of(changes: Iterable[Own]) -> dict[str, dict[str, Own]]:
-    """The last reading of each record against each case. One that was taken back is not there."""
+    """The last reading of each record against each case."""
     held: dict[str, dict[str, Own]] = defaultdict(dict)
     for change in changes:
-        case, ref = change.said["case"], change.said["ref"]
-        held[case].pop(ref, None)
-        if change.said["verdict"] is not None:
-            held[case][ref] = change
+        held[change.said["case"]][change.said["ref"]] = change
     return held
 
 
@@ -198,7 +203,7 @@ class Board:
         """How many cases of a goal are in each state. What is near them does not change that, so it is not looked for."""
         return tally_of(self.row(goal, case, self._found(case, {})) for case in goal["cases"])
 
-    def case_evidence(self, goal: Goal, case: Case) -> list[Found]:
+    def beside(self, goal: Goal, case: Case) -> list[Found]:
         """Every record beside a case: what was read against it, the last reading first, then the rest, the nearest and newest first."""
         return self._found(case, self.near(goal))
 
@@ -228,7 +233,7 @@ class Board:
         whys = {item.ref: self._why(item.ref, near, rivals) for item in others}
         others.sort(key=lambda item: (MAP_CASE_NEAR.index(whys[item.ref][0]), -(item.effective_at or 0), item.ref))
         found += [Found(item, "unavailable" if item.lost else "unread", None, whys[item.ref]) for item in others]
-        return found
+        return [replace(each, item=each.item.shown()) for each in found]
 
     @staticmethod
     def _why(ref: str, near: Mapping[str, tuple[str, ...]], rivals: set[str]) -> tuple[str, ...]:
@@ -356,6 +361,13 @@ def board_of(call: MapCall, known_at: int | None = None) -> Board:
     )
 
 
+def case_state(board: Board, goal: Goal, case: Case) -> tuple[CaseRow, list[Found]]:
+    """What a case comes to at the board's moment, and every record beside it with its group. The one answer for whoever asks what a case
+    still has no proof of, or what is against it."""
+    found = board.beside(goal, case)
+    return board.row(goal, case, found), found
+
+
 class _Held:
     """The records of a project that a case can be read against: what the map holds, and what its owners have beside it."""
 
@@ -479,25 +491,24 @@ def read_case(
     press: str,
     asked: object,
 ) -> tuple[int, bool]:
-    """Keep what the operator made of a record for a case, or with no verdict take it back. The revision, and whether it was so before."""
-    item = board.item(ref)
-    if said["verdict"] is not None and ref not in board.items:
-        raise MapRefused("unknown_ref", "this project has no such record to read, or it cannot be read now")
-    if said["verdict"] is not None and item.lost:
-        raise MapRefused("bad_transition", "what cannot be read now is not read against a case")
+    """Keep what the operator made of a record for a case. The revision, and whether it was so before."""
+    item, earlier = board.item(ref), board.readings.get(case["id"], {}).get(ref)
+    if item.lost and (earlier is None or said["verdict"] in _TELLING):
+        if ref not in board.items:
+            raise MapRefused("unknown_ref", "this project has no such record to read, or it cannot be read now")
+        raise MapRefused("bad_transition", "of what cannot be read now only an earlier reading is taken back")
+    seen = earlier.said["seen"] if item.lost and earlier is not None else item.seen
     words = {"title": case["title"], "conditions": case["conditions"]}
 
     def made(before: list[Own]) -> Mapping[str, Any] | None:
         held = readings_of(before).get(case["id"], {})
         last = held.get(ref)
-        change = {"case": case["id"], "ref": ref, **said, "words": words, "seen": item.seen}
+        change = {"case": case["id"], "ref": ref, **said, "words": words, "seen": seen}
         if last is not None and last.said == change:
             return None
         if (last.rev if last is not None else 0) != if_read:
             current = {"kind": KIND, "goal": goal["id"], "goal_rev": goal["rev"], "read": last.rev if last is not None else 0}
             raise MapRefused("stale_rev", "this record was read against the case since", current)
-        if last is None and said["verdict"] is None:
-            raise MapRefused("bad_transition", "there is no reading of this record to take back")
         if len(before) >= MAP_CASE_CHANGES_MAX or (last is None and len(held) >= MAP_CASE_READ_MAX):
             raise MapRefused("full", "this case, or the project, has all the readings that it may have")
         return change

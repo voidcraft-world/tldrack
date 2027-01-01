@@ -80,24 +80,19 @@ const case_of = { project: map_project_id_schema, goal: map_goal_id_schema, goal
 export const map_case_evidence_request_schema = z.strictObject({ op: z.literal('case_evidence'), ...case_of, known_at: count_schema.optional() });
 /**
  * What the operator makes of one record for one case. `if_read` is the `rev` of the reading that it takes the place of, 0 for none.
- * `verdict` null takes that one back, and then there is no `reason` and nothing it was measured under (`conditions`). `press` is made once by
- * the client, so the same request again keeps nothing more.
+ * A mistaken one is taken back with `elsewhere`, and that alone can be said of a record that cannot be read any more. `conditions`: what it
+ * was measured under. `press` is made once by the client, so the same request again keeps nothing more.
  */
-export const map_read_case_request_schema = z
-  .strictObject({
-    op: z.literal('read_case'),
-    press: finding_submission_id_schema,
-    ...case_of,
-    ref: map_case_ref_schema,
-    if_read: count_schema,
-    verdict: z.enum(MAP_CASE_VERDICTS).nullable(),
-    reason: line_schema.nullable(),
-    conditions: line_schema.nullable(),
-  })
-  .superRefine(({ verdict, reason, conditions }, ctx) => {
-    if ((verdict === null) !== (reason === null)) ctx.addIssue({ code: 'custom', path: ['reason'], message: 'says why a record is read so, and goes with the reading that is taken back' });
-    else if (verdict === null && conditions !== null) ctx.addIssue({ code: 'custom', path: ['conditions'], message: 'are of a reading' });
-  });
+export const map_read_case_request_schema = z.strictObject({
+  op: z.literal('read_case'),
+  press: finding_submission_id_schema,
+  ...case_of,
+  ref: map_case_ref_schema,
+  if_read: count_schema,
+  verdict: z.enum(MAP_CASE_VERDICTS),
+  reason: line_schema,
+  conditions: line_schema.nullable(),
+});
 export const map_case_request_schema = z.discriminatedUnion('op', [map_cases_request_schema, map_case_evidence_request_schema, map_read_case_request_schema]);
 export type MapCaseRequest = z.input<typeof map_case_request_schema>;
 
@@ -196,6 +191,8 @@ export const map_case_reading_schema = z.strictObject({
 });
 export type MapCaseReading = z.infer<typeof map_case_reading_schema>;
 
+/** What of a record is not said when it cannot be read now. */
+const HELD = ['state', 'said', 'limits', 'scope', 'actor', 'effective_at', 'observed_at', 'owner', 'link'] as const;
 /**
  * One record beside a case. `said` and `limits` are its own words for what came of it and its weakest point, `scope` what it says it is of,
  * `state` how it is proved or where it stands, and `standing` whether it is of the revision that was delivered. Where to open it: a result is
@@ -207,7 +204,7 @@ export const map_case_evidence_schema = z
     kind: z.enum(MAP_CASE_KINDS),
     group: z.enum(MAP_CASE_GROUPS),
     near: z.array(z.enum(MAP_CASE_NEAR)).max(MAP_CASE_NEAR.length).refine(distinct, 'a reason is there once'),
-    /** Null: it is gone or switched off, and only its id is left. */
+    /** Null when it cannot be read now: its id is left, with `coverage`, `source` and `reading`, and nothing of what it held. */
     title: line_schema.nullable(),
     state: line_schema.nullable(),
     said: words_schema,
@@ -224,13 +221,16 @@ export const map_case_evidence_schema = z
     link: finding_link_schema.nullable(),
     reading: map_case_reading_schema.nullable(),
   })
-  .superRefine(({ ref, kind, group, near, title, coverage, owner, reading }, ctx) => {
+  .superRefine((row, ctx) => {
+    const { ref, kind, group, near, title, coverage, owner, reading } = row;
     const issue = issue_of(ctx);
     if (kind !== kind_of(ref)) return issue(['kind'], 'is that of its id');
     const lost = coverage.state === 'unavailable' || coverage.reason === 'removed';
     if (group !== (lost ? 'unavailable' : (reading?.verdict ?? 'unread'))) return issue(['group'], 'is what was made of it, when it can be read');
     if (reading === null && near.length === 0) return issue(['near'], 'says why it is here when nobody read it');
-    if (title === null && !lost) return issue(['title'], 'is there when it can be read');
+    if ((title === null) !== lost) return issue(['title'], 'is there when it can be read, and not when it cannot');
+    const told = lost && HELD.find((name) => row[name] !== null);
+    if (told) return issue([told], 'is not said of what cannot be read');
     if (owner !== null && kind !== (owner.startsWith('f-') ? 'finding' : 'review')) issue(['owner'], 'is of its kind');
   });
 export type MapCaseEvidence = z.infer<typeof map_case_evidence_schema>;
@@ -285,8 +285,8 @@ export const map_case_reply_schemas = {
 export const map_cases_current_schema = z.strictObject({ kind: z.literal('cases'), goal: map_goal_id_schema, goal_rev: rev_schema, read: count_schema });
 /**
  * A refusal of MAP_REFUSALS. `stale_rev`: the goal is not at `goal_rev`, or the record was read since. `unknown_ref`: the project has no such
- * goal, the goal no such case, or the project no such record to read now. `bad_transition`: what cannot be read is not read against a case,
- * and there is nothing to take back. `ahead`: that moment is still to come. `full`: there are all the readings that there may be.
+ * goal, the goal no such case, or the project no such record to read now. `bad_transition`: of what cannot be read only an earlier reading is
+ * taken back. `ahead`: that moment is still to come. `full`: there are all the readings that there may be.
  */
 export const map_cases_error_schema = z
   .strictObject({ ...map_error_reply_schema.shape, current: map_cases_current_schema.optional() })

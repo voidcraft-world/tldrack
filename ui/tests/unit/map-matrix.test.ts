@@ -92,6 +92,6 @@ test('a reading that somebody else changed is told from a fault, and one with no
     const sent = answer(t, Response.json(late, { status: 409 }));
     const send = reading_sender();
     await assert.rejects(send(place, reading, signal), code('stale_rev'));
-    await assert.rejects(send(place, { ...reading, reason: null }, signal), code('invalid'));
+    await assert.rejects(send(place, { ...reading, reason: '' }, signal), code('invalid'));
     assert.equal(sent.length, 1);
 });

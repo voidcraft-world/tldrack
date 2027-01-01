@@ -121,9 +121,6 @@ class Desk(Shop):
         press = press or f"press-{next(self.pressed):04}"
         return self.ask({"op": "read_case", "press": press, **self.of_case(number, goal), **said}, status=status)
 
-    def take_back(self, number, ref, if_read, **more):
-        return self.read(number, ref, None, None, if_read=if_read, **more)
-
     def cases(self, **more):
         return self.ask({"op": "cases_at", "project": self.boats, **more})
 
@@ -190,15 +187,19 @@ def exchange_of(desk):
         "The trace is against a busy one",
         reading(BUSY, trace, "contradicts", "One took 6 seconds.", "busy, 3D off", "press-0104"),
     )
-    step("A bug is against queued input", reading(QUEUED, bug, "contradicts", "It was late.", "queued input", "press-0105"))
+    against = step(
+        "A bug is against queued input", reading(QUEUED, bug, "contradicts", "It was late.", "queued input", "press-0105")
+    )
     step("A page that is late", reading(BUSY, quiet, "elsewhere", "It was quiet.", None, "press-0106"), 409)
     desk.switch_off("finding")
     step("Bugs are switched off", {"op": "cases_at", **of})
     step("What is left of a bug", {"op": "case_evidence", **desk.of_case(QUEUED)})
     step("One for it and one against it", {"op": "case_evidence", **desk.of_case(BUSY)})
-    step("A reading is taken back", reading(BUSY, quiet, None, None, None, "press-0107", first["rev"]))
+    step("A reading is taken back", reading(BUSY, quiet, "elsewhere", "It was quiet.", None, "press-0107", first["rev"]))
     step("Before the first reading", {"op": "cases_at", **of, "known_at": NOW - 1})
     step("No such record", reading(BUSY, "result-" + "0" * 12, "supports", "It is not there.", None, "press-0108"), 422)
+    apart = reading(QUEUED, bug, "elsewhere", "It was another bug.", None, "press-0109", against["rev"])
+    step("One of a bug that is switched off is taken back", apart)
     return steps
 
 
@@ -316,6 +317,19 @@ def test_what_may_not_be_read_is_unavailable_and_no_gap(desk):
     assert (left["title"], left["said"], left["state"], left["coverage"]) == (None, None, None, OFF)
     assert left["reading"]["reason"] == "It was late.", "the operator's own words"
     assert desk.read(BUSY, bug, "supports", status=422)["code"] == "unknown_ref"
+    assert desk.read(BUSY, bug, "elsewhere", status=422)["code"] == "unknown_ref", "there is no reading of it to take back"
+
+
+def test_a_reading_of_what_is_gone_is_taken_back_and_nothing_else_is_said_of_it(desk):
+    bug = desk.finding("It was late", at=day(80))
+    first, held = desk.read(QUEUED, bug, "contradicts", "It was late."), desk.book.rows
+    desk.switch_off("finding")
+    assert desk.read(QUEUED, bug, "supports", if_read=first["rev"], status=422)["code"] == "unknown_ref"
+    desk.read(QUEUED, bug, "elsewhere", "It was another bug.", if_read=first["rev"])
+    assert desk.states()[QUEUED] == "unmeasured" and desk.beside(QUEUED, bug)["group"] == "unavailable"
+    desk.book.rows = held
+    back = desk.beside(QUEUED, bug)
+    assert (back["group"], back["title"], back["reading"]["stale"]) == ("elsewhere", "It was late", [])
 
 
 def test_a_lost_report_still_conflicts_and_neither_shows_nor_denies_the_case(desk):
@@ -328,6 +342,8 @@ def test_a_lost_report_still_conflicts_and_neither_shows_nor_denies_the_case(des
         assert (row["state"], row["conflicting"], row["counts"]["unavailable"]) == ("supported", True, 1)
         beside = desk.beside(BUSY, trace)
         assert (beside["group"], beside["reading"]["verdict"], beside["coverage"]) == ("unavailable", "contradicts", lost)
+        held = ("title", "state", "said", "limits", "scope", "actor", "effective_at", "link")
+        assert {beside[name] for name in held} == {None}, "nothing of what it held"
     assert desk.read(QUIET, trace, "supports", status=422)["code"] == "bad_transition"
 
 
@@ -425,17 +441,16 @@ def test_more_than_a_reply_shows_is_counted(desk, monkeypatch):
 # ── Readings ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
-def test_a_reading_is_changed_taken_back_and_never_removed(desk):
+def test_the_last_reading_counts_a_mistaken_one_is_taken_back_and_none_is_removed(desk):
     good = desk.report("S1", "Ten endings", at=day(80))
     first = desk.read(QUIET, good, "supports")
     stale = desk.read(QUIET, good, "contradicts", status=409)
     assert stale["current"] == {"kind": "cases", "goal": desk.goal["id"], "goal_rev": desk.goal["rev"], "read": first["rev"]}
     second = desk.read(QUIET, good, "elsewhere", "It was a start.", if_read=first["rev"])
     assert desk.read(QUIET, good, "elsewhere", "It was a start.", if_read=second["rev"])["replayed"]
-    desk.take_back(QUIET, good, second["rev"])
-    assert desk.states()[QUIET] == "unmeasured" and desk.beside(QUIET, good)["group"] == "unread"
-    assert desk.take_back(QUIET, good, 0, status=422)["code"] == "bad_transition"
-    assert len(desk.own_cases()) == 3
+    assert desk.states()[QUIET] == "unmeasured" and desk.beside(QUIET, good)["group"] == "elsewhere"
+    desk.read(QUIET, good, None, None, if_read=second["rev"], status=400)
+    assert len(desk.own_cases()) == 2
 
 
 def test_a_goal_that_changed_is_opened_again_before_it_is_read(desk):

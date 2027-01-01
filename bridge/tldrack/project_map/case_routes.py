@@ -35,6 +35,7 @@ from tldrack.project_map.coverage import (
     Found,
     Reading,
     board_of,
+    case_state,
     kind_of,
     read_case,
     tally_of,
@@ -81,8 +82,8 @@ class ReadRequest(TypedDict):
     case: str
     ref: str
     if_read: int
-    verdict: str | None
-    reason: str | None
+    verdict: str
+    reason: str
     conditions: str | None
 
 
@@ -197,13 +198,9 @@ def check_case_request(value: object) -> Mapping[str, Any]:
 def _reading_asked(at: str, asked: Mapping[str, Any]) -> None:
     _ref(f"{at}.ref", asked["ref"])
     _count(f"{at}.if_read", asked["if_read"])
-    _maybe(f"{at}.verdict", asked["verdict"], lambda where, said: _one_of(where, said, MAP_CASE_VERDICTS))
-    for name in ("reason", "conditions"):
-        _maybe(f"{at}.{name}", asked[name], _line)
-    if (asked["verdict"] is None) != (asked["reason"] is None):
-        raise wire.MapInvalid(f"{at}.reason", "says why a record is read so, and goes with the reading that is taken back")
-    if asked["verdict"] is None and asked["conditions"] is not None:
-        raise wire.MapInvalid(f"{at}.conditions", "are of a reading")
+    _one_of(f"{at}.verdict", asked["verdict"], MAP_CASE_VERDICTS)
+    _line(f"{at}.reason", asked["reason"])
+    _maybe(f"{at}.conditions", asked["conditions"], _line)
 
 
 def _case_id(at: str, value: object) -> None:
@@ -391,6 +388,10 @@ def _reading(at: str, value: object) -> None:
     _CHECKS.distinct(f"{at}.stale", reading["stale"])
 
 
+#: What of a record is not said when it cannot be read now.
+_HELD = ("state", "said", "limits", "scope", "actor", "effective_at", "observed_at", "owner", "link")
+
+
 def _stands(at: str, row: Mapping[str, Any]) -> None:
     """What the parts of one record may not say together."""
     if row["kind"] != kind_of(row["ref"]):
@@ -401,8 +402,11 @@ def _stands(at: str, row: Mapping[str, Any]) -> None:
         raise wire.MapInvalid(f"{at}.group", "is what was made of it, when it can be read")
     if reading is None and not row["near"]:
         raise wire.MapInvalid(f"{at}.near", "says why it is here when nobody read it")
-    if row["title"] is None and not lost:
-        raise wire.MapInvalid(f"{at}.title", "is there when it can be read")
+    if (row["title"] is None) != lost:
+        raise wire.MapInvalid(f"{at}.title", "is there when it can be read, and not when it cannot")
+    for name in _HELD if lost else ():
+        if row[name] is not None:
+            raise wire.MapInvalid(f"{at}.{name}", "is not said of what cannot be read")
     if row["owner"] is not None and row["kind"] != {"finding": "finding", "audit": "review"}[kind_of(row["owner"])]:
         raise wire.MapInvalid(f"{at}.owner", "is of its kind")
 
@@ -486,14 +490,14 @@ def _case_evidence(call: MapCall, asked: EvidenceRequest) -> EvidenceReply:
     known_at = asked.get("known_at")
     board = board_of(call, known_at)
     goal, case = _case_of(board, asked)
-    found = board.case_evidence(goal, case)
+    row, found = case_state(board, goal, case)
     read = sum(each.reading is not None for each in found)
     shown = found[: read + MAP_CASE_NEAR_MAX]
     reply = {
         **_opens(board.view, known_at),
         "goal": goal["id"],
         "goal_rev": goal["rev"],
-        "case": board.row(goal, case, found),
+        "case": row,
         "evidence": [_shown(each) for each in shown],
         "more": len(found) - len(shown),
         "coverage": _areas(board),
@@ -546,7 +550,7 @@ def _shown(found: Found) -> CaseEvidence:
 
 def _read_case(call: MapCall, asked: ReadRequest) -> Receipt:
     ref = asked["ref"]
-    if asked["verdict"] is not None and kind_of(ref) == "result":
+    if kind_of(ref) == "result":
         have_refs(call, [ref])
     board = board_of(call)
     goal, case = _case_of(board, asked, ref)

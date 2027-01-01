@@ -88,8 +88,14 @@ async function read() {
     }
 }
 
-function start({ ref: id, reading, scope }: MapCaseEvidence) {
+const gone = (row: MapCaseEvidence) => row.group === 'unavailable';
+/** What may be said of a record: of one that cannot be read, no more than that an earlier reading was mistaken. */
+const verdicts = (row: MapCaseEvidence) => (gone(row) ? MAP_CASE_VERDICTS.slice(-1) : MAP_CASE_VERDICTS);
+
+function start(row: MapCaseEvidence) {
+    const { ref: id, reading, scope } = row;
     notice.value = '';
+    if (gone(row)) return void (draft.value = { ref: id, verdict: 'elsewhere', reason: '', conditions: '' });
     draft.value = {
         ref: id,
         verdict: reading?.verdict ?? null,
@@ -98,19 +104,17 @@ function start({ ref: id, reading, scope }: MapCaseEvidence) {
     };
 }
 
-async function save(row: MapCaseEvidence, back = false) {
-    const said = back ? null : draft.value;
-    if (busy.value || said === undefined || (said && (!said.verdict || !said.reason.trim()))) return;
+async function save(row: MapCaseEvidence) {
+    const said = draft.value;
+    if (busy.value || !said?.verdict || !said.reason.trim()) return;
     busy.value = true;
     const if_read = row.reading?.rev ?? 0;
-    const kept = said
-        ? { verdict: said.verdict, reason: said.reason.trim(), conditions: said.conditions.trim() || null }
-        : { verdict: null, reason: null, conditions: null };
+    const kept = { verdict: said.verdict, reason: said.reason.trim(), conditions: said.conditions.trim() || null };
     try {
         await send(props.place, { ref: row.ref, if_read, ...kept }, signal);
         if (signal.aborted) return;
         draft.value = undefined;
-        notice.value = back ? 'Reading taken back.' : 'Reading saved.';
+        notice.value = 'Reading saved.';
         emit('changed');
         await read();
     } catch (error) {
@@ -205,27 +209,30 @@ onUnmounted(() => controller.abort());
                         </template>
                     </dl>
                     <div class="controls">
-                        <button v-if="row.kind === 'result' && row.title !== null" @click="emit('select', row.ref)">Open result</button>
+                        <button v-if="row.kind === 'result' && (row.title !== null || row.source)" @click="emit('select', row.ref)">
+                            Open result
+                        </button>
                         <button v-if="row.source" @click="emit('inspect', row.source, $event)">Inspect source</button>
                         <a v-if="row.title !== null && owner_page(row)" :href="owner_page(row)!">Open {{ row.kind }}</a>
                         <a v-if="row.link" :href="row.link" target="_blank" rel="noreferrer">Open pull request</a>
                         <template v-if="known_at === null && draft?.ref !== row.ref">
-                            <button v-if="row.group !== 'unavailable'" :disabled="busy" @click="start(row)">
-                                {{ row.reading ? 'Change reading' : 'Read against this case' }}
+                            <button v-if="row.reading || !gone(row)" :disabled="busy" @click="start(row)">
+                                {{ gone(row) ? 'Take back' : row.reading ? 'Change reading' : 'Read against this case' }}
                             </button>
-                            <button v-if="row.reading" :disabled="busy" @click="save(row, true)">Take back</button>
                         </template>
                     </div>
                     <form v-if="draft?.ref === row.ref && known_at === null" @submit.prevent="save(row)">
                         <fieldset :disabled="busy">
                             <legend>What does it say of this case?</legend>
-                            <label v-for="verdict in MAP_CASE_VERDICTS" :key="verdict" class="choice">
+                            <label v-for="verdict in verdicts(row)" :key="verdict" class="choice">
                                 <input v-model="draft.verdict" type="radio" name="verdict" :value="verdict" required />{{
                                     GROUP_WORDS[verdict]
                                 }}
                             </label>
                             <label>Why<input class="map-field" v-model="draft.reason" :maxlength="MAP_LINE_MAX" required /></label>
-                            <label>Measured under<input class="map-field" v-model="draft.conditions" :maxlength="MAP_LINE_MAX" /></label>
+                            <label v-if="!gone(row)"
+                                >Measured under<input class="map-field" v-model="draft.conditions" :maxlength="MAP_LINE_MAX"
+                            /></label>
                             <div class="controls">
                                 <button type="submit">Save reading</button>
                                 <button type="button" @click="draft = undefined">Cancel</button>

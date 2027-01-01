@@ -102,6 +102,14 @@ test('a record that is switched off says so, shows no words of it and can only b
     expect(gone.text()).toContain('unavailable · off');
     expect(gone.find('a').exists()).toBe(false);
     expect(gone.findAll('button').map((each) => each.text())).toEqual(['Take back']);
+    answers.read_case = [json({ ok: true, rev: 30, case: left.case.id, ref: left.evidence[0].ref, replayed: false })];
+    await gone.get('button').trigger('click');
+    expect(gone.findAll('input[type=radio]').map((each) => each.attributes('value'))).toEqual(['elsewhere']);
+    await gone.get('form label:last-of-type input').setValue('It was another bug.');
+    await gone.get('form').trigger('submit');
+    await flushPromises();
+    const taken = { ref: left.evidence[0].ref, verdict: 'elsewhere', reason: 'It was another bug.', if_read: left.evidence[0].reading.rev };
+    expect(sent.find(({ op }) => op === 'read_case')).toMatchObject(taken);
 });
 
 async function write(view: VueWrapper, ref: string) {
