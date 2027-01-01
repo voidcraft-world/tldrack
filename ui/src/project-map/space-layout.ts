@@ -117,9 +117,17 @@ export function plotted_history(direction: MapDirectionReply, { history = [], th
     const places = place_features(direction.features).map((place) => ({
         ...place,
         marks: [] as SpaceMark[],
+        undated: 0,
         gaps: gaps.get(place.id) ?? [],
     }));
     const by_id = new Map(places.map((place) => [place.id, place]));
+    for (const entry of entries.values()) {
+        if (entry.at !== null) continue;
+        for (const { feature } of entry.features) {
+            const place = by_id.get(feature);
+            if (place) place.undated++;
+        }
+    }
     const runs = new Map<string, RunStop[]>();
     const ordered = [...entries.values()]
         .filter((entry): entry is MapEntry & { at: number } => entry.at !== null && entry.at <= cutoff)
