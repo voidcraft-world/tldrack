@@ -239,6 +239,8 @@ class Goals:
         def ordered(now: Roadmap) -> dict[str, Any] | None:
             if any(goal not in now.goals for goal in goals):
                 raise MapRefused("unknown_ref", _NO_GOAL)
+            if now.last is None:  # an empty list is what there is, and no change has a revision to answer with
+                raise MapRefused("bad_transition", "there is no goal to order")
             if list(goals) == now.order:
                 return None
             _at_rev(None, now.order_rev, if_rev)

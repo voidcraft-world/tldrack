@@ -649,6 +649,28 @@ def test_an_agent_cannot_read_accept_order_or_change_a_goal_whatever_it_sends(ra
     assert over_http(rack, {"op": "goals", "project": boats}) == before
 
 
+def test_with_no_goal_there_is_nothing_to_order_revise_split_or_undo(rack):
+    boats = rack.enroll()["id"]
+    of, gone = {"project": boats, "press": "press-0001", "if_rev": 1}, "goal-" + "f" * 12
+    parts = [{"state": "draft", "says": says(title)} for title in ("A", "B")]
+    before = over_http(rack, {"op": "goals", "project": boats})
+    for code, asked in (
+        ("bad_transition", {"op": "order_goals", **of, "goals": []}),
+        ("unknown_ref", {"op": "order_goals", **of, "goals": [gone]}),
+        ("unknown_ref", {"op": "revise_goal", **of, "goal": gone, "state": "active", "reason": None, "says": says()}),
+        ("unknown_ref", {"op": "split_goal", **of, "goal": gone, "reason": None, "parts": parts}),
+        ("bad_transition", {"op": "undo_goals", **of}),
+    ):
+        assert over_http(rack, asked, status=422)["code"] == code, asked["op"]
+    assert over_http(rack, {"op": "goals", "project": boats}) == before, "and nothing was kept"
+    made = {"op": "create_goal", "project": boats, "press": "press-0001", "state": "active", "reason": None, "says": says()}
+    goal = over_http(rack, made)["goals"][0]  # a press that was refused is still free
+    ended = {"op": "revise_goal", **of, "press": "press-0002", "goal": goal["id"], "if_rev": goal["rev"]}
+    over_http(rack, {**ended, "state": "ended", "reason": "Done with.", "says": sent(goal)})
+    reply = over_http(rack, {"op": "order_goals", **of, "press": "press-0003", "goals": []})
+    assert (reply["replayed"], reply["goals"], reply["order"]["goals"]) == (True, [], []), "none is open, and that is so already"
+
+
 def test_nobody_else_can_tell_that_there_is_a_goal(rack):
     boats = rack.enroll()["id"]
     rack.fill()
