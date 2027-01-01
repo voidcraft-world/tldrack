@@ -171,6 +171,30 @@ def test_a_changed_test_past_its_limit_is_stopped_and_what_it_opened_still_count
     assert time.monotonic() - began < 30
 
 
+def test_stopping_the_run_stops_its_tests_and_removes_the_clone(tmp_path):
+    began, temporary = tmp_path / "began", tmp_path / "temporary"
+    temporary.mkdir()
+    slow = f"import os, pathlib, time; pathlib.Path({str(began)!r}).write_text(str(os.getpid())); time.sleep(60)"
+    driver = (
+        "import sys, project_reads as p\n"
+        "def slow(root, base):\n"
+        "    with p.tempfile.TemporaryDirectory() as made:\n"
+        f"        p.run_until(p.time.monotonic() + 60, [sys.executable, '-c', {slow!r}], p.Path(made), [{{}}])\n"
+        "p.check_changed = slow\n"
+        "sys.exit(p.main(['--changed', 'base']))\n"
+    )
+    env = {**os.environ, "PYTHONPATH": str(ROOT / "scripts"), "TMPDIR": str(temporary)}
+    ran = subprocess.Popen([sys.executable, "-c", driver], env=env)
+    until = time.monotonic() + 30
+    while not (began.exists() and began.read_text()) and time.monotonic() < until:
+        time.sleep(0.05)
+    ran.terminate()
+    assert ran.wait(30) == 2
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(began.read_text()), 0)
+    assert list(temporary.iterdir()) == []
+
+
 def test_the_dependencies_everyone_knows_are_read_from_this_tree():
     tree = Tree(ROOT)
     assert set(tree.projects) >= {project.rel() for project in find_projects()} | {"android"}
