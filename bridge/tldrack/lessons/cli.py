@@ -14,9 +14,10 @@ import click
 
 from tldrack.lessons.wire import LESSON_ANSWER_MAX_BYTES, LESSON_SESSION_ROUTE
 from tldrack.memory_cli import RESOLVE_SECONDS
-from tldrack.mission_cli import BRIDGE_TIMEOUT_SECONDS, BridgeUnreachable, call
+from tldrack.mission_cli import BRIDGE_TIMEOUT_SECONDS, BridgeRefused, BridgeUnreachable, call
 
 MISSING = "this bridge is older than reflections in a session: it takes them after a restart"
+NO_RETIRE = "this bridge cannot retire a lesson for a session yet: it can after a restart"
 #: GitHub is asked before the bridge answers, which can take a few calls.
 RETIRE_SECONDS = RESOLVE_SECONDS
 
@@ -100,7 +101,7 @@ def retire(lesson_id: str, pull_request: str | None, commit: str | None, proof: 
 
     The rack retires it only if GitHub shows that change on the default branch. Look at the code there first: the rack cannot
     tell whether it does what the lesson asked, and the operator reads your proof beside your name. Running the same command again
-    is safe. To keep or drop a lesson is the operator's."""
+    is safe. One that came back needs the change that holds now. To keep or drop a lesson is the operator's."""
     if (pull_request is None) == (commit is None):
         raise click.UsageError("name one: --pr or --commit")
     shown = sys.stdin.read().strip() if proof == "-" else proof
@@ -109,4 +110,8 @@ def retire(lesson_id: str, pull_request: str | None, commit: str | None, proof: 
         retired = _say(timeout=RETIRE_SECONDS, verb="retire", lesson=said)
     except BridgeUnreachable as lost:
         raise click.ClickException(f"{lost.message}. It may be retired or not: run the same command again") from None
+    except BridgeRefused as refused:
+        if "said.verb" in refused.message:  # an older bridge has the route and not the verb
+            raise click.ClickException(NO_RETIRE) from None
+        raise
     click.echo(f"{lesson_id} was retired with that change before." if retired["replayed"] else f"{lesson_id} is retired.")

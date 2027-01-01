@@ -617,7 +617,7 @@ export const lesson_record_schema = z
     at: at_schema,
     updated_at: at_schema,
     state: z.enum(LESSON_STATES),
-    /** Null: never kept. */
+    /** Null: never kept, nor retired as a draft. */
     expires_at: at_schema.nullable(),
     ...lesson_words_schema.shape,
     evidence: cited_schema,
@@ -677,7 +677,7 @@ export function lesson_edited({ cue, lesson, scope }: LessonWords, edit: Partial
 const entry_fields = { rev: z.int().min(1).max(LESSON_HISTORY_MAX), at: at_schema };
 const change_fields = { from: z.enum(LESSON_STATES), to: z.enum(LESSON_STATES) };
 
-/** One entry per rev, never edited. Its kind says whose it is: the reflector drafts, the operator decides, a worker reports, the session of a fix job claims. */
+/** One entry per rev, never edited. Its kind says whose it is: the reflector drafts, the operator decides (or a session, `applied` alone: `by`), a worker reports, the session of a fix job claims. */
 export const lesson_entry_schema = z
   .discriminatedUnion('kind', [
     z.object({ kind: z.literal('drafted'), ...entry_fields, words: lesson_words_schema }),

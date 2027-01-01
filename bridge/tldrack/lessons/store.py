@@ -1139,7 +1139,7 @@ class LessonStore:
             except LessonInvalid as invalid:
                 raise LessonRefused("invalid", str(invalid)) from None
         at = self._now()
-        expires_at = date_after(state, found["expires_at"], decision, at)
+        expires_at = date_after(found["state"], found["expires_at"], decision, at)
         entry = {
             "kind": "decided",
             "decision": decision,

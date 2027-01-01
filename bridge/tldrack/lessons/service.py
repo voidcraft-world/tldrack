@@ -16,7 +16,8 @@ reader must have had no part in it, and a second one while it has one. Who it is
 A SESSION MAY RETIRE A LESSON THAT BECAME CODE (`_retire`, `tldrack lesson retire`), and decide nothing else of one. GitHub has
 to show first that the change is on the default branch of a repository the rack serves, as for a problem that a session resolves. That
 the change does what the lesson asked is the session's word, so the history holds its proof and its name. What the operator decided
-stands: a dropped or retired lesson is out of reach, but for one that came back. A wrong retirement is found as a change that did
+stands: a dropped or retired lesson is out of reach, but for one that came back. That one needs another change than those that did not
+hold, and where a fix job has named one, it is that one. A wrong retirement is found as a change that did
 not hold is: the next run that teaches the lesson brings it back.
 
 ONLY A PRESS STARTS A SESSION. No timer, hook, read or restart does, and neither does the end of a run: `lead end` knows nothing
@@ -356,17 +357,24 @@ class LessonService:
         """A session says that a lesson became code (A SESSION MAY RETIRE A LESSON THAT BECAME CODE). `replayed`: it was said before."""
         if not lineages:
             raise LessonRefused("no_reflection", "only a session of the rack can retire a lesson: this pane is none")
-        lesson = self.store.detail(DetailRead(id=said["id"]))["lesson"]
+        read = self.store.detail(DetailRead(id=said["id"]))
+        lesson = read["lesson"]
         if lesson is None:
             raise LessonRefused("unknown_lesson", "there is no such lesson")
-        applied = lesson["applied"]
+        applied, claim = lesson["applied"], lesson["claim"]
         if applied is not None and applied["link"] == said["link"] and lesson["back"] is None:
             return {"ok": True, "lesson": lesson, "replayed": True}
         if next_state(lesson["state"], "applied") is None and not applied_again(lesson, "applied"):
             raise LessonRefused("bad_transition", f"that lesson is {lesson['state']} already")
+        if said["link"] in {entry["link"] for entry in read["history"] if entry.get("decision") == "applied"}:
+            raise LessonRefused("bad_transition", "that lesson came back after that change: name the one that holds now")
+        waits = claim is not None and lesson["back"] in (None, "applied_fix_waits")
+        if waits and claim["link"] != said["link"]:
+            raise LessonRefused("bad_transition", "a fix job named another change for that lesson: the operator decides")
         why = self._unproven(said["link"])
         if why is not None:
             raise LessonRefused("not_landed", NOT_LANDED[why])
+        self._need_on()  # GitHub can take half a minute, and the operator may have switched it off
         action = AppliedAction(action="applied", id=said["id"], if_rev=lesson["rev"], link=said["link"], reason=said["proof"])
         return {"ok": True, "lesson": self.store.decide(action, {"lineage": lineages[0], "name": name}), "replayed": False}
 

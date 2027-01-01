@@ -30,6 +30,7 @@ from tldrack.fixes.worktrees import session_name
 from tldrack.lessons import evidence, wire
 from tldrack.lessons.cli import lesson as lesson_command
 from tldrack.lessons.store import LessonStore, LessonSubjects
+from tldrack.mission_cli import BridgeRefused
 from tldrack.session_lineage import LESSON_STAMP
 
 BY = {"lineage": "d1d1d1d1-0000-4000-8000-0000000000d1", "name": "wt-fix-1"}
@@ -789,7 +790,39 @@ def test_a_lesson_a_session_retired_as_a_draft_comes_back_when_a_later_run_teach
     rows.clock.now += 100
     taught_again(rows, store, lesson, LATER, int(rows.clock.now))
     assert lesson_of(bridge, lesson)["lesson"]["back"] == "applied_came_back"
+    dated = head(store, lesson)["expires_at"]
     rows.clock.now += 100
+
+    # The change that did not hold is no answer to it, and its mark stays.
+    same = retires(bridge, lesson)
+    assert same.exit_code == 1 and "came back after that change" in same.output
+    assert lesson_of(bridge, lesson)["lesson"]["back"] == "applied_came_back"
+
+    # A fix job has named its change: no other takes its place, and the brief says whose word the first was.
+    _job, session = applying(bridge, lesson)
+    brief = bridge.says(session, "brief").output
+    assert "a session: applied\nWhy:\n> A test." in brief and "the operator: applied" not in brief
+    assert bridge.verb(session, verb="ready", pr=f"{PULL}1")[0] == 200
+    other = retires(bridge, lesson, "--pr", f"{PULL}2", "--proof", "Not this one.")
+    assert other.exit_code == 1 and "named another change" in other.output
+    assert lesson_of(bridge, lesson)["lesson"]["back"] == "applied_fix_waits"
     assert retires(bridge, lesson, "--pr", f"{PULL}1", "--proof", "This one holds.").exit_code == 0
+    assert head(store, lesson)["expires_at"] == dated
     now = lesson_of(bridge, lesson)
     assert (now["lesson"]["back"], now["history"][0]["again"], now["history"][0]["from"]) == (None, True, "draft")
+
+
+def test_switching_lessons_off_while_github_is_asked_retires_nothing(bridge, store):
+    lesson = drafted(store, FIRST)
+    bridge.rack.handler.lessons._unproven = lambda _link: bridge.rack.switches.save({"set": {"lead_lessons": False}}) and None
+    assert retires(bridge, lesson).exit_code == 1
+    assert head(store, lesson)["state"] == "draft"
+
+
+def test_a_bridge_without_the_verb_is_told_to_restart(monkeypatch):
+    def older(*_asked, **_more):
+        raise BridgeRefused("said.verb is one of runs, reflect, brief, answer, leave", 400, {})
+
+    monkeypatch.setattr("tldrack.lessons.cli.call", older)
+    refused = CliRunner().invoke(lesson_command, ["retire", "L-00000001", "--pr", PULL, "--proof", "A test."])
+    assert refused.exit_code == 1 and "after a restart" in refused.output
