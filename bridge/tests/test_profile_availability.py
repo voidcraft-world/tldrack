@@ -131,3 +131,11 @@ def test_update_obeys_origin_guard_and_validates_body(spawner):
     assert spawner.recorded.status == 403
     spawner._handle_get_profile_availability()
     assert spawner.recorded.body["paused"] == []
+
+
+@pytest.mark.parametrize("body", [None, [], {}, {"profile": None}, {"profile": ["a"]}, {"profile": "missing"}])
+def test_a_save_that_names_no_known_profile_is_refused(tmp_path, body):
+    store = ProfileAvailability(["a", "b"], tmp_path / "availability.json")
+    with pytest.raises(ValueError, match="^Choose a known profile$"):
+        store.save(body)
+    assert not list(tmp_path.iterdir())
