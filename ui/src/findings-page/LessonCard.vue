@@ -20,7 +20,7 @@ import CodeText from './CodeText.vue';
 import { job_text, short_text } from './fix-rows.ts';
 import { LESSON_WORDS } from './fix-words.ts';
 import { change_of, job_of, ago, when, type CardAct, type CardPress, type LessonCard } from './lesson-cards.ts';
-import type { LessonField, LessonForm } from './lesson-form.ts';
+import type { LessonField, LessonForm, WrittenAct } from './lesson-form.ts';
 import LessonFolds from './LessonFolds.vue';
 import { counted, fix_text } from './problems-view.ts';
 import SafeLink from './SafeLink.vue';
@@ -101,6 +101,13 @@ const FIELDS: readonly { field: LessonField; label: string; rows: number; is_lin
     { field: 'terms', label: 'Words a step would use, one to a line', rows: 2 },
 ];
 const typed = (field: LessonField, event: Event): void => type(field, (event.target as HTMLTextAreaElement).value);
+/** What each written decision is called, and the button that sends it. */
+const WRITTEN: Readonly<Record<WrittenAct, { name: string; send: string }>> = {
+    keep: { name: 'KEEP', send: 'KEEP AS EDITED' },
+    drop: { name: 'DROP', send: 'DROP LESSON' },
+    retire: { name: 'RETIRE', send: 'RETIRE LESSON' },
+    applied: { name: 'ALREADY FIXED', send: 'MARK FIXED' },
+};
 /** The cue and the lesson are one line each. */
 function hold_line(event: KeyboardEvent, is_line?: boolean): void {
     if (is_line) event.preventDefault();
@@ -160,7 +167,7 @@ function escape_form(event: KeyboardEvent): void {
                 KEEP makes this advice available to matching workers for 60 days. It starts no fix job.
             </p>
             <p v-else-if="!writing && card.stage === 'kept' && card.fix?.can_fix" class="lessons__note lesson-card__hint">
-                FIX previews a job to turn this advice into code.
+                FIX previews a job to turn this advice into code. If a pull request did that already, press ALREADY FIXED.
             </p>
             <p v-else-if="!writing && (card.stage === 'ready' || card.stage === 'landed') && job" class="lessons__note lesson-card__hint">
                 The rack moves this lesson to History once it verifies the merge. MARK FIXED is a manual override.
@@ -213,6 +220,21 @@ function escape_form(event: KeyboardEvent): void {
                         </template>
                     </p>
                 </template>
+                <label v-else-if="writing.act === 'applied'" class="lesson-card__field">
+                    Which pull request fixed it? It cannot be undone.
+                    <input
+                        class="lesson-card__input rack-panel-input"
+                        data-field="link"
+                        type="text"
+                        inputmode="url"
+                        autocapitalize="off"
+                        autocomplete="off"
+                        spellcheck="false"
+                        placeholder="https://github.com/…/pull/…"
+                        :value="fields.link"
+                        @input="typed('link', $event)"
+                    />
+                </label>
                 <label v-else class="lesson-card__field">
                     Why {{ writing.act }} it? Optional. It cannot be undone.
                     <textarea
@@ -241,7 +263,7 @@ function escape_form(event: KeyboardEvent): void {
                     </button>
                 </p>
                 <p v-if="writing && !applies" class="lessons__note--warn">
-                    {{ writing.act.toUpperCase() }} does not apply to it as it stands now.
+                    {{ WRITTEN[writing.act].name }} does not apply to it as it stands now.
                 </p>
                 <p v-if="writing?.error" class="lessons__note--bad">{{ writing.error }}</p>
                 <p v-if="outcome && outcome.status !== 'done'" :class="{ 'lessons__note--warn': outcome.status !== 'sending' }">
@@ -254,7 +276,7 @@ function escape_form(event: KeyboardEvent): void {
             </template>
             <template v-if="writing" #foot>
                 <button type="submit" class="card__press card__press--main" :disabled="!can_decide || !applies">
-                    {{ editing ? 'KEEP AS EDITED' : `${writing.act.toUpperCase()} LESSON` }}
+                    {{ WRITTEN[writing.act].send }}
                 </button>
                 <button type="button" class="card__press" data-act="cancel" @click="emit('cancel')">CANCEL</button>
             </template>

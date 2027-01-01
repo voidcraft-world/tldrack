@@ -14,9 +14,12 @@ import type { LessonAction, LessonDecision, LessonRecord } from '@tldrack/schema
 
 import type { LessonsDetail, LessonsOutcome } from '../agent-rack/lessons-client.ts';
 import {
+    can_apply,
     decisions_for,
+    form_link,
     form_reason,
     form_words,
+    make_applied_by,
     make_decision,
     make_keep,
     make_preview,
@@ -24,9 +27,9 @@ import {
     scope_of,
 } from '../agent-rack/lessons-view.ts';
 
-export type LessonField = 'cue' | 'lesson' | 'paths' | 'terms' | 'reason';
-/** The decisions that are written before they are sent: a KEEP with an edit, and the two that are final. */
-type WrittenAct = Extract<LessonDecision, 'keep' | 'drop' | 'retire'>;
+export type LessonField = 'cue' | 'lesson' | 'paths' | 'terms' | 'reason' | 'link';
+/** The decisions that are written before they are sent: a KEEP with an edit, and the three that are final. */
+export type WrittenAct = Extract<LessonDecision, 'keep' | 'drop' | 'retire'> | 'applied';
 interface Writing {
     act: WrittenAct;
     typed: Partial<Record<LessonField, string>>;
@@ -55,7 +58,7 @@ export interface LessonForm {
     cancel: () => void;
     accept: () => void;
     /** The decision as the screen has it. Null: it cannot be made, and the form says why. */
-    make: (act: LessonDecision) => LessonAction | null;
+    make: (act: LessonDecision | 'applied') => LessonAction | null;
     /** It was recorded, at this rev. */
     settled: (id: string, rev: number) => void;
 }
@@ -99,7 +102,8 @@ export function use_lesson_form(
     const writing = computed(() => forms.get(lesson.value?.id ?? '') ?? null);
     const applies = computed(() => {
         const act = writing.value?.act;
-        return lesson.value !== null && act !== undefined && decisions_for(lesson.value.state).includes(act);
+        if (lesson.value === null || act === undefined) return false;
+        return act === 'applied' ? can_apply(lesson.value) : decisions_for(lesson.value.state).includes(act);
     });
     const fields = computed<Record<LessonField, string>>(() => ({
         cue: lesson.value?.cue ?? '',
@@ -107,6 +111,7 @@ export function use_lesson_form(
         paths: lesson.value?.scope.paths.join('\n') ?? '',
         terms: lesson.value?.scope.terms.join('\n') ?? '',
         reason: '',
+        link: '',
         ...writing.value?.typed,
     }));
     const length = computed(() => [...fields.value.cue.trim()].length + [...fields.value.lesson.trim()].length);
@@ -116,6 +121,7 @@ export function use_lesson_form(
         if (!now || !can_decide.value) return;
         const { cue, lesson: text, scope } = form_words(now, outcome.value);
         const reason = form_reason(now, outcome.value);
+        const link = form_link(now, outcome.value);
         forms.set(now.id, {
             act,
             typed: {
@@ -123,6 +129,7 @@ export function use_lesson_form(
                 ...(text !== now.lesson ? { lesson: text } : {}),
                 ...(same_scope(scope, now.scope) ? {} : { paths: scope.paths.join('\n'), terms: scope.terms.join('\n') }),
                 ...(reason !== '' ? { reason } : {}),
+                ...(link !== '' ? { link } : {}),
             },
             error: '',
         });
@@ -151,12 +158,16 @@ export function use_lesson_form(
         { immediate: true }
     );
 
-    function make(act: LessonDecision): LessonAction | null {
+    function make(act: LessonDecision | 'applied'): LessonAction | null {
         const now = lesson.value;
         if (!now || !can_decide.value) return null;
-        const { cue, lesson: text, paths, terms, reason } = fields.value;
+        const { cue, lesson: text, paths, terms, reason, link } = fields.value;
         const made =
-            act === 'keep' ? make_keep(now, { cue, lesson: text, scope: scope_of(paths, terms) }) : make_decision(now, act, reason);
+            act === 'keep'
+                ? make_keep(now, { cue, lesson: text, scope: scope_of(paths, terms) })
+                : act === 'applied'
+                  ? make_applied_by(now, link)
+                  : make_decision(now, act, reason);
         if (writing.value) writing.value.error = made.ok ? '' : made.error;
         return made.ok ? made.action : null;
     }

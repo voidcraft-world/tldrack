@@ -17,6 +17,8 @@ import {
     LESSON_DECISIONS,
     LESSON_DRAFT_MAX,
     lesson_can_reflect,
+    lesson_applied_again,
+    lesson_applied_schema,
     lesson_decide_schema,
     lesson_edited,
     lesson_is_recurring,
@@ -457,6 +459,18 @@ export function make_decision(
     return parsed.success ? { ok: true, action: parsed.data } : { ok: false, error: 'That reason is too long, or is not plain text.' };
 }
 
+/** ALREADY FIXED: `link` is the change that the operator says made it code. */
+export function make_applied_by({ id, rev }: Pick<LessonRecord, 'id' | 'rev'>, link: string): Made {
+    const parsed = lesson_applied_schema.safeParse({ action: 'applied', id, if_rev: rev, link: link.trim() });
+    return parsed.success
+        ? { ok: true, action: parsed.data }
+        : { ok: false, error: 'That is not a plain https link, such as the address of a pull request.' };
+}
+
+/** Whether ALREADY FIXED can be said of it: it is advice still, or it came back. */
+export const can_apply = (lesson: LessonRecord): boolean =>
+    lesson_next_state(lesson.state, 'applied') !== null || lesson_applied_again(lesson, 'applied');
+
 // ── what came of it ──────────────────────────────────────────────────────────
 
 /** The run, the problem or the lesson an action is about. */
@@ -486,6 +500,12 @@ export function form_words({ id, cue, lesson, scope }: LessonRecord, outcome: Le
 export function form_reason({ id }: Pick<LessonRecord, 'id'>, outcome: LessonsOutcome | null): string {
     const sent = typed(outcome, id);
     return sent !== null && 'reason' in sent ? (sent.reason ?? '') : '';
+}
+
+/** The link typed with an ALREADY FIXED that was not recorded, or nothing. */
+export function form_link({ id }: Pick<LessonRecord, 'id'>, outcome: LessonsOutcome | null): string {
+    const sent = typed(outcome, id);
+    return sent?.action === 'applied' ? sent.link : '';
 }
 
 /** What a press that was stored did, in a word or two. */
