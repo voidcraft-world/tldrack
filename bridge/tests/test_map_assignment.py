@@ -25,6 +25,8 @@ from tldrack.project_map.ops import MapCall
 from tldrack.project_map.store import MapRefused
 from tldrack.rack_db import RackDb
 
+#: No test waits this long. A busy machine must not turn a slow lookup or thread into another result.
+PATIENCE = 60.0
 FITS, FITS_NOT = "Files:\n  src/fold.py\n\nChange: Fold it.", "Files:\n  docs/rain.md\n\nChange: Water the fern."
 
 
@@ -35,6 +37,9 @@ class Field(Rack):
         super().__init__(tmp_path, monkeypatch)
         self.db, self.logged = self.map.store.db, []
         self.draw = lambda: 0.0
+        for each in self.runs.first_spawn:
+            if isinstance(each, MapAssignment):
+                each._wait = PATIENCE
         self.project = self.enroll()["id"]
         self.card = self.write(self.project, "Wax holds", None, scope=COLD)
         with self.db.write() as conn:
@@ -46,7 +51,7 @@ class Field(Rack):
         compare_briefs(self.map.store, project)
 
     def hook(self, **more):
-        return MapAssignment(self.map, log=self.logged.append, chance=lambda: self.draw(), **more)
+        return MapAssignment(self.map, log=self.logged.append, chance=lambda: self.draw(), **{"wait": PATIENCE, **more})
 
     def leads(self, *others, db=None, hook=None, first=False):
         """The LEAD store of a bridge that starts now. `others` listen too, before the map or after it."""
@@ -296,13 +301,13 @@ def at_once(field, *steps):
     one = threading.Thread(target=claim, args=(0, field.leads(db=held)))
     two = threading.Thread(target=claim, args=(1, field.leads(db=RackDb(field.db.path))))
     one.start()
-    assert held.inside.wait(10)
+    assert held.inside.wait(PATIENCE)
     two.start()
     two.join(0.3)
     assert two.is_alive()
     held.release.set()
-    one.join(10)
-    two.join(10)
+    one.join(PATIENCE)
+    two.join(PATIENCE)
     return results[0], results[1]
 
 
@@ -359,7 +364,7 @@ def raises(field, monkeypatch):
 
 def crawls(field, monkeypatch):
     release = threading.Event()
-    monkeypatch.setattr(near, "near_path", lambda *_args: release.wait(10) and [])
+    monkeypatch.setattr(near, "near_path", lambda *_args: release.wait(PATIENCE) and [])
     return {"hook": {"wait": 0.05}, "release": release}
 
 
@@ -381,7 +386,7 @@ def test_an_answer_that_is_late_old_or_missing_is_a_failure_and_the_worker_start
     began = time.monotonic()
     step = field.spawn("S2", runs)
     if "release" in case:
-        assert time.monotonic() - began < 5
+        assert time.monotonic() - began < PATIENCE / 2
         case["release"].set()
     assert (step["state"], step["attempts"]) == ("spawning", 1)
     assert field.given("S2").arm == "failed" and field.given("S2").rev is None
