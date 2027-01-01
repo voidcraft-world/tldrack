@@ -44,7 +44,8 @@ interface HistoryOptions {
 }
 
 function marker_kind(entry: MapEntry, sources: MapCited[]): SpaceMark['kind'] | null {
-    if (entry.exception === null && entry.kind !== 'activity') return entry.kind;
+    const missing_date = entry.at === null && entry.exception === 'undated';
+    if ((entry.exception === null || missing_date) && entry.kind !== 'activity') return entry.kind;
     if (entry.exception === 'unsettled' && (entry.state === 'asked' || entry.state === 'open')) return 'issue';
     if (entry.exception === 'observation' && sources.some((row) => row.kind === 'finding' && row.state === 'open')) return 'issue';
     return null;
@@ -100,11 +101,13 @@ function loaded_history(direction: MapDirectionReply, history: readonly MapFeatu
     return { entries, remaining, coverage: [...coverage.values()], partial: direction.partial || pages.some((page) => page.partial) };
 }
 
+export const HISTORY_GAP = 'History not fully loaded';
+
 // The direction summary omits exceptions, including open issues. A page is not necessarily the entire history.
 function history_gaps(feature: MapDirectionFeature, remaining = feature.exceptions) {
     const gaps: string[] = [];
     if (!feature.mapped) gaps.push('No mapping rules');
-    if (remaining > 0) gaps.push('History not fully loaded');
+    if (remaining > 0) gaps.push(HISTORY_GAP);
     return gaps;
 }
 
@@ -122,7 +125,8 @@ export function plotted_history(direction: MapDirectionReply, { history = [], th
     }));
     const by_id = new Map(places.map((place) => [place.id, place]));
     for (const entry of entries.values()) {
-        if (entry.at !== null) continue;
+        // An undated mark cannot be placed on either side of a preview cutoff.
+        if (entry.at !== null || !entry.records.length || !marker_kind(entry, entry.records)) continue;
         for (const { feature } of entry.features) {
             const place = by_id.get(feature);
             if (place) place.undated++;

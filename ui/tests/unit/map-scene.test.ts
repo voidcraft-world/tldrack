@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
 import test, { type TestContext } from 'node:test';
 import { Box3Helper, InstancedMesh, LineSegments, Matrix4, PerspectiveCamera, Scene, Vector3 } from 'three';
-import { map_direction_reply_schema, map_feature_history_reply_schema } from '@tldrack/schemas/map-direction.ts';
+import { map_direction_reply_schema, map_feature_history_reply_schema, type MapEntry } from '@tldrack/schemas/map-direction.ts';
 import fixture from '../../../schemas/tests/fixtures/map-direction.json' with { type: 'json' };
 import { create_scene, dispose_scene, update_scene, type SceneLabels, type SceneState } from '../../src/project-map/scene.ts';
 import { PITCH, scene_camera, scene_labels, stack_pitch, stack_top } from '../../src/project-map/scene-camera.ts';
+import { space_legend } from '../../src/project-map/space-legend.ts';
 import { plotted_history } from '../../src/project-map/space-layout.ts';
 
 const direction = map_direction_reply_schema.parse(fixture.exchange[1].reply);
@@ -14,14 +15,41 @@ const empty = plotted_history({ ...direction, features: [] });
 const [first] = plot.places;
 const selected = { feature: first.id, entry: first.marks[0].entry };
 
-test('only undated entries in the loaded read count, once per place, even at an earlier cutoff', () => {
+test('only eligible undated marks count once per feature, independent of the preview date', () => {
     const page = map_feature_history_reply_schema.parse(fixture.exchange[4].reply);
-    const entry = { ...direction.entries[0], id: 'entry-000000000098', at: null };
-    const current = { ...page, entries: [entry] };
-    const old = { ...page, rev: page.rev + 1, entries: [{ ...entry, id: 'entry-000000000099' }] };
-    const shown = plotted_history(direction, { history: [old, current, current], through: 0 });
-    assert.deepEqual(shown.places.map((p) => [p.marks.length, p.undated]), [[0, 1], [0, 1], [0, 0], [0, 0]]);
-    assert.equal(shown.paths.length, 0);
+    const report = direction.entries[0];
+    const entry: MapEntry = {
+        ...report, id: 'entry-000000000098', at: null, window: null, exception: 'undated',
+        questions: report.questions.map(({ ref }) => ({ ref, place: null })),
+        records: report.records.map((row) => ({ ...row, at: null })),
+    };
+    const entries: MapEntry[] = [
+        entry,
+        { ...entry, id: 'open', kind: 'decision', exception: 'unsettled', state: 'asked' },
+        { ...entry, id: 'finding', kind: 'activity', exception: 'observation',
+          records: [{ ...entry.records[0], kind: 'finding', state: 'open' }] },
+        { ...entry, id: 'closed', exception: 'unsettled', state: 'withdrawn' },
+        { ...entry, id: 'other', kind: 'activity' },
+        { ...entry, id: 'stale', exception: 'stale' },
+        { ...entry, id: 'planned', exception: 'planned' },
+        { ...entry, id: 'unproven', exception: 'unproven' },
+    ];
+    const current = { ...page, entries, total: entries.length };
+    const old = { ...page, rev: page.rev + 1, entries: [{ ...entry, id: 'other-read' }] };
+    const history = [old, current, current];
+    for (const through of [0, direction.cutoff]) {
+        const shown = plotted_history(direction, { history, through });
+        const flat = space_legend(shown);
+        assert.deepEqual(shown.places.map((p) => p.undated), [3, 3, 0, 0]);
+        assert.deepEqual(flat.rows.map((row) => row.undated), [3, 3, 0, 0]);
+        assert.equal(flat.rows[0].undated_label, '3 with no known date');
+        assert.equal(flat.rows[1].undated_label, 'at least 3 with no known date');
+        assert.deepEqual(flat.rows[1].unknown?.gaps, ['History not fully loaded']);
+        assert.equal(flat.rows[2].undated_label, '0 with no known date');
+        const before = plotted_history(direction, { through });
+        assert.deepEqual(shown.places.map((p) => p.marks), before.places.map((p) => p.marks));
+        assert.deepEqual(shown.paths, before.paths);
+    }
 });
 
 const dense = plotted_history({

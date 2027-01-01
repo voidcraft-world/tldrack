@@ -97,11 +97,11 @@ function day(seconds: number) {
                     <li v-for="(stop, i) in path.stops" :key="i">{{ day(stop.at) }} · {{ places.get(stop.feature)?.name }}</li>
                 </ol>
             </details>
-            <div v-for="(row, i) in legend.rows" :key="row.id" class="feature">
+            <div v-for="row in legend.rows" :key="row.id" class="feature">
                 <button type="button" :aria-pressed="selection?.feature === row.id" @click="focus_feature(row.id)">
                     {{ row.name }}
                 </button>
-                <span>{{ row.entries.length }} plotted · {{ plot.places[i].undated }} with no known date</span>
+                <span>{{ row.entries.length }} plotted · {{ row.undated_label }}</span>
                 <span v-if="row.unknown">{{ row.unknown.glyph }} {{ row.unknown.gaps.join(' · ') }}</span>
                 <details v-if="row.entries.length">
                     <summary>Latest · {{ day(row.entries.at(-1)!.at) }} · {{ row.entries.at(-1)!.label }}</summary>
