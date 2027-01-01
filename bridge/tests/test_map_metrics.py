@@ -7,7 +7,6 @@ transcript, so what an agent typed is known the way it is on a real rack. What m
 import ast
 import copy
 import json
-import re
 import shutil
 import sqlite3
 import threading
@@ -688,21 +687,22 @@ def test_a_consent_that_ends_during_a_look_keeps_nothing_of_it(rack, monkeypatch
 # ── Nobody else is told ───────────────────────────────────────────────────────────────────────────────────────────
 
 
-def importers(*names):
-    """The modules of the rack that import one of these parts of the map."""
+#: The bridge alone: every other project is `tests/test_map_trial_readers.py`'s, which runs when any of them changes.
+MODULES = {path: path.read_text(encoding="utf-8") for path in (Path(__file__).resolve().parents[1] / "tldrack").rglob("*.py")}
+
+
+def importers(part):
+    """The modules of the bridge that import this part of the map."""
     found = set()
-    for folder in ("bridge/tldrack", "plugins", "lab", "scripts"):
-        for path in (REPO / folder).rglob("*.py"):
-            if any(part in (".venv", "node_modules", "tests") for part in path.parts):
-                continue
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-                named = []
-                if isinstance(node, ast.ImportFrom) and node.module:
-                    named = [node.module, *(f"{node.module}.{each.name}" for each in node.names)]
-                elif isinstance(node, ast.Import):
-                    named = [each.name for each in node.names]
-                if any(name == f"tldrack.project_map.{part}" for name in named for part in names):
-                    found.add(path.name)
+    for path, source in MODULES.items():
+        for node in ast.walk(ast.parse(source)):
+            named = []
+            if isinstance(node, ast.ImportFrom) and node.module:
+                named = [node.module, *(f"{node.module}.{each.name}" for each in node.names)]
+            elif isinstance(node, ast.Import):
+                named = [each.name for each in node.names]
+            if f"tldrack.project_map.{part}" in named:
+                found.add(path.name)
     return found
 
 
@@ -710,13 +710,11 @@ def test_only_the_trial_itself_imports_what_is_collected_or_names_its_tables():
     assert importers("metrics") == {"reply_sample.py", "trial_routes.py"}
     assert importers("reply_sample") == {"trial_routes.py"}
     assert importers("trial_routes") == {"routes.py"}
-    naming = {
-        path.name
-        for folder in ("bridge/tldrack", "plugins", "lab", "scripts")
-        for path in (REPO / folder).rglob("*.py")
-        if not {".venv", "node_modules", "tests"} & set(path.parts) and re.search("map_trial_", path.read_text(encoding="utf-8"))
+    assert {path.name for path, source in MODULES.items() if "map_trial_" in source} == {
+        "rack_db.py",
+        "metrics.py",
+        "reply_sample.py",
     }
-    assert naming == {"rack_db.py", "metrics.py", "reply_sample.py"}
 
 
 def test_nothing_else_of_the_rack_asks_for_the_samples_and_the_map_answers_the_same_bytes(rack, monkeypatch):

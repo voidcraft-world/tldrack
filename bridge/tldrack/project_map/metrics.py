@@ -19,7 +19,8 @@ FULL IS A REFUSAL. A project keeps ROWS_MAX of each, and none goes to make room.
 
 WHO READS THEM. Nobody but the operator's comparison of this one project. They are no event of the map, so no revision moves and no other
 reply changes. Scoring, training, an export, the snapshot, the rack's metrics and a brief never ask for them: `test_map_metrics.py`
-holds that by who imports this module and who names its tables.
+holds that in the bridge, by who imports this module and who names its tables, and the root's `tests/test_map_trial_readers.py` in every
+other project.
 """
 
 from __future__ import annotations
