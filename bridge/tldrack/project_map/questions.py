@@ -134,12 +134,12 @@ class Comparison(TypedDict):
 @dataclass
 class Found:
     """`shown` are the questions as the wire has them, and `items` every source and record that this audience may see. `standing` and
-    `answered` are of all questions, by `Question.name`. `gap`: not all that the project holds was looked at."""
+    `answered` are of all questions, by `Question.name`, the first with each as the wire has it and the check that its group has. `gap`: not all that the project holds was looked at."""
 
     shown: list[Row]
     items: Mapping[str, Row]
     left_out: Mapping[str, int]
-    standing: Collection[tuple[str, str, str | None]]
+    standing: Mapping[tuple[str, str, str | None], Row]
     answered: Mapping[tuple[str, str, str | None], str]
     gap: bool
     comparison: Comparison | None = None
@@ -171,6 +171,7 @@ def next_questions(
         if not isinstance(view, Projected) or each.said["id"] in view.near
     ]
     groups = sorted(((_as_one(group), group) for group in _one_each(sorted(asked, key=_place))), key=lambda pair: pair[0].place)
+    standing = {each.name: _checked(each, group).said for _first, group in groups for each in group}
     comparison = None
     if goal is not None and isinstance(view, MapView):
         comparison, groups = _compare(*goal, groups, held.invited)
@@ -185,7 +186,7 @@ def next_questions(
         shown.append({**first.said, "also": also[: wire.MAP_PAGE_MAX], "order": order, **held.newer_than(first)})
     counts = {**{why: len(refs) for why, refs in held.left_out.items()}, "proposed": held.waiting_drafts(asked)}
     left_out = {why: counts[why] for why in MAP_LEFT_OUT if counts.get(why)}
-    return Found(shown, held.items, left_out, {each.name for each in asked}, held.answered, held.gap, comparison)
+    return Found(shown, held.items, left_out, standing, held.answered, held.gap, comparison)
 
 
 def _cite(case: str, found: list[coverage.Found], group: str) -> Citation | None:
@@ -305,8 +306,12 @@ def _one_each(asked: Iterable[Question]) -> list[list[Question]]:
 
 
 def _as_one(group: list[Question]) -> Question:
-    """The one that stands first. When nobody wrote down a check for it, a test that somebody wrote for the same question is its check."""
-    first = next((each for each in group if each.said["kind"] == "revisit"), group[0])
+    """The one that stands first."""
+    return _checked(next((each for each in group if each.said["kind"] == "revisit"), group[0]), group)
+
+
+def _checked(first: Question, group: list[Question]) -> Question:
+    """When nobody wrote down a check for a question, a test that somebody wrote for the same one is its check."""
     test = next((each.said["check"] for each in group if each.said["check"]["kind"] == "test"), None)
     if first.order["cost"] != "unknown" or test is None:
         return first

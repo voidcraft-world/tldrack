@@ -108,8 +108,12 @@ QUOTED: Mapping[str, tuple[str, ...]] = MappingProxyType({"result": ("outcome", 
 #: scope of a settled idea: the operator says it with `settle`, and the wire rests on it. A title cannot be null, so it is none.
 DRAFTED = ("detail", "test", "owner", "revisit", "scope")
 
-#: The kinds of event that only the operator writes and reads (module note), and what has each: `goals.py`, `coverage.py`, `revisit.py`.
-OWN_KINDS = ("goals", "cases", "revisits")
+#: The kinds of event that only the operator writes and reads (module note), and what has each: `goals.py`, `coverage.py`, `revisit.py`,
+#: `proposals.py`.
+OWN_KINDS = ("goals", "cases", "revisits", "proposals")
+#: The field of such an event that is made of what others said, by kind. It is kept as a quote, and the event's `cites` has every id that it
+#: was made of, so `purge_quotes` takes it with any of them.
+_OWN_QUOTED: Mapping[str, str] = MappingProxyType({"proposals": "says"})
 #: Events that are nothing to open or to cite. `history` is a run's cursor.
 _NOT_INDEXED = ("history", *OWN_KINDS)
 _RECORD_KINDS = MAP_NODE_KINDS[1:]
@@ -180,6 +184,10 @@ class Kept:
     item: Item
     rev: int
     replayed: bool
+
+
+class MapMoved(Exception):
+    """The project was written to since the view that a change was made of (`change_own`). Nothing was kept: look again."""
 
 
 @dataclass(frozen=True)
@@ -383,12 +391,28 @@ class MapStore:
                 )
                 append.finish()
 
+    def pressed_own(self, project: str, kind: str, *, press: str, asked: object) -> list[Own] | None:
+        """All of a kind of OWN_KINDS up to what this press made before, or None: it is a new one. For a change that is checked against
+        what may have moved since, so that the same press is not refused for that."""
+        self.opened(project)
+        with self.db.read() as conn:
+            before = pressed_in(conn, project, _OPERATOR, press, _digest([kind, asked]))
+            return _own(conn, project, kind, before) if before is not None else None
+
     def change_own(
-        self, project: str, kind: str, change: Callable[[list[Own]], Mapping[str, Any] | None], *, press: str, asked: object
+        self,
+        project: str,
+        kind: str,
+        change: Callable[[list[Own]], Mapping[str, Any] | None],
+        *,
+        press: str,
+        asked: object,
+        if_rev: int | None = None,
     ) -> tuple[list[Own], bool]:
         """Say one more thing of a kind of OWN_KINDS. `change` makes it of all that was said before, or refuses, or answers None: that is so
         already. All of it up to this one, and whether nothing was kept. The same press again is answered with all up to the one that it
-        made. Who may: the route asks."""
+        made. `if_rev`: the revision of the view that the change was made of, and `MapMoved` when that is not the newest. Who may: the
+        route asks."""
         if kind not in OWN_KINDS:
             raise ValueError(f"{kind!r} is not of the operator alone")
         self.opened(project)
@@ -400,11 +424,20 @@ class MapStore:
             before = append.pressed(_OPERATOR, press, digest)
             if before is not None:
                 return _own(conn, project, kind, before), True
+            if if_rev is not None and if_rev != append.rev:
+                raise MapMoved
             held = _own(conn, project, kind, append.rev)
             said = change(held)
             if said is None:
                 return held, True
-            append.insert(kind, kind, _OPERATOR, press, digest, _digest(said), compact_json(said), None)
+            quoted = _OWN_QUOTED.get(kind)
+            words = {quoted: said[quoted]} if quoted is not None and said[quoted] is not None else None
+            body = said if words is None else {**said, **dict.fromkeys(words)}
+            append.insert(
+                *(kind, kind, _OPERATOR, press, digest, _digest(said), compact_json(body)),
+                compact_json(words) if words is not None else None,
+            )
+            _index(conn, project, append.rev, kind, kind, body)
             append.finish()
             return [*held, Own(append.rev, append.at, said)], False
 
@@ -653,12 +686,27 @@ def _listed(ids: Collection[str]) -> str:
     return compact_json(wanted)
 
 
+def pressed_in(conn: sqlite3.Connection, project: str, producer: str, press: str, asked: str | None) -> int | None:
+    """The revision that a press made before, or None: it is a new one."""
+    if not FINDING_SUBMISSION_ID_RE.fullmatch(press):
+        raise MapInvalid("press", "is malformed")
+    row = conn.execute(
+        "SELECT rev, asked FROM map_events WHERE project = ? AND producer = ? AND press = ?", (project, producer, press)
+    ).fetchone()
+    if row is None:
+        return None
+    if row["asked"] != asked:
+        raise MapRefused("press_conflict", "this press was used for something else")
+    return cast(int, row["rev"])
+
+
 def _own(conn: sqlite3.Connection, project: str, kind: str, rev: int) -> list[Own]:
     rows = conn.execute(
-        "SELECT rev, observed_at, body FROM map_events WHERE project = ? AND subject = ? AND rev <= ? ORDER BY rev",
+        "SELECT e.rev, e.observed_at, e.body, q.quotes FROM map_events e LEFT JOIN map_quotes q ON q.project = e.project AND q.rev = e.rev"
+        " WHERE e.project = ? AND e.subject = ? AND e.rev <= ? ORDER BY e.rev",
         (project, kind, rev),
     )
-    return [Own(row["rev"], row["observed_at"], json.loads(row["body"])) for row in rows]
+    return [Own(row["rev"], row["observed_at"], {**json.loads(row["body"]), **json.loads(row["quotes"] or "{}")}) for row in rows]
 
 
 def _item(row: sqlite3.Row) -> Item:
@@ -766,6 +814,8 @@ def _index_is_of(conn: sqlite3.Connection, project: str, rev: int) -> None:
 def _index(conn: sqlite3.Connection, project: str, rev: int, subject: str, kind: str, body: Mapping[str, Any]) -> None:
     """Index one event. What it adds follows from the event and those before it, and from nothing else."""
     if kind in _NOT_INDEXED:
+        if kind in _OWN_QUOTED:  # nothing to open, but what its words were made of takes them along
+            _index_cites(conn, project, rev, body["cites"])
         return
     conn.execute("UPDATE map_index SET until = ? WHERE project = ? AND subject = ? AND until IS NULL", (rev, project, subject))
     known = int(body["standing"] != "suggested") if kind == "edge" else None
@@ -773,9 +823,11 @@ def _index(conn: sqlite3.Connection, project: str, rev: int, subject: str, kind:
         "INSERT INTO map_index (project, rev, subject, kind, relation, from_id, to_id, known) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (project, rev, subject, kind, body.get("relation"), body.get("from_id"), body.get("to_id"), known),
     )
-    conn.executemany(
-        "INSERT INTO map_index_cites (project, ref, rev) VALUES (?, ?, ?)", [(project, ref, rev) for ref in _cited(body)]
-    )
+    _index_cites(conn, project, rev, _cited(body))
+
+
+def _index_cites(conn: sqlite3.Connection, project: str, rev: int, refs: Iterable[str]) -> None:
+    conn.executemany("INSERT INTO map_index_cites (project, ref, rev) VALUES (?, ?, ?)", [(project, ref, rev) for ref in refs])
 
 
 def _cited(body: Mapping[str, Any]) -> set[str]:
@@ -833,16 +885,7 @@ class _Append:
 
     def pressed(self, producer: str, press: str, asked: str | None) -> int | None:
         """The revision that this press made before, or None: it is a new one."""
-        if not FINDING_SUBMISSION_ID_RE.fullmatch(press):
-            raise MapInvalid("press", "is malformed")
-        row = self.conn.execute(
-            "SELECT rev, asked FROM map_events WHERE project = ? AND producer = ? AND press = ?", (self.project, producer, press)
-        ).fetchone()
-        if row is None:
-            return None
-        if row["asked"] != asked:
-            raise MapRefused("press_conflict", "this press was used for something else")
-        return cast(int, row["rev"])
+        return pressed_in(self.conn, self.project, producer, press, asked)
 
     def _kept(self, rev: int) -> Kept:
         row = self.conn.execute(f"{_ITEMS} WHERE i.project = ? AND i.rev = ?", (self.project, rev)).fetchone()
