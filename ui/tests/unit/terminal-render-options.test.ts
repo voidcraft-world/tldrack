@@ -26,7 +26,7 @@ import {
     type RenderOptionsStorage,
     type TerminalRenderOptions,
 } from '../../src/engine/terminal/terminal-render-options.ts';
-import { BUNDLED_TERMINAL_FONTS, font_file_name } from '../../src/engine/terminal/terminal-fonts.ts';
+import { BUNDLED_TERMINAL_FONTS, font_file_name, is_proportional_font_installed } from '../../src/engine/terminal/terminal-fonts.ts';
 
 function options(overrides: Partial<TerminalRenderOptions> = {}): TerminalRenderOptions {
     return { ...DEFAULT_RENDER_OPTIONS, ...overrides };
@@ -410,4 +410,25 @@ test('serialize_render_options is canonical: same effective options, same string
     const storage = memory_storage();
     save_render_options(options({ font_size: 20 }), storage);
     assert.equal(serialize_render_options(load_render_options(storage)), a);
+});
+
+test('a proportional font needs a measurable width change and the probe always leaves the page', t => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    t.after(() => {
+        if (original) Object.defineProperty(globalThis, 'document', original);
+        else Reflect.deleteProperty(globalThis, 'document');
+    });
+    const mounted = new Set<object>();
+    const probe = {
+        style: { fontFamily: '' },
+        get offsetWidth() { return this.style.fontFamily.startsWith('"Available"') ? 80 : 100; },
+        remove() { mounted.delete(this); },
+    };
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: {
+        body: { append: (element: object) => mounted.add(element) }, createElement: () => probe,
+    } });
+    assert.equal(is_proportional_font_installed(['Missing']), false);
+    assert.equal(mounted.size, 0);
+    assert.equal(is_proportional_font_installed(['Missing', 'Available']), true);
+    assert.equal(mounted.size, 0);
 });

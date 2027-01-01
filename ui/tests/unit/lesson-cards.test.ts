@@ -11,7 +11,7 @@ import { lesson_record_schema, type LessonRecord, type LessonReflection, type Le
 import { subject_fixes, type FixSubject } from '../../src/findings-page/fix-rows.ts';
 import {
     CARD_STAGES, WAITING_STAGES, ago, at_work, change_of, code_parts, job_of, lesson_cards, next_key, path_steps, press_for_key, presses_of, queue_of, run_card,
-    search_cards, stage_counts, stage_word, type CardPlace, type LessonCard,
+    run_facts, run_meta, search_cards, stage_counts, stage_word, type CardPlace, type LessonCard,
 } from '../../src/findings-page/lesson-cards.ts';
 import { lesson_subject } from '../../src/findings-page/lesson-fixes.ts';
 import { LANDED_WORD } from '../../src/findings-page/problems-view.ts';
@@ -249,4 +249,14 @@ test('what stands in backticks is code, and one that is not closed stays as it w
     assert.deepEqual(said(''), []);
     const now = Date.now() / 1000;
     assert.deepEqual([ago(now), ago(now - 9 * 3600 - 60)], ['just now', '9h ago']);
+});
+
+test('a finished run credits its original lead and separates review friction from failed checks', () => {
+    const context = { lead_name: 'spring-menu', lead_session: 'session', report: 'Done', steps: 2, merges: 1, questions: 0, failed_checks: 0, inferred: true };
+    const run = run_of(1, { context, friction: true });
+    assert.match(run_meta(run), /^LEAD spring-menu · ended /);
+    assert.match(run_meta(run, true), /spring-menu \(from title\)/);
+    assert.equal(run_facts(run), '2 steps · 1 merged PR · Changes requested or made');
+    assert.equal(run_facts({ ...run, context: { ...context, failed_checks: 1 } }), '2 steps · 1 merged PR · 1 failed check');
+    assert.equal(run_facts(run_of(1, { context: undefined })), '');
 });

@@ -472,6 +472,8 @@ import {
     FETCH_STEPS,
     delete_branch,
     fetch_branches,
+    forget_archived,
+    restore_branch,
     has_active_harbor_job,
     prune_worktrees,
     remove_landed_worktree,
@@ -479,7 +481,7 @@ import {
     start_brief,
     start_fetch,
 } from '../../src/agent-rack/worktree-client.ts';
-import type { BranchRow, HarborState } from '../../src/agent-rack/worktree-client.ts';
+import type { BranchRow, FetchImpl, HarborState } from '../../src/agent-rack/worktree-client.ts';
 
 function branch_row(name: string, extra: Partial<BranchRow> = {}): BranchRow {
     return {
@@ -1056,6 +1058,7 @@ test('clean_up_worktree posts to /cleanup; 202 is success and a refusal reaches 
 import {
     base_url_for,
     create_worktree as create_in,
+    auto_cleanup_preview,
     fetch_worktree_repos,
     merge_worktree_states,
     parse_create_request as parse_create,
@@ -1159,4 +1162,27 @@ test('repo_for_directory: the served repository holding a launch directory, long
     assert.equal(repo_for_directory(`${home}/code/github/tldrack/ui`, repos)?.key, 'tldrack-1a2b3c4d');
     assert.equal(repo_for_directory(`${home}/code/github/other`, repos), null);
     assert.equal(repo_for_directory(`${home}/code/github/tldrack`, undefined), null);
+});
+
+test('a lost connection never reports an empty repository list or an empty cleanup preview', async () => {
+    const offline = async (): Promise<Response> => { throw new Error('connection refused'); };
+    assert.equal(await fetch_worktree_repos(p => p, offline), null);
+    assert.equal(await auto_cleanup_preview(p => p, offline, false), null);
+    const invalid = async () => new Response('broken');
+    assert.equal(await auto_cleanup_preview(p => p, invalid, false), null);
+});
+
+test('restoring names the branch, forgetting also pins the displayed revision and surfaces a refusal', async () => {
+    const sent: unknown[] = [];
+    const request: FetchImpl = async (input, init) => {
+        sent.push([String(input), JSON.parse(String(init?.body))]);
+        return sent.length === 1 ? Response.json({}) : Response.json({ error: 'the tip moved' }, { status: 409 });
+    };
+    const sha = 'a'.repeat(40);
+    assert.equal((await restore_branch(p => p, 'topic', request)).ok, true);
+    assert.deepEqual(await forget_archived(p => p, 'topic', sha, request), { ok: false, status: 409, error: 'the tip moved' });
+    assert.deepEqual(sent, [
+        ['/plugin/worktree/restore-branch', { branch: 'topic' }],
+        ['/plugin/worktree/forget-archived', { branch: 'topic', sha }],
+    ]);
 });
