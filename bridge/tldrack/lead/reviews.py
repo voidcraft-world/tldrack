@@ -17,14 +17,17 @@ ONE WAY TO A CALL, in this order, and each part stops the rest:
    early rework cannot use up the final review's. A chosen step the plan calls done or dropped waits for nothing.
 4. `send_review` collects the evidence and hands it to `ReviewService.start_for_run`. The audit is made and tied to the row
    in one transaction. The service then runs its own launch check, as for a press, and writes `sent` only if the run is
-   still open, not held and inside the wait (`_may_send`). There is no second dispatcher.
+   still open, not held and inside the wait (`_may_send`). That launch is the only one: an automatic review goes through it too.
 
 WHAT COUNTS AS USED: a row still `reserved`, and one whose own audit was sent or may yet be. An audit that ended unsent
-gives its call back. A report that was already there, from a press, costs the run nothing (`own` 0).
+gives its call back. A report that was already there, which somebody else asked for, costs the run nothing (`own` 0).
 
 A RESTART sends nothing. `ReviewStore.recover` ends the audits first. A row with an audit then reads as that audit does:
 `interrupted`, and sent when it was, so its call stays used although nobody knows what it cost. A row with none was never
 sent, because no audit is made without its row: `recover` ends it as `interrupted`.
+
+A WORKER'S PULL REQUEST is reviewed once. Where the operator chose its step, that review is the one, and the automatic one waits
+for it or stands back (`covers`, asked by `auto_reviews.py`).
 
 A REVIEW NEVER STARTS ANOTHER. No route, no CLI verb and no hook reaches `reserve_review`; the callbacks are called by the
 bridge for a worker's step or a run's end. The reviewer is neither: it has no pane, no lineage and no tool.
@@ -436,6 +439,40 @@ class LeadReviews:
         now = self._clock()
         summaries = [row.wire(now) for row in shown[: 2 * LEAD_REVIEWS_MAX]]
         return {"choice": approval["choice"], "calls_used": sum(row.uses_call for row in rows), "summaries": summaries}
+
+    # ── For the automatic reviews ──
+
+    def worker_of(self, group: str, branch: str) -> str | None:
+        """The lineage of the worker on `branch` in a task group of a run, or None: no run's, or no worker was seen yet."""
+        sql = (
+            "SELECT s.worker_lineage FROM lead_steps s JOIN lead_runs r ON r.id = s.run_id"
+            " WHERE r.group_id = ? AND s.branch = ? AND s.worker_lineage IS NOT NULL ORDER BY s.rowid DESC LIMIT 1"
+        )
+        with self._db.read() as conn:
+            row = conn.execute(sql, (group, branch)).fetchone()
+        return row["worker_lineage"] if row is not None else None
+
+    def covers(self, lineage: str) -> str | None:
+        """What the chosen step of this worker means for its pull request: `reviewed` once a review of that step was sent or
+        brought a report, `waits` while one may still come. None: no such step was chosen, or its review could not run."""
+        with self._db.read() as conn:
+            sql = "SELECT run_id, step_id FROM lead_steps WHERE worker_lineage = ? ORDER BY rowid DESC"
+            steps = [(row["run_id"], row["step_id"]) for row in conn.execute(sql, (lineage,))]
+        said = None
+        for run_id, step_id in steps:
+            run, step = self._runs.run(run_id), self._runs.step(run_id, step_id)
+            target = self.chosen(run, step)
+            if target is None:
+                continue
+            with self._db.read() as conn:
+                conn.execute("BEGIN")  # one view of the file: a row and its audit
+                rows = [row for row in _rows(conn, run_id) if row.target == target]
+            if any(row.review is not None and (row.review.sent_at is not None or row.review.counts is not None) for row in rows):
+                return "reviewed"
+            over = run["state"] != "open" or step["state"] in ("closed", "abandoned")
+            if any(row.uses_call for row in rows) or not (rows or over):
+                said = "waits"
+        return said
 
     def recover(self) -> int:
         """For a starting bridge, after `ReviewStore.recover`: end every reservation that never got its audit (module note,

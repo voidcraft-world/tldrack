@@ -14,8 +14,8 @@ attempt can never land on the new one.
 
 NOTHING IS SENT TWICE. A target with an audit answers a second `reserve` with its newest one. `send` commits before the
 reviewer is started, so a bridge that stops in between leaves an attempt that may have been charged and says so, never
-one that was charged and looks unsent. `recover` closes what a stopped bridge left as `interrupted`. It starts nothing:
-only the operator asks for another attempt.
+one that was charged and looks unsent. `recover` closes what a stopped bridge left as `interrupted`. It starts nothing.
+Who may ask for another attempt: owned by `review_service.py` — see the note there.
 
 ROOM IS TAKEN AT THE START. `reserve` counts the largest report and status an attempt can end with, and refuses (`full`)
 before anything is sent. An attempt that is over gives back what it did not use. So a cancel, an end, a save and a
@@ -60,8 +60,8 @@ from tldrack.shared_memory import AUTHOR_NAME_MAX
 # ── The twin of schemas/src/reviews.ts ────────────────────────────────────────────────────────────────────────────
 # Bounds, patterns, states and reasons: owned by schemas/src/reviews.ts — see the notes there.
 
-REVIEW_STORE_MAX = 2000
-REVIEW_STORE_MAX_BYTES = 64 * 1024 * 1024
+REVIEW_STORE_MAX = 10_000
+REVIEW_STORE_MAX_BYTES = 512 * 1024 * 1024
 
 REVIEW_STATES = ("reserved", "running", "complete", "incomplete")
 #: Whether anything had been sent by then.
@@ -354,9 +354,10 @@ class ReviewStore:
             return self._create(conn, before.target, before.label, model, before=before)
 
     def claim(self, target: Mapping[str, str], *, label: str, model: str, bind: Bind) -> ReviewWrite:
-        """The audit a LEAD run gets for `target`, tied to the run by `bind` in the same transaction, so no attempt is ever
-        there without the call that was reserved for it. An attempt that is alive, or one of this model that has a report,
-        is that audit and costs nothing. Any other one is history, and this makes the next."""
+        """The audit that a LEAD run or an automatic review gets for `target`, tied to its row by `bind` in the same
+        transaction, so no attempt is ever there without what it was made for. An attempt that is alive, or one of this model
+        that has a report, is that audit and costs nothing. Any other one is history, and this makes the next: a caller that
+        may not follow one raises in `bind`."""
         wanted = _checked_request(target, label, model)
         with self.db.write() as conn:
             newest = _newest(conn, wanted)
@@ -367,15 +368,15 @@ class ReviewStore:
             bind(conn, write.review.id, True)
             return write
 
-    def pin(self, audit_id: str, evidence_digest: str) -> ReviewWrite:
-        """The evidence is captured: name it, once."""
+    def pin(self, audit_id: str, evidence_digest: str, *, pull: str | None = None) -> ReviewWrite:
+        """The evidence is captured: name it, once. `pull` is the link of the pull request it is of (`pull_of`)."""
         _need(REVIEW_DIGEST_RE.fullmatch(evidence_digest) is not None, "evidence is named by its sha256 digest")
         with self.db.write() as conn:
             audit = _known(conn, audit_id)
             if audit.over:
                 return ReviewWrite(audit, changed=False)
             _need(audit.evidence_digest is None, "this attempt's evidence is already pinned")
-            return _update(conn, audit, evidence_digest=evidence_digest)
+            return _update(conn, audit, evidence_digest=evidence_digest, **({"pull": pull} if pull is not None else {}))
 
     def send(self, audit_id: str, *, allowed: Allowed = _always) -> ReviewWrite:
         """The reviewer is about to be started. Start it only on `changed: True`: anything else is an attempt that was
@@ -437,6 +438,13 @@ class ReviewStore:
     def status(self, audit_id: str) -> ReviewStatus | None:
         with self.db.read() as conn:
             return find_audit(conn, audit_id)
+
+    def pull_of(self, audit_id: str) -> str | None:
+        """The link of the pull request an audit is of, None for any other and for one from before it was kept. No part of the
+        wire's status: a page has the target, and the finding has this."""
+        with self.db.read() as conn:
+            row = conn.execute("SELECT pull FROM review_audits WHERE id = ?", (audit_id,)).fetchone()
+        return row["pull"] if row is not None else None
 
     def latest(self, target: Mapping[str, str]) -> ReviewStatus | None:
         """The newest attempt at this exact target: what an offer names."""

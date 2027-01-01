@@ -943,3 +943,46 @@ def test_the_final_review_reads_what_the_chosen_steps_review_said(steps):
     assert ended["final_review"]["state"] == "finished" and len(steps.launches) == 2
     assert f"of {head}, before this one." in evidence(steps.packets[1], "artifact")["The review of step S1"]
     assert steps.reviews.view(steps.service.runs.run(run_id))["calls_used"] == 2
+
+
+# ── For the automatic reviews ────────────────────────────────────────────────
+
+
+def lineage_of(steps, run_id: str, step: str = "S1") -> str:
+    return steps.service.runs.step(run_id, step)["worker_lineage"]
+
+
+def test_a_chosen_steps_worker_is_covered_by_its_review(steps):
+    """Its pull request waits for that one, which is then the review of it (`auto_reviews.py`)."""
+    lead, run_id = steps.chosen()
+    worker = steps.spawned(lead, run_id)
+    covers = steps.service.reviews.covers
+    assert covers(lineage_of(steps, run_id)) == "waits"
+    steps.ready(run_id, worker, steps.commit(run_id))
+    steps.settle()
+    assert covers(lineage_of(steps, run_id)) == "reviewed"
+    assert covers("b0b0b0b0-0000-4000-8000-00000000000b") is None, "nobody of a run"
+
+
+def test_a_step_nobody_chose_is_not_covered(steps):
+    lead, run_id = steps.chosen(steps=["1.3"])
+    steps.spawned(lead, run_id)
+    assert steps.service.reviews.covers(lineage_of(steps, run_id)) is None
+
+
+def test_a_step_that_closed_with_no_review_is_not_waited_for(steps):
+    lead, run_id = steps.chosen()
+    steps.spawned(lead, run_id)
+    lineage = lineage_of(steps, run_id)
+    with steps.service.runs.db.write() as conn:
+        conn.execute("UPDATE lead_steps SET state = 'closed' WHERE run_id = ?", (run_id,))
+    assert steps.service.reviews.covers(lineage) is None
+
+
+def test_the_worker_of_a_group_is_known_by_its_branch(steps):
+    lead, run_id = steps.chosen()
+    steps.spawned(lead, run_id)
+    group, branch = steps.service.runs.run(run_id)["group_id"], steps.branch(run_id)
+    worker_of = steps.service.reviews.worker_of
+    assert group and worker_of(group, branch) == lineage_of(steps, run_id)
+    assert worker_of(group, "another") is None and worker_of("another", branch) is None

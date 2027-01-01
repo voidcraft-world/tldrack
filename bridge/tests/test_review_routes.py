@@ -16,6 +16,7 @@ import threading
 import time
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -29,11 +30,11 @@ from tldrack import main as main_module
 from tldrack import review_service, transcript
 from tldrack.claude_cli import PlanLedger
 from tldrack.decision_secret import SECRET_HEADER
-from tldrack.features import ADVERSARIAL_REVIEW, SHARED_MEMORY
+from tldrack.features import ADVERSARIAL_REVIEW, AUTO_REVIEWS, SHARED_MEMORY
 from tldrack.findings import FindingStore
 from tldrack.review_service import UNAVAILABLE, ReviewService, finding_submission
 from tldrack.review_store import NoReportEnd, ReviewStore
-from tldrack.review_wire import REVIEW_BODY_MAX_BYTES, REVIEWS_ACTION_ROUTE
+from tldrack.review_wire import REVIEW_BODY_MAX_BYTES, REVIEWS_ACTION_ROUTE, REVIEWS_AUTO_ROUTE, AutoView
 from tldrack.profiles import SHED_ENV, Profile, ProfileRegistry
 from tldrack.review_login import login_path, write_login
 from tldrack.reviewer import ReviewLogin, ReviewRun, ReviewSetup
@@ -51,6 +52,7 @@ READS = (
     "/reviews/capability",
     f"/reviews/offer?lineage={A}",
     f"/reviews/status?id={MISSING}",
+    REVIEWS_AUTO_ROUTE,
 )
 WAIT = 20.0
 
@@ -341,6 +343,99 @@ def test_with_the_switch_off_or_no_login_a_branch_is_not_sent(real: Reviews, on:
     status, reply = real.act(action="start", target=offer["branch"]["target"], model="opus")
     assert (status, reply["code"], reply["reason"]) == (503, "unavailable", reason)
     assert real.launches == [] and real.rows(*AUDITS) == []
+
+
+# ── Automatic reviews ─────────────────────────────────────────────────────────────────────────────────────────
+
+AUTO = json.loads((Path(__file__).resolve().parents[2] / "schemas/tests/fixtures/reviews-auto.json").read_text(encoding="utf-8"))
+
+
+def features(reviews: Reviews, **said: bool) -> None:
+    assert reviews.rack.call("POST", "/features", {"set": said}, headers=OPERATOR)[0].status == 200
+
+
+def auto_view(reviews: Reviews) -> dict:
+    status, view = reviews.ask("GET", REVIEWS_AUTO_ROUTE)
+    assert status == 200 and set(view) == set(AutoView.__annotations__)
+    return view
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_the_limit_of_a_day_is_the_operators_with_reviews_on_or_off(reviews: Reviews, on: bool) -> None:
+    features(reviews, **{ADVERSARIAL_REVIEW: on})
+    assert auto_view(reviews)["limit"] == 40
+    for case in AUTO["limits"]:
+        reply = reviews.act(headers={"Origin": PAGE} if "as" in case else None, **case["request"])
+        # Whose words a refusal has is the guard's business: a page reads its code.
+        assert (reply[0], {**reply[1], "error": None}) == (case["status"], {"error": None, **case["reply"]} | {"error": None}), (
+            case["note"]
+        )
+    kept = [case["reply"]["limit"] for case in AUTO["limits"] if case["status"] == 200][-1]
+    for case in AUTO["invalid_limits"]:
+        status, reply = reviews.act(**case["request"])
+        assert (status, reply["code"]) == (400, "invalid"), case["why"]
+    assert auto_view(reviews)["limit"] == kept
+
+
+def test_the_view_answers_off_and_has_the_moment_it_went_on(reviews: Reviews) -> None:
+    features(reviews, **{ADVERSARIAL_REVIEW: False, SHARED_MEMORY: False})
+    view = auto_view(reviews)
+    assert (view["on"], view["since"], view["waits"]) == (False, None, "off")
+    assert view["needs"] == [ADVERSARIAL_REVIEW, SHARED_MEMORY]
+    before = time.time()
+    features(reviews, **{ADVERSARIAL_REVIEW: True, SHARED_MEMORY: True, AUTO_REVIEWS: True})
+    view = auto_view(reviews)
+    assert view["on"] and view["needs"] == [] and before <= view["since"] <= time.time()
+    reviews.open()  # the next bridge, which is not a switch
+    main_module.open_reviews(reviews.service, None, reviews.rack.handler.auto_reviews)
+    assert auto_view(reviews)["since"] == view["since"]
+    features(reviews, **{AUTO_REVIEWS: False})
+    assert auto_view(reviews)["since"] is None
+
+
+def test_the_view_takes_no_query_and_answers_no_other_page(reviews: Reviews) -> None:
+    assert reviews.ask("GET", f"{REVIEWS_AUTO_ROUTE}?id={MISSING}")[1]["code"] == "invalid"
+    assert reviews.ask("GET", REVIEWS_AUTO_ROUTE, headers=EVIL)[0] == 403
+
+
+def test_a_pull_request_a_session_opens_is_reviewed_with_no_press(reviews: Reviews) -> None:
+    """The whole way, from the hook: a `gh pr create`, a look, one launch. Its defect is a finding that has the link."""
+    features(reviews, **{ADVERSARIAL_REVIEW: True, SHARED_MEMORY: True, AUTO_REVIEWS: True})
+    auto = reviews.rack.handler.auto_reviews
+    agent = reviews.turn()
+    head = git(reviews.repo, "rev-parse", "HEAD")
+    git(reviews.repo, "remote", "add", "origin", f"https://github.com/{SLUG}.git")
+    git(reviews.repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
+    github = GitHub()
+    opened = datetime.now(timezone.utc) + timedelta(seconds=1)
+    github.has(12, head, state="OPEN", createdAt=opened.isoformat().replace("+00:00", "Z"), headRefName="fix/label")
+    auto.pulls.gh = github
+    assert auto._thread is None, "only a bridge that serves starts it"
+    reviews.hook("PreToolUse", agent, tool_name="Bash", tool_input={"command": "ls"}, agent_id="a1")
+    assert not auto._arms
+    reviews.hook("PreToolUse", agent, tool_name="Bash", tool_input={"command": "gh pr create --fill"}, agent_id="a1")
+    assert [arm.session for arm in auto._arms] == [NAME], "a subagent's is its session's"
+    created(agent, 12)
+    auto.tick()
+    row = auto_view(reviews)["recent"][0]
+    assert (row["number"], row["repo"], row["state"]) == (12, SLUG, "sent")
+    done = reviews.ended(row["review"]["id"])
+    assert (done["state"], done["target"]["revision"], done["model"]) == ("complete", head, "opus") and len(reviews.launches) == 1
+    (found,) = reviews.findings()
+    assert found["pull"] == f"https://github.com/{SLUG}/pull/12"
+    day = auto_view(reviews)["today"]
+    assert (day["reviews"], day["bugs"], day["unknown"]) == (1, 1, 0)
+
+
+def test_a_bug_that_is_saved_later_has_its_pull_request_too(reviews: Reviews) -> None:
+    _, _, offer = on_a_pull_request(reviews)
+    reviews.shared_memory(False)
+    done = reviews.ended(reviews.start(offer["pulls"][0]["target"])["id"])
+    assert done["saves"][0]["state"] == "unsaved"
+    reviews.shared_memory(True)
+    reviews.open()
+    assert reviews.act(action="retry_save", id=done["id"])[0] == 200
+    assert reviews.findings()[0]["pull"] == f"https://github.com/{SLUG}/pull/12"
 
 
 # ── Codex ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -743,7 +838,7 @@ def test_off_every_route_refuses_before_any_work_and_what_is_stored_stays(review
     reviews.setup = touched
     refused = {"ok": False, "code": "unavailable", "error": UNAVAILABLE["off"], "reason": "off"}
     for path in READS:
-        if path != "/reviews/capability":
+        if path not in ("/reviews/capability", REVIEWS_AUTO_ROUTE):  # both say that it is off, and the second what was done
             assert reviews.ask("GET", path) == (503, refused), path
     for body in ({"action": "start", "target": target}, {"action": "rerun", "id": audit}, {"action": "retry_save", "id": audit}):
         assert reviews.act(model="opus", **body) == (503, refused)
@@ -1134,9 +1229,9 @@ def test_an_attempt_that_cannot_be_handed_over_is_ended(reviews: Reviews, monkey
 def test_a_cancel_that_lands_before_the_evidence_is_named_starts_nothing(reviews: Reviews, monkeypatch) -> None:
     real = ReviewStore.pin
 
-    def pin(self, audit_id, digest):
+    def pin(self, audit_id, digest, **more):
         self.cancel(audit_id)
-        return real(self, audit_id, digest)
+        return real(self, audit_id, digest, **more)
 
     monkeypatch.setattr(ReviewStore, "pin", pin)
     reviews.turn()

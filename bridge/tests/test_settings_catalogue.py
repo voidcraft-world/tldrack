@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from settings_fakes import Shelf
+from tldrack.auto_reviews import AutoReviewStore
 from tldrack.features import ACTS, PLUGIN_NOTES, SENDS, SPENDS, FeatureSwitches, enable_key
+from tldrack.rack_db import RackDb
 from tldrack.settings_catalogue import (
     REPORT_BROWSERS_MAX,
     REPORT_SECONDS,
@@ -16,6 +20,7 @@ from tldrack.settings_catalogue import (
     SETTING_TITLE_MAX,
     BrowserReports,
     SettingOffers,
+    auto_review_limit_settings,
     feature_settings,
     in_tab_order,
     plain_line,
@@ -138,3 +143,12 @@ def test_a_typo_names_the_nearest_key_and_never_breaks_the_line():
 def test_a_plain_line_has_nothing_that_is_not_drawn():
     assert plain_line("a\u200b\u202eb\x00\x1b[1m\tc\u2029d", 40) == "ab[1m c d"
     assert plain_line("abcdef", 4) == "abc…"
+
+
+def test_fewer_automatic_reviews_cost_nothing_and_more_do(tmp_path):
+    store = AutoReviewStore(RackDb(tmp_path / "rack.sqlite"))
+    (entry,) = auto_review_limit_settings(SimpleNamespace(store=store, set_limit=store.set_limit))
+    assert (entry.value, entry.default, entry.minimum, entry.maximum) == (40, 40, 1, 200)
+    assert entry.marks_for(39) == () and set(entry.marks_for(41)) == {"spends", "sends"}
+    entry.apply(25, {})
+    assert store.limit() == 25

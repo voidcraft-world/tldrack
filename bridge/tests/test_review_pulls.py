@@ -13,9 +13,10 @@ from test_review_evidence import A, B, BASE, TOKEN, Agent, Rack, git, omitted, r
 from tldrack import review_evidence as evidence
 from tldrack.lead.merge import run_gh
 from tldrack.review_evidence import EvidenceRefused, packet_issue
-from tldrack.review_pulls import REVIEW_PULLS_MAX, PullReviews, pull_of
+from tldrack.review_pulls import REVIEW_PULLS_MAX, PullReviews, PullUnread, pull_of
 
 SLUG = "tide-tools/board"
+CHANGE = {"src/rename.ts": BASE.replace("line 20\n", "line twenty\n")}
 GREEN = {"name": "unit", "workflowName": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}
 GREEN |= {"startedAt": "2026-12-01T10:00:00Z", "completedAt": "2026-12-01T10:02:05Z"}
 RED = {**GREEN, "name": "lint", "conclusion": "FAILURE"}
@@ -388,3 +389,63 @@ def test_an_answer_that_is_no_pull_request_is_none(change: dict) -> None:
 def test_the_runner_of_the_bridge_takes_a_time_limit() -> None:
     """`PullReviews` calls it with two arguments."""
     assert Path(run_gh.__code__.co_filename).name == "merge.py" and run_gh.__code__.co_varnames[:2] == ("argv", "timeout")
+
+
+# ── For the bridge ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_one_the_bridge_knows_for_a_sessions_is_offered_as_its_own(rack: Rack, github: GitHub, pulls: PullReviews) -> None:  # noqa: F811
+    """A worker's that `lead ready` opened, or the PR button: the conversation has no word of it."""
+    github.has(12, branch(rack, "fix/label", CHANGE), state="OPEN")
+    rack.agent().ask("Renaming a session must keep its label.")
+    assert offered(pulls) == {}
+    pulls.known = lambda row: [f"https://github.com/{SLUG}/pull/12", "https://github.com/tide-tools/other/pull/13"]
+    (pull,) = offered(pulls)["pulls"]
+    assert (pull["number"], pull["made"]) == (12, True)
+    assert pulls.collect(pull["target"]).packet["target"] == pull["target"]
+
+
+def test_the_bridge_pins_one_the_conversation_never_names(rack: Rack, github: GitHub, pulls: PullReviews) -> None:  # noqa: F811
+    head = branch(rack, "fix/label", CHANGE)
+    opened = {"createdAt": "2026-12-01T10:00:00Z", "isDraft": True, "headRefName": "fix/label"}
+    github.has(12, head, state="OPEN", changedFiles=2, **opened)
+    rack.agent().ask("Renaming a session must keep its label.")
+    pull = pulls.look(SLUG, 12)
+    assert (pull.opened_at, pull.draft, pull.branch) == (1796119200.0, True, "fix/label")
+    pinned = pulls.pin(A, SLUG.upper(), pull)
+    assert pinned.packet["target"]["revision"] == head and packet_issue(pinned.packet) is None
+    assert (pinned.pull, pinned.files, pinned.whole) == (f"https://github.com/{SLUG}/pull/12", ("src/rename.ts",), False)
+    with pytest.raises(PullUnread, match="place"):
+        pulls.pin(A, "tide-tools/other", pull)
+    with pytest.raises(PullUnread, match="github"):
+        pulls.look(SLUG, 13)
+
+
+@pytest.mark.parametrize("command", ["gh pr create --fill", f"gh -R {SLUG} pr create --fill", "cd web && gh pr create -t x"])
+def test_what_a_conversation_opened_is_told_from_what_it_met(rack: Rack, pulls: PullReviews, command: str) -> None:  # noqa: F811
+    agent = rack.agent()
+    agent.ask("Renaming a session must keep its label.")
+    agent.call("Bash", {"command": command}, f"https://github.com/{SLUG}/pull/12")
+    agent.call("Bash", {"command": "gh pr view 11"}, f"https://github.com/{SLUG}/pull/11")
+    link(agent, 11)
+    link(agent, 12)
+    opened = pulls.opened(A)
+    assert (opened.slug, opened.made, opened.linked) == (SLUG, {12}, {11, 12})
+
+
+@pytest.mark.parametrize(
+    ("checks", "has"), [([WAITING], True), ([WAITING, SKIPPED], True), ([WAITING, GREEN], False), ([], True)]
+)
+def test_the_sessions_own_runs_are_the_proof_while_no_check_has_ended(
+    rack: Rack,  # noqa: F811
+    github: GitHub,
+    pulls: PullReviews,
+    checks: list,
+    has: bool,
+) -> None:
+    github.has(12, branch(rack, "fix/label", CHANGE), state="OPEN", statusCheckRollup=checks)
+    agent = rack.agent()
+    agent.ask("Renaming a session must keep its label.")
+    agent.call("Bash", {"command": "pytest -q tests"}, "9 passed in 0.10s", {"stdout": "9 passed in 0.10s"})
+    pinned = pulls.pin(A, SLUG, pulls.look(SLUG, 12))
+    assert any("9 passed" in text for text in texts(pinned, "test_result").values()) is has
