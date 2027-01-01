@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import fixture from '../../../schemas/tests/fixtures/map-trial.json' with { type: 'json' };
 import { MAP_PAGE } from '../../src/config/pages.ts';
 import { UI_TIMEOUT_MS, open_page, origin_repository, set_feature, start_rack, stop_rack } from './harness.ts';
 
 before(() => start_rack({ reviewer: 'double' }));
 after(() => stop_rack());
 
-test('consent and withdrawal stay local to the project, on a keyboard and by touch', async () => {
+test('consent and withdrawal stay local to the project, on a keyboard and by touch', async (t) => {
     origin_repository();
     await set_feature('project_map', true);
     const page = await open_page(MAP_PAGE, 'phone');
@@ -72,4 +73,40 @@ test('consent and withdrawal stay local to the project, on a keyboard and by tou
     assert.equal(await pilot.getByRole('switch', { checked: true }).count(), 0);
     assert.equal(sent.filter((op) => op === 'begin_trial').length, 1);
     assert.equal(sent.filter((op) => op === 'sample_followup').length, 1);
+
+    await t.test('the ordinary close fits at 390 pixels without revealing the answer', async () => {
+        await open.tap();
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.route('**/map', async (route) => {
+            const { op, project } = route.request().postDataJSON();
+            const note = new Map([
+                ['trial', 'What is kept so far'],
+                ['trial_batch', 'A question was answered since'],
+                ['pilot_summary', 'No measured outcomes'],
+            ]).get(op);
+            if (!note) return route.continue();
+            const { reply } = fixture.exchange.find((item) => item.note === note)!;
+            await route.fulfill({ json: { ...reply, project: { id: project, label: 'Paper boats' } } });
+        });
+        await open.tap();
+        await pilot.getByText('Check evidence', { exact: true }).tap();
+        await pilot.getByText('Manual feedback', { exact: true }).tap();
+        const cases = pilot.getByLabel('Case and view');
+        await cases.selectOption({ index: 2 });
+        await pilot.getByText(/Read the ordinary close in the rack for R0101-ab12 · S12/).waitFor();
+        await pilot.getByText('decision-000000000003', { exact: true }).waitFor();
+        assert.ok(
+            await cases.evaluate((select: HTMLSelectElement) => {
+                const canvas = document.createElement('canvas').getContext('2d')!;
+                canvas.font = getComputedStyle(select).font;
+                return Array.from(select.options).every((option) => canvas.measureText(option.text).width + 40 <= select.clientWidth);
+            })
+        );
+        assert.ok(await pilot.evaluate((el) => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth));
+        assert.doesNotMatch(await pilot.innerText(), /decided|contradicted|rating|outcome|check case/i);
+        await pilot.getByText('Open the evidence after deciding').tap();
+        await pilot.getByText(/Check case ·/).waitFor();
+        await cases.selectOption({ index: 0 });
+        assert.equal(await pilot.getByText(/Check case ·/).count(), 0);
+    });
 });

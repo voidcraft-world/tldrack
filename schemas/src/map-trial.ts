@@ -19,7 +19,7 @@
 import { z } from 'zod';
 
 import { finding_submission_id_schema } from './finding-parts.ts';
-import { MAP_REV_MAX, map_coverage_schema, map_project_id_schema, map_project_schema, map_record_id_schema } from './project-map.ts';
+import { MAP_REV_MAX, MAP_RUN_RE, MAP_STEP_RE, map_coverage_schema, map_project_id_schema, map_project_schema, map_record_id_schema } from './project-map.ts';
 
 /** How a case is read: the ordinary close of the work, the card of its result, or the project's return view. */
 export const MAP_TRIAL_VIEWS = ['close', 'card', 'return'] as const;
@@ -134,6 +134,20 @@ export const map_trial_case_schema = z
   .refine(({ counts, missing, same_as }) => counts === (missing.length === 0 && same_as === null), { path: ['counts'], message: 'when nothing is missing and it is no repeat' });
 export type MapTrialCase = z.infer<typeof map_trial_case_schema>;
 
+/** Resolved from visible sources for this reply only. A missing place says nothing about the decision. */
+const label = map_project_schema.shape.label.nullable();
+export const map_trial_place_schema = z.strictObject({
+  run: z.string().regex(MAP_RUN_RE).nullable(),
+  title: label,
+  step: z.string().regex(MAP_STEP_RE).nullable(),
+  name: label,
+  session: label,
+  at: count_schema,
+}).refine(({ run, title, step, name, session }) =>
+  (step === null) === (name === null) && (run !== null || (!title && !step && !!session)));
+const places_schema = z.record(map_record_id_schema, map_trial_place_schema);
+export type MapTrialPlace = z.infer<typeof map_trial_place_schema>;
+
 /**
  * What finished work the project has at `rev`. `gap`: some of its history is missing. `workers`: those behind what counts, and all there are.
  * `reading`: which case is read in which view, in that order. It is empty until there is a batch.
@@ -162,6 +176,7 @@ export type MapTrialKept = z.infer<typeof map_trial_kept_schema>;
 /** 200 for `trial`. `rules` null: none is on. `begun`: how often one was, which outlives each. `replies_since` null: later replies are not looked at. */
 export const map_trial_reply_schema = z
   .strictObject({
+    places: places_schema,
     project: map_project_schema,
     begun: count_schema,
     began_rev: count_schema.nullable(),
@@ -184,6 +199,7 @@ export type MapTrialReply = z.infer<typeof map_trial_reply_schema>;
 /** 200 for `begin_trial` and `trial_batch`. `later`: what became of the records of the batch since. Show it beside every verdict. */
 export const map_trial_batch_reply_schema = z
   .strictObject({
+    places: places_schema,
     project: map_project_schema,
     begun: least_one_schema,
     began_rev: count_schema,

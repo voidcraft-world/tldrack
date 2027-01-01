@@ -556,6 +556,7 @@ describe('the Python twins', () => {
       Lack: inventory.missing.element,
       Workers: inventory.workers,
       Case: map_trial.map_trial_case_schema,
+      Place: map_trial.map_trial_place_schema,
       Turn: inventory.reading.element,
       Inventory: map_trial.map_trial_inventory_schema,
       Since: map_trial.map_trial_batch_reply_schema.shape.later.element,

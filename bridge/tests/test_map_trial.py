@@ -15,9 +15,9 @@ from test_map_run_sources import ANSWERED_FROM, MERGED, PR, WORKER
 from test_map_store import OPERATOR, SESSION, edge, idea, pin, read, refusal, result, source
 
 from tldrack.lead.runs import LeadRuns
-from tldrack.project_map import trial, wire
+from tldrack.project_map import trial, trial_routes, wire
 from tldrack.project_map.access import Caller
-from tldrack.project_map.cards import Work, save_card
+from tldrack.project_map.cards import Work, card_id, save_card
 from tldrack.project_map.ops import MapCall
 from tldrack.project_map.run_sources import record_id
 from tldrack.project_map.store import MapStore
@@ -113,6 +113,25 @@ def test_one_busy_night_is_a_batch_and_its_inventory_says_which_proof_makes_it_o
     assert not any(word in json.dumps(answer) for word in ("shelf", "Which way", "short one", "wt-other", OTHER, "/pull/"))
 
 
+def test_places_are_resolved_on_an_old_draw_and_only_while_its_work_is_visible(world):
+    world.night()
+    fixed = world.begin()["inventory"]
+    reply = trial_routes._trial(world.restarted(), {"op": "trial", "project": world.project})
+    assert reply["batch"] == fixed
+    places = reply["places"]
+    assert places.keys() == {row["case"] for row in fixed["reading"]}
+    assert {here["step"] for here in places.values()} == {"S10", "S20", "S30", "S9"}
+    assert all(here["run"] == world.run_id and here["title"] == "Fold the boats" for here in places.values())
+    assert {here["name"] for here in places.values()} == {"Look into 1", "Look into 2", "Look into 3", "Tidy the shelf"}
+    assert not any(word in json.dumps(places) for word in ("Which way", "short one", "Found", "answered", "waiting", "/pull/"))
+    assert trial_routes._trial_batch(world.call(), {"op": "trial_batch", "project": world.project})["places"] == places
+
+    world.give_run_to(KITES)
+    moved = trial_routes._trial_batch(world.call(), {"op": "trial_batch", "project": world.project})
+    assert moved["inventory"] == fixed and moved["places"] == {}
+    assert trial.pilot_of(world.map.store, world.project).batch == fixed
+
+
 def test_each_case_is_read_once_and_each_view_has_as_many(world):
     for number in range(1, 6):
         world.case(number)
@@ -140,7 +159,15 @@ def test_an_idea_of_the_operator_is_a_choice_and_an_ordinary_turn_can_be_the_qui
     turn = source(project, {"kind": "turn", "conversation": WORKER, "turn": "msg_1"})
     card = {"standing": "settled", "how": "Folded ten.", "next": None}
     said = {"proof": {"kind": "claim", "pr": None}}
-    tidy = result("It is tidy", turn["id"], file["id"], id="result-000000000002", card=card, **said)
+    tidy = result(
+        "It is tidy",
+        turn["id"],
+        file["id"],
+        id=card_id(project, RunningTurn(WORKER, "msg_1")),
+        card=card,
+        actor=SESSION,
+        **said,
+    )
     only_said = result("Only said", file["id"], id="result-000000000003", **said)
     world.say(read("source", file), read("source", turn), read("result", tidy), read("result", only_said))
     world.clock.now += 60
@@ -150,6 +177,29 @@ def test_an_idea_of_the_operator_is_a_choice_and_an_ordinary_turn_can_be_the_qui
     (row,) = counted(answer)
     assert row["choice"] == "deferred" and lacks(answer) == {"decisions": (1, 3)}
     assert [ref for ref, _ in answer["inventory"]["quiet"]] == [tidy["id"]]
+
+    world.case(2)
+    world.case(3)
+    reply = trial_routes._trial_batch(world.call(), {"op": "trial_batch", "project": project})
+    places = reply["places"]
+    assert places[row["id"]]["name"] == "Look into it"
+    assert places[row["id"]]["step"] == "S1"
+    assert places[tidy["id"]]["session"] == SESSION["name"]
+    assert places[tidy["id"]]["run"] is None
+    assert not any(word in json.dumps(places) for word in ("Wax?", "Later", "tidy", "Folded"))
+
+    # Ideas can originate in a turn or inbox item too. A file alone identifies no close.
+    key = world.ask("Keep it?", "S1")
+    world.look()
+    question = wire.source_id(project, {"kind": "decision", "decision": key})
+    from_turn, from_inbox, from_file = world.say(
+        pin(idea("Turn?", origin=turn["id"]), press="press-turn"),
+        pin(idea("Inbox?", origin=question), press="press-inbox"),
+        pin(idea("File?", origin=file["id"]), press="press-file"),
+    )
+    reading = [{"case": item.item["id"]} for item in (from_turn, from_inbox, from_file)]
+    found_places = trial_routes._case_places(world.call(), {"reading": reading})
+    assert found_places == {from_turn.item["id"]: places[tidy["id"]], from_inbox.item["id"]: places[row["id"]]}
 
 
 def test_a_worker_s_card_on_its_step_is_the_look_before_the_question(world):
@@ -173,6 +223,20 @@ def test_a_worker_s_card_on_its_step_is_the_look_before_the_question(world):
     (row,) = counted(world.look())
     assert [ref for ref, _ in row["investigations"]] == [card["id"]]
     assert [ref for ref, _ in row["outcomes"]] == [record_id("result", world.project, world.run_id, "S1")]
+    actual = trial_routes._case_places(world.call(), {"reading": [{"case": card["id"]}]})
+    assert actual[card["id"]]["step"] == "S1"
+
+    # A different session citing S1 does not become its worker.
+    cited = save_card(
+        world.map.store,
+        world.project,
+        actor=SESSION,
+        turn=RunningTurn(SESSION["lineage"], "msg_2"),
+        work=None,
+        asked={**asked, **blank, "press": "card-0000000002", "evidence": [card["evidence"][1]]},
+    ).item
+    other = trial_routes._case_places(world.call(), {"reading": [{"case": cited["id"]}]})
+    assert other[cited["id"]]["run"] is None and other[cited["id"]]["session"] == SESSION["name"]
 
 
 def test_the_report_of_a_step_that_came_before_is_a_look_and_its_merge_is_none(world):

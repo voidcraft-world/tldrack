@@ -23,7 +23,11 @@ from typing import Any, TypedDict, cast
 
 from tldrack.findings import FINDING_SUBMISSION_ID_RE
 from tldrack.project_map import assignment, comparison, metrics, reply_sample, trial, wire
+from tldrack.project_map.cards import card_id
+from tldrack.project_map.catch_up import Batch
 from tldrack.project_map.ops import MapCall, Op, for_no_session
+from tldrack.project_map.run_sources import record_id
+from tldrack.turn_witness import RunningTurn
 
 MAP_TRIAL_CHOICES = ("waiting", "answered", "deferred", "stopped")
 MAP_TRIAL_LACKS = ("choice", "investigation", "outcome", "own_outcome")
@@ -128,6 +132,15 @@ class Case(TypedDict):
     outcomes: list[list[Any]]
     missing: list[str]
     same_as: str | None
+
+
+class Place(TypedDict):
+    run: str | None
+    title: str | None
+    step: str | None
+    name: str | None
+    session: str | None
+    at: int
 
 
 class Turn(TypedDict):
@@ -253,6 +266,7 @@ class SummaryReply(TypedDict):
 
 
 class TrialReply(TypedDict):
+    places: dict[str, Place]
     project: wire.ProjectRef
     begun: int
     began_rev: int | None
@@ -264,6 +278,7 @@ class TrialReply(TypedDict):
 
 
 class BatchReply(TypedDict):
+    places: dict[str, Place]
     project: wire.ProjectRef
     begun: int
     began_rev: int
@@ -418,6 +433,7 @@ def check_summary_reply(value: object) -> SummaryReply:
 
 def check_trial_reply(value: object) -> TrialReply:
     reply = _fields("reply", value, TrialReply)
+    _places(reply["places"])
     wire.check_project(reply["project"], "reply.project")
     _count("reply.begun", reply["begun"])
     if reply["began_rev"] is not None:
@@ -449,6 +465,7 @@ def check_trial_reply(value: object) -> TrialReply:
 
 def check_batch_reply(value: object) -> BatchReply:
     reply = _fields("reply", value, BatchReply)
+    _places(reply["places"])
     wire.check_project(reply["project"], "reply.project")
     _whole("reply.begun", reply["begun"], 1, wire.MAP_REV_MAX)
     _count("reply.began_rev", reply["began_rev"])
@@ -499,6 +516,27 @@ def _inventory(at: str, value: object) -> Inventory:
         _one_of(f"{place}.view", turn["view"], trial.VIEWS)
     _distinct(f"{at}.reading", [turn["case"] for turn in found["reading"]])
     return cast(Inventory, found)
+
+
+def _places(value: object) -> None:
+    for ref, item in _object("reply.places", value).items():
+        _match("reply.places", ref, wire.MAP_RECORD_ID_RE)
+        _place(f"reply.places.{ref}", item)
+
+
+def _place(at: str, value: object) -> None:
+    here = _fields(at, value, Place)
+    wire._at(f"{at}.at", here["at"])
+    for key, pattern in (("run", wire.RUN_ID_RE), ("step", wire.STEP_ID_RE)):
+        if here[key] is not None:
+            _match(f"{at}.{key}", here[key], pattern)
+    for key in ("title", "name", "session"):
+        if here[key] is not None:
+            wire._line(f"{at}.{key}", here[key], wire.MAP_LINE_MAX)
+    if (here["step"] is None) != (here["name"] is None) or (
+        here["run"] is None and (here["title"] or here["step"] or not here["session"])
+    ):
+        raise wire.MapInvalid(at, "names a run or session and keeps a step with its run")
 
 
 def _case(at: str, value: object) -> None:
@@ -592,6 +630,7 @@ def _trial(call: MapCall, _asked: TrialRequest) -> TrialReply:
         "began_rev": pilot.began_rev if pilot is not None else None,
         "rules": cast(Rules, dict(pilot.rules)) if pilot is not None else None,
         "batch": _listed(pilot.batch) if pilot is not None and pilot.batch is not None else None,
+        "places": _case_places(call, pilot.batch if pilot else None),
         "replies_since": consent.since if consent is not None else None,
         "comparing": comparing,
         "kept": {
@@ -614,13 +653,81 @@ def _trial_batch(call: MapCall, asked: SettingsRequest) -> BatchReply:
 
 def _batch_reply(call: MapCall, answer: Mapping[str, Any]) -> BatchReply:
     rules = cast(Rules, {**answer["rules"], "views": list(answer["rules"]["views"])})
-    said = {**answer, "rules": rules, "inventory": _listed(answer["inventory"])}
+    said = {
+        **answer,
+        "rules": rules,
+        "inventory": _listed(answer["inventory"]),
+        "places": _case_places(call, answer["inventory"]),
+    }
     return cast(BatchReply, {"project": call.project.wire(), **said})
 
 
 def _listed(inventory: Mapping[str, Any]) -> Inventory:
     """An inventory that is no batch yet has no order of reading."""
     return cast(Inventory, {"reading": [], **inventory})
+
+
+def _case_places(call: MapCall, inventory: Mapping[str, Any] | None) -> dict[str, Place]:
+    """Only the reply gets names. Resolve them in the current project projection even for an old draw."""
+    if not inventory or not inventory.get("reading"):
+        return {}
+    batch = Batch(call, call.rack.store.read_as_of(call.project.id))
+    places = {turn["case"]: here for turn in inventory["reading"] if (here := _case_place(batch, turn["case"]))}
+    call.check_on()
+    return places
+
+
+def _case_place(batch: Batch, ref: str) -> Place | None:
+    """Use the source of the work, never a question, card or idea title. Only a run and a step can supply titles."""
+    items = batch.items
+    record = items.get(ref)
+    if not record:
+        return None
+    origin = items.get(record.get("origin") or "", {})
+    locator = origin.get("locator", {})
+    if locator.get("kind") == "turn":
+        record = items.get(card_id(batch.project, RunningTurn(locator["conversation"], locator["turn"])), record)
+    elif locator.get("kind") == "decision":
+        record = items.get(record_id("decision", batch.project, locator["decision"]), record)
+
+    # A card may cite another worker's step. Only its own worker can locate it there.
+    card = record.get("card")
+    refs = [record["origin"]] if record.get("origin") else record["evidence"]
+    if card:
+        refs = refs[1:2]
+    for source in refs:
+        where = items.get(source, {}).get("locator", {})
+        if "run" not in where:
+            continue
+        run, step = where["run"], where.get("step")
+        whole = items.get(wire.source_id(batch.project, {"kind": "run", "run": run}), {})
+        part = items.get(batch.lines.get(source, ""), {})
+        close = items.get(record_id("result", batch.project, run, step), {}) if step else {}
+        if card and close.get("actor", {}).get("lineage") != record["actor"].get("lineage"):
+            continue
+        at = next(
+            value
+            for value in (close.get("effective_at"), origin.get("effective_at"), record["effective_at"], record["observed_at"])
+            if value is not None
+        )
+        return Place(
+            run=run,
+            title=whole.get("title"),
+            step=step,
+            name=part.get("title", step),
+            session=close.get("actor", {}).get("name"),
+            at=at,
+        )
+    if card and record["actor"]["kind"] == "session":
+        return Place(
+            run=None,
+            title=None,
+            step=None,
+            name=None,
+            session=record["actor"]["name"],
+            at=record["effective_at"] if record["effective_at"] is not None else record["observed_at"],
+        )
+    return None
 
 
 def _withdraw_trial(call: MapCall, asked: SettingsRequest) -> WithdrawnReply:
