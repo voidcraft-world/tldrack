@@ -12,6 +12,12 @@ plan sent back — carries the two things a judge needs to learn from it:
 - `latency_s`: how long the agent had been waiting on the human — from its last activity to the
   human's act. Small for a reflex, large for "it sat there while I was away", which is exactly the
   ping a better judge would have spared.
+
+── WHICH TURN, AND WHETHER IT IS OVER ──────────────────────────────────────────
+`turn_id` is the id that the client itself gives the turn: the uuid of the entry that opened it (Claude), or
+the turn id of its rollout (Codex, where a message sent into a running turn opens a row here with the same id).
+A resume copies it with the entry. None: the file does not say it. `ended` is only what the client wrote down
+about it: a turn that went on after that is open again, and one that says nothing is not known to be over.
 """
 
 from __future__ import annotations
@@ -56,6 +62,8 @@ class Turn:
     tool_calls: int = 0
     interrupted: bool = False
     closing_text: str = ""
+    turn_id: str | None = None
+    ended: bool = False
 
 
 @dataclass

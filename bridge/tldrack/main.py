@@ -3492,7 +3492,9 @@ def build_status_handler(
             LessonStore(rack_db, rack_db.path.parent / "runs"),
             on=lambda kind: switches.on(tried_switches[kind]),
         )
-        map_rack = MapRack(map_store, LeadRuns(rack_db), plans, on=lambda: switches.on(PROJECT_MAP), tried=tried_stores)
+        map_rack = MapRack(
+            map_store, LeadRuns(rack_db), plans, on=lambda: switches.on(PROJECT_MAP), ledger=ledger_dir, tried=tried_stores
+        )
         map_routes = MapRoutes(map_rack, log=lambda message: click.echo(message, err=True))
         card_prompts = CardPrompts(map_rack)
         card_routes = CardRoutes(map_rack, log=lambda message: click.echo(message, err=True))

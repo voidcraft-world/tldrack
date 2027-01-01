@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import type { MapRecord, SourceRef } from '@tldrack/schemas/project-map.ts';
 import { DECISIONS_PAGE, PLANS_PAGE } from '../config/pages.ts';
 import { is_local_access_blocked } from '../engine/terminal/local-network-gate.ts';
@@ -7,11 +7,15 @@ import IdeaActions from './IdeaActions.vue';
 import { MapFailure } from './client.ts';
 import { read_source, revision_status } from './evidence.ts';
 
+const TurnWords = defineAsyncComponent(() => import('./TurnWords.vue'));
+
 const props = defineProps<{ result?: string; project: string; id: string; cited?: SourceRef; record: MapRecord | null }>();
 const emit = defineEmits<{ pinned: []; close: []; checked: [source: SourceRef]; access_lost: [error: unknown] }>();
 const dialog = ref<HTMLDialogElement>();
 const back = ref<HTMLButtonElement>();
 const failure = ref('');
+/** The message of a turn that a pin comes from. The pin names its place and leaves its words where they are. */
+const message = ref<number | null>(null);
 const pending = new AbortController();
 const reply = shallowRef<Awaited<ReturnType<typeof read_source>>>();
 const current = computed(() => reply.value?.source);
@@ -55,6 +59,13 @@ async function check_source(): Promise<void> {
     }
 }
 
+// The pin stands above a list that can be long.
+async function choose_message(seq: number): Promise<void> {
+    message.value = seq;
+    await nextTick();
+    dialog.value?.querySelector<HTMLElement>('.idea-actions :is([data-action=pin], input)')?.focus();
+}
+
 function retry(): void {
     if (!failure.value) return;
     back.value?.focus();
@@ -96,18 +107,28 @@ onUnmounted(() => pending.abort());
             <a v-if="owner" :href="owner.href" target="_blank" rel="noopener noreferrer">{{ owner.label }} ↗</a>
             <IdeaActions
                 v-if="!['missing', 'unavailable'].includes(current.coverage.state)"
+                :key="message ?? undefined"
                 :project="project"
                 :origin="current.id"
+                :about="message === null ? undefined : 'message-' + message"
+                :suggestion="message === null ? undefined : { detail: `From message ${message} of this turn.` }"
                 :result="result"
                 @pinned="emit('pinned')"
                 @failed="emit('access_lost', $event)"
+            />
+            <TurnWords
+                v-if="current.locator.kind === 'turn'"
+                :project="project"
+                :source="current.id"
+                :chosen="message"
+                @choose="choose_message"
             />
             <slot name="actions" :source="current" :record="record" />
             <template v-if="reply?.excerpt">
                 <h3>Current excerpt{{ reply.excerpt.cut ? ' · truncated' : '' }}</h3>
                 <pre>{{ reply.excerpt.text }}</pre>
             </template>
-            <p v-else>No excerpt available.</p>
+            <p v-else-if="current.locator.kind !== 'turn'">No excerpt available.</p>
         </template>
     </dialog>
 </template>

@@ -28,6 +28,12 @@ CHECKS = {
     "error_unplaced": cards.check_error,
     "request": cards.check_request,
     "reply": cards.check_reply,
+    "session_request": cards.check_session_request,
+    "session_reply": cards.check_session_reply,
+    "words_request": cards.check_words_request,
+    "words_reply": cards.check_words_reply,
+    "cards_request": cards.check_cards_request,
+    "cards_reply": cards.check_cards_reply,
 }
 CONVERSATION = "c0c0c0c0-0000-4000-8000-0000000000a1"
 COMMAND = "tldrack turn result <<'JSON'\n{}\nJSON"
@@ -70,7 +76,7 @@ def test_refuses_at_the_same_place(case):
     with pytest.raises(wire.MapInvalid) as refused:
         CHECKS[case["of"]](changed(case))
     # The checks name a whole value `request` or `reply`; the fixture names it as it does itself.
-    whole = "request" if case["of"] in ("write", "write_done", "request") else "reply"
+    whole = "request" if case["of"].startswith("write") or case["of"].endswith("request") else "reply"
     assert refused.value.at == whole + case["refused_at"].removeprefix(case["of"])
 
 

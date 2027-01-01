@@ -106,3 +106,12 @@ export async function load_rack_run(project: string | null, run: string, signal:
     }
     return { ...picker, searched, landing: 'missing' };
 }
+
+/** What the card list is filtered by, as its fields have it: a date is a day, and an empty field asks for nothing. */
+export interface CardFilter {
+    title: string;
+    evidence: string;
+    since: string;
+    until: string;
+}
+export const NO_FILTER: CardFilter = { title: '', evidence: '', since: '', until: '' };

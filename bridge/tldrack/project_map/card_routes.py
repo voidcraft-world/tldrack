@@ -1,4 +1,4 @@
-"""`POST /turn/result`, with which a turn leaves its card, and the `card` op of `/map`, which reads one.
+"""`POST /turn/result`, with which a turn leaves its card, and the ops of `/map` that are about cards.
 
 A WRITE IS NOT AN OP OF `/map`, because what is asked there names its project, and a turn may not. Everything that a card is
 attributed by is proved here, in this order, and the first thing that is wrong is the answer:
@@ -27,14 +27,17 @@ from typing import Any, cast
 from tldrack.lead.runs import LeadError
 from tldrack.project_map import cards, wire
 from tldrack.project_map.access import NO_REF, Caller, own_project
+from tldrack.project_map.card_links import card_row, session_of, words_of
 from tldrack.project_map.ops import MapCall, MapRack, Op
 from tldrack.project_map.reads import have_refs
 from tldrack.project_map.scope import ScopeRefused
-from tldrack.project_map.store import MapRefused
+from tldrack.project_map.store import MapRefused, MapView, in_batches
 from tldrack.turn_witness import NoTurn, RunningTurn
 
 FAULT = "the card could not be kept right now"
 NOT_HERE = "this session works in no project whose map is on"
+#: The fewest characters of a commit or a digest that name one.
+PIN_START_MIN = 7
 OTHER_PROJECT = "the run of this session is of another project than the directory it works in"
 
 
@@ -114,4 +117,70 @@ def _card(call: MapCall, asked: cards.CardRequest) -> cards.CardReply:
     }
 
 
-OPS: Mapping[str, Op] = MappingProxyType({"card": Op("reader", cards.check_request, _card, cards.check_reply)})
+# ── The cards of a project ────────────────────────────────────────────────────────────────────────────────────────
+
+
+def _cards(call: MapCall, asked: cards.CardsRequest) -> cards.CardsReply:
+    """One page of the cards that fit, as a search looks for records: it says how far it came."""
+    view = call.rack.store.read_as_of(call.project.id, rev=asked.get("rev"))
+    title = (asked["title"] or "").casefold()
+    since, until = asked["since"], asked["until"]
+    found: list[cards.CardRow] = []
+    before, looked = asked.get("before"), 0
+    while True:
+        call.check_on()
+        page, before = view.records(limit=wire.MAP_PAGE_MAX, before=before)
+        fits = [record for record in page if "card" in record and title in record["title"].casefold()]
+        cited = _cited(view, fits) if asked["evidence"] is not None else {}
+        named = {record["id"] for record in fits}
+        for place, record in enumerate(page, 1):
+            looked += 1
+            if record["id"] in named:
+                card = cast(wire.Result, record)
+                at = card["effective_at"] if card["effective_at"] is not None else card["observed_at"]
+                in_time = (since is None or at >= since) and (until is None or at <= until)
+                if in_time and (asked["evidence"] is None or _rests_on(card, asked["evidence"], cited)):
+                    found.append(card_row(card))
+            more = place < len(page) or before is not None
+            if len(found) == asked["limit"] or looked == wire.MAP_SEARCH_LOOK_MAX:
+                return _listed(view, found, record["rev"] if more else None)
+        if before is None:
+            return _listed(view, found, None)
+
+
+def _listed(view: MapView, found: list[cards.CardRow], next_before: int | None) -> cards.CardsReply:
+    return {"project": view.project, "rev": view.rev, "cards": found, "next_before": next_before}
+
+
+def _cited(view: MapView, found: list[wire.Record]) -> dict[str, wire.SourceRef]:
+    """The sources that these cards cite."""
+    refs = {ref for card in found for ref in card["evidence"] if wire.node_kind(ref) == "source"}
+    held: dict[str, Any] = {}
+    for part in in_batches(sorted(refs), wire.MAP_REPLY_MAX):
+        held.update(view.items(part))
+    return held
+
+
+def _rests_on(card: wire.Result, wanted: str, cited: Mapping[str, wire.SourceRef]) -> bool:
+    """Whether `wanted` is an id of something that a card cites, or the start of a commit or a digest of it."""
+    if wanted == card["id"] or wanted in card["evidence"]:
+        return True
+    sources = [cited[ref] for ref in card["evidence"] if ref in cited]
+    if any(wanted == value for source in sources for name, value in source["locator"].items() if name != "kind"):
+        return True
+    start = wanted.lower().removeprefix("sha256:")
+    if len(start) < PIN_START_MIN:
+        return False
+    scope = card["scope"]
+    pins = [source["revision"] for source in sources] + [scope["revision"] if scope is not None else None]
+    return any(pin.removeprefix("sha256:").startswith(start) for pin in pins if pin is not None)
+
+
+OPS: Mapping[str, Op] = MappingProxyType(
+    {
+        "card": Op("reader", cards.check_request, _card, cards.check_reply),
+        "session": Op("reader", cards.check_session_request, session_of, cards.check_session_reply),
+        "cards": Op("reader", cards.check_cards_request, _cards, cards.check_cards_reply),
+        "words": Op("operator", cards.check_words_request, words_of, cards.check_words_reply),
+    }
+)

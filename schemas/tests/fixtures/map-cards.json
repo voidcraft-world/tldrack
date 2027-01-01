@@ -157,6 +157,156 @@
           "reason": null
         }
       ]
+    },
+    "session_request": {
+      "op": "session",
+      "project": "prj-0a0a0a0a0a0a",
+      "card": "result-0000000000c1"
+    },
+    "session_reply": {
+      "project": {
+        "id": "prj-0a0a0a0a0a0a",
+        "label": "Paper boats"
+      },
+      "card": "result-0000000000c1",
+      "source": {
+        "id": "src-78e70b8169a933f2",
+        "project": "prj-0a0a0a0a0a0a",
+        "locator": {
+          "kind": "turn",
+          "conversation": "c0c0c0c0-0000-4000-8000-0000000000a1",
+          "turn": "7a7a7a7a-0000-4000-8000-000000000001"
+        },
+        "title": "The turn that wrote a card",
+        "revision": null,
+        "latest": null,
+        "observed_at": 1000,
+        "effective_at": null,
+        "coverage": {
+          "state": "covered",
+          "reason": null
+        }
+      },
+      "ending": {
+        "standing": "provisional",
+        "by": null,
+        "source": null,
+        "wait": "turn",
+        "doubt": null
+      },
+      "coverage": {
+        "state": "covered",
+        "reason": null
+      },
+      "turns": 3,
+      "place": 2,
+      "resumed": 1,
+      "asked_at": 900,
+      "ended_at": null,
+      "cards": [
+        {
+          "id": "result-0000000000c1",
+          "rev": 7,
+          "title": "Which hull floats longest",
+          "standing": "provisional",
+          "effective_at": 1000,
+          "observed_at": 1000
+        },
+        {
+          "id": "result-0000000000c2",
+          "rev": 9,
+          "title": "Which paper holds",
+          "standing": null,
+          "effective_at": null,
+          "observed_at": 1200
+        }
+      ],
+      "cut": false
+    },
+    "words_request": {
+      "op": "words",
+      "project": "prj-0a0a0a0a0a0a",
+      "source": "src-78e70b8169a933f2"
+    },
+    "words_reply": {
+      "project": {
+        "id": "prj-0a0a0a0a0a0a",
+        "label": "Paper boats"
+      },
+      "source": {
+        "id": "src-78e70b8169a933f2",
+        "project": "prj-0a0a0a0a0a0a",
+        "locator": {
+          "kind": "turn",
+          "conversation": "c0c0c0c0-0000-4000-8000-0000000000a1",
+          "turn": "7a7a7a7a-0000-4000-8000-000000000001"
+        },
+        "title": "The turn that wrote a card",
+        "revision": null,
+        "latest": null,
+        "observed_at": 1000,
+        "effective_at": null,
+        "coverage": {
+          "state": "covered",
+          "reason": null
+        }
+      },
+      "coverage": {
+        "state": "covered",
+        "reason": null
+      },
+      "messages": [
+        {
+          "seq": 4,
+          "role": "human",
+          "at": 900,
+          "text": "Fold a boat",
+          "cut": false
+        },
+        {
+          "seq": 9,
+          "role": "agent",
+          "at": null,
+          "text": "The narrow hull leaks at the bow.",
+          "cut": true
+        }
+      ],
+      "cut": false
+    },
+    "cards_request": {
+      "op": "cards",
+      "project": "prj-0a0a0a0a0a0a",
+      "title": "hull",
+      "evidence": "S1",
+      "since": 900,
+      "until": 1100,
+      "limit": 25
+    },
+    "cards_reply": {
+      "project": {
+        "id": "prj-0a0a0a0a0a0a",
+        "label": "Paper boats"
+      },
+      "rev": 9,
+      "cards": [
+        {
+          "id": "result-0000000000c2",
+          "rev": 9,
+          "title": "Which paper holds",
+          "standing": null,
+          "effective_at": null,
+          "observed_at": 1200
+        },
+        {
+          "id": "result-0000000000c1",
+          "rev": 7,
+          "title": "Which hull floats longest",
+          "standing": "provisional",
+          "effective_at": 1000,
+          "observed_at": 1000
+        }
+      ],
+      "next_before": 4
     }
   },
   "accepted": [
@@ -206,8 +356,7 @@
         "src-000000000000000d",
         "src-000000000000000e",
         "src-000000000000000f",
-        "src-0000000000000010",
-        "src-0000000000000011"
+        "src-0000000000000010"
       ]
     },
     {
@@ -237,6 +386,66 @@
         "card"
       ],
       "absent": true
+    },
+    {
+      "why": "A card that its turn settled",
+      "of": "session_reply",
+      "at": [
+        "ending"
+      ],
+      "value": {
+        "standing": "settled",
+        "by": "turn",
+        "source": "src-78e70b8169a933f2",
+        "wait": null,
+        "doubt": null
+      }
+    },
+    {
+      "why": "A settled card whose report was changed since",
+      "of": "session_reply",
+      "at": [
+        "ending"
+      ],
+      "value": {
+        "standing": "settled",
+        "by": "report",
+        "source": "src-78e70b8169a933f2",
+        "wait": null,
+        "doubt": "changed"
+      }
+    },
+    {
+      "why": "A session of a card whose words were removed",
+      "of": "session_reply",
+      "at": [
+        "ending"
+      ],
+      "value": null
+    },
+    {
+      "why": "A list of every card",
+      "of": "cards_request",
+      "at": [
+        "title"
+      ],
+      "value": null
+    },
+    {
+      "why": "A further page",
+      "of": "cards_request",
+      "at": [
+        "rev"
+      ],
+      "value": 9
+    },
+    {
+      "why": "A turn with no words",
+      "of": "words_reply",
+      "at": [
+        "messages"
+      ],
+      "value": []
     }
   ],
   "refused": [
@@ -753,6 +962,356 @@
           "reason": null
         }
       }
+    },
+    {
+      "why": "A write with more evidence than leaves room for what settles it",
+      "of": "write",
+      "at": [
+        "evidence"
+      ],
+      "refused_at": "write.evidence",
+      "value": [
+        "src-0000000000000000",
+        "src-0000000000000001",
+        "src-0000000000000002",
+        "src-0000000000000003",
+        "src-0000000000000004",
+        "src-0000000000000005",
+        "src-0000000000000006",
+        "src-0000000000000007",
+        "src-0000000000000008",
+        "src-0000000000000009",
+        "src-000000000000000a",
+        "src-000000000000000b",
+        "src-000000000000000c",
+        "src-000000000000000d",
+        "src-000000000000000e",
+        "src-000000000000000f",
+        "src-0000000000000010",
+        "src-0000000000000011"
+      ]
+    },
+    {
+      "why": "A session that names its conversation",
+      "of": "session_request",
+      "at": [
+        "conversation"
+      ],
+      "refused_at": "session_request",
+      "value": "x"
+    },
+    {
+      "why": "A session of an idea",
+      "of": "session_request",
+      "at": [
+        "card"
+      ],
+      "refused_at": "session_request.card",
+      "value": "idea-000000000001"
+    },
+    {
+      "why": "A settled card that nothing settled",
+      "of": "session_reply",
+      "at": [
+        "ending",
+        "standing"
+      ],
+      "refused_at": "session_reply.ending.by",
+      "value": "settled"
+    },
+    {
+      "why": "A settled card with no source of its end",
+      "of": "session_reply",
+      "at": [
+        "ending"
+      ],
+      "refused_at": "session_reply.ending.source",
+      "value": {
+        "standing": "settled",
+        "by": "turn",
+        "source": null,
+        "wait": null,
+        "doubt": null
+      }
+    },
+    {
+      "why": "A settled card that still waits",
+      "of": "session_reply",
+      "at": [
+        "ending"
+      ],
+      "refused_at": "session_reply.ending.wait",
+      "value": {
+        "standing": "settled",
+        "by": "turn",
+        "source": "src-78e70b8169a933f2",
+        "wait": "turn",
+        "doubt": null
+      }
+    },
+    {
+      "why": "A provisional card that waits for nothing",
+      "of": "session_reply",
+      "at": [
+        "ending",
+        "wait"
+      ],
+      "refused_at": "session_reply.ending.wait",
+      "value": null
+    },
+    {
+      "why": "A provisional card in doubt",
+      "of": "session_reply",
+      "at": [
+        "ending",
+        "doubt"
+      ],
+      "refused_at": "session_reply.ending.doubt",
+      "value": "changed"
+    },
+    {
+      "why": "A card that waits for something else",
+      "of": "session_reply",
+      "at": [
+        "ending",
+        "wait"
+      ],
+      "refused_at": "session_reply.ending.wait",
+      "value": "luck"
+    },
+    {
+      "why": "A session whose source is a step",
+      "of": "session_reply",
+      "at": [
+        "source"
+      ],
+      "refused_at": "session_reply.source.locator.kind",
+      "value": {
+        "id": "src-c3a47639c24a36fc",
+        "project": "prj-0a0a0a0a0a0a",
+        "locator": {
+          "kind": "step",
+          "run": "R0101-0a0a",
+          "step": "S1"
+        },
+        "title": "Fold the hulls",
+        "revision": null,
+        "latest": null,
+        "observed_at": 1000,
+        "effective_at": null,
+        "coverage": {
+          "state": "covered",
+          "reason": null
+        }
+      }
+    },
+    {
+      "why": "A turn that was found nowhere",
+      "of": "session_reply",
+      "at": [
+        "place"
+      ],
+      "refused_at": "session_reply.place",
+      "value": null
+    },
+    {
+      "why": "A place after the last turn",
+      "of": "session_reply",
+      "at": [
+        "place"
+      ],
+      "refused_at": "session_reply.place",
+      "value": 4
+    },
+    {
+      "why": "A session without its own card",
+      "of": "session_reply",
+      "at": [
+        "cards"
+      ],
+      "refused_at": "session_reply.cards",
+      "value": [
+        {
+          "id": "result-0000000000c2",
+          "rev": 9,
+          "title": "Which paper holds",
+          "standing": null,
+          "effective_at": null,
+          "observed_at": 1200
+        }
+      ]
+    },
+    {
+      "why": "A session with one card twice",
+      "of": "session_reply",
+      "at": [
+        "cards"
+      ],
+      "refused_at": "session_reply.cards",
+      "value": [
+        {
+          "id": "result-0000000000c1",
+          "rev": 7,
+          "title": "Which hull floats longest",
+          "standing": "provisional",
+          "effective_at": 1000,
+          "observed_at": 1000
+        },
+        {
+          "id": "result-0000000000c1",
+          "rev": 7,
+          "title": "Which hull floats longest",
+          "standing": "provisional",
+          "effective_at": 1000,
+          "observed_at": 1000
+        }
+      ]
+    },
+    {
+      "why": "A session with words of the turn",
+      "of": "session_reply",
+      "at": [
+        "messages"
+      ],
+      "refused_at": "session_reply",
+      "value": []
+    },
+    {
+      "why": "Words of a record",
+      "of": "words_request",
+      "at": [
+        "source"
+      ],
+      "refused_at": "words_request.source",
+      "value": "result-000000000001"
+    },
+    {
+      "why": "Words of a turn that was not read",
+      "of": "words_reply",
+      "at": [
+        "coverage"
+      ],
+      "refused_at": "words_reply.messages",
+      "value": {
+        "state": "unavailable",
+        "reason": "unreadable"
+      }
+    },
+    {
+      "why": "Messages that are not the oldest first",
+      "of": "words_reply",
+      "at": [
+        "messages",
+        1,
+        "seq"
+      ],
+      "refused_at": "words_reply.messages.1.seq",
+      "value": 4
+    },
+    {
+      "why": "A message of nobody",
+      "of": "words_reply",
+      "at": [
+        "messages",
+        0,
+        "role"
+      ],
+      "refused_at": "words_reply.messages.0.role",
+      "value": "parent"
+    },
+    {
+      "why": "A message past its size",
+      "of": "words_reply",
+      "at": [
+        "messages",
+        0,
+        "text"
+      ],
+      "refused_at": "words_reply.messages.0.text",
+      "repeat": [
+        "x",
+        2001
+      ]
+    },
+    {
+      "why": "A blank title to look for",
+      "of": "cards_request",
+      "at": [
+        "title"
+      ],
+      "refused_at": "cards_request.title",
+      "value": " "
+    },
+    {
+      "why": "An end before its start",
+      "of": "cards_request",
+      "at": [
+        "until"
+      ],
+      "refused_at": "cards_request.until",
+      "value": 899
+    },
+    {
+      "why": "A further page of no revision",
+      "of": "cards_request",
+      "at": [
+        "before"
+      ],
+      "refused_at": "cards_request.before",
+      "value": 4
+    },
+    {
+      "why": "A page with no cards in it",
+      "of": "cards_request",
+      "at": [
+        "limit"
+      ],
+      "refused_at": "cards_request.limit",
+      "value": 0
+    },
+    {
+      "why": "Cards that are not the newest first",
+      "of": "cards_reply",
+      "at": [
+        "cards"
+      ],
+      "refused_at": "cards_reply.cards.1.rev",
+      "value": [
+        {
+          "id": "result-0000000000c1",
+          "rev": 7,
+          "title": "Which hull floats longest",
+          "standing": "provisional",
+          "effective_at": 1000,
+          "observed_at": 1000
+        },
+        {
+          "id": "result-0000000000c2",
+          "rev": 9,
+          "title": "Which paper holds",
+          "standing": null,
+          "effective_at": null,
+          "observed_at": 1200
+        }
+      ]
+    },
+    {
+      "why": "A card newer than the view",
+      "of": "cards_reply",
+      "at": [
+        "rev"
+      ],
+      "refused_at": "cards_reply.cards.0.rev",
+      "value": 8
+    },
+    {
+      "why": "A cursor newer than the last card",
+      "of": "cards_reply",
+      "at": [
+        "next_before"
+      ],
+      "refused_at": "cards_reply.next_before",
+      "value": 8
     }
   ]
 }

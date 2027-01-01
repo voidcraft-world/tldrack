@@ -165,9 +165,11 @@ def work_sources(project: str, run: Mapping[str, Any], step: Mapping[str, Any] |
     return list(reader.sources.values())
 
 
-def turn_source(project: str, conversation: str, turn: str, now: int) -> SourceRef:
-    """One turn of a conversation. The bridge saw it run, so it is there. Its words are not looked at."""
-    return _source(project, {"kind": "turn", "conversation": conversation, "turn": turn}, "The turn that wrote a card", now, None)
+def turn_source(project: str, conversation: str, turn: str, now: int, ended_at: int | None = None) -> SourceRef:
+    """One turn of a conversation. The bridge saw it run, so it is there. Its words are not looked at. `ended_at` is only given for one
+    whose end settled its card (`card_links.py`)."""
+    locator = {"kind": "turn", "conversation": conversation, "turn": turn}
+    return _source(project, locator, "The turn that wrote a card", now, ended_at)
 
 
 def has_result(step: Mapping[str, Any]) -> bool:

@@ -12,22 +12,40 @@ import { new_press } from '../utils/new-press.ts';
 import { FINDINGS_PAGE } from '../config/pages.ts';
 import { idea_hash } from './address.ts';
 import { map_call, MapFailure } from './client.ts';
-import { use_idea_drafts, type Draft, type IdeaPress } from './idea-drafts.ts';
+import { use_idea_drafts, type Draft, type IdeaAction, type IdeaPress } from './idea-drafts.ts';
 
-const props = defineProps<{ project: string; idea?: Idea; origin?: string; result?: string; review?: boolean }>();
+/** `about` names what a pin starts from, so that two starts from one source keep their own drafts. `suggestion` fills the form, and
+ *  only Save sends it. */
+const props = defineProps<{
+    project: string;
+    idea?: Idea;
+    origin?: string;
+    result?: string;
+    review?: boolean;
+    about?: string;
+    suggestion?: Draft['fields'];
+}>();
 const emit = defineEmits<{ refresh: []; pinned: []; failed: [error: unknown] }>();
-const labels = { pin: 'Pin idea', edit: 'Edit', accept: 'Accept draft', park: 'Park', decline: 'Decline', reopen: 'Reopen' };
-const decisions = ['accept', 'park', 'decline', 'reopen'] as const satisfies readonly MapIdeaDecision[];
+const labels: Record<IdeaAction, string> = {
+    pin: props.about === 'next' ? 'Draft as idea' : 'Pin idea',
+    edit: 'Edit',
+    accept: 'Accept draft',
+    park: 'Park',
+    decline: 'Decline',
+    settle: 'Settle',
+    reopen: 'Reopen',
+};
+const decisions = ['accept', 'park', 'decline', 'settle', 'reopen'] as const satisfies readonly MapIdeaDecision[];
 const actions = computed(() => {
     const idea = props.idea;
     return idea ? ['edit' as const, ...decisions.filter((act) => map_idea_next(idea.state, act))] : ['pin' as const];
 });
 const drafts = use_idea_drafts();
-const key = [props.project, props.idea?.id, props.origin, props.result].join('/');
+const key = [props.project, props.idea?.id, props.origin, props.result, props.about].join('/');
 const draft = computed(() => drafts.get(key));
 const changed = computed(() => draft.value && !draft.value.sent && draft.value.rev !== props.idea?.rev);
 const editing = computed(() => draft.value?.action === 'pin' || draft.value?.action === 'edit');
-const deciding = computed(() => draft.value?.action === 'park' || draft.value?.action === 'decline');
+const deciding = computed(() => decisions.some((act) => act === draft.value?.action && map_idea_reasoned(act)));
 const pending = new AbortController();
 const busy = ref(false);
 const message = ref('');
@@ -38,9 +56,9 @@ const link = computed(() => FINDINGS_PAGE + idea_hash(props.project, props.idea?
 function focus(selector: string) {
     void nextTick(() => panel.value?.querySelector<HTMLElement>(selector)?.focus());
 }
-function start(action: keyof typeof labels) {
+function start(action: IdeaAction) {
     message.value = '';
-    drafts.set(key, { action, rev: props.idea?.rev, fields: {} });
+    drafts.set(key, { action, rev: props.idea?.rev, fields: action === 'pin' ? { ...props.suggestion } : {} });
     focus('input,textarea,button[type=submit]');
 }
 function cancel() {
@@ -80,7 +98,7 @@ function request({ action, fields, rev }: Draft): IdeaPress | null {
         decision: action,
         reason: fields.reason || null,
         evidence: [],
-        scope: null,
+        scope: action === 'settle' ? { paths: [], revision: null, conditions: fields.holds ?? '' } : null,
         revisit: map_idea_reasoned(action) ? fields.revisit || null : null,
     };
 }
@@ -190,6 +208,9 @@ onUnmounted(() => pending.abort());
                     </label>
                 </template>
                 <label v-if="deciding">Reason<textarea v-model="draft.fields.reason" required :maxlength="MAP_TEXT_MAX" /></label>
+                <label v-if="draft.action === 'settle'"
+                    >Where it holds<textarea v-model="draft.fields.holds" required :maxlength="MAP_TEXT_MAX"
+                /></label>
                 <label v-if="editing || deciding"
                     >Revisit when
                     <textarea

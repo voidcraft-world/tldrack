@@ -335,10 +335,21 @@ def write_fold(conn: sqlite3.Connection, file_id: int, profile: str | None, fold
         (file_id, *values),
     )
     conn.executemany(
-        "INSERT INTO turns (file_id, idx, origin, prompt_ts, end_ts, tool_calls, interrupted, closing_text) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO turns (file_id, idx, origin, prompt_ts, end_ts, tool_calls, interrupted, closing_text, "
+        "turn_id, ended) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
-            (file_id, t.idx, t.origin, t.prompt_ts, t.end_ts, t.tool_calls, int(t.interrupted), t.closing_text or None)
+            (
+                file_id,
+                t.idx,
+                t.origin,
+                t.prompt_ts,
+                t.end_ts,
+                t.tool_calls,
+                int(t.interrupted),
+                t.closing_text or None,
+                t.turn_id,
+                int(t.ended),
+            )
             for t in fold.turns
         ],
     )

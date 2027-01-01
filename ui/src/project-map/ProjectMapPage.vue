@@ -7,12 +7,13 @@ import { provide_idea_drafts } from './idea-drafts.ts';
 import { idea_hash, map_hash, parse_map_address, PICK_PROJECT, type MapAddress } from './address.ts';
 import { take_map_run } from '../agent-rack/map-open.ts';
 import { map_call, MapFailure } from './client.ts';
-import { load_map, load_rack_run, same_selection, type MapView, type RunRow } from './selection.ts';
+import { load_map, load_rack_run, NO_FILTER, same_selection, type MapView, type RunRow } from './selection.ts';
 import type { TracePosition } from './tree-layout.ts';
 
 provide_idea_drafts();
 const ResultCard = defineAsyncComponent(() => import('./ResultCard.vue'));
 const SourceDrawer = defineAsyncComponent(() => import('./SourceDrawer.vue'));
+const CardList = defineAsyncComponent(() => import('./CardList.vue'));
 const DecisionTree = defineAsyncComponent(() => import('./DecisionTree.vue'));
 
 type Failure = 'disabled' | 'offline' | 'removed';
@@ -45,6 +46,9 @@ const fold = ref<HTMLButtonElement>();
 const focused_record = ref(0);
 const focus_id = ref<string | null>(null);
 const folded = ref(false);
+// What the operator typed outlives a hidden tab. The cards it found do not.
+const cards_open = ref(false);
+const card_filter = ref({ ...NO_FILTER });
 const has_link = ref(false);
 const can_go_back = ref(false);
 const settings = shallowRef<MapEnrolledReply>();
@@ -262,6 +266,8 @@ async function refresh(): Promise<void> {
         if (place?.project !== requested?.project) {
             place = undefined;
             folded.value = false;
+            cards_open.value = false;
+            card_filter.value = { ...NO_FILTER };
             scroll = 0;
             pages = 1;
             focus_id.value = null;
@@ -469,6 +475,21 @@ onUnmounted(() => {
                         </div>
                         <button v-if="!folded && view.more" :disabled="!!status" @click="more_runs">More runs</button>
                     </section>
+                    <section v-if="address.known_at === null" aria-label="Turn cards">
+                        <button :aria-expanded="cards_open" aria-controls="map-cards" @click="cards_open = !cards_open">
+                            {{ cards_open ? '▾' : '▸' }} TURN CARDS · sessions and steps
+                        </button>
+                        <div v-if="cards_open" id="map-cards">
+                            <CardList
+                                v-model="card_filter"
+                                :key="address.project"
+                                :project="address.project"
+                                :selected="address.ref"
+                                @select="select_record"
+                                @failed="fail"
+                            />
+                        </div>
+                    </section>
                     <DecisionTree
                         v-if="trace && view.record && view.page"
                         ref="tree"
@@ -495,6 +516,8 @@ onUnmounted(() => {
                                     :checked="checked"
                                     @inspect="inspect_citation"
                                     @select="select_record"
+                                    @refresh="refresh"
+                                    @failed="fail"
                                 />
                                 <template v-else-if="view.record">
                                     <strong>{{ view.record.kind === 'result' ? view.record.proof.kind : view.record.kind }}</strong>
