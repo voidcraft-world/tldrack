@@ -1517,6 +1517,46 @@ WHEN NEW.project <> OLD.project
 BEGIN SELECT RAISE(ABORT, 'the rules and the batch of a trial are never edited'); END;
 """
 
+#: Which steps of a project are in the comparison of worker briefs, and which side each got: owned by project_map/assignment.py — see
+#: the note there. THE FILE HOLDS THE CONSENT: no comparison without a trial that is on, and no step without a comparison that is on. To
+#: withdraw the trial removes both in the same write. Ids and paths are all that is kept, never words of the map.
+_SCHEMA_BRIEF_COMPARISON = """
+CREATE TABLE map_brief_comparisons (
+    project TEXT PRIMARY KEY REFERENCES map_projects(id),
+    since INTEGER NOT NULL,
+    stopped_at INTEGER
+) WITHOUT ROWID;
+CREATE TABLE map_brief_assignments (
+    seq INTEGER PRIMARY KEY,
+    project TEXT NOT NULL REFERENCES map_projects(id),
+    run_id TEXT NOT NULL,
+    step_id TEXT NOT NULL,
+    arm TEXT NOT NULL CHECK (arm IN ('brief', 'excerpt', 'no_match', 'failed')),
+    rev INTEGER,
+    evidence TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    CHECK ((arm = 'failed') = (rev IS NULL)),
+    CHECK ((arm IN ('brief', 'excerpt')) = (evidence <> '[]'))
+);
+CREATE UNIQUE INDEX map_brief_assignments_step ON map_brief_assignments(run_id, step_id);
+CREATE INDEX map_brief_assignments_project ON map_brief_assignments(project, arm, seq);
+CREATE TRIGGER map_brief_comparisons_consented BEFORE INSERT ON map_brief_comparisons
+WHEN NOT EXISTS (SELECT 1 FROM map_pilots WHERE project = NEW.project AND rules IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'no briefs are compared without a trial'); END;
+CREATE TRIGGER map_brief_assignments_consented BEFORE INSERT ON map_brief_assignments
+WHEN NOT EXISTS (SELECT 1 FROM map_brief_comparisons WHERE project = NEW.project AND stopped_at IS NULL)
+BEGIN SELECT RAISE(ABORT, 'no step is drawn without consent'); END;
+CREATE TRIGGER map_brief_assignments_made_once BEFORE UPDATE ON map_brief_assignments
+BEGIN SELECT RAISE(ABORT, 'the side of a step never changes'); END;
+CREATE TRIGGER map_brief_assignments_go_together BEFORE DELETE ON map_brief_assignments
+WHEN EXISTS (SELECT 1 FROM map_brief_comparisons WHERE project = OLD.project)
+BEGIN SELECT RAISE(ABORT, 'a step leaves only with the whole comparison'); END;
+CREATE TRIGGER map_brief_comparisons_removed AFTER DELETE ON map_brief_comparisons
+BEGIN DELETE FROM map_brief_assignments WHERE project = OLD.project; END;
+CREATE TRIGGER map_brief_comparisons_withdrawn AFTER UPDATE ON map_pilots WHEN NEW.rules IS NULL
+BEGIN DELETE FROM map_brief_comparisons WHERE project = NEW.project; END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1561,6 +1601,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V41,
     _SCHEMA_V42,
     _SCHEMA_V43,
+    _SCHEMA_BRIEF_COMPARISON,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

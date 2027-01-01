@@ -27,6 +27,7 @@ Who owns what here:
   Python twin of `schemas/src/map-questions.ts`.
 - `near.py`: evidence for one repository path. `near_routes.py`: the twin of `schemas/src/map-near.ts`. `cli.py`: `tldrack map`.
 - `trial.py`: the trial of the map in one project, and the finished work that it is judged by.
+- `assignment.py`: which worker briefs the trial compares, and the side that each step got.
 - `ideas.py`: an idea that the operator or a session keeps, and each decision about it.
 - `ops.py`: what an op is. `enrollment.py`, `reads.py` and `idea_routes.py`: the ops there are.
 - `cards.py`: what a turn says came of its own work, and how that is kept. `card_routes.py`: who may say it, and how one is read. The

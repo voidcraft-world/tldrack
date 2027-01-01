@@ -123,3 +123,14 @@ Give the counts themselves, with how many cases each rests on. A case that was s
 - **The operator reads their own project** and may remember a case. Say which ones.
 - **Whether a question mattered is a person's judgement.** The rules see that there was a choice, not that it was worth making. They do not read where an answer leads.
 - **Long-term benefits need more evidence**: later batches, and use over time.
+
+## The comparison of worker briefs
+
+A second question of the same trial: does a short excerpt of the map in a worker's brief help the worker? Only steps are compared here, never the operator's reading. The mechanism: owned by `bridge/tldrack/project_map/assignment.py` — see the note there.
+
+- **It has a switch of its own**, off until the operator turns it on for one project whose trial is on. No page has that switch yet, and no brief has an excerpt yet.
+- **Who is in it**: a change step, at its first spawn, when the map has something on the files that its brief names. Of every two such steps one gets the ordinary brief and one the excerpt, by chance.
+- **Beside the two sides** the record counts the steps with no match, and those for which the map could not be asked in time. Report both with every result: a comparison in which most steps had no match says little of the project.
+- **Nobody who works on a step is told its side**, and the lead is not either.
+- **A lesson is drawn apart.** A step can have a lesson, an excerpt, both or neither, and neither draw looks at the other.
+- **Withdrawing the trial removes the switch and every side.** Turning only the switch off ends the draws and keeps what was drawn.

@@ -80,7 +80,7 @@ class StepLessons:
             ),
         )
 
-    def missed(self, conn: sqlite3.Connection) -> None:
+    def missed(self, conn: sqlite3.Connection, _run: Mapping[str, Any], _step: Mapping[str, Any]) -> None:
         self._store.note_unassigned(conn)
 
     def shown(self, run_id: str, step_id: str) -> list[Known]:

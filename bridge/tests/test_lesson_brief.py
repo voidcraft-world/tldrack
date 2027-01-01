@@ -155,7 +155,7 @@ class Led(Field):
         self.logged: list[str] = []
         self.service.bridge.log = self.logged.append
         hook = self.hook()
-        self.service.runs.first_spawn, self.service.bridge.lessons_for = hook, hook.shown
+        self.service.runs.first_spawn, self.service.bridge.lessons_for = [hook], hook.shown
         self.lead, self.run = launch_and_start(self.service, self.fake, steps=())
         ok(self.service.handle("step", {"id": "S1", "title": STEP_ROW["title"], "brief": STEP_BRIEF}, self.lead))
 
