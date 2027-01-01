@@ -133,12 +133,18 @@ def search_messages(conn: sqlite3.Connection, query: dict) -> dict:
     scope_args = [file_id] if file_id is not None else []
     if text:
         phrase = fts_phrase(text) if fts_enabled(conn) else None
+        # SQLite folds only ASCII. Keep its fast path for ordinary queries.
+        at = "instr(lower(m.text), lower(?))"
+        if not text.isascii():
+            conn.create_function("unicode_lower", 1, str.lower, deterministic=True)
+            at = "instr(unicode_lower(m.text), ?)"
+            text = text.lower()
         narrowed = "m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?) AND " if phrase else ""
         rows = conn.execute(
             f"SELECT {SESSION_COLUMNS}, m.seq, m.ts, m.role, "
-            "substr(m.text, max(1, instr(lower(m.text), lower(?)) - ?), ?) AS snippet "
+            f"substr(m.text, max(1, {at} - ?), ?) AS snippet "
             "FROM messages m JOIN sessions s ON s.file_id = m.file_id "
-            f"WHERE {narrowed}instr(lower(m.text), lower(?)) > 0{scope} "
+            f"WHERE {narrowed}{at} > 0{scope} "
             "ORDER BY m.ts DESC, m.file_id DESC, m.seq DESC LIMIT ? OFFSET ?",
             [text, SNIPPET_LEAD, SNIPPET_CHARS, *([phrase] if phrase else []), text, *scope_args, SEARCH_PAGE + 1, offset],
         ).fetchall()

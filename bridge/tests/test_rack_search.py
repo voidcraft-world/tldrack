@@ -338,9 +338,10 @@ def test_a_phrase_in_the_title_is_the_racks_own_to_show(ledger, tmp_path):
     assert set(run(None, '"atoll harbor"', ["vc-1"], rows)[1]["matches"]) == {"vc-1"}
 
 
-def test_a_phrase_of_other_letters_is_found_whatever_its_case(ledger, tmp_path):
+@pytest.mark.parametrize("query", ['"\u00e9mile zola"', "\u00e9mile"])
+def test_other_letters_are_found_whatever_their_case(ledger, query):
     said(ledger, "ask \u00c9MILE Zola about it")
-    assert set(run(ledger, '"\u00e9mile zola"', ["vc-2"], ROWS)[1]["matches"]) == {"vc-2"}
+    assert set(run(ledger, query, ["vc-2"], ROWS)[1]["matches"]) == {"vc-2"}
 
 
 # ── Giving the memory back ──
