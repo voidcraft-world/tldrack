@@ -203,6 +203,18 @@ def walk(timeline, s=None):
     return s, seen
 
 
+def test_green_while_busy_wakes_once_more_when_the_published_worker_settles():
+    green = facts("busy", stage="ready", pr_url="https://github.com/o/r/pull/1", pr_state="open", ci="passing")
+    published = step("published", observed={**green, "ci": "pending"})
+    free = {**green, "worker_state": "free"}
+    timeline = [(100, green), (110, free), (120, free), (130, free), (140, green), (150, free), (170, free)]
+    _, events = walk(timeline, published)
+    assert events == [("ci", {"ci": "passing"}), ("ci", {"ci": "passing", "worker_free": True})]
+    red = {**free, "ci": "failing"}
+    _, events = walk([(100, green), (110, red), (120, red)], published)
+    assert events == [("ci", {"ci": "passing"}), ("ci", {"ci": "failing"})]
+
+
 def test_a_worker_first_seen_before_its_session_start_still_never_starts():
     """The index shows the row `free` with `fresh` false before SessionStart lands: that is not a turn."""
     s, events = walk(

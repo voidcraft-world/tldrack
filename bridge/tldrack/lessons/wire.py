@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Any, TypedDict, cast
@@ -596,7 +597,7 @@ def check_action(value: object) -> ReflectAction | ReflectProblemAction | KeepAc
         action = _fields("action", value, KeepAction, optional=("cue", "lesson", "scope"))
         for name in ("cue", "lesson"):
             if name in action:
-                _line(f"action.{name}", action[name], LESSON_DRAFT_MAX)
+                _lesson_line(f"action.{name}", action[name])
         _fit("action", action.get("cue", ""), action.get("lesson", ""))
         if "scope" in action:
             _scope("action.scope", action["scope"])
@@ -833,8 +834,8 @@ def _scope(at: str, value: object) -> None:
 
 def _words(at: str, entry: dict[str, Any]) -> None:
     """The cue and the lesson: two lines that fit one entry of a brief."""
-    _line(f"{at}.cue", entry["cue"], LESSON_DRAFT_MAX)
-    _line(f"{at}.lesson", entry["lesson"], LESSON_DRAFT_MAX)
+    _lesson_line(f"{at}.cue", entry["cue"])
+    _lesson_line(f"{at}.lesson", entry["lesson"])
     _fit(at, entry["cue"], entry["lesson"])
 
 
@@ -859,7 +860,14 @@ def _of_step(at: str, value: object) -> None:
         _match(at, value, STEP_ID_RE)
 
 
-def _line(at: str, value: object, most: int) -> None:
+def _lesson_line(at: str, value: object) -> None:
+    text = _line(at, value, LESSON_DRAFT_MAX)
+    if any(unicodedata.category(char) in ("Cf", "Co") for char in text):
+        raise LessonInvalid(at, "contains a format or private-use character")
+
+
+def _line(at: str, value: object, most: int) -> str:
     text = _text(at, value, most)
     if not LESSON_LINE_RE.fullmatch(text) or text != text.strip():
         raise LessonInvalid(at, "is one line, trimmed")
+    return text

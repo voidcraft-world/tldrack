@@ -385,6 +385,8 @@
     {"why": "a lesson with a terminal escape", "of": "lesson", "at": ["lesson", "lesson"], "value": "Search the views \u001b[2J first.", "refused_at": "answer.lesson.lesson"},
     {"why": "a lesson with an outer space", "of": "lesson", "at": ["lesson", "lesson"], "value": "Search the views first. ", "refused_at": "answer.lesson.lesson"},
     {"why": "a cue with an outer no-break space", "of": "lesson", "at": ["lesson", "cue"], "value": "\u00a0a step renames a column", "refused_at": "answer.lesson.cue"},
+    {"why": "a zero-width space in a cue", "of": "lesson", "at": ["lesson", "cue"], "value": "add\u200ba column", "refused_at": "answer.lesson.cue"},
+    {"why": "a tag character in a lesson", "of": "lesson", "at": ["lesson", "lesson"], "value": "Read\udb40\udc61 first.", "refused_at": "answer.lesson.lesson"},
     {"why": "a lesson with a byte order mark", "of": "lesson", "at": ["lesson", "lesson"], "value": "\ufeffSearch the views first.", "refused_at": "answer.lesson.lesson"},
     {"why": "half of a surrogate pair", "of": "lesson", "at": ["lesson", "why"], "value": "One failure \ud83c", "refused_at": "answer.lesson.why"},
     {"why": "a text of 1001 characters", "of": "none", "at": ["none", "reason"], "repeat": ["é", 1001], "refused_at": "answer.none.reason"},

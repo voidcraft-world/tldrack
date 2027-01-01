@@ -251,6 +251,17 @@ def verify_merge(pr: Mapping | None, *, branch: str, base: str, head: str, gh_er
 
 
 def merge_proof(step: Mapping) -> dict | None:
+    """Only the merge of the commit a step closed on proves its delivery. A reopened step can change heads."""
+    proof = recorded_merge(step)
+    closed = step.get("close_facts")
+    if proof and isinstance(closed, Mapping) and step.get("state", "closed") == "closed":
+        head = closed.get("claim") or closed.get("merged_head")
+        if head and head != proof["head"]:
+            return None
+    return proof
+
+
+def recorded_merge(step: Mapping) -> dict | None:
     """The proof a stored change step's PR merged, or None (§ MERGE EVIDENCE, rule 2): its `merged` record, or a
     by-hand close record from before the rule. None for a report step: its saved report is what it delivers. Pure."""
     if kind_token(step.get("kind")) != "change":

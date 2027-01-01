@@ -187,6 +187,7 @@ TYPED_UNSEEN = "typed, but not seen in the input box since"
 #: The holds `decide_typing` gives an input that already holds text: where a line of ours may wait (`ours_in_input`).
 DRAFT_HOLD = "a draft is in the input box"
 NO_CODEX_COMPOSER = "no empty Codex composer in the pane"
+CODEX_UPDATE_MENU = "Codex update menu is open. Choose an option in the worker pane"
 DRAFT_HOLDS = (DRAFT_HOLD, NO_CODEX_COMPOSER)
 KEYS_REFUSED = "tmux refused the keys"
 TMUX_TIMEOUT = 5
@@ -420,6 +421,8 @@ def decide_typing(
         return "a trust prompt is on screen"
     if (unknown or background) and WORKING_MARKER in text.lower():
         return "a turn is running in the pane"
+    if cli == "codex" and COMPOSER not in text and "Update available" in text and "Skip until next version" in text:
+        return CODEX_UPDATE_MENU
     if background and not _background_composer(cli, text):
         return "no current worker composer in the pane"
     if background and cli == "codex" and _codex_input_head(text) != COMPOSER:

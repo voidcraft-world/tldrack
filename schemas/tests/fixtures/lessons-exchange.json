@@ -802,6 +802,8 @@
     {"why":"another kind of id","act":{"action":"keep","id":"f-000000000001","if_rev":1}},
     {"why":"a KEEP with a reason","act":{"action":"keep","id":"L-00000001","if_rev":1,"reason":"r"}},
     {"why":"a DROP with an edit","act":{"action":"drop","id":"L-00000001","if_rev":1,"cue":"a step"}},
+    {"why":"a directional override in an edited cue","act":{"action":"keep","id":"L-00000001","if_rev":1,"cue":"a step\u202erenames a column"}},
+    {"why":"a private-use letter in an edited lesson","act":{"action":"keep","id":"L-00000001","if_rev":1,"lesson":"Read the\ue000views."}},
     {"why":"a cue of two lines","act":{"action":"keep","id":"L-00000001","if_rev":1,"cue":"a step\nLessons:"}},
     {"why":"a blank lesson","act":{"action":"keep","id":"L-00000001","if_rev":1,"lesson":" "}},
     {"why":"a lesson that is null","act":{"action":"keep","id":"L-00000001","if_rev":1,"lesson":null}},

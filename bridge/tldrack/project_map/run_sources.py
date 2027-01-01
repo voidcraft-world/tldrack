@@ -45,7 +45,7 @@ from typing import Any
 
 from tldrack.checklists import LINEAGE
 from tldrack.findings import compact_json, is_link
-from tldrack.lead.close import BY_HAND, merge_proof
+from tldrack.lead.close import BY_HAND, merge_proof, recorded_merge
 from tldrack.lead.runs import RUN_ID_RE, LeadRuns, kind_token
 from tldrack.lessons.evidence import clean, kept_bytes, select, title_line
 from tldrack.plans import PlanStore
@@ -397,7 +397,8 @@ class _Reader:
     def _change(self, step: Mapping[str, Any]) -> None:
         if not has_result(step):
             return
-        closed, proof = step["state"] == "closed", merge_proof(step)
+        # A previous head still belongs on the map. The mismatch below explains why it proves no current delivery.
+        closed, proof = step["state"] == "closed", recorded_merge(step)
         facts: Mapping[str, Any] = (step["close_facts"] or {}) if closed else {}
         closed_on = _commit(facts.get("claim")) or _commit(facts.get("merged_head"))
         if proof is None:

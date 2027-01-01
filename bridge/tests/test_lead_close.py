@@ -26,6 +26,7 @@ from tldrack.lead.close import (
 from tldrack.lead import cli as lead_cli
 from tldrack.lead import runs as runs_module
 from tldrack.lead.brief import _event_phrase
+from tldrack.lead.plan_link import proof_of
 from tldrack.lead.runs import LeadError, next_actions
 
 LEAD_ID = "11111111-1111-4111-8111-111111111111"
@@ -226,6 +227,14 @@ def test_verify_merge_reads_the_steps_own_pr_its_base_and_its_head(view, verdict
 def test_read_pr_takes_only_a_pr():
     assert read_pr("not json") is None and read_pr("[]") is None and read_pr('{"number": "7"}') is None
     assert pr()["commit"] == "d" * 40 and pr(mergeCommit=None)["commit"] is None
+
+
+def test_a_reopened_step_cannot_prove_a_new_close_with_an_old_merge():
+    previous = {"pr": 7, "url": "https://github.com/o/r/pull/7", "head": H1}
+    step = {"kind": "change", "state": "closed", "merged": previous, "close_facts": {"claim": H2, "merge": "open"}}
+    assert proof_of(step) is None
+    later = {"pr": 8, "url": "https://github.com/o/r/pull/8", "head": H2}
+    assert proof_of({**step, "merged": later}) == later["url"]
 
 
 def test_merge_proof_is_a_merged_record_or_a_by_hand_close_from_before_the_rule():

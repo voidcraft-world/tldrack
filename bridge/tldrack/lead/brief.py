@@ -26,7 +26,7 @@ from tldrack.lead.runs import BASE_STEP_LIMIT, DEFAULT_PARALLEL, HELD_TAIL, hold
 from tldrack.lead.stall import STALLED
 from tldrack.lead.watcher import brief_typed
 from tldrack.lessons.wire import LESSON_ASSIGNED_MAX
-from tldrack.pane_typist import typed_intact
+from tldrack.pane_typist import CODEX_UPDATE_MENU, typed_intact
 
 
 SKILL_ENV = "TLDRACK_LEAD_SKILL"
@@ -290,7 +290,7 @@ def _event_phrase(event: Mapping[str, Any]) -> str:
     if kind == "ready":
         return f"{step} ready" + ((" (report, revised)" if d.get("revised") else " (report)") if d.get("report") else "")
     if kind == "ci":
-        return f"{step} CI {d.get('ci')}"
+        return f"{step} CI {d.get('ci')}" + (", worker now free" if d.get("worker_free") else "")
     if kind == "merged":
         return f"{step} merged" + (" (by `lead merge`)" if d.get("by") else "")
     if kind == "asked":
@@ -312,6 +312,8 @@ def _event_phrase(event: Mapping[str, Any]) -> str:
         return f"{step} failed to start"
     if kind == "never_started":
         # The same verb NEXT names (runs.py `next_actions`), never a tell: it would queue behind the brief.
+        if d.get("hold") == CODEX_UPDATE_MENU:
+            return f"{step} waits. {CODEX_UPDATE_MENU}"
         if d.get("hold"):
             return f"{step}'s brief is typed, not submitted ({d['hold']}): `{CLI} nudge {step}`"
         return f"{step}'s worker never started (idle since it appeared): `{CLI} spawn {step} --respawn`, or abandon it"

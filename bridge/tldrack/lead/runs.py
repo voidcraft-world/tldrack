@@ -230,6 +230,7 @@ from typing import Any, Protocol, TypeGuard
 from tldrack.inbox import InboxError, flat
 from tldrack.lead.review_choice import ADOPTED_RUN, bind_issue, end_wait_words
 from tldrack.lead.watcher import brief_typed
+from tldrack.pane_typist import CODEX_UPDATE_MENU
 from tldrack import plan_doc
 from tldrack.plan_doc import PLAN_ID
 from tldrack.rack_db import RackDb
@@ -1836,7 +1837,9 @@ def next_actions(
             # Never `tell`: a tell queues behind the unsent brief. The way out: service.py § A WORKER THAT NEVER
             # RAN A TURN.
             observed = s.get("observed") or {}
-            if brief_typed(observed.get("brief_hold")):
+            if observed.get("brief_hold") == CODEX_UPDATE_MENU:
+                actions.append({"verb": "hold", "step": sid, "why": CODEX_UPDATE_MENU, "line": f"{sid} {CODEX_UPDATE_MENU}"})
+            elif brief_typed(observed.get("brief_hold")):
                 why = "its brief is typed into its input box and not submitted"
                 actions.append({"verb": "nudge", "step": sid, "why": why})
             elif not observed.get("started"):
