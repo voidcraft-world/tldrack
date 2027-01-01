@@ -223,16 +223,21 @@ def _only_reads(command: str) -> bool:
     return True
 
 
-def _shown_command(command: str) -> str:
+def hidden_names(command: str) -> list[str]:
+    """The names to show in place of `command`, or none where it may be shown as it is (module note)."""
     names = worded_names(command)
-    return "; ".join(names) if names and not _only_reads(command) else squash(command)
+    return names if names and not _only_reads(command) else []
+
+
+def shown_command(command: str) -> str:
+    return "; ".join(hidden_names(command)) or squash(command)
 
 
 def _detail(tool_name: str, tool_input: dict) -> str:
     """Short human string for tooltips/logs — never load-bearing, best-effort."""
     if tool_name == "Bash":
         command = str(tool_input.get("command") or "")
-        return clip(f"bash: {_shown_command(command)}".strip().rstrip(":"))
+        return clip(f"bash: {shown_command(command)}".strip().rstrip(":"))
     file_path = tool_input.get("file_path") or tool_input.get("notebook_path") or tool_input.get("path")
     if isinstance(file_path, str) and file_path:
         return clip(f"{tool_name.lower()}: {file_path.rsplit('/', 1)[-1]}")
