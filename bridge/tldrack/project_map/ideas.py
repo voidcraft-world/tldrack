@@ -184,6 +184,17 @@ def _links(conn: sqlite3.Connection, project: str) -> dict[tuple[str, str], str]
     return {(idea, target): asked for idea, target, asked in rows}
 
 
+def goals_of_ideas(store: MapStore, project: str) -> dict[str, list[str]]:
+    """The goals that the operator linked each idea of a project to, over or not. For the operator alone."""
+    with store.db.read() as conn:
+        links = _links(conn, project)
+    found: dict[str, list[str]] = {}
+    for idea, target in links:
+        if target.startswith("goal-"):
+            found.setdefault(idea, []).append(target)
+    return found
+
+
 def idea_links(call: MapCall, asked: Mapping[str, Any]) -> IdeaLinks:
     """The selected question and the others linked to any of its goals, even outside the current IDEAS page."""
     project, idea = call.project.id, asked["idea"]

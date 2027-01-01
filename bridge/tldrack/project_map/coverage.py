@@ -184,6 +184,7 @@ class Board:
     coverage: Mapping[str, wire.Coverage]
     replaced: frozenset[str]
     against: Mapping[str, frozenset[str]]
+    contrary: tuple[wire.Edge, ...]
     cites: Mapping[str, tuple[str, ...]]
     mapped: Mapped
 
@@ -356,6 +357,7 @@ def board_of(call: MapCall, known_at: int | None = None) -> Board:
         coverage={kind: told[kind] for kind in MAP_CASE_KINDS},
         replaced=frozenset(held.replaced),
         against={ref: frozenset(refs) for ref, refs in held.against.items()},
+        contrary=tuple(held.contrary),
         cites=held.cites,
         mapped=Mapped(body_of(evidence, until), rules, Windows(until, 1)),
     )
@@ -376,6 +378,8 @@ class _Held:
         self.cites: dict[str, tuple[str, ...]] = {}
         self.replaced: set[str] = set()
         self.against: dict[str, set[str]] = defaultdict(set)
+        #: The known links by which a result contradicts something.
+        self.contrary: list[wire.Edge] = []
         self.coverage = evidence.coverage
         project = view.project["id"]
         live = {map_record(project, row): row for row in evidence.rows if row.kind in ("merge", "report")}
@@ -406,6 +410,8 @@ class _Held:
         elif edge["relation"] == "contradicts":
             self.against[edge["to_id"]].add(edge["from_id"])
             self.against[edge["from_id"]].add(edge["to_id"])
+            if wire.node_kind(edge["from_id"]) == "result":
+                self.contrary.append(cast(wire.Edge, edge))
 
     def _result(self, item: dict[str, Any], row: HistoryRecord | None, sources: Mapping[str, wire.SourceRef]) -> None:
         proof, first = item["proof"], item["evidence"][0] if item["evidence"] else None

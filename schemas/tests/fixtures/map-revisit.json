@@ -1,0 +1,1365 @@
+{
+  "about": [
+    "The one exchange of the closed branches that are worth another look. schemas/tests/map-revisit.test.ts and bridge/tests/test_map_revisit.py both replay all of it, and the second holds it to what a store answers. Every name, id and number is invented.",
+    "exchange: a request, its status and the reply. A 200 is read as the reply to its op, anything else as a refusal.",
+    "refused: the request or the reply of a step (`of`) with the value at `at` set to `value`. `refused_at` is the place that both sides name."
+  ],
+  "exchange": [
+    {
+      "note": "Nothing came against a decision",
+      "request": {
+        "op": "revisits",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 3,
+        "read_at": 8640120,
+        "notices": [],
+        "more": 0,
+        "unavailable": 0
+      }
+    },
+    {
+      "note": "One decision and one parked idea",
+      "request": {
+        "op": "revisits",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 10,
+        "read_at": 8640420,
+        "notices": [
+          {
+            "key": "sha256:110df0ac7c4d705d5f47332bfdb0a76e39b5b7ee9bdca000a59940d4aa2a8f76",
+            "branch": {
+              "id": "decision-000000000009",
+              "kind": "decision",
+              "state": "answered",
+              "title": "Poll for the end of a turn?",
+              "answer": "Yes, each second",
+              "reason": null,
+              "revisit": null,
+              "rev": 2,
+              "at": 8640060
+            },
+            "also": [
+              {
+                "id": "idea-00000000000a",
+                "kind": "idea",
+                "state": "parked",
+                "title": "Would a push notice be quicker?"
+              }
+            ],
+            "goals": [
+              {
+                "id": "goal-000000000002",
+                "rev": 3,
+                "title": "Turns that end on time"
+              }
+            ],
+            "facts": [
+              {
+                "ref": "result-7f977c4e6f39",
+                "kind": "result",
+                "title": "A trace of a busy session",
+                "said": "One took 6 seconds.",
+                "conditions": "busy, 3D off",
+                "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "at": 8640420,
+                "stale": [],
+                "paths": [
+                  {
+                    "by": "link",
+                    "goal": null,
+                    "case": null,
+                    "title": null,
+                    "reason": "Polling missed one"
+                  },
+                  {
+                    "by": "case",
+                    "goal": "goal-000000000002",
+                    "case": "case-000000000005",
+                    "title": "The end of a turn is confirmed within a second",
+                    "reason": "One took 6 seconds."
+                  }
+                ],
+                "repeats": 0,
+                "source": "src-f89d8c5c196deb81",
+                "owner": null,
+                "known": false
+              }
+            ],
+            "missing": [
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000005",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "busy, 3D off",
+                "state": "contradicted",
+                "stale": 0
+              },
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000003",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "quiet, 3D off",
+                "state": "unmeasured",
+                "stale": 0
+              },
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000004",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "quiet, 3D on",
+                "state": "unmeasured",
+                "stale": 0
+              },
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000006",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "busy, 3D on",
+                "state": "unmeasured",
+                "stale": 0
+              },
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000007",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "queued input, 3D off",
+                "state": "contradicted",
+                "stale": 0
+              }
+            ],
+            "more": {
+              "also": 0,
+              "facts": 0,
+              "missing": 0
+            },
+            "check": {
+              "kind": "repeat",
+              "text": "busy, 3D off",
+              "ref": "result-7f977c4e6f39"
+            },
+            "turn": "replace",
+            "order": {
+              "relevance": "link",
+              "fresh": "fresh",
+              "cost": "stated"
+            },
+            "dismissed": false,
+            "shown_on": null
+          },
+          {
+            "key": "sha256:ef754d613b873dbe565b5365077f57401e492d28940e9afb0039dfd91e137bcd",
+            "branch": {
+              "id": "idea-00000000000a",
+              "kind": "idea",
+              "state": "parked",
+              "title": "Would a push notice be quicker?",
+              "answer": null,
+              "reason": "Polling is enough",
+              "revisit": "When an ending is late",
+              "rev": 5,
+              "at": 8640180
+            },
+            "also": [
+              {
+                "id": "decision-000000000009",
+                "kind": "decision",
+                "state": "answered",
+                "title": "Poll for the end of a turn?"
+              }
+            ],
+            "goals": [
+              {
+                "id": "goal-000000000002",
+                "rev": 3,
+                "title": "Turns that end on time"
+              }
+            ],
+            "facts": [
+              {
+                "ref": "f-000000000003",
+                "kind": "finding",
+                "title": "An ending was lost while input was queued",
+                "said": null,
+                "conditions": "queued input, 3D off",
+                "revision": null,
+                "at": 8640420,
+                "stale": [],
+                "paths": [
+                  {
+                    "by": "case",
+                    "goal": "goal-000000000002",
+                    "case": "case-000000000007",
+                    "title": "The end of a turn is confirmed within a second",
+                    "reason": "It never came."
+                  }
+                ],
+                "repeats": 0,
+                "source": "src-1adde4ee1080ad07",
+                "owner": "f-000000000003",
+                "known": false
+              }
+            ],
+            "missing": [
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000007",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "queued input, 3D off",
+                "state": "contradicted",
+                "stale": 0
+              },
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000003",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "quiet, 3D off",
+                "state": "unmeasured",
+                "stale": 0
+              },
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000004",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "quiet, 3D on",
+                "state": "unmeasured",
+                "stale": 0
+              },
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000005",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "busy, 3D off",
+                "state": "contradicted",
+                "stale": 0
+              },
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000006",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "busy, 3D on",
+                "state": "unmeasured",
+                "stale": 0
+              }
+            ],
+            "more": {
+              "also": 0,
+              "facts": 0,
+              "missing": 0
+            },
+            "check": {
+              "kind": "repeat",
+              "text": "queued input, 3D off",
+              "ref": "f-000000000003"
+            },
+            "turn": "reopen",
+            "order": {
+              "relevance": "goal",
+              "fresh": "fresh",
+              "cost": "stated"
+            },
+            "dismissed": false,
+            "shown_on": null
+          }
+        ],
+        "more": 0,
+        "unavailable": 0
+      }
+    },
+    {
+      "note": "The first is dismissed",
+      "request": {
+        "op": "dismiss_revisit",
+        "press": "press-0201",
+        "project": "prj-0a0a0a0a0a0a",
+        "branch": "decision-000000000009",
+        "key": "sha256:110df0ac7c4d705d5f47332bfdb0a76e39b5b7ee9bdca000a59940d4aa2a8f76",
+        "dismissed": true
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "rev": 11,
+        "branch": "decision-000000000009",
+        "dismissed": true,
+        "replayed": false
+      }
+    },
+    {
+      "note": "The same press again",
+      "request": {
+        "op": "dismiss_revisit",
+        "press": "press-0201",
+        "project": "prj-0a0a0a0a0a0a",
+        "branch": "decision-000000000009",
+        "key": "sha256:110df0ac7c4d705d5f47332bfdb0a76e39b5b7ee9bdca000a59940d4aa2a8f76",
+        "dismissed": true
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "rev": 11,
+        "branch": "decision-000000000009",
+        "dismissed": true,
+        "replayed": true
+      }
+    },
+    {
+      "note": "It is last now, and not gone",
+      "request": {
+        "op": "revisits",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 11,
+        "read_at": 8640420,
+        "notices": [
+          {
+            "key": "sha256:ef754d613b873dbe565b5365077f57401e492d28940e9afb0039dfd91e137bcd",
+            "branch": {
+              "id": "idea-00000000000a",
+              "kind": "idea",
+              "state": "parked",
+              "title": "Would a push notice be quicker?",
+              "answer": null,
+              "reason": "Polling is enough",
+              "revisit": "When an ending is late",
+              "rev": 5,
+              "at": 8640180
+            },
+            "also": [
+              {
+                "id": "decision-000000000009",
+                "kind": "decision",
+                "state": "answered",
+                "title": "Poll for the end of a turn?"
+              }
+            ],
+            "goals": [
+              {
+                "id": "goal-000000000002",
+                "rev": 3,
+                "title": "Turns that end on time"
+              }
+            ],
+            "facts": [
+              {
+                "ref": "f-000000000003",
+                "kind": "finding",
+                "title": "An ending was lost while input was queued",
+                "said": null,
+                "conditions": "queued input, 3D off",
+                "revision": null,
+                "at": 8640420,
+                "stale": [],
+                "paths": [
+                  {
+                    "by": "case",
+                    "goal": "goal-000000000002",
+                    "case": "case-000000000007",
+                    "title": "The end of a turn is confirmed within a second",
+                    "reason": "It never came."
+                  }
+                ],
+                "repeats": 0,
+                "source": "src-1adde4ee1080ad07",
+                "owner": "f-000000000003",
+                "known": false
+              }
+            ],
+            "missing": [
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000007",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "queued input, 3D off",
+                "state": "contradicted",
+                "stale": 0
+              },
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000003",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "quiet, 3D off",
+                "state": "unmeasured",
+                "stale": 0
+              },
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000004",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "quiet, 3D on",
+                "state": "unmeasured",
+                "stale": 0
+              },
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000005",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "busy, 3D off",
+                "state": "contradicted",
+                "stale": 0
+              },
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000006",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "busy, 3D on",
+                "state": "unmeasured",
+                "stale": 0
+              }
+            ],
+            "more": {
+              "also": 0,
+              "facts": 0,
+              "missing": 0
+            },
+            "check": {
+              "kind": "repeat",
+              "text": "queued input, 3D off",
+              "ref": "f-000000000003"
+            },
+            "turn": "reopen",
+            "order": {
+              "relevance": "goal",
+              "fresh": "fresh",
+              "cost": "stated"
+            },
+            "dismissed": false,
+            "shown_on": null
+          },
+          {
+            "key": "sha256:110df0ac7c4d705d5f47332bfdb0a76e39b5b7ee9bdca000a59940d4aa2a8f76",
+            "branch": {
+              "id": "decision-000000000009",
+              "kind": "decision",
+              "state": "answered",
+              "title": "Poll for the end of a turn?",
+              "answer": "Yes, each second",
+              "reason": null,
+              "revisit": null,
+              "rev": 2,
+              "at": 8640060
+            },
+            "also": [
+              {
+                "id": "idea-00000000000a",
+                "kind": "idea",
+                "state": "parked",
+                "title": "Would a push notice be quicker?"
+              }
+            ],
+            "goals": [
+              {
+                "id": "goal-000000000002",
+                "rev": 3,
+                "title": "Turns that end on time"
+              }
+            ],
+            "facts": [
+              {
+                "ref": "result-7f977c4e6f39",
+                "kind": "result",
+                "title": "A trace of a busy session",
+                "said": "One took 6 seconds.",
+                "conditions": "busy, 3D off",
+                "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "at": 8640420,
+                "stale": [],
+                "paths": [
+                  {
+                    "by": "link",
+                    "goal": null,
+                    "case": null,
+                    "title": null,
+                    "reason": "Polling missed one"
+                  },
+                  {
+                    "by": "case",
+                    "goal": "goal-000000000002",
+                    "case": "case-000000000005",
+                    "title": "The end of a turn is confirmed within a second",
+                    "reason": "One took 6 seconds."
+                  }
+                ],
+                "repeats": 0,
+                "source": "src-f89d8c5c196deb81",
+                "owner": null,
+                "known": true
+              }
+            ],
+            "missing": [
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000005",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "busy, 3D off",
+                "state": "contradicted",
+                "stale": 0
+              },
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000003",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "quiet, 3D off",
+                "state": "unmeasured",
+                "stale": 0
+              },
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000004",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "quiet, 3D on",
+                "state": "unmeasured",
+                "stale": 0
+              },
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000006",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "busy, 3D on",
+                "state": "unmeasured",
+                "stale": 0
+              },
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000007",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "queued input, 3D off",
+                "state": "contradicted",
+                "stale": 0
+              }
+            ],
+            "more": {
+              "also": 0,
+              "facts": 0,
+              "missing": 0
+            },
+            "check": {
+              "kind": "repeat",
+              "text": "busy, 3D off",
+              "ref": "result-7f977c4e6f39"
+            },
+            "turn": "replace",
+            "order": {
+              "relevance": "link",
+              "fresh": "fresh",
+              "cost": "stated"
+            },
+            "dismissed": true,
+            "shown_on": null
+          }
+        ],
+        "more": 0,
+        "unavailable": 0
+      }
+    },
+    {
+      "note": "Evidence that nobody saw",
+      "request": {
+        "op": "dismiss_revisit",
+        "press": "press-0202",
+        "project": "prj-0a0a0a0a0a0a",
+        "branch": "idea-00000000000a",
+        "key": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "dismissed": true
+      },
+      "status": 422,
+      "reply": {
+        "ok": false,
+        "code": "bad_transition",
+        "error": "its evidence changed since: read it again"
+      }
+    },
+    {
+      "note": "It is brought back",
+      "request": {
+        "op": "dismiss_revisit",
+        "press": "press-0203",
+        "project": "prj-0a0a0a0a0a0a",
+        "branch": "decision-000000000009",
+        "key": "sha256:110df0ac7c4d705d5f47332bfdb0a76e39b5b7ee9bdca000a59940d4aa2a8f76",
+        "dismissed": false
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "rev": 12,
+        "branch": "decision-000000000009",
+        "dismissed": false,
+        "replayed": false
+      }
+    },
+    {
+      "note": "Nothing of that name",
+      "request": {
+        "op": "dismiss_revisit",
+        "press": "press-0204",
+        "project": "prj-0a0a0a0a0a0a",
+        "branch": "idea-ffffffffffff",
+        "key": "sha256:110df0ac7c4d705d5f47332bfdb0a76e39b5b7ee9bdca000a59940d4aa2a8f76",
+        "dismissed": true
+      },
+      "status": 422,
+      "reply": {
+        "ok": false,
+        "code": "unknown_ref",
+        "error": "there is nothing to reconsider about that now"
+      }
+    },
+    {
+      "note": "A source of it is switched off",
+      "request": {
+        "op": "revisits",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 12,
+        "read_at": 8640420,
+        "notices": [
+          {
+            "key": "sha256:110df0ac7c4d705d5f47332bfdb0a76e39b5b7ee9bdca000a59940d4aa2a8f76",
+            "branch": {
+              "id": "decision-000000000009",
+              "kind": "decision",
+              "state": "answered",
+              "title": "Poll for the end of a turn?",
+              "answer": "Yes, each second",
+              "reason": null,
+              "revisit": null,
+              "rev": 2,
+              "at": 8640060
+            },
+            "also": [
+              {
+                "id": "idea-00000000000a",
+                "kind": "idea",
+                "state": "parked",
+                "title": "Would a push notice be quicker?"
+              }
+            ],
+            "goals": [
+              {
+                "id": "goal-000000000002",
+                "rev": 3,
+                "title": "Turns that end on time"
+              }
+            ],
+            "facts": [
+              {
+                "ref": "result-7f977c4e6f39",
+                "kind": "result",
+                "title": "A trace of a busy session",
+                "said": "One took 6 seconds.",
+                "conditions": "busy, 3D off",
+                "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "at": 8640420,
+                "stale": [],
+                "paths": [
+                  {
+                    "by": "link",
+                    "goal": null,
+                    "case": null,
+                    "title": null,
+                    "reason": "Polling missed one"
+                  },
+                  {
+                    "by": "case",
+                    "goal": "goal-000000000002",
+                    "case": "case-000000000005",
+                    "title": "The end of a turn is confirmed within a second",
+                    "reason": "One took 6 seconds."
+                  }
+                ],
+                "repeats": 0,
+                "source": "src-f89d8c5c196deb81",
+                "owner": null,
+                "known": false
+              }
+            ],
+            "missing": [
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000005",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "busy, 3D off",
+                "state": "contradicted",
+                "stale": 0
+              },
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000003",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "quiet, 3D off",
+                "state": "unmeasured",
+                "stale": 0
+              },
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000004",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "quiet, 3D on",
+                "state": "unmeasured",
+                "stale": 0
+              },
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000006",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "busy, 3D on",
+                "state": "unmeasured",
+                "stale": 0
+              },
+              {
+                "goal": "goal-000000000002",
+                "case": "case-000000000007",
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "queued input, 3D off",
+                "state": "unavailable",
+                "stale": 0
+              }
+            ],
+            "more": {
+              "also": 0,
+              "facts": 0,
+              "missing": 0
+            },
+            "check": {
+              "kind": "repeat",
+              "text": "busy, 3D off",
+              "ref": "result-7f977c4e6f39"
+            },
+            "turn": "replace",
+            "order": {
+              "relevance": "link",
+              "fresh": "fresh",
+              "cost": "stated"
+            },
+            "dismissed": false,
+            "shown_on": null
+          }
+        ],
+        "more": 0,
+        "unavailable": 1
+      }
+    }
+  ],
+  "refused": [
+    {
+      "why": "an op of another part",
+      "step": "Nothing came against a decision",
+      "of": "request",
+      "at": [
+        "op"
+      ],
+      "value": "goals",
+      "refused_at": "request.op"
+    },
+    {
+      "why": "a project with no id",
+      "step": "Nothing came against a decision",
+      "of": "request",
+      "at": [
+        "project"
+      ],
+      "value": "boats",
+      "refused_at": "request.project"
+    },
+    {
+      "why": "who asks",
+      "step": "Nothing came against a decision",
+      "of": "request",
+      "at": [
+        "session"
+      ],
+      "value": "rs-1",
+      "refused_at": "request"
+    },
+    {
+      "why": "a result is no branch",
+      "step": "The first is dismissed",
+      "of": "request",
+      "at": [
+        "branch"
+      ],
+      "value": "result-000000000001",
+      "refused_at": "request.branch"
+    },
+    {
+      "why": "a key that is none",
+      "step": "The first is dismissed",
+      "of": "request",
+      "at": [
+        "key"
+      ],
+      "value": "0",
+      "refused_at": "request.key"
+    },
+    {
+      "why": "no word on whether it is dismissed",
+      "step": "The first is dismissed",
+      "of": "request",
+      "at": [
+        "dismissed"
+      ],
+      "value": "yes",
+      "refused_at": "request.dismissed"
+    },
+    {
+      "why": "a state that closes nothing",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "notices",
+        0,
+        "branch",
+        "state"
+      ],
+      "value": "open",
+      "refused_at": "reply.notices.0.branch.state"
+    },
+    {
+      "why": "an idea's state on a decision",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "notices",
+        0,
+        "branch",
+        "state"
+      ],
+      "value": "parked",
+      "refused_at": "reply.notices.0.branch.state"
+    },
+    {
+      "why": "a decision with no answer",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "notices",
+        0,
+        "branch",
+        "answer"
+      ],
+      "value": null,
+      "refused_at": "reply.notices.0.branch.answer"
+    },
+    {
+      "why": "a branch of a later view",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "notices",
+        0,
+        "branch",
+        "rev"
+      ],
+      "value": 9999,
+      "refused_at": "reply.notices.0.branch.rev"
+    },
+    {
+      "why": "no goal that names it",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "notices",
+        0,
+        "goals"
+      ],
+      "value": [],
+      "refused_at": "reply.notices.0.goals"
+    },
+    {
+      "why": "no fact",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "notices",
+        0,
+        "facts"
+      ],
+      "value": [],
+      "refused_at": "reply.notices.0.facts"
+    },
+    {
+      "why": "a fact of another kind",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "notices",
+        0,
+        "facts",
+        0,
+        "kind"
+      ],
+      "value": "finding",
+      "refused_at": "reply.notices.0.facts.0.kind"
+    },
+    {
+      "why": "a way that is none",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "notices",
+        0,
+        "facts",
+        0,
+        "paths",
+        0,
+        "by"
+      ],
+      "value": "hunch",
+      "refused_at": "reply.notices.0.facts.0.paths.0.by"
+    },
+    {
+      "why": "a link with a case",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "notices",
+        0,
+        "facts",
+        0,
+        "paths",
+        0,
+        "title"
+      ],
+      "value": "A case",
+      "refused_at": "reply.notices.0.facts.0.paths.0.title"
+    },
+    {
+      "why": "no way at all",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "notices",
+        0,
+        "facts",
+        0,
+        "paths"
+      ],
+      "value": [],
+      "refused_at": "reply.notices.0.facts.0.paths"
+    },
+    {
+      "why": "a reason to be stale that is none",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "notices",
+        0,
+        "facts",
+        0,
+        "stale"
+      ],
+      "value": [
+        "old"
+      ],
+      "refused_at": "reply.notices.0.facts.0.stale.0"
+    },
+    {
+      "why": "a case that is shown is not missing",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "notices",
+        0,
+        "missing",
+        0,
+        "state"
+      ],
+      "value": "supported",
+      "refused_at": "reply.notices.0.missing.0.state"
+    },
+    {
+      "why": "more, with room left",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "notices",
+        0,
+        "more",
+        "facts"
+      ],
+      "value": 1,
+      "refused_at": "reply.notices.0.more.facts"
+    },
+    {
+      "why": "a check on something else",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "notices",
+        0,
+        "check",
+        "ref"
+      ],
+      "value": "result-ffffffffffff",
+      "refused_at": "reply.notices.0.check.ref"
+    },
+    {
+      "why": "a check with no words",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "notices",
+        0,
+        "check",
+        "text"
+      ],
+      "value": null,
+      "refused_at": "reply.notices.0.check.text"
+    },
+    {
+      "why": "a decision is not reopened",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "notices",
+        0,
+        "turn"
+      ],
+      "value": "reopen",
+      "refused_at": "reply.notices.0.turn"
+    },
+    {
+      "why": "a cost that the check has not",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "notices",
+        0,
+        "order",
+        "cost"
+      ],
+      "value": "read",
+      "refused_at": "reply.notices.0.order.cost"
+    },
+    {
+      "why": "dismissed with something new in it",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "notices",
+        0,
+        "dismissed"
+      ],
+      "value": true,
+      "refused_at": "reply.notices.0.dismissed"
+    },
+    {
+      "why": "a day that is none",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "notices",
+        0,
+        "shown_on"
+      ],
+      "value": "today",
+      "refused_at": "reply.notices.0.shown_on"
+    },
+    {
+      "why": "a score",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "notices",
+        0,
+        "order",
+        "score"
+      ],
+      "value": 0.9,
+      "refused_at": "reply.notices.0.order"
+    },
+    {
+      "why": "a dismissed one in the middle",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "notices"
+      ],
+      "value": [
+        {
+          "key": "sha256:110df0ac7c4d705d5f47332bfdb0a76e39b5b7ee9bdca000a59940d4aa2a8f76",
+          "branch": {
+            "id": "decision-000000000009",
+            "kind": "decision",
+            "state": "answered",
+            "title": "Poll for the end of a turn?",
+            "answer": "Yes, each second",
+            "reason": null,
+            "revisit": null,
+            "rev": 2,
+            "at": 8640060
+          },
+          "also": [
+            {
+              "id": "idea-00000000000a",
+              "kind": "idea",
+              "state": "parked",
+              "title": "Would a push notice be quicker?"
+            }
+          ],
+          "goals": [
+            {
+              "id": "goal-000000000002",
+              "rev": 3,
+              "title": "Turns that end on time"
+            }
+          ],
+          "facts": [
+            {
+              "ref": "result-7f977c4e6f39",
+              "kind": "result",
+              "title": "A trace of a busy session",
+              "said": "One took 6 seconds.",
+              "conditions": "busy, 3D off",
+              "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "at": 8640420,
+              "stale": [],
+              "paths": [
+                {
+                  "by": "link",
+                  "goal": null,
+                  "case": null,
+                  "title": null,
+                  "reason": "Polling missed one"
+                },
+                {
+                  "by": "case",
+                  "goal": "goal-000000000002",
+                  "case": "case-000000000005",
+                  "title": "The end of a turn is confirmed within a second",
+                  "reason": "One took 6 seconds."
+                }
+              ],
+              "repeats": 0,
+              "source": "src-f89d8c5c196deb81",
+              "owner": null,
+              "known": true
+            }
+          ],
+          "missing": [
+            {
+              "goal": "goal-000000000002",
+              "case": "case-000000000005",
+              "title": "The end of a turn is confirmed within a second",
+              "conditions": "busy, 3D off",
+              "state": "contradicted",
+              "stale": 0
+            },
+            {
+              "goal": "goal-000000000002",
+              "case": "case-000000000003",
+              "title": "The end of a turn is confirmed within a second",
+              "conditions": "quiet, 3D off",
+              "state": "unmeasured",
+              "stale": 0
+            },
+            {
+              "goal": "goal-000000000002",
+              "case": "case-000000000004",
+              "title": "The end of a turn is confirmed within a second",
+              "conditions": "quiet, 3D on",
+              "state": "unmeasured",
+              "stale": 0
+            },
+            {
+              "goal": "goal-000000000002",
+              "case": "case-000000000006",
+              "title": "The end of a turn is confirmed within a second",
+              "conditions": "busy, 3D on",
+              "state": "unmeasured",
+              "stale": 0
+            },
+            {
+              "goal": "goal-000000000002",
+              "case": "case-000000000007",
+              "title": "The end of a turn is confirmed within a second",
+              "conditions": "queued input, 3D off",
+              "state": "contradicted",
+              "stale": 0
+            }
+          ],
+          "more": {
+            "also": 0,
+            "facts": 0,
+            "missing": 0
+          },
+          "check": {
+            "kind": "repeat",
+            "text": "busy, 3D off",
+            "ref": "result-7f977c4e6f39"
+          },
+          "turn": "replace",
+          "order": {
+            "relevance": "link",
+            "fresh": "fresh",
+            "cost": "stated"
+          },
+          "dismissed": true,
+          "shown_on": null
+        },
+        {
+          "key": "sha256:ef754d613b873dbe565b5365077f57401e492d28940e9afb0039dfd91e137bcd",
+          "branch": {
+            "id": "idea-00000000000a",
+            "kind": "idea",
+            "state": "parked",
+            "title": "Would a push notice be quicker?",
+            "answer": null,
+            "reason": "Polling is enough",
+            "revisit": "When an ending is late",
+            "rev": 5,
+            "at": 8640180
+          },
+          "also": [
+            {
+              "id": "decision-000000000009",
+              "kind": "decision",
+              "state": "answered",
+              "title": "Poll for the end of a turn?"
+            }
+          ],
+          "goals": [
+            {
+              "id": "goal-000000000002",
+              "rev": 3,
+              "title": "Turns that end on time"
+            }
+          ],
+          "facts": [
+            {
+              "ref": "f-000000000003",
+              "kind": "finding",
+              "title": "An ending was lost while input was queued",
+              "said": null,
+              "conditions": "queued input, 3D off",
+              "revision": null,
+              "at": 8640420,
+              "stale": [],
+              "paths": [
+                {
+                  "by": "case",
+                  "goal": "goal-000000000002",
+                  "case": "case-000000000007",
+                  "title": "The end of a turn is confirmed within a second",
+                  "reason": "It never came."
+                }
+              ],
+              "repeats": 0,
+              "source": "src-1adde4ee1080ad07",
+              "owner": "f-000000000003",
+              "known": false
+            }
+          ],
+          "missing": [
+            {
+              "goal": "goal-000000000002",
+              "case": "case-000000000007",
+              "title": "The end of a turn is confirmed within a second",
+              "conditions": "queued input, 3D off",
+              "state": "contradicted",
+              "stale": 0
+            },
+            {
+              "goal": "goal-000000000002",
+              "case": "case-000000000003",
+              "title": "The end of a turn is confirmed within a second",
+              "conditions": "quiet, 3D off",
+              "state": "unmeasured",
+              "stale": 0
+            },
+            {
+              "goal": "goal-000000000002",
+              "case": "case-000000000004",
+              "title": "The end of a turn is confirmed within a second",
+              "conditions": "quiet, 3D on",
+              "state": "unmeasured",
+              "stale": 0
+            },
+            {
+              "goal": "goal-000000000002",
+              "case": "case-000000000005",
+              "title": "The end of a turn is confirmed within a second",
+              "conditions": "busy, 3D off",
+              "state": "contradicted",
+              "stale": 0
+            },
+            {
+              "goal": "goal-000000000002",
+              "case": "case-000000000006",
+              "title": "The end of a turn is confirmed within a second",
+              "conditions": "busy, 3D on",
+              "state": "unmeasured",
+              "stale": 0
+            }
+          ],
+          "more": {
+            "also": 0,
+            "facts": 0,
+            "missing": 0
+          },
+          "check": {
+            "kind": "repeat",
+            "text": "queued input, 3D off",
+            "ref": "f-000000000003"
+          },
+          "turn": "reopen",
+          "order": {
+            "relevance": "goal",
+            "fresh": "fresh",
+            "cost": "stated"
+          },
+          "dismissed": false,
+          "shown_on": null
+        }
+      ],
+      "refused_at": "reply.notices"
+    },
+    {
+      "why": "a count below zero",
+      "step": "One decision and one parked idea",
+      "of": "reply",
+      "at": [
+        "unavailable"
+      ],
+      "value": -1,
+      "refused_at": "reply.unavailable"
+    },
+    {
+      "why": "a receipt with no revision",
+      "step": "The first is dismissed",
+      "of": "reply",
+      "at": [
+        "rev"
+      ],
+      "value": 0,
+      "refused_at": "reply.rev"
+    }
+  ]
+}

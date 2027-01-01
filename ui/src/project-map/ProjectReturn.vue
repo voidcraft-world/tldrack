@@ -80,7 +80,9 @@ function read_points() {
     return request(map_return_any_request_schema.parse({ op: 'return_point', project }), map_return_reply_schema);
 }
 async function read_questions(since: number) {
-    const reply = await request(map_questions_request_schema.parse({ op: 'next_questions', project, since }), map_questions_reply_schema);
+    // A closed choice comes up only for the operator at work. A measured reading has the same questions as before.
+    const asked = { op: 'next_questions', project, since, ...(!reading && { revisits: true }) };
+    const reply = await request(map_questions_request_schema.parse(asked), map_questions_reply_schema);
     if (reply.rev < since) throw new MapFailure('fault');
     questions.value = reply;
 }

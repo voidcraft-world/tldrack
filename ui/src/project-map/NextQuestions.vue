@@ -3,6 +3,8 @@ import { computed, ref } from 'vue';
 import type { MapQuestion, MapQuestionsReply } from '@tldrack/schemas/map-questions.ts';
 import { MAP_LINE_MAX, type MapRecord, type SourceRef } from '@tldrack/schemas/project-map.ts';
 import IdeaActions from './IdeaActions.vue';
+import RevisitList from './RevisitList.vue';
+import RevisitNotice from './RevisitNotice.vue';
 import { record_words } from './record-words.ts';
 
 const props = defineProps<{ reply: MapQuestionsReply; reading?: boolean }>();
@@ -13,6 +15,7 @@ const kinds = {
     next_decision: 'Next decision',
     missing_check: 'Missing proof',
     idea: 'Open idea',
+    revisit: 'Closed, and something came since',
 };
 const checks = {
     test: 'Check',
@@ -95,6 +98,13 @@ const choices = computed(() =>
         .filter(({ key }) => !dismissed.value.has(key))
 );
 
+/** Why a closed choice came up. What that says of it, and the check, is the notice's. */
+const notice_of = ({ id, kind }: MapQuestion) =>
+    kind === 'revisit' ? props.reply.revisits?.notices.find(({ branch }) => branch.id === id) : undefined;
+/** The closed choices that are not in sight: those that found no slot today, and those that were dismissed. */
+const held_back = computed(() => (props.reply.revisits ? props.reply.revisits.more + props.reply.revisits.dismissed : 0));
+const invited = computed(() => props.reply.revisits?.notices.map(({ branch }) => branch.id) ?? []);
+
 function suggestion(q: MapQuestion) {
     const line = q.question.replace(/\s+/g, ' ').trim();
     return {
@@ -113,7 +123,7 @@ function suggestion(q: MapQuestion) {
             <span v-if="reply.gap">Some history could not be checked. </span>
             <span v-if="reply.unread">Unread runs · {{ reply.unread }}</span>
         </p>
-        <p v-if="!reply.questions.length && !reply.gap && !reply.unread && !reply.left_out.length">
+        <p v-if="!reply.questions.length && !reply.gap && !reply.unread && !reply.left_out.length && !held_back">
             No next question yet. Older runs may have no recorded next decision.
             <template v-if="!reading">Explore the run index or search all turn cards below.</template>
         </p>
@@ -158,26 +168,37 @@ function suggestion(q: MapQuestion) {
                         </button>
                     </template>
                 </div>
-                <p v-if="q.at_stake.text !== q.question && q.kind !== 'next_decision'"><b>At stake</b> · {{ q.at_stake.text }}</p>
-                <p v-if="q.why_now.text"><b>Why now</b> · {{ q.why_now.text }}</p>
-                <p>
-                    <b>{{ checks[q.check.kind] }}</b> · {{ q.check.text ?? 'Not specified' }}
-                </p>
-                <div class="outcomes">
-                    <p v-for="outcome in q.outcomes" :key="outcome.leads_to">
-                        <b>{{ outcomes[outcome.leads_to] }}{{ outcome.text && outcome.text === q.stop ? ' and stop if' : '' }}</b>
-                        <span v-if="outcome.text"> · {{ outcome.text }}</span>
+                <RevisitNotice
+                    v-if="notice_of(q)"
+                    :project="reply.project.id"
+                    :notice="notice_of(q)!"
+                    @open="(id, event) => $emit('open', id, event)"
+                    @failed="$emit('failed', $event)"
+                />
+                <template v-else>
+                    <p v-if="q.at_stake.text !== q.question && q.kind !== 'next_decision'"><b>At stake</b> · {{ q.at_stake.text }}</p>
+                    <p v-if="q.why_now.text"><b>Why now</b> · {{ q.why_now.text }}</p>
+                    <p>
+                        <b>{{ checks[q.check.kind] }}</b> · {{ q.check.text ?? 'Not specified' }}
                     </p>
-                </div>
-                <p v-if="!q.stop">No stop specified. Check once, then stop.</p>
-                <p v-else-if="!q.outcomes.some((item) => item.text === q.stop)"><b>Stop if</b> · {{ q.stop }}</p>
-                <button class="check" :data-shown="q.check.ref" @click="$emit('open', q.check.ref, $event)">
-                    Inspect check · {{ label(q.check.ref) }} →
-                </button>
-                <details v-if="evidence.length">
-                    <summary>More evidence · {{ evidence.length }}</summary>
-                    <button v-for="id in evidence" :key="id" :data-shown="id" @click="$emit('open', id, $event)">{{ label(id) }}</button>
-                </details>
+                    <div class="outcomes">
+                        <p v-for="outcome in q.outcomes" :key="outcome.leads_to">
+                            <b>{{ outcomes[outcome.leads_to] }}{{ outcome.text && outcome.text === q.stop ? ' and stop if' : '' }}</b>
+                            <span v-if="outcome.text"> · {{ outcome.text }}</span>
+                        </p>
+                    </div>
+                    <p v-if="!q.stop">No stop specified. Check once, then stop.</p>
+                    <p v-else-if="!q.outcomes.some((item) => item.text === q.stop)"><b>Stop if</b> · {{ q.stop }}</p>
+                    <button class="check" :data-shown="q.check.ref" @click="$emit('open', q.check.ref, $event)">
+                        Inspect check · {{ label(q.check.ref) }} →
+                    </button>
+                    <details v-if="evidence.length">
+                        <summary>More evidence · {{ evidence.length }}</summary>
+                        <button v-for="id in evidence" :key="id" :data-shown="id" @click="$emit('open', id, $event)">
+                            {{ label(id) }}
+                        </button>
+                    </details>
+                </template>
                 <IdeaActions
                     v-if="!reading && record?.kind === 'idea'"
                     :idea="record"
@@ -194,13 +215,21 @@ function suggestion(q: MapQuestion) {
                     :suggestion="suggestion(q)"
                     @failed="$emit('failed', $event)"
                 />
-                <button @click="dismissed.add(key)">Dismiss for this visit</button>
+                <button v-if="!notice_of(q)" @click="dismissed.add(key)">Dismiss for this visit</button>
                 <p v-if="q.order.ahead_by && !dismissed.size">
                     <small>Ranked ahead of the next question · {{ ahead[q.order.ahead_by] }}</small>
                 </p>
             </div>
         </article>
         <button v-if="dismissed.size" @click="dismissed.clear()">Restore dismissed questions · {{ dismissed.size }}</button>
+        <RevisitList
+            v-if="!reading && held_back"
+            :project="reply.project.id"
+            :count="held_back"
+            :shown="invited"
+            @open="(id, event) => $emit('open', id, event)"
+            @failed="$emit('failed', $event)"
+        />
         <p v-if="reply.left_out.length">Left out · {{ reply.left_out.map((row) => row.count + ' ' + omitted[row.why]).join(' · ') }}</p>
         <p v-for="answer in reply.answered" :key="answer.question" :data-shown="answer.question">
             Answered since the last read ·

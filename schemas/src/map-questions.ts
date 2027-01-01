@@ -17,6 +17,7 @@
  */
 import { z } from 'zod';
 
+import { map_revisit_notice_schema } from './map-revisit.ts';
 import {
   MAP_EVIDENCE_MAX,
   MAP_PAGE_MAX,
@@ -35,9 +36,10 @@ export const MAP_QUESTIONS_MAX = 3;
 /**
  * `contrary`: a result contradicts something that still holds. `criterion`: what a card was held to has changed since. `next_decision`: a
  * card names a decision that a further check would change. `missing_check`: the operator decided it, and no proof of it can be opened any
- * more. `idea`: an idea that the operator keeps open.
+ * more. `idea`: an idea that the operator keeps open. `revisit`: a closed branch that something contrary came against since, with its notice in
+ * `revisits`. It comes only to a request that asks for it.
  */
-export const MAP_QUESTION_KINDS = ['contrary', 'criterion', 'next_decision', 'missing_check', 'idea'] as const;
+export const MAP_QUESTION_KINDS = ['contrary', 'criterion', 'next_decision', 'missing_check', 'idea', 'revisit'] as const;
 /**
  * The smallest check that tells the two outcomes apart. `test`: the one that somebody wrote down. `repeat`: the contrary result again,
  * under the conditions in `text`. `compare`: hold the result against the words in `text`, which needs no new run. `weakest`: nobody wrote
@@ -75,8 +77,17 @@ const words_schema = map_result_schema.shape.outcome.unwrap();
 const distinct = (refs: readonly string[]) => new Set(refs).size === refs.length;
 const TWICE = { message: 'names something twice' };
 
-/** `since`: the revision of the reply that the page shows. What stood then and has an answer now comes back in `answered`. */
-export const map_questions_request_schema = z.strictObject({ op: z.literal('next_questions'), project: map_project_id_schema, since: count_schema.optional() });
+/**
+ * `since`: the revision of the reply that the page shows. What stood then and has an answer now comes back in `answered`. `revisits`: may
+ * invite to reconsider a closed branch. Each invitation that comes back took a slot of the day (`map-digest.ts`), so it is for a press that
+ * opens or refreshes the questions, and never for a poll.
+ */
+export const map_questions_request_schema = z.strictObject({
+  op: z.literal('next_questions'),
+  project: map_project_id_schema,
+  since: count_schema.optional(),
+  revisits: z.boolean().optional(),
+});
 export type MapQuestionsRequest = z.infer<typeof map_questions_request_schema>;
 /** Who may ask it: see `MAP_OPS`. */
 export const MAP_QUESTION_OPS = { next_questions: 'operator' } as const;
@@ -165,9 +176,13 @@ function ahead_by(first: MapQuestion, after: MapQuestion): MapAheadBy | 'wrong' 
   return newer > 0 ? 'newest' : 'wrong';
 }
 
+/** The notices of the questions that are a `revisit`, in their order. `more`: the others that stand, with a slot or without. */
+export const map_revisits_schema = z.strictObject({ notices: z.array(map_revisit_notice_schema).max(MAP_QUESTIONS_MAX), more: count_schema, dismissed: count_schema, unavailable: count_schema });
+
 /**
  * `sources` and `records` are all that the questions and the answers name. What those cite in turn is a selection of its own. `unread` is how
- * many runs of the project were never opened, and `gap` says that not all of what was read could be looked at.
+ * many runs of the project were never opened, and `gap` says that not all of what was read could be looked at. `revisits` is there when it was asked for, and what its notices name is
+ * said in them.
  */
 export const map_questions_reply_schema = z
   .strictObject({
@@ -181,8 +196,9 @@ export const map_questions_reply_schema = z
     gap: z.boolean(),
     sources: z.array(map_source_schema).max(MAP_REPLY_MAX),
     records: z.array(map_record_schema).max(MAP_REPLY_MAX),
+    revisits: map_revisits_schema.optional(),
   })
-  .superRefine(({ project, rev, read_at, questions, answered, left_out, sources, records }, ctx) => {
+  .superRefine(({ project, rev, read_at, questions, answered, left_out, sources, records, revisits }, ctx) => {
     const issue = (path: Array<string | number>, message: string) => ctx.addIssue({ code: 'custom', path, message });
     for (const [name, items] of [['sources', sources], ['records', records]] as const) {
       for (const [i, item] of items.entries()) {
@@ -206,5 +222,7 @@ export const map_questions_reply_schema = z
     }
     if (!distinct(answered.map(({ question }) => question))) return issue(['answered'], 'each is there once');
     if (!distinct(left_out.map(({ why }) => why))) return issue(['left_out'], 'each is there once');
+    const invited = questions.filter(({ kind }) => kind === 'revisit').map(({ at_stake }) => at_stake.ref);
+    if (invited.join() !== (revisits?.notices ?? []).map(({ branch }) => branch.id).join()) issue(['revisits'], 'has the notice of each question that is one');
   });
 export type MapQuestionsReply = z.infer<typeof map_questions_reply_schema>;
