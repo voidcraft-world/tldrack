@@ -63,6 +63,7 @@ import shutil
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
+from datetime import datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import NamedTuple
@@ -695,6 +696,55 @@ class WorktreePlugin:
             # A press of the rack's own PR button is making one right now.
             "open": (pr is not None and pr["state"] == "open") or (self._store.get(branch) or {}).get("status") == "opening",
         }
+
+    def worked_pulls(self, *, watch: bool = False) -> list[dict]:
+        """The pull requests somebody here works on, for the bridge's automatic reviews (its `auto_reviews.py`), which join each
+        to a session. `{url, state, draft, opened_at, branch, main, path, by, session, group}`, one per address:
+
+        - `group`: the runner opened it for a worker, whose `session` and group the record names. The bridge knows that one's
+          lineage; its branch says little, for it may be published under another name.
+        - `button`: a press of the PR button on `branch`.
+        - `index`: GitHub's list has it on the branch of a worktree, whoever made it there. `path` is that tree.
+
+        `opened_at` and `draft` are None while only the group's record knows it. The button's is when it answered. Left out:
+        what was closed unmerged, the base branch, and SHIP's branches, which hold the operator's own dirty tree and no
+        session's work.
+
+        Without `watch` it reads what this plugin holds, and runs nothing: a caller may ask at any time. With it, git lists the
+        worktrees and the index is asked to look for new ones, as an agent's hook does (`_watch_trees`)."""
+        if watch and gh_found():
+            git = self._git_snapshot()
+            fetched_at, _prs = self._pr_index.snapshot()
+            self._watch_trees(git.trees, git.by_branch, self._state_landing(git.taken, git.refs, fetched_at))
+        with self._cache_lock:
+            held = self._cache
+        _fetched_at, prs = self._pr_index.snapshot()
+        listed = {pr["url"]: pr for pr in prs.values() if pr.get("url")}
+        found: dict[str, dict] = {}
+
+        def add(url: object, branch: str | None, by: str, opened_at: float | None = None, **more: str | None) -> None:
+            if not isinstance(url, str) or not branch or branch == self._base or branch.startswith(ship_mod.SHIP_BRANCH_PREFIX):
+                return
+            pr = listed.get(url) or {}
+            if pr.get("state") == "closed":
+                return
+            row = {"url": url, "state": pr.get("state") or "open", "draft": pr.get("draft"), "branch": branch, "by": by}
+            row |= {"opened_at": _epoch(pr.get("created_at")) or opened_at, "main": str(self._repo_root)}
+            found.setdefault(url, {**row, "path": None, "session": None, "group": None, **more})
+
+        for group in self._groups.list() if self._groups.path.exists() else []:
+            for worker in group["workers"]:
+                if worker.get("pr_state") != "closed":
+                    add(worker.get("pr_url"), worker["branch"], "group", session=worker.get("session"), group=group["id"])
+        for branch, job in self._store.snapshot().items():
+            if job.get("status") == "open":
+                add(job.get("url"), branch, "button", job.get("updated_at"))
+        if held is not None:
+            for tree, path in zip(held.trees, held.tree_paths, strict=True):
+                pr = _indexed_pr(tree["branch"], held.by_branch, prs) if tree["branch"] else None
+                if pr is not None and pr.get("created_at"):
+                    add(pr.get("url"), tree["branch"], "index", path=path)
+        return list(found.values())
 
     def _handle_group(self, route: str, body: dict) -> tuple:
         try:
@@ -1347,6 +1397,7 @@ class WorktreePlugin:
         with self._pr_jobs_lock:
             self._pr_jobs.discard(branch)
         self._invalidate()
+        self._say_changed()
         self._context.log(f"  worktree: PR for '{branch}' → {status} {url or error or ''}")
 
     # -- remove -------------------------------------------------------------
@@ -3233,6 +3284,14 @@ def own_landings(judged: dict[str, dict]) -> dict[str, dict]:
         for branch, verdict in judged.items()
         if verdict.get("landed") is True and landing_mod.work_landed(verdict.get("landing"))
     }
+
+
+def _epoch(stamp: object) -> float | None:
+    """GitHub's ISO time as seconds."""
+    try:
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp() if isinstance(stamp, str) else None
+    except ValueError:
+        return None
 
 
 def _pr_number(url: str) -> int | None:
