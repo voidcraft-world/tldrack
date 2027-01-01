@@ -86,10 +86,11 @@ test('return to the evidence without moving the review cutoff or starting work',
     await refresh.press('Enter');
     const checks = recap.locator('.check');
     await checks.first().waitFor();
-    const review = recap.getByRole('button', { name: /Mark reviewed through/ });
-    const cutoff = Number((await review.innerText()).split('through r')[1]);
+    const review = recap.getByRole('button', { name: /Start from here · r/ });
+    const cutoff = Number((await review.innerText()).split('· r')[1]);
     assert.ok(cutoff > 0);
-    assert.equal(await review.isDisabled(), true);
+    assert.equal(await review.isEnabled(), true);
+    await recap.locator('#review-coverage', { hasText: '2 of 4 changes loaded.' }).waitFor();
     for (const width of [1440, 720, 390]) {
         await page.setViewportSize({ width, height: 900 });
         for (const colorScheme of ['dark', 'light'] as const) {
@@ -125,14 +126,14 @@ test('return to the evidence without moving the review cutoff or starting work',
     await alternative.getByText(/Pinned · Open in IDEAS/).waitFor();
 
     await leave('Wax');
+    await review.tap();
+    await recap.getByText(/Later changes stay pending/).waitFor();
+    assert.equal(sent.find(({ op }) => op === 'acknowledge_through')?.through, cutoff);
     const more = recap.getByText('Load more changes');
     await more.tap();
     await more.waitFor({ state: 'detached' });
     const pages = sent.filter(({ op, after }) => op === 'changes_since' && after);
     assert.ok(pages.length && pages.every((row) => row.rev === cutoff && row.since === 0));
-    await review.tap();
-    await recap.getByText(/Later changes stay pending/).waitFor();
-    assert.equal(sent.find(({ op }) => op === 'acknowledge_through')?.through, cutoff);
     await page.reload();
     await page.getByText('Open project recap').tap();
     await recap.getByText(new RegExp('Changes since review · r' + cutoff + ' →')).waitFor();

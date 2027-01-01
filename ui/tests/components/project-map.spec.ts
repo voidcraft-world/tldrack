@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi, type Mock } from 'vitest';
-import { map_projects_reply_schema, map_select_reply_schema, type MapRecord, type SourceRef } from '@tldrack/schemas/project-map.ts';
+import { MAP_PAGE_MAX, map_projects_reply_schema, map_select_reply_schema, type MapRecord, type SourceRef } from '@tldrack/schemas/project-map.ts';
 import { FEATURE_SWITCH_POLL_MS } from '../../src/agent-rack/feature-switch.ts';
 import { DECISION_SECRET_HEADER } from '@tldrack/schemas/decision-secret.ts';
 import { map_tried_reply_schema } from '@tldrack/schemas/map-tried.ts';
@@ -945,14 +945,14 @@ test('recap separates the old question from its answer, explains the ranking and
     expect(page.text()).toContain('1 parked');
 });
 
-test('a partial or wrong-project read cannot report an empty project or advance review', async () => {
+test('an incomplete read reports its gaps and a wrong-project reply clears the batch', async () => {
     const partial = { ...morning, gap: true, total: 1, changes: [{ ...catch_up.reply.changes[0], rev: 52,
         item: { ...catch_up.reply.changes[0].item, project: overnight.project!.id } }] };
     const { page, sent } = return_page(partial, changed, { ...questions.exchange[0].reply, rev: 52 }, catch_up.reply);
     await flushPromises();
     expect(page.text()).toContain('Unread runs · 1');
     expect(page.text()).not.toContain('No next question');
-    expect(page.get('.bar button[disabled]').text()).toContain('Mark reviewed');
+    expect(page.get('[aria-describedby="review-coverage"]').attributes('disabled')).toBeUndefined();
     await page.get('.facts details button').trigger('click');
     expect(page.get('.detail').text()).toContain('Which paper?');
     await page.get('.detail button').trigger('click');
@@ -962,6 +962,41 @@ test('a partial or wrong-project read cannot report an empty project or advance 
     expect(page.text()).toContain('Could not finish reading');
     expect(page.text()).not.toContain('Which paper?');
     expect(sent.map(row => row.op)).not.toContain('acknowledge_through');
+});
+
+test('the first cutoff needs only the first page, even with thousands of changes still unloaded', async () => {
+    const changes = Array.from({ length: MAP_PAGE_MAX }, (_, i) => ({
+        ...catch_up.reply.changes[0], id: 'lead-' + (i + 1), rev: 20_000 - i,
+        item: { ...catch_up.reply.changes[0].item, project: overnight.project!.id },
+    }));
+    const first = { ...morning, since: 0, rev: 20_000, reviewed_rev: 0, total: 20_000, changes, next_after: changes.at(-1)!.id };
+    const start = { ...points.exchange[0].reply, rev: 20_001 };
+    const receipt = { ok: true, point: 'reviewed', rev: 1, can_undo: true, replayed: false };
+    const { page, sent } = return_page(first, start, { ...overnight, rev: start.rev }, receipt,
+        { ...start, reviewed: { rev: 1, can_undo: true, point: { through: first.rev, at: 1001200 } } });
+    await flushPromises();
+    expect(sent[0]).toMatchObject({ op: 'changes_since', limit: MAP_PAGE_MAX });
+    const button = page.get('[aria-describedby="review-coverage"]');
+    expect(button.text()).toBe('Start from here · r20000');
+    expect(page.get('#review-coverage').text()).toBe(MAP_PAGE_MAX + ' of ' + first.total.toLocaleString() + ' changes loaded.');
+    await button.trigger('click');
+    await flushPromises();
+    expect(sent[3]).toEqual({ op: 'acknowledge_through', project: overnight.project!.id, through: 20_000, if_rev: 0 });
+    expect(page.text()).toContain('Undo review');
+});
+
+test('a gap stays visible beside an actionable review cutoff', async () => {
+    const receipt = { ok: true, point: 'reviewed', rev: 3, can_undo: true, replayed: false };
+    const { page, sent } = return_page({ ...morning, gap: true }, changed, { ...overnight, rev: 52 }, receipt,
+        { ...changed, reviewed: { rev: 3, can_undo: true, point: { through: 52, at: 1001200 } } });
+    await flushPromises();
+    const button = page.get('[aria-describedby="review-coverage"]');
+    expect(button.text()).toBe('Mark reviewed through r52');
+    expect(page.get('#review-coverage').text()).toContain('Some history is missing.');
+    await button.trigger('click');
+    await flushPromises();
+    expect(sent[3]).toEqual({ op: 'acknowledge_through', project: overnight.project!.id, through: 52, if_rev: 2 });
+    expect(page.text()).toContain('Reviewed through r52');
 });
 
 test('a review uses the original cutoff and undo uses its own receipt even with later work', async () => {
@@ -979,7 +1014,7 @@ test('a review uses the original cutoff and undo uses its own receipt even with 
     await flushPromises();
     expect(sent[5]).toEqual({ op: 'undo_return', project: overnight.project!.id, point: 'reviewed', if_rev: 3 });
     expect(page.text()).toContain('Reviewed through r29');
-    expect(page.text()).not.toContain('Mark reviewed through');
+    expect(action('Mark reviewed').attributes('disabled')).toBeDefined();
 });
 
 test('a repeated event on a later page cannot fill a batch or replace the first page', async () => {
@@ -989,10 +1024,10 @@ test('a repeated event on a later page cannot fill a batch or replace the first 
     await flushPromises();
     await page.get('.facts > button:last-child').trigger('click');
     await flushPromises();
-    expect(sent.at(-1)).toMatchObject({ op: 'changes_since', since: 29, rev: 52, after: 'lead-99' });
+    expect(sent.at(-1)).toMatchObject({ op: 'changes_since', since: 29, rev: 52, after: 'lead-99', limit: MAP_PAGE_MAX });
     expect(page.text()).toContain('Could not load more changes');
     expect(page.text()).toContain('1 of 2');
-    expect(page.get('.bar button[disabled]').text()).toContain('Mark reviewed');
+    expect(page.get('[aria-describedby="review-coverage"]').attributes('disabled')).toBeUndefined();
 });
 
 test('only a press reads the recap, including after a new link in the same window or a restored tab', async () => {

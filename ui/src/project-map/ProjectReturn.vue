@@ -14,7 +14,7 @@ import {
     type MapReturnReply,
     type MapReturnRequest,
 } from '@tldrack/schemas/map-return.ts';
-import { MAP_SOURCE_ID_RE, type MapRecord, type SourceRef } from '@tldrack/schemas/project-map.ts';
+import { MAP_PAGE_MAX, MAP_SOURCE_ID_RE, type MapRecord, type SourceRef } from '@tldrack/schemas/project-map.ts';
 import { is_local_access_blocked } from '../engine/terminal/local-network-gate.ts';
 import { MapFailure, send_map, map_call } from './client.ts';
 import DirectionPreview from './DirectionPreview.vue';
@@ -112,7 +112,10 @@ async function load_more() {
     const first = batch.value;
     if (first && !first.next_after) return first.rev;
     const bounds = first ? { since: first.since, rev: first.rev, after: first.next_after } : {};
-    const page = await request(map_changes_request_schema.parse({ op: 'changes_since', project, ...bounds }), map_changes_reply_schema);
+    const page = await request(
+        map_changes_request_schema.parse({ op: 'changes_since', project, limit: MAP_PAGE_MAX, ...bounds }),
+        map_changes_reply_schema
+    );
     const changes = [...(first?.changes ?? []), ...page.changes];
     if (
         (first && (page.since !== first.since || page.rev !== first.rev || page.total !== first.total)) ||
@@ -165,7 +168,8 @@ async function move(body: MapReturnRequest) {
 }
 function review() {
     const current = batch.value;
-    if (!current || current.next_after || current.gap || current.since === current.rev) return;
+    if (!current || !questions.value || busy.value || points.value?.reviewed.rev !== current.reviewed_rev || current.since === current.rev)
+        return;
     void perform(async () => {
         await move({ op: 'acknowledge_through', project, through: current.rev, if_rev: current.reviewed_rev });
         message.value = 'Reviewed through r' + current.rev + '. Later changes stay pending.';
@@ -266,7 +270,6 @@ onUnmounted(() => controller.abort());
 
                 <h3>Changes since review · r{{ batch.since }} → r{{ batch.rev }}</h3>
                 <p>{{ batch.total }} changes through {{ when(batch.read_at) }}</p>
-                <p v-if="batch.gap">History is incomplete. Review unavailable for this batch.</p>
                 <p v-if="Math.max(questions?.rev ?? 0, points?.rev ?? 0) > batch.rev">Newer work is outside this batch.</p>
                 <button
                     v-for="change in batch.digest.filter((row) => row.id !== latest?.id)"
@@ -294,13 +297,19 @@ onUnmounted(() => controller.abort());
             <button :disabled="busy" @click="refresh">Refresh recap</button>
             <button @click="emit('digest')">Go to reading digest ↓</button>
             <template v-if="batch && points">
-                <button
-                    v-if="batch.since < batch.rev && points.reviewed.rev === batch.reviewed_rev"
-                    :disabled="busy || batch.gap || !!batch.next_after"
-                    @click="review"
-                >
-                    Mark reviewed through r{{ batch.rev }}
-                </button>
+                <template v-if="questions && batch.since < batch.rev && points.reviewed.point?.through !== batch.rev">
+                    <button
+                        :disabled="busy || points.reviewed.rev !== batch.reviewed_rev"
+                        aria-describedby="review-coverage"
+                        @click="review"
+                    >
+                        {{ batch.since === 0 ? 'Start from here · r' : 'Mark reviewed through r' }}{{ batch.rev }}
+                    </button>
+                    <span id="review-coverage">
+                        {{ batch.changes.length.toLocaleString() }} of {{ batch.total.toLocaleString() }} changes loaded.
+                        <span v-if="batch.gap">Some history is missing.</span>
+                    </span>
+                </template>
                 <span v-if="points.reviewed.point">Reviewed through r{{ points.reviewed.point.through }}</span>
                 <button v-if="points.reviewed.can_undo" :disabled="busy" @click="undo('reviewed')">Undo review</button>
                 <span v-if="points.reviewed.rev !== batch.reviewed_rev && points.reviewed.point?.through !== batch.rev"
