@@ -183,7 +183,7 @@ test('a map that is switched off takes the page away, and any other failure can 
     expect(view.emitted('failed')).toHaveLength(1);
 });
 
-test('the roadmap withholds evidence for a different revision and keeps the links on a retried edit', async () => {
+async function open_roadmap() {
     const { default: RoadmapPanel } = await import('../../src/project-map/RoadmapPanel.vue');
     const { default: goals } = await import('../../../schemas/tests/fixtures/map-goals.json');
     const page = map_goals_reply_schema.parse(goals.exchange.find((step) => step.note === 'All of it now')!.reply);
@@ -204,12 +204,38 @@ test('the roadmap withholds evidence for a different revision and keeps the link
     });
     const view = mount(RoadmapPanel, { props: { project, selected: goal.id, known_at: null, feature: goal.features[0] } });
     await flushPromises();
+    return { view, goal, edits };
+}
+
+test('a goal draft blocks switching and reloading until Escape cancels the edit', async () => {
+    const { view } = await open_roadmap();
+    const choice = view.get<HTMLSelectElement>('select');
+    const reload = view.findAll('button').find((button) => button.text() === 'Reload goals')!;
+    await view.get('.intent button').trigger('click');
+    expect(view.get('form').text()).toContain('Leaving this tab discards the draft.');
+    for (const control of [choice, reload]) {
+        expect(control.element.disabled).toBe(true);
+        expect(control.attributes('title')).toBe('Save or cancel the draft first.');
+    }
+    await view.get('form input').trigger('keydown', { key: 'Escape' });
+    expect(view.find('form').exists()).toBe(false);
+    expect(view.emitted('close')).toBeUndefined();
+    for (const control of [choice, reload]) {
+        expect(control.element.disabled).toBe(false);
+        expect(control.attributes('title')).toBeUndefined();
+    }
+    view.unmount();
+});
+
+test('the roadmap withholds evidence for a different revision and keeps the links on a retried edit', async () => {
+    const { view, goal, edits } = await open_roadmap();
     expect(view.text()).toContain('Goal changed elsewhere');
     expect(view.find('[role=grid]').exists()).toBe(false);
     await view.get('.intent button').trigger('click');
     await view.get('form select').setValue('parked');
     await view.findAll('form textarea')[1].setValue('Waiting for wind');
     await view.get('form').trigger('submit');
+    await view.get('form').trigger('keydown', { key: 'Escape' });
     await flushPromises();
     expect(view.text()).toContain('Save unconfirmed');
     await view.get('form').trigger('submit');

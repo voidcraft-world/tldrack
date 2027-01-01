@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import {
     MAP_GOAL_CASES_MAX,
     map_goals_request_schema,
@@ -52,6 +52,11 @@ const notices = shallowRef<MapRevisitsReply>();
 const message = ref('');
 const saving = ref(false);
 const draft = ref<MapGoal>();
+const edit_button = ref<HTMLButtonElement>();
+const goal_controls = computed(() => ({
+    disabled: saving.value || !!draft.value,
+    title: draft.value ? 'Save or cancel the draft first.' : undefined,
+}));
 const related = shallowRef<Idea>();
 const { on, asked } = use_section_switches((path) => bridge_origin() + path, DIRECTION_SWITCHES);
 const stop = on_local_access_change((state) => {
@@ -127,6 +132,12 @@ function open(id: string, event: MouseEvent) {
 
 function edit(current: MapGoal) {
     draft.value = structuredClone(current);
+}
+
+function cancel() {
+    if (saving.value) return;
+    draft.value = undefined;
+    void nextTick(() => edit_button.value?.focus());
 }
 
 function clear() {
@@ -228,7 +239,7 @@ async function save(undo = false) {
     <section class="roadmap" aria-label="Roadmap" @keydown.esc.stop.prevent="emit('close')">
         <div class="bar">
             <button ref="heading" @click="emit('close')">← Back to {{ cell ? 'feature' : feature_name ? 'timeline' : 'map' }}</button>
-            <button v-if="asked" :disabled="saving" @click="load()">Reload goals</button>
+            <button v-if="asked" v-bind="goal_controls" @click="load()">Reload goals</button>
         </div>
         <p role="status">{{ message }}</p>
         <template v-if="page">
@@ -238,7 +249,7 @@ async function save(undo = false) {
             </p>
             <label v-if="goal"
                 >Compare goal
-                <select :value="goal.id" :disabled="saving" @change="emit('choose', ($event.target as HTMLSelectElement).value)">
+                <select :value="goal.id" v-bind="goal_controls" @change="emit('choose', ($event.target as HTMLSelectElement).value)">
                     <option v-for="item in choices" :key="item.id" :value="item.id">{{ item.title }} · {{ item.state }}</option>
                 </select>
             </label>
@@ -257,7 +268,7 @@ async function save(undo = false) {
                     <p v-for="item in goal.exclusions" :key="item.title">Outside scope · {{ item.title }}</p>
                     <small>Goal revision {{ goal.rev }} · {{ stamp(goal.at) }}</small>
                     <div v-if="latest && goal.state !== 'split'" class="bar">
-                        <button v-if="!draft" :disabled="saving" @click="edit(goal)">Edit goal</button>
+                        <button v-if="!draft" ref="edit_button" :disabled="saving" @click="edit(goal)">Edit goal</button>
                         <button v-if="can_undo && !draft" :disabled="saving" @click="save(true)">Undo last edit</button>
                     </div>
                 </div>
@@ -275,9 +286,10 @@ async function save(undo = false) {
                     </template>
                 </div>
             </div>
-            <form v-if="draft" @submit.prevent="save()" @keydown.esc.stop.prevent="draft = undefined">
+            <form v-if="draft" @submit.prevent="save()" @keydown.esc.stop.prevent="cancel">
                 <fieldset :disabled="saving">
                     <legend>Edit intent and cases</legend>
+                    <p>Leaving this tab discards the draft.</p>
                     <label>Title<input v-model.trim="draft.title" class="map-field" required :maxlength="MAP_LINE_MAX" /></label>
                     <label>Intent<textarea v-model="draft.intent" class="map-field" :maxlength="MAP_TEXT_MAX" /></label>
                     <label
@@ -323,7 +335,7 @@ async function save(undo = false) {
                             Add case
                         </button>
                         <button type="submit">Save goal</button>
-                        <button type="button" @click="draft = undefined">Cancel</button>
+                        <button type="button" @click="cancel">Cancel</button>
                     </div>
                 </fieldset>
             </form>
