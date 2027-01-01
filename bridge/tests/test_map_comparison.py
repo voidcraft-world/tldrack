@@ -2,10 +2,11 @@
 
 import json
 from collections import Counter
-from types import SimpleNamespace
 
 import pytest
-from test_map_metrics import rack as rack
+from test_map_brief import field as field, read, start
+from test_map_metrics import Trial, rack as rack
+from test_map_near import lookup
 from test_map_trial import nine_reports_on_one_question
 
 from tldrack.project_map import comparison
@@ -184,29 +185,31 @@ def test_repeat_reports_are_distinct_and_switches_still_apply(rack):
     assert summary(rack)["brief"]["problems"] == 0
 
 
-def test_delivery_is_measured_separately_from_assignment_and_lookup(rack, monkeypatch):
+def test_delivery_stays_unknown_without_the_reader(rack, monkeypatch):
     rack.asks("begin_trial")
     rack.asks("compare_briefs", begun=1, on=True)
     assign(rack, "S1", "brief")
     assign(rack, "S2", "excerpt")
-    assign(rack, "S3", "excerpt")
-    monkeypatch.delattr(comparison.brief, "delivered_in", raising=False)
+    monkeypatch.delattr(comparison.brief, "delivered_in")
     unknown = summary(rack)
     assert unknown["brief"]["exposure"] is None and unknown["excerpt"]["exposure"] is None
 
-    def delivered_in(conn, project):
-        assert conn.in_transaction and project == rack.project
-        return [
-            SimpleNamespace(run_id=rack.run_id, step_id=step, bytes=size, looked=looked)
-            for step, size, looked in (("S1", None, True), ("S2", 327, False), ("S3", None, False))
-        ]
 
-    monkeypatch.setattr(comparison.brief, "delivered_in", delivered_in, raising=False)
-    result = summary(rack)
-    assert result["brief"]["exposure"] == {"lookup": 1, "bytes": 0, "sized": 0}
-    assert result["excerpt"]["assigned"] == 2
-    assert result["excerpt"]["exposure"] == {"lookup": 0, "bytes": 327, "sized": 1}
-    assert rack.run_id not in json.dumps(result)
+@pytest.mark.parametrize(("draw", "side"), [(0.0, "brief"), (0.9, "excerpt")])
+def test_delivery_is_measured_separately_from_assignment_and_lookup(field, draw, side):
+    field.draw = lambda: draw
+    start(field)
+    before = Trial.asks(field, "pilot_summary", begun=1)
+    assert before[side]["assigned"] == 1
+    assert before[side]["exposure"] == {"lookup": 0, "bytes": 0, "sized": 0}
+    ordinary = read(field, pane=False)
+    text = read(field)
+    size = len(text.encode()) - len(ordinary.encode())
+    assert (size > 0) == (side == "excerpt")
+    assert read(field) == text and lookup(field)["rows"] and lookup(field)["rows"]
+    result = Trial.asks(field, "pilot_summary", begun=1)
+    assert result[side]["exposure"] == {"lookup": 1, "bytes": size, "sized": int(side == "excerpt")}
+    assert field.run_id not in json.dumps(result)
 
 
 def test_a_switch_changed_during_summary_refuses_all_of_it(rack, monkeypatch):
