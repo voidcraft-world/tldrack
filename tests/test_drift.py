@@ -51,6 +51,11 @@ def test_a_clean_turn_passes():
     assert drift.check(seen(), KNOWN) == []
 
 
+def test_stop_with_context_window_passes():
+    hooks = [hook("SessionStart"), hook("Stop", context_window="dict")]
+    assert drift.check(seen(hooks=hooks), dataclasses.replace(KNOWN, extras=drift.KNOWN_EXTRAS)) == []
+
+
 def test_a_renamed_event_is_drift_and_names_it():
     problems = drift.check(seen(hooks=[hook("SessionStart"), hook("Stop", name="TurnStop")]), KNOWN)
     assert "DRIFT (claude 9.8.7): the hook registered as Stop arrived named 'TurnStop'" in problems

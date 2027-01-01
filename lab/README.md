@@ -614,7 +614,8 @@ shape a full fit can, up to the longest real turn, so its peak stands for a full
 | 4b | 100 real turns | 22 | 46.5 | 13.9 GB |
 | 4b | 170 real turns | 38 | 50.8 | 13.8 GB |
 
-A fit starts only with 12 GB (0.8b) or 16.5 GB (4b) available: its peak, and the 2 GB that must stay free under it.
+A fit starts only with 12 GB (0.8b) or 17 GB (4b) available. The full 240-step 4b fit peaked at 15 GB,
+leaving the required 2 GB free.
 `--smoke` shows that a size trains here and roughly how fast. Its invented rows all have one length, about half of the
 longest real turn's, so its peak is lower than a fit's.
 

@@ -522,7 +522,7 @@ def user_ended(event: str, payload: dict) -> bool:
 OPERATOR_LEAD_VERBS = frozenset({"/lead/launch", "/lead/models", "/lead/merge-mode", "/lead/rekey", "/lead/ceiling"})
 #: The plugin routes a page sends the decision secret to. From a page on another origin the operator allowed (settings.py
 #: `allowed_origins`), the browser never sends such a press unless its route is here.
-PLUGIN_SECRET_ROUTES = frozenset({"/plugin/laya/votes"})
+PLUGIN_SECRET_ROUTES = frozenset({"/plugin/laya/votes", "/plugin/devices/cloud/start", "/plugin/devices/cloud/stop"})
 FOCUS_TARGETS = frozenset({"world", "rack"})
 FOCUS_TARGET_DEFAULT = "world"
 

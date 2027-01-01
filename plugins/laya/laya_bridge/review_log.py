@@ -58,7 +58,7 @@ change. Only the key and decision reference are saved here; the private source k
 `examples` exposes the latest setting, including removals, to downstream readers.
 
 Writes run under `REVIEW_LOCK` (threads) plus `fcntl.flock` on `data/.<stem>-operator.lock`
-(processes); `data/` must already exist, because this plugin never creates the params tree.
+(processes). The first write creates a private data directory inside the existing store.
 """
 
 from __future__ import annotations
@@ -80,7 +80,7 @@ from laya_bridge import files, ledger
 from laya_bridge.envelope import Refusal
 from laya_bridge.files import is_p
 from laya_bridge.lab_files import BATCH_TAG, SIGNOFF_SUITES, split_golden_key
-from laya_bridge.paths import DATA_DIRNAME, data_file
+from laya_bridge.paths import DATA_DIRNAME, PRIVATE_MODE, data_file
 from laya_bridge.review_surfaces import REVIEW_SURFACES
 
 REVIEW_LOCK = threading.Lock()
@@ -661,13 +661,15 @@ def undo_row(*, answer_id: str, at: str, surface: str) -> dict:
 @contextmanager
 def writing(base: Path, surface: str) -> Iterator[None]:
     """Hold REVIEW_LOCK and the flock for one read-check-append. Raises `envelope.Refusal`."""
-    if not files.is_real_dir(base / DATA_DIRNAME):
-        raise Refusal(
-            503,
-            "params_unavailable",
-            "The laya data folder does not exist yet",
-            "laya-lab creates <data>/laya/data on its first export",
-        )
+    if not files.is_real_dir(base):
+        raise Refusal(503, "params_unavailable", "The Laya store is unavailable")
+    folder = base / DATA_DIRNAME
+    try:
+        folder.mkdir(mode=PRIVATE_MODE, exist_ok=True)
+    except OSError:
+        raise Refusal(503, "review_unwritable", "The review data folder cannot be created") from None
+    if not files.is_real_dir(folder):
+        raise Refusal(503, "source_refused", "The review data folder must be a real directory")
     with REVIEW_LOCK:
         try:
             fd = files.open_regular(_lock_path(base, surface), os.O_RDWR | os.O_CREAT)

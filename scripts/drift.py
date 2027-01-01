@@ -201,6 +201,7 @@ KNOWN_EXTRAS = frozenset(
         "effort",  # claude 2.1.336, Stop
         "stop_hook_active",  # claude 2.1.336, Stop
         "last_assistant_message",  # claude 2.1.336, Stop: the transcript is what the bridge reads
+        "context_window",  # claude 2.1.358, Stop
         "background_tasks",  # claude 2.1.336, Stop
         "session_crons",  # claude 2.1.336, Stop
     }

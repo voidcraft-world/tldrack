@@ -90,6 +90,8 @@ Poster = Callable[[str, dict | None], tuple[int, dict]]
 def loopback_poster(status_port: int) -> Poster:
     """POST (or GET when `body` is None) to the bridge's own plugin routes."""
 
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
     def call(path: str, body: dict | None) -> tuple[int, dict]:
         data = None if body is None else json.dumps(body).encode("utf-8")
         request = urllib.request.Request(
@@ -99,7 +101,7 @@ def loopback_poster(status_port: int) -> Poster:
             method="GET" if body is None else "POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+            with direct.open(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
                 return response.status, json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as error:
             try:

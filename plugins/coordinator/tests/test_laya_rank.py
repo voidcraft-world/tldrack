@@ -4,6 +4,8 @@ falls back to Claude — silently when Laya was never enabled for it, visibly ot
 
 from __future__ import annotations
 
+import urllib.request
+
 import pytest
 
 from coordinator import plugin as plugin_module
@@ -14,6 +16,7 @@ from coordinator.laya_rank import (
     OPEN_WORK_QUESTION,
     SAME_TASK_AT,
     SAME_TASK_QUESTION,
+    loopback_poster,
     run_laya_rank,
 )
 from coordinator.rank import apply_ranking
@@ -229,3 +232,14 @@ def test_rank_scan_without_the_fine_tune_falls_back_to_claude_silently(monkeypat
     assert scan["ranked_by"] == "claude" and scan["error"] is None
     assert "/start" not in laya.paths
     assert all("laya_p" not in f for f in scan["findings"])
+
+
+def test_loopback_poster_skips_environment_proxies(monkeypatch):
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+
+    def offline(opener, request, timeout):
+        assert not any(isinstance(handler, urllib.request.ProxyHandler) for handler in opener.handlers)
+        raise OSError
+
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", offline)
+    assert loopback_poster(1234)("/status", None) == (0, {})

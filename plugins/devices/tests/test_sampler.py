@@ -415,7 +415,7 @@ def test_idle_stops_the_jobs_stream_with_the_device_stream():
         "w", "box2", ssh_options=(), popen=popen, clock=clock, idle_stop_seconds=45, jobs_argv=jobs_argv(JOBS_COMMAND, "w")
     )
     sampler.touch()
-    assert wait_for(lambda: "jobs" in procs and sampler.snapshot()["jobs"] is not None)
+    assert wait_for(lambda: "ssh" in procs and "jobs" in procs and sampler.snapshot()["jobs"] is not None)
     clock.now += 60
     assert wait_for(lambda: procs["ssh"].terminated and procs["jobs"].terminated)
     assert wait_for(lambda: not sampler.running)
