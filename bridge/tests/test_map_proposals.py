@@ -76,7 +76,7 @@ class Bench:
 
     def decline(self, seen, version, *, press=None, status=200):
         target = {name: seen["target"][name] for name in ("plan", "step")} if seen["target"] else None
-        said = {"press": press or self.desk.named(), "version": version}
+        said = {"press": press or self.desk.named(), "if_version": version}
         return self.ask(self.asked("decline_text", seen["question"], target, **said), status=status)
 
     def kept(self):
@@ -149,10 +149,10 @@ def exchange_of(bench):
     desk.plans.held[PLAN]["plan"]["steps"][0]["state"] = "in progress"
     desk.change(desk.late, coverage=REMOVED)
     step("The step moved on, and a source is gone", no_plan)
-    gone = bench.asked("decline_text", asked, STEP, version=0, press="press-0302")
+    gone = bench.asked("decline_text", asked, STEP, if_version=0, press="press-0302")
     step("It is taken back by a page that did not know of it", gone, 409)
-    step("It is taken back", {**gone, "version": 1, "press": "press-0303"})
-    step("A preview is declined, and never was approved", bench.asked("decline_text", asked, version=0, press="press-0304"))
+    step("It is taken back", {**gone, "if_version": 1, "press": "press-0303"})
+    step("A preview is declined, and never was approved", bench.asked("decline_text", asked, if_version=0, press="press-0304"))
     step("Both are declined", no_plan)
     return steps
 
@@ -601,7 +601,7 @@ def test_no_session_reads_or_changes_a_proposal(rack):
         asked,
         {"op": "proposals", "project": rack.project},
         {**asked, "op": "approve_text", "press": "press-not-you", **key, **text},
-        {**asked, "op": "decline_text", "press": "press-not-you", "version": 0},
+        {**asked, "op": "decline_text", "press": "press-not-you", "if_version": 0},
     ]
     events = rack.events()
     for request in asks:

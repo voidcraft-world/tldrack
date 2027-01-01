@@ -1151,7 +1151,7 @@
           "plan": "0123456789abcdef",
           "step": "1.1"
         },
-        "version": 0,
+        "if_version": 0,
         "press": "press-0302"
       },
       "status": 409,
@@ -1181,7 +1181,7 @@
           "plan": "0123456789abcdef",
           "step": "1.1"
         },
-        "version": 1,
+        "if_version": 1,
         "press": "press-0303"
       },
       "status": 200,
@@ -1227,7 +1227,7 @@
           "ref": "idea-00000000000e"
         },
         "target": null,
-        "version": 0,
+        "if_version": 0,
         "press": "press-0304"
       },
       "status": 200,
@@ -1472,10 +1472,10 @@
       "step": "It is taken back",
       "of": "request",
       "at": [
-        "version"
+        "if_version"
       ],
       "value": -1,
-      "refused_at": "request.version"
+      "refused_at": "request.if_version"
     },
     {
       "why": "no evidence at all",

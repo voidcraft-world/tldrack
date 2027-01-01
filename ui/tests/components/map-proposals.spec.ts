@@ -136,7 +136,7 @@ test('a decline names the version that was seen, and a map that is off takes the
     const view = await show();
     await button(view, 'Decline').trigger('click');
     await flushPromises();
-    expect(sent[1]).toMatchObject({ op: 'decline_text', version: 0 });
+    expect(sent[1]).toMatchObject({ op: 'decline_text', if_version: 0 });
     expect(message(view)).toContain('stay as they are');
     await view.get('textarea').setValue('Another');
     await button(view, 'Review text').trigger('click');
@@ -158,7 +158,7 @@ test('the kept texts say whether they hold, and one is taken back at the version
     expect(view.get('pre').text()).toBe(OURS);
     await view.get('button').trigger('click');
     await flushPromises();
-    expect(sent[1]).toMatchObject({ op: 'decline_text', version: 1, target: { plan: stepped.target.plan, step: '1.1' } });
+    expect(sent[1]).toMatchObject({ op: 'decline_text', if_version: 1, target: { plan: stepped.target.plan, step: '1.1' } });
     expect(view.findAll('button')).toHaveLength(0);
     expect(view.text()).toContain('Taken back.');
     view.unmount();

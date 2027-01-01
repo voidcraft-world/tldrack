@@ -29,6 +29,7 @@ const NO_REVISION: Readonly<Record<string, string>> = {
   'project-map pin': MAKES_NEW,
   'project-map propose': MAKES_NEW,
   'map-goals create_goal': MAKES_NEW,
+  'map-proposals approve_text': 'sends the digest of all that the preview showed, each revision among it',
   'map-revisit dismiss_revisit': 'sends the state asked for, of one branch and key',
   'map-trial record_exposure': MAKES_NEW,
   'map-trial rate_result': 'names one record of one trial, by its start count',

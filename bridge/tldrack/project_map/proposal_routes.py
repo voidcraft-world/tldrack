@@ -78,7 +78,7 @@ class DeclineRequest(TypedDict):
     goal: str
     question: QuestionRef
     target: TargetRef | None
-    version: int
+    if_version: int
 
 
 class ProposalsRequest(TypedDict):
@@ -170,7 +170,7 @@ def check_proposal_request(value: object) -> Mapping[str, Any]:
     if op == "approve_text":
         _match(f"{at}.key", asked["key"], wire.MAP_DIGEST_RE)
     if op == "decline_text":
-        _count(f"{at}.version", asked["version"])
+        _count(f"{at}.if_version", asked["if_version"])
     if "text" in asked:
         _long(f"{at}.text", asked["text"])
     return asked

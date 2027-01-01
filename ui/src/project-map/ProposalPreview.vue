@@ -9,7 +9,6 @@ import {
     type MapQuestionRef,
 } from '@tldrack/schemas/map-proposals.ts';
 import { case_words, is_map_lost, STALE_WORDS, STATE_WORDS } from './case-client.ts';
-import { MapFailure } from './client.ts';
 import {
     BLOCKED_WORDS,
     changed_lines,
@@ -18,6 +17,7 @@ import {
     independent_words,
     keep_typed,
     preview_followup,
+    refused_as,
     SIDE_WORDS,
     STAYS_WORDS,
     typed_text,
@@ -67,7 +67,7 @@ const parts = computed(() => {
 });
 const approved = computed(() => (reply.value?.kept?.act === 'approve' ? reply.value.kept : undefined));
 /** Enough of a digest to tell two apart by eye. */
-const short = (digest: string) => digest.split(':').at(-1)!.slice(0, 8);
+const short = (digest: string) => digest.replace(/^.*:/, '').slice(0, 8);
 const date = (at: number) => new Date(at * 1000).toLocaleString();
 
 function lost(error: unknown) {
@@ -94,7 +94,7 @@ async function look(note = '') {
         message.value = note;
     } catch (error) {
         if (now.aborted || lost(error)) return;
-        const code = error instanceof MapFailure ? error.code : null;
+        const code = refused_as(error);
         if (code === 'unknown_ref')
             message.value = 'The goal does not ask this now, or the step is over. Your words are kept here. Reload goals to compare again.';
         else if (code === 'bad_transition') message.value = 'The goal is not active any more. Your words are kept here.';
@@ -106,7 +106,7 @@ function write() {
     keep_typed(about, edited.value && text.value.trim() ? text.value : undefined);
 }
 
-async function press(wish: { key: string; text: string } | { version: number }, done: string) {
+async function press(wish: { key: string; text: string } | { if_version: number }, done: string) {
     if (busy.value) return;
     busy.value = true;
     message.value = 'Saving…';
@@ -117,11 +117,11 @@ async function press(wish: { key: string; text: string } | { version: number }, 
         await look(done);
     } catch (error) {
         if (lost(error)) return;
-        const code = error instanceof MapFailure ? error.code : null;
+        const code = refused_as(error);
         if (code === 'stale_rev')
             await look('Something changed since you reviewed this. Your words are kept: read it again, then press again.');
         else if (code === 'full') message.value = 'This project has all the approvals and declines that it may have.';
-        else if (code && code !== 'fault') await look('This cannot be approved now. Your words are kept.');
+        else if (code) await look('This cannot be approved now. Your words are kept.');
         else message.value = 'Unconfirmed. Press again to repeat the same press.';
     } finally {
         busy.value = false;
@@ -135,7 +135,7 @@ function approve() {
     return press({ key: reply.value.key, text: reply.value.text.now }, 'Approved and kept here. Nothing was sent or started.');
 }
 function decline() {
-    return press({ version: reply.value?.kept?.version ?? 0 }, 'Declined. The idea, the goal and the plan stay as they are.');
+    return press({ if_version: reply.value?.kept?.version ?? 0 }, 'Declined. The idea, the goal and the plan stay as they are.');
 }
 function close() {
     keep_typed(about, undefined);

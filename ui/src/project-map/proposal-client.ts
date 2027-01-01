@@ -28,6 +28,9 @@ async function proposal_call<R extends MapProposalRequest>(asked: R, signal: Abo
     return reply.data as Reply<R['op']>;
 }
 
+/** Why a press was refused. Null: nobody knows whether it landed. */
+export const refused_as = (error: unknown) => (error instanceof MapFailure && error.code !== 'fault' ? error.code : null);
+
 /** What one proposal is of. */
 export interface ProposalPlace {
     project: string;
@@ -60,7 +63,7 @@ export async function read_proposals(project: string, signal: AbortSignal) {
 /** Approves a reviewed text, or declines one. The same wish sent again after a lost answer is the same press, so it is kept once. */
 export function decision_sender() {
     let last: { said: string; press: string } | undefined;
-    return async (place: ProposalPlace, wish: { key: string; text: string } | { version: number }, signal: AbortSignal) => {
+    return async (place: ProposalPlace, wish: { key: string; text: string } | { if_version: number }, signal: AbortSignal) => {
         const said = JSON.stringify([place, wish]);
         if (last?.said !== said) last = { said, press: new_press() };
         const { press } = last;

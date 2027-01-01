@@ -83,8 +83,8 @@ const named = { project: map_project_id_schema, goal: map_goal_id_schema, questi
 export const map_preview_followup_request_schema = z.strictObject({ op: z.literal('preview_followup'), ...named, text: text_schema.optional() });
 /** `key` and `text` are those of one preview. `press` is made once by the client, so the same request again keeps nothing more. */
 export const map_approve_text_request_schema = z.strictObject({ op: z.literal('approve_text'), press: finding_submission_id_schema, ...named, key: key_schema, text: text_schema });
-/** Do not hand this on, or take an approval back. `version`: the last one that the page knows of, 0 when there is none. */
-export const map_decline_text_request_schema = z.strictObject({ op: z.literal('decline_text'), press: finding_submission_id_schema, ...named, version: count_schema });
+/** Do not hand this on, or take an approval back. `if_version`: the last one that the page knows of, 0 when there is none. */
+export const map_decline_text_request_schema = z.strictObject({ op: z.literal('decline_text'), press: finding_submission_id_schema, ...named, if_version: count_schema });
 export const map_proposals_request_schema = z.strictObject({ op: z.literal('proposals'), project: map_project_id_schema });
 export const map_proposal_request_schema = z.discriminatedUnion('op', [
   map_preview_followup_request_schema,

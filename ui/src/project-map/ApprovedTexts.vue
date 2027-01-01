@@ -3,8 +3,7 @@
 import { nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import type { MapProposal, MapProposalsReply } from '@tldrack/schemas/map-proposals.ts';
 import { is_map_lost } from './case-client.ts';
-import { MapFailure } from './client.ts';
-import { decision_sender, holds_words, read_proposals } from './proposal-client.ts';
+import { decision_sender, holds_words, read_proposals, refused_as } from './proposal-client.ts';
 
 const props = defineProps<{ project: string; goals: ReadonlyMap<string, string> }>();
 const emit = defineEmits<{ failed: [error: unknown] }>();
@@ -36,16 +35,14 @@ async function take_back({ goal, question, target, version }: MapProposal) {
     busy.value = true;
     const place = { project: props.project, goal, question, target: target && { plan: target.plan, step: target.step } };
     try {
-        await decide(place, { version }, signal);
+        await decide(place, { if_version: version }, signal);
         if (!signal.aborted) await read('Taken back. The idea, the goal and the plan stay as they are.');
     } catch (error) {
         if (signal.aborted) return;
         if (is_map_lost(error)) return emit('failed', error);
-        const code = error instanceof MapFailure ? error.code : null;
-        if (code === 'stale_rev') await read('It changed since. Check what there is now.');
-        else
-            message.value =
-                code && code !== 'fault' ? 'It cannot be taken back now.' : 'Unconfirmed. Press again to repeat the same press.';
+        const why = refused_as(error);
+        if (why === 'stale_rev') return await read('It changed since. Check what there is now.');
+        message.value = why ? 'It cannot be taken back now.' : 'Unconfirmed. Press again to repeat the same press.';
     } finally {
         busy.value = false;
         await nextTick();

@@ -768,7 +768,7 @@ def decline_text(call: MapCall, asked: Mapping[str, Any]) -> Changed:
 
     def change(held: list[Own]) -> Mapping[str, Any] | None:
         last = _last(held, named)
-        if (last["version"] if last is not None else 0) != asked["version"]:
+        if (last["version"] if last is not None else 0) != asked["if_version"]:
             raise _stale(held, named)
         return None if last is not None and last["act"] == "decline" else _next(held, said)
 
