@@ -1,6 +1,6 @@
 /** What several journeys of the map begin with: a project that is on, a request of the operator, and a turn that leaves a result. */
 import type { Page } from 'playwright';
-import { agent_session, current_rack, origin_repository, post_from_pane, set_feature, spawn_shell } from './harness.ts';
+import { agent_session, bridge_json, current_rack, origin_repository, post_from_pane, set_feature, snapshot, spawn_shell } from './harness.ts';
 
 /** One request of the operator to the map, as the page itself sends it. */
 export function ask_map(map: Page, request: object): Promise<any> {
@@ -32,6 +32,8 @@ export async function enroll_project(map: Page): Promise<void> {
 /** A session, and what has one turn of it measure something and say so. */
 export async function measuring_session(name: string) {
     await spawn_shell(name);
+    // A pane that is new to the bridge is looked for only so often: `PaneSessionCache.MISS_SECONDS` in bridge/tldrack/snapshot.py.
+    await new Promise((done) => setTimeout(done, 500));
     const cwd = current_rack().root;
     const agent = agent_session(name, cwd);
     const session_id = agent.transcript.split('/').at(-1)!.replace('.jsonl', '');
@@ -46,5 +48,90 @@ export async function measuring_session(name: string) {
             scope: { paths: ['endings/confirm.ts'], revision: null, conditions }, pr: null, evidence: [], press: 'test-' + title.replace(/\W/g, ''),
         }]);
         await agent.say('Measured.');
+    };
+}
+
+/** An active goal with one case, which the work of `bells-1` speaks against and that of `bells-2` for, and a follow-up that `bells-1` suggested and
+ *  the operator took. `plans`: those that the goal links. */
+export async function suggested_followup(page: Page, project: string, plans: Array<{ plan: string; step: string }>) {
+    const { goals } = await ask_map(page, {
+        op: 'create_goal',
+        project,
+        press: 'the-goal',
+        state: 'active',
+        reason: null,
+        says: {
+            title: 'Ring in time',
+            owner: null,
+            intent: 'One second or less',
+            revisit: null,
+            features: [],
+            decisions: [],
+            plans,
+            exclusions: [],
+            cases: [{ id: 'new-1', title: 'Ring once', conditions: 'Phone, three queued' }],
+        },
+    });
+    const goal = goals[0];
+    const [suggests, other] = [await measuring_session('bells-1'), await measuring_session('bells-2')];
+    async function result(measure: Awaited<ReturnType<typeof measuring_session>>, title: string, outcome: string, verdict: string) {
+        await measure(title, outcome, 'Phone, three queued');
+        const ref = (await ask_map(page, { op: 'search', project, text: title, known_at: null })).records[0].id;
+        await ask_map(page, {
+            op: 'read_case',
+            project,
+            press: 'read-' + verdict,
+            goal: goal.id,
+            goal_rev: goal.rev,
+            case: goal.cases[0].id,
+            ref,
+            if_read: 0,
+            verdict,
+            reason: outcome,
+            conditions: 'Phone, three queued',
+        });
+        return ref;
+    }
+    const late = await result(suggests, 'Late bell', 'Six seconds', 'contradicts');
+    await result(other, 'Prompt bell', 'Under a second', 'supports');
+    const [{ idea }] = (await post_from_pane('bells-1', '/map', [
+        {
+            op: 'propose',
+            project,
+            press: 'suggest-1',
+            title: 'Does a shorter queue ring in time?',
+            detail: null,
+            test: 'Ring it with one queued.',
+            owner: null,
+            scope: null,
+            origin: null,
+            revisit: 'Two rings in time',
+            evidence: [late],
+        },
+    ])) as any[];
+    await ask_map(page, {
+        op: 'decide',
+        press: 'take-the-idea',
+        project,
+        idea: idea.id,
+        if_rev: idea.rev,
+        decision: 'accept',
+        reason: null,
+        scope: null,
+        revisit: null,
+        evidence: [],
+    });
+    return { goal, late: late as string };
+}
+
+/** What no press on the map may change: the sessions, and what the rack has of fixes, reviews and plans. */
+export async function around_the_map() {
+    const { sessions } = await snapshot();
+    const [fixes, reviews, plans] = await Promise.all(['/fixes', '/reviews', '/plans'].map((path) => bridge_json<any>(path)));
+    return {
+        sessions: sessions.map((row) => row.session).sort(),
+        fixes: fixes.jobs,
+        reviews: reviews.reviews,
+        plans: plans.plans.map((each: any) => each.plan),
     };
 }

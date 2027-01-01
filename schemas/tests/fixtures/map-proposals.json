@@ -639,7 +639,8 @@
           "version": 1,
           "rev": 16,
           "at": 8640420,
-          "broken": []
+          "broken": [],
+          "there": false
         },
         "replayed": false
       }
@@ -732,7 +733,8 @@
           "version": 1,
           "rev": 16,
           "at": 8640420,
-          "broken": []
+          "broken": [],
+          "there": false
         },
         "replayed": true
       }
@@ -817,7 +819,8 @@
             "version": 1,
             "rev": 16,
             "at": 8640420,
-            "broken": []
+            "broken": [],
+            "there": false
           }
         ],
         "more": 0
@@ -1044,7 +1047,8 @@
           "version": 1,
           "rev": 16,
           "at": 8640420,
-          "broken": []
+          "broken": [],
+          "there": false
         }
       }
     },
@@ -1130,7 +1134,8 @@
             "at": 8640420,
             "broken": [
               "target"
-            ]
+            ],
+            "there": false
           }
         ],
         "more": 0
@@ -1210,7 +1215,8 @@
           "version": 2,
           "rev": 17,
           "at": 8640420,
-          "broken": []
+          "broken": [],
+          "there": false
         },
         "replayed": false
       }
@@ -1252,7 +1258,8 @@
           "version": 1,
           "rev": 18,
           "at": 8640420,
-          "broken": []
+          "broken": [],
+          "there": false
         },
         "replayed": false
       }
@@ -1290,7 +1297,8 @@
             "version": 1,
             "rev": 18,
             "at": 8640420,
-            "broken": []
+            "broken": [],
+            "there": false
           },
           {
             "proposal": "proposal-6099b5fea08f",
@@ -1314,7 +1322,8 @@
             "version": 2,
             "rev": 17,
             "at": 8640420,
-            "broken": []
+            "broken": [],
+            "there": false
           }
         ],
         "more": 0

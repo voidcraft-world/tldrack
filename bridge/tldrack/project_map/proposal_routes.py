@@ -374,6 +374,7 @@ def _proposal(at: str, value: object) -> None:
     _maybe(f"{at}.says", said["says"], _says)
     broken = [_one_of(place, why, MAP_PROPOSAL_BROKEN) for place, why in _items(f"{at}.broken", said["broken"])]
     _CHECKS.distinct(f"{at}.broken", broken)
+    _boolean(f"{at}.there", said["there"])
     for name in ("case", "key"):
         if (said[name] is not None) != approved:
             raise wire.MapInvalid(f"{at}.{name}", "is there for an approval")
@@ -383,6 +384,8 @@ def _proposal(at: str, value: object) -> None:
         raise wire.MapInvalid(f"{at}.broken", "is of an approval")
     if (said["says"] is not None) != (approved and "purged" not in broken):
         raise wire.MapInvalid(f"{at}.says", "is there for an approval until what it was made of is removed")
+    if said["there"] and (said["says"] is None or said["target"] is None):
+        raise wire.MapInvalid(f"{at}.there", "is of a text that was approved for a step")
 
 
 def _says(at: str, value: object) -> None:

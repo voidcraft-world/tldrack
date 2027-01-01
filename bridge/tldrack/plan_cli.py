@@ -31,6 +31,7 @@ from tldrack.mission_cli import own_session
 from tldrack.plan_doc import PlanError
 from tldrack.plan_guide import GUIDE
 from tldrack.plan_import import import_markdown
+from tldrack.project_map import handoff, wire
 
 T = TypeVar("T")
 
@@ -39,6 +40,8 @@ MISSING = "this bridge has no plan routes yet: restart it (↻ › Restart bridg
 CHECKLIST_MISSING = "this bridge has no checklist routes yet: restart it (↻ › Restart bridge)"
 HTML_SUFFIXES = (".html", ".htm")
 PUSH_TIMEOUT = 10
+#: The bridge reads again what an approved note rests on, once of it with the plan's lock held.
+HANDOFF_TIMEOUT = 15
 
 plan_option = click.option(
     "--plan",
@@ -86,12 +89,17 @@ def tell_rack(path: Path, plan: dict, page: str, *, required: bool = False) -> b
 
 def changed(path: Path, mutate: Callable[[dict], T], *, restamp: bool = False) -> tuple[dict, T]:
     """One locked change, then the push."""
+    plan, result, _told = changed_and_told(path, mutate, restamp=restamp)
+    return plan, result
+
+
+def changed_and_told(path: Path, mutate: Callable[[dict], T], *, restamp: bool = False) -> tuple[dict, T, bool]:
+    """`changed`, and whether the push landed."""
     try:
         plan, page, result = plan_file.change(path, mutate, restamp=plan_page.stamp if restamp else None)
     except PlanError as err:
         raise fail(err) from err
-    tell_rack(path, plan, page)
-    return plan, result
+    return plan, result, tell_rack(path, plan, page)
 
 
 def who(name: str | None) -> str:
@@ -354,15 +362,54 @@ def done(step_id: str, note: str, plan_arg: str | None) -> None:
 
 
 @plan.command()
-@click.argument("step_id")
-@click.argument("text")
+@click.argument("step_id", required=False)
+@click.argument("text", required=False)
+@click.option("--handoff", "ref", help="Add the note the operator approved on the project map, in place of STEP_ID and TEXT.")
 @plan_option
-def note(step_id: str, text: str, plan_arg: str | None) -> None:
+@click.pass_context
+def note(ctx: click.Context, step_id: str | None, text: str | None, ref: str | None, plan_arg: str | None) -> None:
     """Append a durable note to a step a later session runs: its brief carries it, also a brief a LEAD
     registered before the note (lead/plan_link.py `notes_to_add`). One line; the same note twice is said once."""
+    if ref is not None:
+        if step_id is not None:
+            raise click.UsageError("--handoff has its own step and text: leave STEP_ID and TEXT out")
+        # $TLDRACK_PLAN is this session's plan, and the note is for the one it was approved for.
+        named = ctx.get_parameter_source("plan_arg") is click.core.ParameterSource.COMMANDLINE and plan_arg
+        add_handoff(ref, Path(named) if named else None)
+        return
+    if step_id is None or text is None:
+        raise click.UsageError(f"Missing argument '{'STEP_ID' if step_id is None else 'TEXT'}'.")
     path = resolve(plan_arg)
     _plan, added = changed(path, lambda loaded: plan_doc.add_note(loaded, step_id, text), restamp=True)
     click.echo(f"{'noted on' if added else 'already noted on'} {step_id} in {path}")
+
+
+def take_note(ref: str) -> handoff.TakeReply:
+    try:
+        asked = handoff.check_handoff_request({"op": "take_note", "ref": ref})
+        return handoff.check_take_reply(
+            bridge_call(wire.MAP_ROUTE, asked, missing=handoff.TOO_OLD, timeout=HANDOFF_TIMEOUT),
+        )
+    except wire.MapInvalid as wrong:
+        raise click.ClickException(str(wrong)) from None
+
+
+def add_handoff(ref: str, named: Path | None) -> None:
+    """Write one approved note, once. What holds at the write: owned by `project_map/handoff.py` — see the note there."""
+    first = take_note(ref)
+    try:
+        path = handoff.approved_path(first, named)
+    except PlanError as err:
+        raise fail(err) from err
+    after, added, told = changed_and_told(
+        path, lambda loaded: handoff.add_approved(loaded, first, lambda: take_note(ref)), restamp=True
+    )
+    step_id = first["step"]
+    click.echo(f"{'noted on' if added else 'already noted on'} {step_id} in {path}")
+    if plan_doc.step_of(after, step_id)["state"] == "doing":
+        click.echo(f"{step_id} is being worked on: its session sees the note when it reads its brief again")
+    if not told:
+        click.echo("The note is in the plan, and the rack does not show it yet: run this again, it is added once")
 
 
 @plan.command()

@@ -26,7 +26,8 @@ the text. `approve_text` takes the key of the preview that showed that text, so 
 
 A RECORD IS OF ONE PROPOSAL (`proposal_id`: the goal, the question and the target) and never changes. Another approval is the next version, a decline is one
 too, and the last one counts. Its words are quotes (`store.py` `_OWN_QUOTED`), so removing what one of them was made of removes them. WHETHER IT HOLDS
-is asked at each read, and `broken` says what does not (`MAP_PROPOSAL_BROKEN`).
+is asked at each read, and `broken` says what does not (`MAP_PROPOSAL_BROKEN`). `there` says that its step has the text by now: that step is
+then not as it was approved, and nothing is left to do. What adds it there: owned by `handoff.py`, see the note there.
 """
 
 from __future__ import annotations
@@ -221,7 +222,8 @@ class Says(TypedDict):
 
 
 class Proposal(TypedDict):
-    """One version, and what of it does not hold now. `says` is null for a decline, and once what it was made of was removed."""
+    """One version, and what of it does not hold now. `says` is null for a decline, and once what it was made of was removed. `there`: the
+    step that it was approved for has the text as a note."""
 
     proposal: str
     version: int
@@ -237,6 +239,7 @@ class Proposal(TypedDict):
     key: str | None
     says: Says | None
     broken: list[str]
+    there: bool
 
 
 def proposal_id(project: str, goal: str, question: QuestionRef, target: TargetRef | None) -> str:
@@ -546,13 +549,27 @@ def _open_steps(call: MapCall, goal: Goal) -> Iterable[tuple[str, Row, Row]]:
 
 
 def targets_of(call: MapCall, goal: Goal) -> list[TargetOption]:
-    found = [_option(*each) for each in _open_steps(call, goal)]
+    found = [option_of(*each) for each in _open_steps(call, goal)]
     return found[:MAP_TARGETS_MAX]
 
 
-def _option(key: str, plan: Row, step: Row) -> TargetOption:
+def option_of(key: str, plan: Row, step: Row) -> TargetOption:
     title = shown_line(step.get("title"), step["id"])
     return {"plan": key, "step": step["id"], "plan_title": shown_line(plan.get("title"), key), "title": title}
+
+
+def step_revision(key: str, step: Row) -> str:
+    """Of all that a step says, as `plan_doc.canonical` has it: the mirror and the file come to the same one."""
+    return _digest([key, step])
+
+
+def kept_step(call: MapCall, kept: Proposal) -> tuple[str, Row, Row] | None:
+    """The plan's key, the plan and the step that a text was approved for, in any state, as the rack has them."""
+    target = kept["target"]
+    held = call.rack.plans.get(target["plan"]) if target is not None else None
+    steps = held["plan"]["steps"] if held is not None else []
+    found = next((step for step in steps if target is not None and step["id"] == target["step"]), None)
+    return (target["plan"], held["plan"], found) if target is not None and held is not None and found is not None else None
 
 
 def target_of(call: MapCall, goal: Goal, named: TargetRef | None) -> Target | None:
@@ -561,10 +578,10 @@ def target_of(call: MapCall, goal: Goal, named: TargetRef | None) -> Target | No
     for key, plan, step in _open_steps(call, goal):
         if (key, step["id"]) == (named["plan"], named["step"]):
             return {
-                **_option(key, plan, step),
+                **option_of(key, plan, step),
                 "state": step["state"],
                 "notes": step.get("notes") or None,
-                "revision": _digest([key, step]),
+                "revision": step_revision(key, step),
             }
     raise MapRefused("unknown_ref", NO_TARGET)
 
@@ -658,7 +675,7 @@ def proposals_of(changes: Iterable[Own]) -> list[Proposal]:
 
 def _proposal(change: Own) -> Proposal:
     said = {name: value for name, value in change.said.items() if name != "cites"}
-    return cast(Proposal, {**said, "rev": change.rev, "at": change.at, "broken": []})
+    return cast(Proposal, {**said, "rev": change.rev, "at": change.at, "broken": [], "there": False})
 
 
 def others_of(kept: Iterable[Proposal], made: Previewed) -> list[Other]:
@@ -805,10 +822,15 @@ def _replayed(call: MapCall, upto: list[Own], asked: Mapping[str, Any]) -> Chang
 
 
 def recheck(call: MapCall, kept: Sequence[Proposal]) -> list[Proposal]:
-    """Each version with what does not hold of it now. The runs behind the approved ones are read again first. A decline promises nothing."""
+    return [each for each, _basis in rechecked(call, kept)]
+
+
+def rechecked(call: MapCall, kept: Sequence[Proposal]) -> list[tuple[Proposal, Basis | None]]:
+    """Each version with what does not hold of it now, and what it rests on now if that can still be asked. The runs behind the approved ones
+    are read again first. A decline promises nothing."""
     approved = [each for each in kept if each["act"] == "approve"]
     if not approved:
-        return list(kept)
+        return [(each, None) for each in kept]
     _read_runs(call, [proof["ref"] for each in approved for proof in each["evidence"]])
     now = _Now(call)
     words = Words(call)
@@ -821,12 +843,21 @@ def recheck(call: MapCall, kept: Sequence[Proposal]) -> list[Proposal]:
     }
     seen = see(call, now.view, refs)
     newest = {each.said["proposal"]: each.said["version"] for each in now.view.own(KIND)}
-    broken = {
+    found = {
         each["rev"]: now.broken(each, goal, said, seen, words, newest[each["proposal"]])
         for each, (goal, said) in zip(approved, standing, strict=True)
     }
     call.check_on()
-    return [{**each, "broken": broken.get(each["rev"], [])} for each in kept]
+    checked: list[tuple[Proposal, Basis | None]] = []
+    for each in kept:
+        broken, basis = found.get(each["rev"], ([], None))
+        checked.append(({**each, "broken": broken, "there": _there(call, each)}, basis))
+    return checked
+
+
+def _there(call: MapCall, kept: Proposal) -> bool:
+    found = kept_step(call, kept) if kept["says"] is not None else None
+    return found is not None and kept["says"] is not None and one_line(kept["says"]["text"]) in note_lines(found[2].get("notes"))
 
 
 def _read_runs(call: MapCall, refs: Collection[str]) -> None:
@@ -872,8 +903,10 @@ class _Now:
         standing = self._reopened if kept["question"]["kind"] == "revisit" else self._asked
         return goal, standing.get(tuple(kept["question"].values()))
 
-    def broken(self, kept: Proposal, goal: Goal | None, said: Row | None, seen: Seen, words: Words, newest: int) -> list[str]:
-        says, target = kept["says"], None
+    def broken(
+        self, kept: Proposal, goal: Goal | None, said: Row | None, seen: Seen, words: Words, newest: int
+    ) -> tuple[list[str], Basis | None]:
+        says, target, basis = kept["says"], None, None
         found: set[str] = set()
         if kept["version"] != newest:
             found.add("superseded")
@@ -896,7 +929,7 @@ class _Now:
         elif goal is not None:
             basis = basis_of(self.against, goal, cast(str, kept["case"]), said, target, seen, words, self._notice(kept))
             found.update(self._moved(kept, basis))
-        return [why for why in MAP_PROPOSAL_BROKEN if why in found]
+        return [why for why in MAP_PROPOSAL_BROKEN if why in found], basis
 
     @staticmethod
     def _moved(kept: Proposal, basis: Basis) -> Iterable[str]:
