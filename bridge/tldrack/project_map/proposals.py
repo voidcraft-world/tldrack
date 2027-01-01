@@ -18,8 +18,8 @@ a step of a run, a pull request, a file. What it says is not copied. The ids of 
 
 THE OPERATOR'S OWN TEXT IS HELD TO THE SAME. It may say anything but a secret, an id of the rack, a lesson of the project (a worker that reads one is no
 fair half of a comparison any more: `lessons/own_words.py`), or a quote of what a worker may not see. What the operator wrote in the first place is
-the operator's to quote. It is never changed or cut here. It is refused, and
-says why.
+the operator's to quote, field by field (`_own_texts`): the answer of a decision is the operator's, and what it was asked is not. The text is never
+changed or cut here. It is refused, and says why.
 
 A `key` IS OF ALL THAT WAS ON THE SCREEN: the goal at its revision, the question in its words, each piece of evidence as it read, the target as it was, and
 the text. `approve_text` takes the key of the preview that showed that text, so what was not reviewed cannot be approved, and neither can what changed.
@@ -47,7 +47,7 @@ from tldrack.project_map import coverage, near, question_routes, wire
 from tldrack.project_map.goals import Goal
 from tldrack.project_map.ops import MapCall, _texts
 from tldrack.project_map.questions import next_questions, rests_on
-from tldrack.project_map.revisit import Against, revisit_candidates
+from tldrack.project_map.revisit import Against, Candidates, revisit_candidates
 from tldrack.project_map.run_sources import cleaned, shown_line
 from tldrack.project_map.store import MapMoved, MapRefused, MapView, Own, in_batches
 
@@ -318,7 +318,7 @@ class Words:
     def _known(self) -> list[Known]:
         tried, store = self.call.rack.tried, self.call.rack.store
         keys = store.keys_of(self.call.project.id) if tried is not None else []
-        return [lesson for key in keys for lesson in tried.lessons.known(key)] if tried is not None else []
+        return [lesson for key in keys for lesson in tried.lessons.ever_known(key)] if tried is not None else []
 
     def blocked(self, text: str) -> str | None:
         if cleaned(text) != text.strip():
@@ -338,6 +338,15 @@ class AskedBy:
     maker: str | None
     sessions: frozenset[str]
     own: bool
+
+
+def _own_texts(view: MapView, record: Row) -> set[str]:
+    """What of a record the operator wrote. An idea that a session drafted stays the session's words, accepted or not."""
+    if record.get("actor") != _OPERATOR:
+        return set()
+    if record["kind"] == "decision":
+        return {text for text in (record["answer"], record["reason"]) if text is not None}
+    return set(_texts(record)) if record["kind"] == "idea" and asked_by(view, record).own else set()
 
 
 def asked_by(view: MapView, record: Row) -> AskedBy:
@@ -411,7 +420,10 @@ def _refs(against: Against, goal: Goal, case: str, said: Row) -> list[str]:
     return [*(each.item.ref for each in _readings(against, goal, case)[1]), *rests_on(said)]
 
 
-def basis_of(against: Against, goal: Goal, case: str, said: Row, target: Target | None, seen: Seen, words: Words) -> Basis:
+def basis_of(
+    against: Against, goal: Goal, case: str, said: Row, target: Target | None, seen: Seen, words: Words, notice: Row | None
+) -> Basis:
+    """`notice` is that of a closed branch: it has the words of findings and reviews, which no worker may see."""
     row, readings = _readings(against, goal, case)
     held = seen.held.get(said["id"])
     askers = asked_by(against.view, held).sessions if held is not None else frozenset()
@@ -419,18 +431,21 @@ def basis_of(against: Against, goal: Goal, case: str, said: Row, target: Target 
     evidence = [_read(each, askers, seen, against.view) for each in readings]
     evidence += [_asking(ref, askers, seen, against.view) for ref in rests_on(said) if ref not in read and ref in seen.held]
     away = {ref: item for ref, item in seen.held.items() if ref not in seen.items}
-    own = {ref for ref, item in away.items() if item.get("actor") == _OPERATOR and asked_by(against.view, item).own}
-    hidden = [text for ref, item in away.items() if ref not in own for text in _texts(item)]
-    apart = [each for each in evidence if not each["travels"] and each["ref"] not in own]
-    hidden += [text for each in apart for text in (each["title"], each["said"]) if text is not None]
-    hidden += [each.item.limits for each in readings if each.item.ref not in seen.items and each.item.limits is not None]
+    own = {text for item in away.values() for text in _own_texts(against.view, item)}
+    hidden = {text for item in away.values() for text in _texts(item)}
+    hidden.update(each[name] or "" for each in evidence if not each["travels"] for name in ("title", "said"))
+    hidden.update(each.item.limits or "" for each in readings if each.item.ref not in seen.items)
+    hidden.update(
+        text for name in ("question", "at_stake", "why_now", "check", "outcomes", "stop") for text in _texts(said[name])
+    )
+    facts = notice["facts"] if notice is not None else []
+    hidden.update(fact[name] or "" for fact in facts if fact["ref"] not in seen.items for name in ("title", "said", "conditions"))
+    hidden -= own | seen.texts | {""}
     told = {"question": said["question"], "check": said["check"]["text"], "stop": said["stop"]}
     parts: dict[str, Part] = {}
     for name, text in told.items():
         blocked = None if text is None else "access" if text not in seen.texts else words.blocked(text)
         parts[name] = {"text": text, "blocked": blocked}
-        if text is not None and blocked == "access" and said["id"] not in own:
-            hidden.append(text)
     return Basis(goal, row, said, evidence, parts, frozenset(hidden), seen.texts, target, askers)
 
 
@@ -590,7 +605,8 @@ def preview(call: MapCall, asked: Mapping[str, Any]) -> Previewed:
     said = look.found.shown[place]
     target, words = target_of(call, goal, asked["target"]), Words(call)
     seen = see(call, look.view, _refs(against, goal, case, said))
-    basis = basis_of(against, goal, case, said, target, seen, words)
+    notice = next((each.notice for each in look.may if each.ref == said["id"]), None)
+    basis = basis_of(against, goal, case, said, target, seen, words, cast("Row | None", notice))
     draft = basis.draft()
     text = asked["text"].strip() if asked.get("text") is not None else draft
     blocked = _text_blocked(text, basis, words) if text is not None else None
@@ -834,9 +850,17 @@ class _Now:
         return next_questions(self.view, self.of_runs, None).standing
 
     @cached_property
+    def _closed(self) -> Candidates:
+        return revisit_candidates(self.call, self.against)
+
+    @cached_property
     def _reopened(self) -> Mapping[Any, Row]:
-        candidates = revisit_candidates(self.call, self.against)
-        return next_questions(self.view, self.of_runs, None, question_routes.invited(candidates, candidates.standing)).standing
+        invited = question_routes.invited(self._closed, self._closed.standing)
+        return next_questions(self.view, self.of_runs, None, invited).standing
+
+    def _notice(self, kept: Proposal) -> Row | None:
+        closed = self._closed.standing if kept["question"]["kind"] == "revisit" else []
+        return cast("Row | None", next((each.notice for each in closed if each.ref == kept["question"]["id"]), None))
 
     def question(self, kept: Proposal) -> tuple[Goal | None, Row | None]:
         """The goal when it is as it was approved, and the question when it still stands."""
@@ -868,7 +892,7 @@ class _Now:
         if said is None:
             found.add("question")
         elif goal is not None:
-            basis = basis_of(self.against, goal, cast(str, kept["case"]), said, target, seen, words)
+            basis = basis_of(self.against, goal, cast(str, kept["case"]), said, target, seen, words, self._notice(kept))
             found.update(self._moved(kept, basis))
         return [why for why in MAP_PROPOSAL_BROKEN if why in found]
 

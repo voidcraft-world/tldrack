@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import {
     MAP_GOAL_CASES_MAX,
     map_goals_request_schema,
@@ -29,6 +29,8 @@ import NextQuestions from './NextQuestions.vue';
 import { read_revisits } from './revisit-client.ts';
 import RevisitNotice from './RevisitNotice.vue';
 import { read_record } from './selection.ts';
+
+const ApprovedTexts = defineAsyncComponent(() => import('./ApprovedTexts.vue'));
 
 const props = defineProps<{
     project: string;
@@ -104,6 +106,8 @@ const matrix = ref<InstanceType<typeof GoalMatrix>>();
 const matrix_rev = ref<number>();
 const shortlist = shallowRef<MapQuestionsReply>();
 const progress = ref('');
+const texts_open = ref(false);
+const goal_titles = computed(() => new Map(page.value?.goals.map(({ id, title }) => [id, title])));
 watch(goal, () => {
     matrix_rev.value = undefined;
     opening?.abort();
@@ -393,7 +397,14 @@ async function save(undo = false) {
                         :reply="shortlist"
                         :goal="goal"
                         @evidence="(id, group, record) => matrix?.inspect_reading(id, group, record)"
+                        @failed="emit('failed', $event)"
                     />
+                </template>
+                <template v-if="latest && !draft">
+                    <button :aria-expanded="texts_open" @click="texts_open = !texts_open">
+                        {{ texts_open ? 'Hide texts to hand on' : 'Texts to hand on' }}
+                    </button>
+                    <ApprovedTexts v-if="texts_open" :project="project" :goals="goal_titles" @failed="emit('failed', $event)" />
                 </template>
                 <h3>Case evidence · {{ latest ? 'all dates' : 'through this date' }}</h3>
                 <GoalMatrix

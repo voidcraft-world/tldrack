@@ -15,7 +15,7 @@ from test_map_next_goal import _no_runs, desk as _desk  # noqa: F401  (fixtures)
 from test_map_own_words import lesson_of
 from test_memory_routes import PANE_OF
 from test_map_revisit import Rack as Revisits
-from test_map_routes import OPERATOR, PAGE
+from test_map_routes import BOATS, OPERATOR, PAGE
 from test_map_run_sources import plan_with
 from test_map_store import OPERATOR as THE_OPERATOR, OTHER, SESSION, idea
 
@@ -261,6 +261,35 @@ def test_what_the_operator_wrote_is_the_operators_to_quote(desk, bench, monkeypa
     desk.kept.append_event(desk.boats, MapEvent("idea", mine, THE_OPERATOR, press=desk.named(), asked="bell"))
     seen = bench.preview(text="Would a louder bell on the desk be enough?")
     assert seen["text"]["blocked"] is None and seen["key"]
+
+
+def test_a_decision_is_the_operators_only_in_its_answer(desk, bench):
+    """The lead asked it, so its title and its detail are the lead's words, and nobody below sees this one."""
+    asked = "Should every ending wait for the slow bell first?"
+    chosen = desk.decides(
+        asked, desk.tick(), detail="The slow bell rings once the whole hall is quiet.", answer="No, never wait for the bell"
+    )
+    mine = idea("Is the bell worth it?", evidence=[desk.late, chosen], test=TEST)
+    desk.decide(desk.pushed, state="parked", reason="Not this one")
+    desk.kept.append_event(desk.boats, MapEvent("idea", mine, THE_OPERATOR, press=desk.named(), asked="bell"))
+    said = {
+        text: bench.preview(text=text)["text"]["blocked"]
+        for text in (asked, "It rings once the whole hall is quiet.", "No, never wait for the bell")
+    }
+    assert list(said.values()) == ["private", "private", None]
+
+
+def test_the_words_of_a_finding_in_a_notice_do_not_travel(desk, bench):
+    """It is the first fact against a closed choice, and nobody read it against the case that the text is about."""
+    told = "An ending was lost while the input was still queued"
+    desk.against(2, desk.late)
+    desk.tick()
+    desk.against(0, desk.finding(told, at=int(desk.now)), reason="It never came.")
+    desk.tick()
+    questions = desk.act("next_questions", goal=desk.goal["id"], revisits=True)["questions"]
+    asked = next({"id": q["id"], "kind": q["kind"], "ref": q["at_stake"]["ref"]} for q in questions if q["kind"] == "revisit")
+    seen = bench.preview(asked, text=f"Look again: {told}.")
+    assert (seen["text"]["blocked"], seen["key"]) == ("private", None)
 
 
 @pytest.mark.parametrize(
@@ -550,6 +579,15 @@ def test_a_lesson_that_is_kept_later_takes_an_approved_text_back(rack):
     assert rack.holds() == []
     lesson_of(rack, cue=CUE, lesson=LESSON)
     assert rack.holds() == ["lesson"]
+
+
+def test_the_earlier_words_of_a_lesson_do_not_travel_either(rack):
+    """A step that was given them still knows them."""
+    lesson_of(rack, cue=CUE, lesson=LESSON, kept_as="Dry the paper.")
+    store = rack.map.tried.lessons
+    assert [each["lesson"] for each in store.known(BOATS)] == ["Dry the paper."]
+    seen = rack.map_op(**rack.request("preview_followup"), text="Hulls need wax along the grain before the second fold.")
+    assert seen["text"]["blocked"] == "lesson"
 
 
 def test_no_session_reads_or_changes_a_proposal(rack):

@@ -825,6 +825,17 @@ class LessonStore:
         with self.db.read() as conn:
             return _known(conn, repository)
 
+    def ever_known(self, repository: str) -> list[Known]:
+        """Every lesson of one repository in each of its wordings, the drafts too. A step was given the words of its day, and a lesson that
+        was reworded since is still what its worker read."""
+        with self.db.read() as conn:
+            rows = conn.execute(
+                "SELECT l.id, e.entry FROM lessons l JOIN lesson_entries e ON e.lesson = l.seq WHERE l.repository = ? ORDER BY l.seq, e.rev",
+                (repository,),
+            ).fetchall()
+        said = [(row["id"], json.loads(row["entry"]).get("words")) for row in rows]
+        return [Known(id=lesson_id, cue=words["cue"], lesson=words["lesson"]) for lesson_id, words in said if words is not None]
+
     def page(self, read: PageRead) -> dict[str, Any]:
         """Newest first by `seq`, which a lesson keeps for good. `state` is a standing: `kept` leaves the expired ones out. Or it is
         `applied`: those of the retired ones that became code."""
