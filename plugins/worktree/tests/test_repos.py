@@ -547,6 +547,16 @@ class TestAMixedList:
         settings = {"repos": [str(self.one), str(self.plain), str(self.two)]}
         return RepoRouter(Context(self.one, settings), build_unit=self.quiet_unit)
 
+    def test_the_saved_pull_requests_are_those_of_the_one_repository_with_that_key_and_reading_them_asks_nobody(self, tmp_path):
+        router = self.router(tmp_path)
+        keys = [row["key"] for row in router.handle_get("/repos", {})[1]["repos"]]
+        for place, (_spec, unit) in enumerate(router._units):
+            unit._pr_index.replace({f"work-{place}": {"number": place}}, 5.0)
+            unit._refresh_pr_index = None  # to call it is an error
+        assert [list(router.pull_request_index(key).snapshot()[1]) for key in keys] == [["work-0"], ["work-1"]]
+        assert router.pull_request_index("nothing-00000000") is None
+        assert router.pull_request_index(keys[0][:-1]) is None, "part of a key is another repository"
+
     def test_the_plain_directory_is_skipped_with_its_reason_and_never_listed(self, tmp_path):
         from worktree.names import display_path
 

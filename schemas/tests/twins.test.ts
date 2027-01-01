@@ -24,6 +24,7 @@ import { PLAN_ASK_ABOUT_MAX, PLAN_ID, PLAN_KEY } from '../src/plan.ts';
 import { ENV_PREFIX, LEASE_SCHEDULED_ENV, LEGACY_ENV_PREFIX } from '../src/resource-lease.ts';
 import * as playbooks from '../src/playbooks.ts';
 import * as map_digest from '../src/map-digest.ts';
+import * as map_direction from '../src/map-direction.ts';
 import * as map_features from '../src/map-features.ts';
 import * as map_goals from '../src/map-goals.ts';
 import * as idea_links from '../src/map-idea-links.ts';
@@ -760,6 +761,50 @@ describe('the Python twins', () => {
       Current: map_return.map_return_current_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+  });
+
+  it('how wide and how deep the work went: bridge/tldrack/project_map/direction.py and direction_routes.py words, bounds, patterns, ops and fields', () => {
+    const rules = python('bridge/tldrack/project_map/direction.py');
+    const wire = python('bridge/tldrack/project_map/direction_routes.py');
+    for (const name of ['MAP_ENTRY_KINDS', 'MAP_BREADTH_KINDS', 'MAP_DEPTH_KINDS', 'MAP_DIRECTION_EXCEPTIONS', 'MAP_WINDOWS', 'MAP_PLACED_BY', 'MAP_UNPLACED', 'MAP_TOUCHES', 'MAP_EVIDENCE_KINDS'] as const) {
+      assert.deepEqual(tuple(rules, name), [...map_direction[name]], name);
+    }
+    assert.deepEqual(tuple(wire, 'MAP_EVIDENCE_STANDINGS'), [...map_direction.MAP_EVIDENCE_STANDINGS]);
+    for (const name of ['MAP_DIRECTION_DAYS_DEFAULT', 'MAP_DIRECTION_DAYS_MAX', 'MAP_ENTRY_RECORDS_MAX', 'MAP_ENTRY_PATHS_MAX', 'MAP_ENTRY_QUESTIONS_MAX'] as const) {
+      assert.equal(integer(wire, name), map_direction[name], name);
+    }
+    for (const name of ['MAP_ENTRY_ID_RE', 'MAP_EVIDENCE_ID_RE', 'MAP_LOCATOR_NAME_RE'] as const) assert.equal(pattern(wire, name), map_direction[name].source, name);
+    assert.deepEqual(table(wire, 'MAP_DIRECTION_OPS'), map_direction.MAP_DIRECTION_OPS);
+    const { shape: direction } = map_direction.map_direction_reply_schema;
+    const { shape: entry } = map_direction.map_entry_schema;
+    const shapes = {
+      DirectionRequest: map_direction.map_direction_request_schema,
+      FeatureHistoryRequest: map_direction.map_feature_history_request_schema,
+      BothWindows: direction.windows,
+      Window: direction.windows.shape.current,
+      UnprovenOnly: map_direction.map_unproven_only_schema,
+      Breadth: map_direction.map_breadth_schema,
+      Counts: map_direction.map_direction_counts_schema,
+      Totals: direction.totals,
+      Cell: map_direction.map_cell_schema,
+      Cells: map_direction.map_cells_schema,
+      DirectionFeature: map_direction.map_direction_feature_schema,
+      Member: entry.features.element,
+      Asked: entry.questions.element,
+      Cited: map_direction.map_cited_schema,
+      DirectionEntry: map_direction.map_entry_schema,
+      NamedQuestion: map_direction.map_named_question_schema,
+      Exceptions: map_direction.map_exceptions_schema,
+      Group: map_direction.map_group_schema,
+      GroupFeature: map_direction.map_group_schema.shape.features.element,
+      OldFeature: map_direction.map_named_feature_schema,
+      Moved: map_direction.map_moved_schema,
+      Remapping: map_direction.map_remapping_schema,
+      EvidenceArea: map_direction.map_evidence_area_schema,
+      DirectionReply: map_direction.map_direction_reply_schema,
+      FeatureHistoryReply: map_direction.map_feature_history_reply_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name).sort(), Object.keys(shape).sort(), name);
   });
 
   it('what a result was tried against: bridge/tldrack/project_map/tried_wire.py bounds, words and fields', () => {

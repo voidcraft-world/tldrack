@@ -540,6 +540,8 @@ def test_while_it_is_off_nothing_is_opened_for_any_op(world, boats, monkeypatch)
         },
         {"op": "features", "project": boats},
         {"op": "preview_features", "project": boats, "if_version": 0, "features": [], "overrides": []},
+        {"op": "project_direction", "project": boats},
+        {"op": "feature_history", "project": boats, "feature": None},
         {"op": "commit_features", "press": "press-01", "project": boats, "if_version": 0, "features": [], "overrides": []},
         *GOAL_REQUESTS,
         {
@@ -717,7 +719,7 @@ def test_the_rack_asks_the_map_nothing(world, boats, monkeypatch):
 def test_every_part_of_the_map_has_its_line_and_two_of_them_cannot_have_one_op():
     waiting = {part for part, ops in routes.MODULES.items() if not ops}
     assert waiting == {
-        *("batch_history", "history"),
+        "batch_history",
         *("timeline", "proposals"),
     }
     with pytest.raises(ValueError, match="two ops"):

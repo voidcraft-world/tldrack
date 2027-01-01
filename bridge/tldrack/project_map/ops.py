@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from tldrack.findings import FindingStore
 from tldrack.lead.runs import LeadRuns
@@ -26,6 +26,9 @@ from tldrack.project_map.access import Caller
 from tldrack.project_map.run_index import RunIndex
 from tldrack.project_map.store import MapProject, MapRefused, MapStore
 from tldrack.review_store import ReviewStore
+
+if TYPE_CHECKING:
+    from tldrack.project_map.history_sources import HistoryOwners
 
 #: Neither says that there is a lesson that the reader does not know of, and neither names one.
 REPEATS = "this repeats a lesson that your step was given: write what you found in your own words, and leave its id out"
@@ -52,8 +55,9 @@ class TriedStores:
 @dataclass(frozen=True)
 class MapRack:
     """What the map reads and keeps. `on` is the switch. `ledger` is where the session ledger is, or None when there is none. `tried` is
-    read by the op `tried` alone. `reading` lets one run be read and kept at a time: of two reads at once, the older one would be kept
-    last."""
+    read by the op `tried` and by the project's history. `owners` is asked at each read of that history, for a plugin comes and goes, and
+    None leaves out every owner that is not here. `reading` lets one run be read and kept at a time: of two reads at once, the older one
+    would be kept last."""
 
     store: MapStore
     runs: LeadRuns
@@ -61,6 +65,7 @@ class MapRack:
     on: Callable[[], bool]
     ledger: Callable[[], Path | None] = lambda: None
     tried: TriedStores | None = None
+    owners: Callable[[], HistoryOwners] | None = None
     reading: threading.Lock = field(default_factory=threading.Lock)
 
     @property
