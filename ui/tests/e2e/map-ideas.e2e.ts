@@ -42,6 +42,17 @@ describe('ideas beside findings', () => {
         await map.getByText('Choose a project to see its indexed runs.').waitFor();
         await map.getByLabel('Project', { exact: true }).selectOption({ index: 1 });
         await map.locator('.map-run', { hasText: run }).click();
+        await map.setViewportSize({ width: 390, height: 844 });
+        const card = map.locator('article');
+        const opener = card.getByRole('button', { name: 'Open report', exact: true });
+        await card.getByText('The result is in the saved report.').waitFor();
+        assert.doesNotMatch(await card.innerText(), /Unknown ·|The weekly menu reads it/);
+        assert.ok(await map.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await opener.press('Enter');
+        await map.getByRole('dialog').getByText('The weekly menu reads it.', { exact: false }).waitFor();
+        await map.keyboard.press('Escape');
+        await map.locator('article button:focus').waitFor();
+        assert.ok(await opener.evaluate((button) => button === document.activeElement));
         await map.getByText('Trace result →').click();
         const address = map.url();
         const report = map.locator('button.event', { hasText: 'Saved report' }).first();

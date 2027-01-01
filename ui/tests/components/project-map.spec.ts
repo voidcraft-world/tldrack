@@ -256,7 +256,7 @@ const report = sample.records.find((item) => item.kind === 'result' && item.proo
 const merge = sample.records.find((item) => item.kind === 'result' && item.proof.kind === 'merge')!;
 const hostile = '<img src=x onerror=alert(1)> [open](javascript:alert(2))';
 
-test('a turn card distinguishes no next decision from an unknown one and keeps its words inert', async () => {
+test('a complete report card keeps its words inert and distinguishes no next decision from an unknown one', async () => {
     if (report.kind !== 'result') throw new Error('Missing report');
     const next = { decision: 'Try a larger sail?', changes: 'Choose a hull', unless: 'The deck leaks' };
     const card = { standing: 'provisional' as const, how: hostile, next };
@@ -264,11 +264,13 @@ test('a turn card distinguishes no next decision from an unknown one and keeps i
     const view = mount(ResultCard, { props: { record, page: sample, checked: new Map() } });
     for (const text of [hostile, record.limits, ...Object.values(next), card.standing]) expect(view.text()).toContain(text);
     expect(view.find('img, a').exists()).toBe(false);
+    expect(view.get('.citation button').text()).toBe('Open report');
+    expect(view.text()).not.toMatch(/Not recorded on this card|Unknown ·|result is in the saved report/);
     await view.setProps({ record: { ...record, card: { ...card, standing: 'settled', next: null } } });
     expect(view.text()).toContain('Nothing left to decide');
     expect(view.text()).not.toContain(next.decision);
     await view.setProps({ record: { ...record, card: null } });
-    expect(view.text()).toContain('no method recorded');
+    expect(view.text()).toContain('Not recorded on this card · method, next question');
     expect(view.text()).not.toContain('Nothing left to decide');
 });
 
@@ -317,9 +319,11 @@ async function open_card(
 test('a report has limits, a conflicting claim and inert selectable proof, and Back restores the exact citation', async () => {
     const page = await open_card(report);
     const card = page.get('article');
-    for (const text of ['Saved report', 'Outcome', 'How', 'no method recorded', 'Weakest point', 'Next decision', 'Conflict', 'Stale'])
+    for (const text of ['Saved report', 'Outcome', 'Weakest point', 'Conflict', 'Stale', 'Not recorded on this card · method, next question'])
         expect(card.text()).toContain(text);
+    expect(card.text()).not.toMatch(/Unknown ·|Next decision|How/);
     const opener = card.get('.citation button');
+    expect(opener.text()).toBe('Open report');
     (opener.element as HTMLElement).focus();
     await opener.trigger('click');
     await vi.dynamicImportSettled();
@@ -526,6 +530,47 @@ async function open_path(anchor: typeof report, change: { sources: SourceRef[]; 
 const of_kind = (kind: string, step = 'S1') => sample.sources.find(({ locator }) => locator.kind === kind && (!('step' in locator) || locator.step === step))!;
 const proof = { ...of_kind('report'), latest: of_kind('report').revision };
 const other_bytes = 'sha256:' + '9'.repeat(64);
+
+test('a result with no recorded fields points straight to its own report and keeps other citations', async () => {
+    if (report.kind !== 'result') throw new Error('Missing report');
+    const record = { ...report, evidence: [...report.evidence].reverse(), outcome: null, limits: null };
+    const view = mount(ResultCard, { props: { record, page: sample, checked: new Map() } });
+    expect(view.text()).toContain('The result is in the saved report.');
+    expect(view.text()).not.toMatch(/Unknown ·|Not recorded on this card/);
+    const buttons = view.findAll('.citation button');
+    expect(buttons.map((button) => button.text())).toEqual(['Open report', 'file · src/queue.ts']);
+    await buttons[0].trigger('click');
+    expect(view.emitted('inspect')![0][0]).toEqual(proof);
+    await view.setProps({ record: { ...record, outcome: 'Faster.' } });
+    expect(view.text()).toContain('Faster.');
+    expect(view.text()).toContain('Not recorded on this card · method, limits, next question');
+});
+
+test('a missing or unreadable report has no opener, even when the drawer discovers the loss', async () => {
+    if (report.kind !== 'result') throw new Error('Missing report');
+    const record = { ...report, evidence: [proof.id], outcome: null, limits: null };
+    const gone: SourceRef = { ...proof, latest: null, coverage: { state: 'missing', reason: 'removed' } };
+    const page = { ...sample, edges: [], sources: [gone] };
+    const view = mount(ResultCard, { props: { record, page, checked: new Map() } });
+    function unavailable() {
+        expect(view.text()).toContain('The saved report is unavailable.');
+        expect(view.find('button').exists()).toBe(false);
+        expect(view.text()).not.toMatch(/Unknown ·|result is in the saved report/);
+    }
+    unavailable();
+    await view.setProps({ record: { ...record, proof: { kind: 'claim', pr: null }, limits: 'The saved report is no longer there.' } });
+    unavailable();
+    expect(view.text()).toContain('Unverified claim');
+    await view.setProps({ record, page: { ...page, sources: [{ ...gone, revision: null }] } });
+    unavailable();
+    await view.setProps({ record, page: { ...page, sources: [] } });
+    unavailable();
+    await view.setProps({ page: { ...page, sources: [proof] } });
+    expect(view.get('button').text()).toBe('Open report');
+    const unreadable: SourceRef = { ...gone, coverage: { state: 'unavailable', reason: 'unreadable' } };
+    await view.setProps({ checked: new Map([[proof.id, unreadable]]) });
+    unavailable();
+});
 
 test('the path says of its own proof what the card says, whatever the rest of the run has', async () => {
     const head = sample.sources.find(({ locator }) => locator.kind === 'merge')!;
