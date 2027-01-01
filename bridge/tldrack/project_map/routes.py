@@ -40,6 +40,7 @@ from tldrack.project_map import (
     hint_routes,
     idea_routes,
     near_routes,
+    playbook_handoff,
     proposal_routes,
     question_routes,
     reads,
@@ -107,6 +108,8 @@ MODULES: Mapping[str, Mapping[str, Op]] = MappingProxyType(
         "proposals": proposal_routes.OPS,
         # One approved text on its way to a step of a plan, by the operator's own command (handoff.py).
         "notes": handoff.OPS,
+        # One approved check offered to PLAYBOOKS.
+        "playbook_handoff": playbook_handoff.OPS,
     }
 )
 

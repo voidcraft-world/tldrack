@@ -35,6 +35,7 @@ const LEAVES = [
   'map-idea-links',
   'map-links',
   'map-near',
+  'map-playbook',
   'map-proposals',
   'map-questions',
   'map-return',

@@ -550,6 +550,15 @@ def test_while_it_is_off_nothing_is_opened_for_any_op(world, boats, monkeypatch)
         {"op": "timeline_at", "project": boats, "feature": None, "cutoff": None, "known_at": None, "ref": None, "file": None},
         {"op": "commit_features", "press": "press-01", "project": boats, "if_version": 0, "features": [], "overrides": []},
         *GOAL_REQUESTS,
+        {"op": "playbook_choices", "project": boats},
+        {
+            "op": "prepare_playbook_draft",
+            "project": boats,
+            "proposal": "proposal-" + "1" * 12,
+            "version": 1,
+            "choice": "sha256:" + "2" * 64,
+        },
+        *({"op": op, "project": boats, "handle": "1" * 32} for op in ("playbook_receipt", "submit_playbook_draft")),
         {
             "op": "remove_idea_link",
             "project": boats,

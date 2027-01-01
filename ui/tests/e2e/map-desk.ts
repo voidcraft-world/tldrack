@@ -51,9 +51,8 @@ export async function measuring_session(name: string) {
     };
 }
 
-/** An active goal with one case, which the work of `bells-1` speaks against and that of `bells-2` for, and a follow-up that `bells-1` suggested and
- *  the operator took. `plans`: those that the goal links. */
-export async function suggested_followup(page: Page, project: string, plans: Array<{ plan: string; step: string }>) {
+/** A follow-up with two readings, ready for the operator to review. */
+export async function bell_question(page: Page, project: string, plan?: string, step?: string) {
     const { goals } = await ask_map(page, {
         op: 'create_goal',
         project,
@@ -67,14 +66,14 @@ export async function suggested_followup(page: Page, project: string, plans: Arr
             revisit: null,
             features: [],
             decisions: [],
-            plans,
+            plans: plan ? [{ plan, step }] : [],
             exclusions: [],
             cases: [{ id: 'new-1', title: 'Ring once', conditions: 'Phone, three queued' }],
         },
     });
     const goal = goals[0];
     const [suggests, other] = [await measuring_session('bells-1'), await measuring_session('bells-2')];
-    async function result(measure: Awaited<ReturnType<typeof measuring_session>>, title: string, outcome: string, verdict: string) {
+    async function result(measure: typeof suggests, title: string, outcome: string, verdict: string) {
         await measure(title, outcome, 'Phone, three queued');
         const ref = (await ask_map(page, { op: 'search', project, text: title, known_at: null })).records[0].id;
         await ask_map(page, {
@@ -121,7 +120,7 @@ export async function suggested_followup(page: Page, project: string, plans: Arr
         revisit: null,
         evidence: [],
     });
-    return { goal, late: late as string };
+    return { goal, late };
 }
 
 /** What no press on the map may change: the sessions, and what the rack has of fixes, reviews and plans. */

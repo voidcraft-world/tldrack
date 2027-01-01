@@ -6,6 +6,7 @@ import { is_map_lost } from './case-client.ts';
 import { decision_sender, holds_words, read_proposals, refused_as } from './proposal-client.ts';
 
 const PlanHandoff = defineAsyncComponent(() => import('./PlanHandoff.vue'));
+const PlaybookHandoff = defineAsyncComponent(() => import('./PlaybookHandoff.vue'));
 
 const props = defineProps<{ project: string; goals: ReadonlyMap<string, string> }>();
 const emit = defineEmits<{ failed: [error: unknown] }>();
@@ -92,6 +93,13 @@ onUnmounted(() => controller.abort());
                     :project="project"
                     :proposal="each.proposal"
                     @seen="seen"
+                    @failed="emit('failed', $event)"
+                />
+                <PlaybookHandoff
+                    v-if="each.says && !each.broken.length"
+                    :key="each.version"
+                    :project="project"
+                    :approval="each"
                     @failed="emit('failed', $event)"
                 />
             </template>

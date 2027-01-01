@@ -11,7 +11,7 @@ import { after, before, test } from 'node:test';
 import type { Page } from 'playwright';
 import { MAP_PAGE } from '../../src/config/pages.ts';
 import { UI_TIMEOUT_MS, bridge_json, current_rack, open_page, run_in_pane, set_feature, start_rack, stop_rack, watch } from './harness.ts';
-import { around_the_map, ask_map, enroll_project, measuring_session, serve_map, suggested_followup } from './map-desk.ts';
+import { around_the_map, ask_map, bell_question, enroll_project, measuring_session, serve_map } from './map-desk.ts';
 
 const { base } = JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/plan-vectors.json', import.meta.url), 'utf8'));
 const NOTE = 'Ring the bell once with one queued.\nStop when one ring takes longer than a second.';
@@ -57,7 +57,7 @@ test('an approved note reaches its step once, by the operator’s own command, a
     await measuring_session('scribe');
     const { path, key: plan } = await plan_file('scribe');
     const step = base.steps.find((each: { state: string }) => each.state === 'todo').id as string;
-    const { goal } = await suggested_followup(page, project, [{ plan, step }]);
+    const { goal } = await bell_question(page, project, plan, step);
     const { questions } = await ask_map(page, { op: 'next_questions', project, goal: goal.id });
     const question = { id: questions[0].id, kind: questions[0].kind, ref: questions[0].at_stake.ref };
     for (const [target, text] of [[{ plan, step }, NOTE], [null, BRIEF]] as const) {

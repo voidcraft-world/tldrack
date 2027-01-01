@@ -19,7 +19,7 @@ import {
     stop_rack,
     watch,
 } from './harness.ts';
-import { around_the_map, ask_map, enroll_project, serve_map, suggested_followup } from './map-desk.ts';
+import { around_the_map, ask_map, bell_question, enroll_project, serve_map } from './map-desk.ts';
 
 const { base } = JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/plan-vectors.json', import.meta.url), 'utf8'));
 const MINE = 'Ring the bell once on the phone while three are queued.\nStop when one ring takes longer than a second.';
@@ -37,7 +37,7 @@ test('a follow-up is previewed, edited, approved and taken back, and starts noth
     const project = (await ask_map(page, { op: 'projects' })).projects[0].id;
     const step = base.steps.find((each: { state: string }) => each.state === 'todo').id as string;
     const plan = await push_plan(join(current_rack().root, 'docs/plans/endings.html'), base);
-    const { late } = await suggested_followup(page, project, [{ plan, step }]);
+    const { late } = await bell_question(page, project, plan, step);
     const before_it = await around_the_map();
 
     await page.getByLabel('Project', { exact: true }).selectOption(project);
