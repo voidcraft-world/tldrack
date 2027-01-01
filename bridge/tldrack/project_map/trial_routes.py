@@ -1,0 +1,504 @@
+"""The trial of the map in one project, as its ops: what is asked, what answers it, and the checks of both.
+
+THE WIRE is `schemas/src/map-trial.ts`, which owns every shape and when a page sends what: see the notes there. This is its Python twin.
+`schemas/tests/twins.test.ts` pins the constants and the fields, and both replay `schemas/tests/fixtures/map-trial.json`. What makes a
+batch is owned by `trial.py`, what the operator's reading comes to by `metrics.py`, and what was typed after a turn by `reply_sample.py`:
+see the notes there.
+
+THE OPERATOR'S ALONE. Which case is read in which view is the comparison itself, and a session that learned of it could no longer be a
+fair part of it. So every op takes the decision secret, and no session's pane is answered, whatever else it carries.
+
+TO WITHDRAW WAITS FOR NOTHING: `withdraw_trial` and turning `allow_replies` off work in a project that is off or that moved. With the
+whole map off they are refused like every op, and nothing is collected then either.
+
+NO REPLY HAS A KIND THAT A FOLLOW-UP WAS GIVEN. They say how many turns were drawn and how many have a reply.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import asdict
+from types import MappingProxyType
+from typing import Any, TypedDict, cast
+
+from tldrack.findings import FINDING_SUBMISSION_ID_RE
+from tldrack.project_map import metrics, reply_sample, trial, wire
+from tldrack.project_map.ops import MapCall, Op, for_no_session
+
+MAP_TRIAL_CHOICES = ("waiting", "answered", "deferred", "stopped")
+MAP_TRIAL_LACKS = ("choice", "investigation", "outcome", "own_outcome")
+MAP_TRIAL_SINCE = ("gone", "decided", "changed", "asked", "contradicted", "replaced")
+MAP_TRIAL_SECONDS_MAX = 86400
+MAP_TRIAL_OPENS_MAX = 1000
+MAP_TRIAL_OPS: Mapping[str, str] = MappingProxyType(
+    {
+        "trial": "operator",
+        "begin_trial": "operator",
+        "trial_batch": "operator",
+        "withdraw_trial": "operator",
+        "allow_replies": "operator",
+        "record_exposure": "operator",
+        "rate_result": "operator",
+        "sample_followup": "operator",
+    }
+)
+NOT_A_SESSION = "the trial of a project is the operator's: no session's pane is told"
+
+
+class TrialRequest(TypedDict):
+    op: str
+    project: str
+
+
+class AllowRequest(TypedDict):
+    op: str
+    project: str
+    on: bool
+
+
+class ExposureRequest(TypedDict):
+    op: str
+    project: str
+    begun: int
+    press: str
+    case: str
+    view: str
+    seconds: int
+    opens: int
+    chosen_after: int | None
+
+
+class RatingRequest(TypedDict):
+    op: str
+    project: str
+    begun: int
+    press: str
+    record: str
+    rating: str | None
+    changed: bool | None
+
+
+class SampleRequest(TypedDict):
+    op: str
+    project: str
+    begun: int
+
+
+class Rules(TypedDict):
+    version: int
+    decisions: int
+    quiet: int
+    views: list[str]
+    seconds: int
+
+
+class Found(TypedDict):
+    decisions: int
+    quiet: int
+
+
+class Lack(TypedDict):
+    what: str
+    have: int
+    need: int
+
+
+class Workers(TypedDict):
+    counted: int
+    recorded: int
+
+
+class Case(TypedDict):
+    id: str
+    rev: int
+    counts: bool
+    choice: str | None
+    investigations: list[list[Any]]
+    outcomes: list[list[Any]]
+    missing: list[str]
+    same_as: str | None
+
+
+class Turn(TypedDict):
+    case: str
+    view: str
+
+
+class Inventory(TypedDict):
+    rev: int
+    gap: bool
+    found: Found
+    missing: list[Lack]
+    workers: Workers
+    decisions: list[Case]
+    left_out: int
+    quiet: list[list[Any]]
+    reading: list[Turn]
+
+
+class Since(TypedDict):
+    id: str
+    what: str
+    rev: int | None
+
+
+class Kept(TypedDict):
+    readings: int
+    sampled: int
+    ratings: int
+    drawn: int
+    replied: int
+
+
+class TrialReply(TypedDict):
+    project: wire.ProjectRef
+    begun: int
+    began_rev: int | None
+    rules: Rules | None
+    batch: Inventory | None
+    replies_since: int | None
+    kept: Kept
+
+
+class BatchReply(TypedDict):
+    project: wire.ProjectRef
+    begun: int
+    began_rev: int
+    rules: Rules
+    ready: bool
+    inventory: Inventory
+    later: list[Since]
+
+
+class WithdrawnReply(TypedDict):
+    ok: bool
+    begun: int
+
+
+class AllowReply(TypedDict):
+    ok: bool
+    since: int | None
+
+
+class ExposureReply(TypedDict):
+    ok: bool
+    case: str
+    place: int
+    sampled: bool
+    replayed: bool
+
+
+class RatingReply(TypedDict):
+    ok: bool
+    record: str
+    replayed: bool
+
+
+class SampleReply(TypedDict):
+    ok: bool
+    coverage: wire.Coverage
+    drawn: int
+    new_replies: int
+
+
+_fields, _match, _whole, _bool, _one_of = wire._fields, wire._match, wire._whole, wire._bool, wire._one_of
+_count, _ok, _object, _items, _distinct = wire._count, wire._ok, wire._object, wire._items, wire._distinct
+
+
+# ── A request ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+_REQUESTS: Mapping[str, type] = MappingProxyType(
+    {
+        "allow_replies": AllowRequest,
+        "record_exposure": ExposureRequest,
+        "rate_result": RatingRequest,
+        "sample_followup": SampleRequest,
+    }
+)
+
+
+def check_trial_request(value: object) -> Mapping[str, Any]:
+    at = "request"
+    said = _object(at, value)
+    op = _one_of(f"{at}.op", said.get("op"), tuple(MAP_TRIAL_OPS))
+    asked = _fields(at, said, _REQUESTS.get(op, TrialRequest))
+    _match(f"{at}.project", asked["project"], wire.MAP_PROJECT_ID_RE)
+    if op == "allow_replies":
+        _bool(f"{at}.on", asked["on"])
+    if "begun" in asked:
+        _whole(f"{at}.begun", asked["begun"], 1, wire.MAP_REV_MAX)
+    if "press" in asked:
+        _match(f"{at}.press", asked["press"], FINDING_SUBMISSION_ID_RE)
+    if op == "record_exposure":
+        _match(f"{at}.case", asked["case"], wire.MAP_RECORD_ID_RE)
+        _one_of(f"{at}.view", asked["view"], trial.VIEWS)
+        _whole(f"{at}.seconds", asked["seconds"], 0, MAP_TRIAL_SECONDS_MAX)
+        _whole(f"{at}.opens", asked["opens"], 0, MAP_TRIAL_OPENS_MAX)
+        if asked["chosen_after"] is not None:
+            _whole(f"{at}.chosen_after", asked["chosen_after"], 0, MAP_TRIAL_SECONDS_MAX)
+            if asked["chosen_after"] > asked["seconds"]:
+                raise wire.MapInvalid(f"{at}.chosen_after", "is within the reading")
+    if op == "rate_result":
+        _match(f"{at}.record", asked["record"], wire.MAP_RECORD_ID_RE)
+        if asked["rating"] is not None:
+            _one_of(f"{at}.rating", asked["rating"], metrics.RATINGS)
+        if asked["changed"] is not None:
+            _bool(f"{at}.changed", asked["changed"])
+    return asked
+
+
+# ── The replies ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def check_trial_reply(value: object) -> TrialReply:
+    reply = _fields("reply", value, TrialReply)
+    wire.check_project(reply["project"], "reply.project")
+    _count("reply.begun", reply["begun"])
+    if reply["began_rev"] is not None:
+        _count("reply.began_rev", reply["began_rev"])
+    if reply["rules"] is not None:
+        _rules("reply.rules", reply["rules"])
+    if reply["batch"] is not None:
+        _inventory("reply.batch", reply["batch"])
+    if reply["replies_since"] is not None:
+        _count("reply.replies_since", reply["replies_since"])
+    kept = _fields("reply.kept", reply["kept"], Kept)
+    for name in Kept.__annotations__:
+        _count(f"reply.kept.{name}", kept[name])
+    if (reply["rules"] is None) != (reply["began_rev"] is None):
+        raise wire.MapInvalid("reply.began_rev", "is there while a trial is on")
+    if reply["rules"] is not None and reply["begun"] == 0:
+        raise wire.MapInvalid("reply.begun", "counts the trial that is on")
+    if reply["rules"] is None and (reply["batch"] is not None or reply["replies_since"] is not None or any(kept.values())):
+        raise wire.MapInvalid("reply.rules", "are there when anything is kept")
+    if kept["sampled"] > kept["readings"]:
+        raise wire.MapInvalid("reply.kept.sampled", "are some of the readings")
+    if kept["replied"] > kept["drawn"]:
+        raise wire.MapInvalid("reply.kept.replied", "are some of those that were drawn")
+    return cast(TrialReply, reply)
+
+
+def check_batch_reply(value: object) -> BatchReply:
+    reply = _fields("reply", value, BatchReply)
+    wire.check_project(reply["project"], "reply.project")
+    _whole("reply.begun", reply["begun"], 1, wire.MAP_REV_MAX)
+    _count("reply.began_rev", reply["began_rev"])
+    _rules("reply.rules", reply["rules"])
+    _bool("reply.ready", reply["ready"])
+    inventory = _inventory("reply.inventory", reply["inventory"])
+    for at, item in _items("reply.later", reply["later"]):
+        since = _fields(at, item, Since)
+        _match(f"{at}.id", since["id"], wire.MAP_RECORD_ID_RE)
+        _one_of(f"{at}.what", since["what"], MAP_TRIAL_SINCE)
+        if since["rev"] is not None:
+            _count(f"{at}.rev", since["rev"])
+    if reply["ready"] == bool(inventory["missing"]):
+        raise wire.MapInvalid("reply.ready", "says that nothing is missing")
+    if reply["ready"] != bool(inventory["reading"]):
+        raise wire.MapInvalid("reply.inventory.reading", "is there once there is a batch")
+    return cast(BatchReply, reply)
+
+
+def _rules(at: str, value: object) -> None:
+    rules = _fields(at, value, Rules)
+    for name in ("version", "decisions", "quiet", "seconds"):
+        _whole(f"{at}.{name}", rules[name], 1, wire.MAP_REV_MAX)
+    for place, view in _items(f"{at}.views", rules["views"], least=1):
+        _one_of(place, view, trial.VIEWS)
+
+
+def _inventory(at: str, value: object) -> Inventory:
+    found = _fields(at, value, Inventory)
+    _count(f"{at}.rev", found["rev"])
+    _bool(f"{at}.gap", found["gap"])
+    for name, shape in (("found", Found), ("workers", Workers)):
+        counts = _fields(f"{at}.{name}", found[name], shape)
+        for each in shape.__annotations__:
+            _count(f"{at}.{name}.{each}", counts[each])
+    for place, item in _items(f"{at}.missing", found["missing"]):
+        lack = _fields(place, item, Lack)
+        _one_of(f"{place}.what", lack["what"], tuple(Found.__annotations__))
+        _count(f"{place}.have", lack["have"])
+        _count(f"{place}.need", lack["need"])
+    for place, item in _items(f"{at}.decisions", found["decisions"]):
+        _case(place, item)
+    _count(f"{at}.left_out", found["left_out"])
+    _pins(f"{at}.quiet", found["quiet"])
+    for place, item in _items(f"{at}.reading", found["reading"]):
+        turn = _fields(place, item, Turn)
+        _match(f"{place}.case", turn["case"], wire.MAP_RECORD_ID_RE)
+        _one_of(f"{place}.view", turn["view"], trial.VIEWS)
+    _distinct(f"{at}.reading", [turn["case"] for turn in found["reading"]])
+    return cast(Inventory, found)
+
+
+def _case(at: str, value: object) -> None:
+    case = _fields(at, value, Case)
+    _match(f"{at}.id", case["id"], wire.MAP_RECORD_ID_RE)
+    _count(f"{at}.rev", case["rev"])
+    _bool(f"{at}.counts", case["counts"])
+    if case["choice"] is not None:
+        _one_of(f"{at}.choice", case["choice"], MAP_TRIAL_CHOICES)
+    _pins(f"{at}.investigations", case["investigations"])
+    _pins(f"{at}.outcomes", case["outcomes"])
+    for place, lack in _items(f"{at}.missing", case["missing"]):
+        _one_of(place, lack, MAP_TRIAL_LACKS)
+    if case["same_as"] is not None:
+        _match(f"{at}.same_as", case["same_as"], wire.MAP_RECORD_ID_RE)
+    if case["counts"] != (not case["missing"] and case["same_as"] is None):
+        raise wire.MapInvalid(f"{at}.counts", "is so when nothing is missing and it is no repeat")
+
+
+def _pins(at: str, value: object) -> None:
+    """Records at the revision that was read."""
+    for place, pin in _items(at, value):
+        _items(place, pin, least=2, most=2)
+        _match(f"{place}.0", pin[0], wire.MAP_RECORD_ID_RE)
+        _count(f"{place}.1", pin[1])
+
+
+def check_withdrawn_reply(value: object) -> WithdrawnReply:
+    reply = _fields("reply", value, WithdrawnReply)
+    _ok(reply)
+    _count("reply.begun", reply["begun"])
+    return cast(WithdrawnReply, reply)
+
+
+def check_allow_reply(value: object) -> AllowReply:
+    reply = _fields("reply", value, AllowReply)
+    _ok(reply)
+    if reply["since"] is not None:
+        _count("reply.since", reply["since"])
+    return cast(AllowReply, reply)
+
+
+def check_exposure_reply(value: object) -> ExposureReply:
+    reply = _fields("reply", value, ExposureReply)
+    _ok(reply)
+    _match("reply.case", reply["case"], wire.MAP_RECORD_ID_RE)
+    _whole("reply.place", reply["place"], 1, wire.MAP_REV_MAX)
+    _bool("reply.sampled", reply["sampled"])
+    _bool("reply.replayed", reply["replayed"])
+    if reply["sampled"] and reply["place"] != 1:
+        raise wire.MapInvalid("reply.sampled", "is the first reading of a case")
+    return cast(ExposureReply, reply)
+
+
+def check_rating_reply(value: object) -> RatingReply:
+    reply = _fields("reply", value, RatingReply)
+    _ok(reply)
+    _match("reply.record", reply["record"], wire.MAP_RECORD_ID_RE)
+    _bool("reply.replayed", reply["replayed"])
+    return cast(RatingReply, reply)
+
+
+def check_sample_reply(value: object) -> SampleReply:
+    reply = _fields("reply", value, SampleReply)
+    _ok(reply)
+    wire._coverage("reply.coverage", reply["coverage"])
+    _count("reply.drawn", reply["drawn"])
+    _count("reply.new_replies", reply["new_replies"])
+    return cast(SampleReply, reply)
+
+
+# ── What answers ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def _trial(call: MapCall, _asked: TrialRequest) -> TrialReply:
+    """The trial as it is kept. It reads no run, so a page may ask it to draw itself."""
+    store, project = call.rack.store, call.project.id
+    reply_sample.drop_what_is_gone(call)
+    with store.db.read() as conn:
+        conn.execute("BEGIN")  # all of it at one moment: a trial that is withdrawn meanwhile is whole or gone
+        pilot = trial.pilot_in(conn, project)
+        begun = trial.begun_in(conn, project)
+        consent = reply_sample.consent_in(conn, project)
+        readings, ratings = metrics.readings_in(conn, project), metrics.ratings_in(conn, project)
+        drawn = reply_sample.follow_ups_in(conn, project)
+        conn.execute("COMMIT")
+    return {
+        "project": call.project.wire(),
+        "begun": begun,
+        "began_rev": pilot.began_rev if pilot is not None else None,
+        "rules": cast(Rules, dict(pilot.rules)) if pilot is not None else None,
+        "batch": _listed(pilot.batch) if pilot is not None and pilot.batch is not None else None,
+        "replies_since": consent.since if consent is not None else None,
+        "kept": {
+            "readings": len(readings),
+            "sampled": sum(each.sampled for each in readings),
+            "ratings": len(ratings),
+            "drawn": len(drawn),
+            "replied": sum(each.kind is not None for each in drawn),
+        },
+    }
+
+
+def _begin_trial(call: MapCall, _asked: TrialRequest) -> BatchReply:
+    return _batch_reply(call, trial.begin_pilot(call))
+
+
+def _trial_batch(call: MapCall, _asked: TrialRequest) -> BatchReply:
+    return _batch_reply(call, trial.batch_ready(call))
+
+
+def _batch_reply(call: MapCall, answer: Mapping[str, Any]) -> BatchReply:
+    rules = cast(Rules, {**answer["rules"], "views": list(answer["rules"]["views"])})
+    said = {**answer, "rules": rules, "inventory": _listed(answer["inventory"])}
+    return cast(BatchReply, {"project": call.project.wire(), **said})
+
+
+def _listed(inventory: Mapping[str, Any]) -> Inventory:
+    """An inventory that is no batch yet has no order of reading."""
+    return cast(Inventory, {"reading": [], **inventory})
+
+
+def _withdraw_trial(call: MapCall, asked: TrialRequest) -> WithdrawnReply:
+    store, project = call.rack.store, asked["project"]
+    trial.withdraw_pilot(store, project)
+    with store.db.read() as conn:
+        return {"ok": True, "begun": trial.begun_in(conn, project)}
+
+
+def _allow_replies(call: MapCall, asked: AllowRequest) -> AllowReply:
+    store, project = call.rack.store, asked["project"]
+    if not asked["on"]:
+        reply_sample.forbid_replies(store, project)
+        return {"ok": True, "since": None}
+    return {"ok": True, "since": reply_sample.allow_replies(store, store.opened(project).id).since}
+
+
+def _record_exposure(call: MapCall, asked: ExposureRequest) -> ExposureReply:
+    kept, replayed = metrics.record_exposure(call, asked)
+    return {"ok": True, "case": kept.record, "place": kept.place, "sampled": kept.sampled, "replayed": replayed}
+
+
+def _rate_result(call: MapCall, asked: RatingRequest) -> RatingReply:
+    return {"ok": True, "record": asked["record"], "replayed": metrics.rate_result(call, asked)}
+
+
+def _sample_followup(call: MapCall, asked: SampleRequest) -> SampleReply:
+    return cast(SampleReply, {"ok": True, **asdict(reply_sample.sample_followup(call, asked["begun"]))})
+
+
+_ANSWERS: Mapping[str, tuple[Callable[[MapCall, Any], object], Callable[[object], object]]] = MappingProxyType(
+    {
+        "trial": (_trial, check_trial_reply),
+        "begin_trial": (_begin_trial, check_batch_reply),
+        "trial_batch": (_trial_batch, check_batch_reply),
+        "withdraw_trial": (_withdraw_trial, check_withdrawn_reply),
+        "allow_replies": (_allow_replies, check_allow_reply),
+        "record_exposure": (_record_exposure, check_exposure_reply),
+        "rate_result": (_rate_result, check_rating_reply),
+        "sample_followup": (_sample_followup, check_sample_reply),
+    }
+)
+#: What takes something back is of no open project (module note), so each asks itself what it needs.
+_UNSCOPED = ("withdraw_trial", "allow_replies")
+OPS: Mapping[str, Op] = MappingProxyType(
+    {
+        name: Op(
+            MAP_TRIAL_OPS[name], check_trial_request, for_no_session(answer, NOT_A_SESSION), check, scoped=name not in _UNSCOPED
+        )
+        for name, (answer, check) in _ANSWERS.items()
+    }
+)

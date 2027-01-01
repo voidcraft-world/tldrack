@@ -37,6 +37,7 @@ from tldrack.project_map import (
     reads,
     return_routes,
     tree_routes,
+    trial_routes,
     wire,
 )
 from tldrack.project_map.access import Caller, check_caller, open_project
@@ -75,8 +76,8 @@ MODULES: Mapping[str, Mapping[str, Op]] = MappingProxyType(
         "questions": question_routes.OPS,
         # What is near a selection.
         "near": near_routes.OPS,
-        # Trials.
-        "trial": _NONE,
+        # The trial of the map in one project (trial.py), and what the operator lets it collect.
+        "trial": trial_routes.OPS,
         # The features of a project.
         "features": _NONE,
         # What a project's work was, over all its runs.

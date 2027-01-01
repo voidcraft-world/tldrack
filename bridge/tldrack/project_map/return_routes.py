@@ -119,6 +119,7 @@ class Current(TypedDict):
 
 _CHECKS = Checks(wire.MapInvalid)
 _fields, _match, _whole, _bool, _one_of = _CHECKS.fields, _CHECKS.match, _CHECKS.whole, _CHECKS.boolean, _CHECKS.one_of
+_count = wire._count
 
 
 # ── A request ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -272,10 +273,6 @@ def _point_now(at: str, said: Mapping[str, Any]) -> None:
 def _ref(at: str, value: object) -> None:
     if not isinstance(value, str) or not (wire.MAP_SOURCE_ID_RE.fullmatch(value) or wire.MAP_RECORD_ID_RE.fullmatch(value)):
         raise wire.MapInvalid(at, "is the id of a source or a record")
-
-
-def _count(at: str, value: object) -> None:
-    _whole(at, value, 0, wire.MAP_REV_MAX)
 
 
 def _rev(at: str, value: object) -> None:

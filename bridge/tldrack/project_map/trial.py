@@ -31,8 +31,9 @@ WHAT IS FIXED STAYS. A batch names each record at the revision that was read. Wh
 to it or takes it back: `later` says what became of the records it names. The file holds that as well (rack_db.py, `map_pilots`).
 Until there is a batch each look takes the inventory anew, so proof that comes in late still counts.
 
-`withdraw_pilot` removes the rules and the batch at once, also in a project that is off or that moved. How often a trial was begun stays:
-whoever begins again after seeing a batch has begun twice, and that shows.
+`withdraw_pilot` removes the rules and the batch at once, also in a project that is off or that moved, and the file removes with them all
+that was collected (rack_db.py V44). How often a trial was begun stays: whoever begins again after seeing a batch has begun twice, and
+that shows.
 
 Ids, revisions and numbers are all that is kept. The table is no part of the project's events: no reader of the map is told of a trial.
 WHO MAY ASK is not here. A route proves the operator, and no session gets any of this. Each look reads every run of the project
@@ -106,7 +107,13 @@ class Pilot:
 def pilot_of(store: MapStore, project: str) -> Pilot | None:
     """The trial that is on in a project, or None."""
     with store.db.read() as conn:
-        return _pilot(conn, project)
+        return pilot_in(conn, project)
+
+
+def begun_in(conn: sqlite3.Connection, project: str) -> int:
+    """How often a trial of a project was begun, also when none is on."""
+    row = conn.execute("SELECT begun FROM map_pilots WHERE project = ?", (project,)).fetchone()
+    return row["begun"] if row is not None else 0
 
 
 def begin_pilot(call: MapCall) -> Row:
@@ -170,7 +177,7 @@ def _freeze(store: MapStore, project: str, seen: Pilot, taken: Row) -> tuple[Pil
             "UPDATE map_pilots SET batch = ? WHERE project = ? AND begun = ? AND rules IS NOT NULL AND batch IS NULL",
             (compact_json(taken), project, seen.begun),
         )
-        now = _pilot(conn, project)
+        now = pilot_in(conn, project)
     if now is None or now.batch is None or now.begun != seen.begun:
         raise MapRefused("off", NO_TRIAL)
     return now, now.batch
@@ -182,7 +189,8 @@ def _on(pilot: Pilot | None) -> Pilot:
     return pilot
 
 
-def _pilot(conn: sqlite3.Connection, project: str) -> Pilot | None:
+def pilot_in(conn: sqlite3.Connection, project: str) -> Pilot | None:
+    """The same inside a transaction, for a write that needs the trial to be on."""
     row = conn.execute("SELECT * FROM map_pilots WHERE project = ? AND rules IS NOT NULL", (project,)).fetchone()
     if row is None:
         return None
