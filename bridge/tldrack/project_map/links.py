@@ -22,9 +22,10 @@ names no step is the run's.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from tldrack.lead.plan_link import leading_tokens, plan_step_of
 from tldrack.plans import plan_key
@@ -40,6 +41,10 @@ from tldrack.project_map.run_sources import (
     unstored,
 )
 from tldrack.project_map.wire import MAP_SOURCE_KINDS, Area, Coverage, Edge, Record, SourceRef, check_edge, edge_id
+
+if TYPE_CHECKING:
+    from tldrack.project_map.history_sources import HistoryRecord
+
 
 FROM_TITLE = "No plan step was stored. The title of the run's step opens with this id."
 STALE_AND_TITLE = "The stored plan step is not in the plan. The title of the run's step opens with this id."
@@ -207,3 +212,29 @@ class _Joiner:
         }
         place = len(self.read.records) + len(self.edges) + 1
         self.edges.append(check_edge(unstored(edge, self.read.read_at, place)))
+
+
+def delivery_links(rows: Sequence[HistoryRecord]) -> dict[str, tuple[str, ...]]:
+    """Join visible imports to every citation of that delivery in the same repository. A PR head is compared
+    with a tested head, never with a squash commit. A branch name alone proves nothing."""
+    commits: dict[tuple[str, str], set[str]] = defaultdict(set)
+    pulls: dict[tuple[str, str], list[HistoryRecord]] = defaultdict(list)
+    for row in rows:
+        if row.kind in ("step", "merge", "pr"):
+            if row.link:
+                pulls[row.repo, row.link].append(row)
+            if row.revision:
+                commits[row.repo, row.revision].add(row.id)
+    links = {}
+    for row in rows:
+        if row.kind not in ("pr", "fix"):
+            continue
+        cited = set(row.about)
+        if row.kind == "fix" and row.revision:
+            cited.update(commits[row.repo, row.revision])
+        if row.link:
+            for other in pulls[row.repo, row.link]:
+                if row.kind == "fix" or (other.kind == "step" and row.revision and row.revision == other.revision):
+                    cited.add(other.id)
+        links[row.id] = tuple(sorted(cited))
+    return links
