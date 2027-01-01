@@ -1,0 +1,258 @@
+import {
+    Box3,
+    Box3Helper,
+    BoxGeometry,
+    BufferGeometry,
+    Color,
+    DirectionalLight,
+    HemisphereLight,
+    InstancedMesh,
+    LineBasicMaterial,
+    LineSegments,
+    Matrix4,
+    MeshLambertMaterial,
+    Scene,
+    Vector3,
+    WebGLRenderer,
+} from 'three';
+import { effectScope } from 'vue';
+import { OfficeFrames } from '../agent-office/office-frames.ts';
+import { office_pixel_ratio } from '../agent-office/office-render-quality.ts';
+import { STILL } from '../engine/terminal/scene-motion.ts';
+import { PITCH, scene_camera, scene_labels, stack_pitch, stack_top } from './scene-camera.ts';
+import type { SpaceMark, SpacePlot } from './space-layout.ts';
+
+export const INK = { change: '#4289dc', decision: '#ad77de', experiment: '#14a59b', verification: '#68af49', issue: '#e36840' };
+export interface SceneSelection {
+    feature: string;
+    entry?: string;
+}
+export type SceneLabels = ReturnType<typeof scene_labels>;
+export type SceneState = 'ready' | 'lost' | 'unavailable';
+
+function evidence(plot: SpacePlot) {
+    const world = new Scene();
+    const pitch = stack_pitch(plot.places);
+    const count = plot.places.reduce((n, place) => n + 1 + place.marks.length, 0);
+    const blocks = new InstancedMesh(new BoxGeometry(), new MeshLambertMaterial(), count);
+    const matrix = new Matrix4();
+    const color = new Color();
+    let next = 0;
+    function layer(x: number, y: number, z: number, side: number, height: number, ink: string) {
+        blocks.setMatrixAt(next, matrix.makeScale(side, height, side).setPosition(x, y, z));
+        blocks.setColorAt(next++, color.set(ink));
+    }
+    const heights = new Map(plot.places.map((place) => [place.id, place.marks.length]));
+    function thickness(mark: SpaceMark) {
+        return heights.get(mark.feature) === mark.y ? PITCH : pitch;
+    }
+    function center(mark: SpaceMark) {
+        return (mark.y - 1) * pitch + thickness(mark) / 2;
+    }
+    for (const { x, z, marks } of plot.places) {
+        layer(x, -0.04, z, 0.78, 0.08, '#788699');
+        for (const mark of marks) {
+            layer(x, center(mark), z, 0.53, thickness(mark) * 0.9, INK[mark.kind]);
+        }
+    }
+
+    // The layout already orders stops and proves the shared run. Link only adjacent stops of that run.
+    const segments: Vector3[] = [];
+    for (const { stops } of plot.paths) {
+        let previous: Vector3 | undefined;
+        for (const { mark } of stops) {
+            const point = new Vector3(mark.x, center(mark), mark.z);
+            if (previous) segments.push(previous, point);
+            previous = point;
+        }
+    }
+    const paths = new LineSegments(new BufferGeometry().setFromPoints(segments), new LineBasicMaterial({ color: '#cf8728' }));
+    const outline = new Box3Helper(new Box3(), 0xe05883);
+    if (outline.material instanceof LineBasicMaterial) outline.material.depthTest = false;
+    outline.renderOrder = 1;
+    const sun = new DirectionalLight(0xffffff, 2);
+    sun.position.set(4, 8, 3);
+    world.add(new HemisphereLight(0xffffff, 0xbac9e2, 1.6), sun, blocks, paths, outline);
+    function highlight(selection?: SceneSelection) {
+        const place = plot.places.find((row) => row.id === selection?.feature);
+        const mark = place?.marks.find((row) => row.entry === selection?.entry);
+        outline.visible = !!place && (!selection?.entry || !!mark);
+        if (!place || !outline.visible) return;
+        const bottom = mark ? center(mark) - thickness(mark) / 2 : -0.08;
+        const top = mark ? center(mark) + thickness(mark) / 2 : stack_top(place, pitch);
+        const radius = mark ? 0.29 : 0.41;
+        outline.box.min.set(place.x - radius, bottom, place.z - radius);
+        outline.box.max.set(place.x + radius, top, place.z + radius);
+    }
+    function dispose() {
+        blocks.dispose();
+        blocks.geometry.dispose();
+        blocks.material.dispose();
+        paths.geometry.dispose();
+        paths.material.dispose();
+        outline.dispose();
+        world.clear();
+    }
+    return { world, pitch, highlight, dispose };
+}
+
+type Renderer = Pick<WebGLRenderer, 'clear' | 'getContext' | 'setDrawingBufferSize' | 'render' | 'dispose' | 'forceContextLoss'>;
+interface SceneHost {
+    labels: (labels: SceneLabels) => void;
+    state: (state: SceneState) => void;
+}
+
+const INITIAL_BEARING = Math.PI / 8;
+
+export function create_scene(
+    canvas: HTMLCanvasElement,
+    host: SceneHost,
+    make_renderer: (canvas: HTMLCanvasElement) => Renderer = (element) =>
+        new WebGLRenderer({ canvas: element, alpha: true, antialias: true })
+) {
+    let plot: SpacePlot | undefined;
+    let selection: SceneSelection | undefined;
+    let renderer: Renderer | undefined;
+    let stage: ReturnType<typeof evidence> | undefined;
+    let width = 0,
+        height = 0;
+    let visible = false,
+        lost = false,
+        disposed = false;
+    let resize = true;
+    let bearing = INITIAL_BEARING;
+    let focus: string | null = null;
+    const scope = effectScope();
+    let frames: OfficeFrames;
+    scope.run(() => {
+        frames = new OfficeFrames({
+            step: () => Infinity,
+            due: () => true,
+            draw: () => {
+                try {
+                    draw();
+                } catch {
+                    dispose();
+                    host.state('unavailable');
+                }
+                return STILL;
+            },
+        });
+    });
+
+    function draw() {
+        if (!plot) return;
+        if (frames.take('stage')) {
+            stage?.dispose();
+            stage = plot.places.length ? evidence(plot) : undefined;
+        }
+        if (!stage) {
+            renderer?.clear();
+            host.labels([]);
+            return;
+        }
+        if (!renderer) {
+            renderer = make_renderer(canvas);
+            // Three restores its own context before we request the next picture.
+            canvas.addEventListener('webglcontextlost', on_loss);
+            canvas.addEventListener('webglcontextrestored', on_restore);
+        }
+        if (resize) {
+            const gl = renderer.getContext();
+            const limit = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), ...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
+            const ratio = office_pixel_ratio(width, height, window.devicePixelRatio, limit, 'light');
+            renderer.setDrawingBufferSize(width, height, ratio);
+            resize = false;
+        }
+        const camera = scene_camera(plot.places, stage.pitch, width / height, bearing, focus);
+        if (!camera) return;
+        stage.highlight(selection);
+        renderer.render(stage.world, camera);
+        host.labels(scene_labels(camera, plot.places, stage.pitch, width, height, selection?.feature));
+        host.state('ready');
+    }
+
+    function sync() {
+        if (disposed) return;
+        if (visible && !document.hidden && width && height && !lost) frames.start(performance.now());
+        else frames.stop();
+    }
+    function on_loss(event: Event) {
+        event.preventDefault();
+        lost = true;
+        sync();
+        host.labels([]);
+        host.state('lost');
+    }
+    function on_restore() {
+        lost = false;
+        resize = true;
+        sync();
+    }
+    const size = new ResizeObserver(([{ contentRect }]) => {
+        if (width === contentRect.width && height === contentRect.height) return;
+        resize = true;
+        width = contentRect.width;
+        height = contentRect.height;
+        frames.wake();
+        sync();
+    });
+    const intersection = new IntersectionObserver((entries) => {
+        visible = entries[entries.length - 1].isIntersecting;
+        sync();
+    });
+    size.observe(canvas);
+    intersection.observe(canvas);
+    document.addEventListener('visibilitychange', sync);
+
+    function reset() {
+        bearing = INITIAL_BEARING;
+        focus = null;
+        frames.wake();
+    }
+    function update(next: SpacePlot, selected?: SceneSelection) {
+        if (disposed) return;
+        if (next.project !== plot?.project) reset();
+        if (next !== plot) frames.wake('stage');
+        else if (selected?.feature !== selection?.feature || selected?.entry !== selection?.entry) frames.wake();
+        plot = next;
+        selection = selected;
+    }
+    function dispose() {
+        if (disposed) return;
+        disposed = true;
+        frames.stop();
+        scope.stop();
+        size.disconnect();
+        intersection.disconnect();
+        document.removeEventListener('visibilitychange', sync);
+        canvas.removeEventListener('webglcontextlost', on_loss);
+        canvas.removeEventListener('webglcontextrestored', on_restore);
+        stage?.dispose();
+        renderer?.dispose();
+        renderer?.forceContextLoss();
+    }
+    return {
+        update,
+        dispose,
+        reset,
+        fit(feature: string | null) {
+            focus = feature;
+            frames.wake();
+        },
+        turn(direction: number) {
+            bearing += (direction * Math.PI) / 4;
+            frames.wake();
+        },
+    };
+}
+
+export type MapScene = ReturnType<typeof create_scene>;
+
+export function update_scene(scene: MapScene, plot: SpacePlot, selection?: SceneSelection) {
+    scene.update(plot, selection);
+}
+
+export function dispose_scene(scene: MapScene) {
+    scene.dispose();
+}
