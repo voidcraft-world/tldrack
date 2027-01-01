@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING
 from voidcraft_world_bridge.shape import typed
 
 from tldrack import paths
-from tldrack.profile_availability import chosen_profile
+from tldrack.profile_state import profile_request
 from tldrack.profiles import MODEL_FAMILIES
 
 if TYPE_CHECKING:
@@ -197,7 +197,7 @@ class ProfileLaunchSettings:
         return {"profiles": rows, "reasoning_efforts": list(REASONING_EFFORTS), "error": self.error}
 
     def save(self, body: object) -> dict:
-        data, profile_id = chosen_profile(body, self._profiles, "Choose a Claude or Codex launch profile")
+        data, profile_id = profile_request(body, self._profiles, "Choose a Claude or Codex launch profile")
         values = clean_defaults({key: value for key, value in data.items() if key != "profile"}, self._profiles[profile_id].kind)
         with self._lock:
             if self.error:
