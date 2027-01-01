@@ -176,6 +176,8 @@ class Rack(Ideas):
             {"op": "near", "path": "which.py"},
             {"op": "features", **of},
             {"op": "preview_features", **of, "if_version": 0, "features": [], "overrides": []},
+            {"op": "project_direction", **of},
+            {"op": "feature_history", **of, "feature": None},
             {"op": "goals", **of},
         ]
         headers = {} if session else PAGE

@@ -656,6 +656,11 @@ class WorktreePlugin:
         pr = tree_pr(indexed, self._store.get(branch))
         return {**pr, "merge": self._merge_words.get(pr["number"])} if pr and pr["state"] == "open" else pr
 
+    @property
+    def pull_request_index(self) -> PrIndexStore:
+        """What `gh` last said of this repository's pull requests. To read it fetches nothing."""
+        return self._pr_index
+
     def pull_request_view(self, path: Path) -> dict | None:
         """What the worktree at `path` owes a pull request, for the bridge's turn-end ask (its `pr_ask.py`):
         `{branch, base, commits, dirty, pr, open}`. `commits` are its own, not landed; `dirty` counts the files not
