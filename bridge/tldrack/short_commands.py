@@ -33,6 +33,8 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import tempfile
+import threading
 from collections.abc import Mapping, Sequence
 
 
@@ -42,7 +44,7 @@ def run_short(
     """What `argv` answered, as text, whatever its exit status. `env` replaces the child's environment outright."""
     return subprocess.run(
         argv,
-        executable=shutil.which(argv[0], path=os.pathsep.join(os.get_exec_path(env))) or argv[0],
+        executable=_program(argv[0], env),
         close_fds=False,
         capture_output=True,
         text=True,
@@ -51,6 +53,45 @@ def run_short(
         check=False,
         env=env,
     )
+
+
+def read_bounded(
+    argv: Sequence[str], *, given: bytes, most: int, timeout: float, env: Mapping[str, str] | None = None
+) -> bytes | None:
+    """What `argv` answered to `given` on its input, or None: it is not there, failed, was not over after `timeout` seconds, or said
+    more than `most` bytes, of which no more is held. For a command whose answer has no natural end, started as `run_short` does."""
+    try:
+        with (
+            tempfile.TemporaryFile() as asked
+        ):  # not a pipe: a child that answers before it read all would block on us, and we on it
+            asked.write(given)
+            asked.seek(0)
+            with subprocess.Popen(
+                argv,
+                executable=_program(argv[0], env),
+                close_fds=False,
+                stdin=asked,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                env=env,
+            ) as child:
+                assert child.stdout is not None
+                timer = threading.Timer(timeout, child.kill)
+                timer.start()
+                try:
+                    said = child.stdout.read(most + 1)
+                    if len(said) > most:
+                        child.kill()
+                    child.wait()
+                finally:
+                    timer.cancel()
+    except OSError:
+        return None
+    return said if child.returncode == 0 and len(said) <= most else None
+
+
+def _program(name: str, env: Mapping[str, str] | None) -> str:
+    return shutil.which(name, path=os.pathsep.join(os.get_exec_path(env))) or name
 
 
 def read_tmux(*arguments: str, timeout: float | None = None) -> subprocess.CompletedProcess[str]:

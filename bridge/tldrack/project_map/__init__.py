@@ -11,6 +11,7 @@ Who owns what here:
 - `scope.py`: which repository a project is, and whether it still is that one. It guesses nothing.
 - `store.py`: the projects, every event of each, and the index made of them, in rack.sqlite. What a view of the past holds.
 - `run_sources.py`: one LEAD run as sources and records, read from what the rack stored about it. It only reads.
+- `merge_scope.py`: which files a merged result changed, asked of the project's own repository with git.
 - `links.py`: how those sources join, each link with how it is known, and what one step leads to.
 - `tree.py`: a selection as a tree of decisions, with where each branch stands.
 - `visibility.py`: who may be shown a finding, a review or a lesson, and how the rest is left out before anything is made of it.

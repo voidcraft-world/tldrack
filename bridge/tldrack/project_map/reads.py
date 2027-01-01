@@ -2,9 +2,10 @@
 
 A RUN IS READ WHEN SOMEBODY OPENS IT OR ASKS WHAT CHANGED: no timer, no poll and no end of a run leads here. The first page of a
 `select` or `tree`, and a `source`, read the run that the selected thing is of, as it is now, and put what is new in the project's store.
-A run that was read before and has not changed adds nothing. A further page, a view of the past, a history and a search read what
-the store holds. So does everything about a thing that no run holds. An idea is of no run, but where it was found is: that one is read,
-so that an idea whose proof is gone says so.
+A run that was read before and has not changed adds nothing. Which files a merge changed is asked of git then too, until the
+store has it (`merge_scope.py`). A further page, a view of the past, a history and a search read what the store holds. So does everything
+about a thing that no run holds. An idea is of no run, but where it was found is: that one is read, so that an idea whose proof is gone
+says so.
 
 WHAT WAS LOOKED AT is said for each page. A selection of a run has that run's coverage. One of the whole project cannot say that all
 of it was read, so nothing in it is `covered`: it is `partial`, for older runs may be unread. A page that a reply cannot hold in full
@@ -29,6 +30,7 @@ from tldrack.lessons.evidence import kept_bytes
 from tldrack.project_map import wire
 from tldrack.project_map.access import NO_REF, Visible, visible_records
 from tldrack.project_map.links import Links, areas, exact_links, to_store
+from tldrack.project_map.merge_scope import with_merge_scopes
 from tldrack.project_map.ops import MapCall, wire_ops
 from tldrack.project_map.run_index import IndexedRun
 from tldrack.project_map.run_sources import (
@@ -81,6 +83,8 @@ def read_indexed(call: MapCall, run: IndexedRun) -> Opened | None:
     read = run_records(rack.runs, rack.plans, project=project, repo=run.repo, run_id=run.id, clock=rack.store.clock)
     if read is None:
         return None
+    call.check_on()
+    read = with_merge_scopes(read, rack.store, call.project.repository)
     links = exact_links(read)
     call.check_on()
     try:

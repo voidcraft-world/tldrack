@@ -176,7 +176,10 @@ export const map_actor_schema = z.discriminatedUnion('kind', [
 ]);
 export type MapActor = z.infer<typeof map_actor_schema>;
 
-/** Where something holds: in these files, at this commit, under these conditions. At least one of the three. */
+/**
+ * Where something holds: in these files, at this commit, under these conditions. At least one of the three.
+ * A path of a merged result can be a directory: owned by `bridge/tldrack/project_map/merge_scope.py`, see the note there.
+ */
 export const map_scope_schema = z
   .strictObject({
     paths: z.array(path_schema).max(MAP_SCOPE_PATHS_MAX).refine(distinct, 'a path is there once'),
