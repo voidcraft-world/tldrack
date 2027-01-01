@@ -37,10 +37,12 @@ export const RAIL_KEEP_PX = 180;
 export const CANVAS_UNDER_RATIO = 0.45;
 const CANVAS_COLUMN_RATIO = 0.3;
 
+/** When the pane moves, Vue must resolve a fresh Teleport target in the new pane. */
+export const canvas_slot_id = (slot: string, layout: Exclude<CanvasLayout, 'off'>): string => `${slot}-${layout}`;
+/** Settings requests sit above every other card. */
+export const SETTINGS_REQUESTS_SLOT_ID = 'rack-settings-requests-slot';
 /** The canvas pane's slot for the opened row's next-step card: the rack component teleports the
  *  card here while a canvas is mounted, and under the row otherwise (`NextStepCard.vue`). */
-/** The slot of agents' requests to change settings (`SettingsRequestCard.vue`): above every other card, as it is of the whole rack. */
-export const settings_requests_slot_id = (layout: 'column' | 'under'): string => `rack-settings-requests-slot-${layout}`;
 export const NEXT_STEP_SLOT_ID = 'rack-next-step-slot';
 /** The same, for an opened lead's DECISIONS card (`LeadDecisionsCard.vue`), above the next step. */
 export const LEAD_DECISIONS_SLOT_ID = 'rack-lead-decisions-slot';

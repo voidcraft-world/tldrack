@@ -228,7 +228,8 @@ describe('an artifact previews', () => {
         assert.match(await output.locator('#cost').evaluate((node) => (node as HTMLElement).style.outline), /solid/);
         await viewer.getByRole('button', { name: 'BEFORE' }).click({ timeout: UI_TIMEOUT_MS });
         await viewer.frameLocator('#preview iframe').nth(1).getByText('Costs 10 a month').waitFor({ timeout: UI_TIMEOUT_MS });
-        assert.equal(await dialog.getByRole('button', { name: 'POINT', exact: true }).isDisabled(), true);
+        const point = dialog.getByRole('button', { name: 'POINT', exact: true });
+        await eventually('the previous revision disables POINT', () => point.isDisabled());
         await viewer.getByRole('button', { name: 'NOW' }).click({ timeout: UI_TIMEOUT_MS });
         assert.equal(await output.locator('#cost').evaluate((node) => (node as HTMLElement).style.outline), '');
         await page.getByRole('button', { name: 'Close ✕' }).click({ timeout: UI_TIMEOUT_MS });

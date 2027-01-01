@@ -1559,6 +1559,22 @@ test('a change that breaks a loop says the rule in the panel or on the board, an
     page.unmount();
 });
 
+test('a refused edit leaves no error on a run of the saved playbook', async () => {
+    const { page, reread } = await board_page([structuredClone(LOOPED)]);
+    await page.findAll('.step')[1].trigger('click');
+    await page.get('[aria-label=Delete]').trigger('click');
+    expect(page.get('.ground [role=alert]').text()).toContain('Repeat from');
+    // The regular bridge double starts only plain runs. Draw round two of the contract's loop.
+    const playbook = bridge.playbooks[0]!;
+    const shown = { ...structuredClone(LOOP_RUNS[1]!), playbook: playbook.id };
+    bridge.runs.unshift(shown);
+    playbook.open_run = shown.id;
+    await reread();
+    await vi.waitFor(() => expect(page.get('.run').text()).toContain('RUNNING'));
+    expect(page.find('.ground [role=alert]').exists()).toBe(false);
+    page.unmount();
+});
+
 test('RUN says before the press how many rounds it approves', async () => {
     const { page, button } = await board_page([structuredClone(LOOPED)]);
     await button('RUN').trigger('click');

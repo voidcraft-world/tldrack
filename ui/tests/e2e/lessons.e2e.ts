@@ -153,7 +153,7 @@ describe('a finished run teaches a lesson', () => {
         const asked: string[] = [];
         rack.on('request', (request) => asked.push(new URL(request.url()).pathname));
         const of_lessons = (): string[] => asked.filter((path) => path.startsWith('/lessons'));
-        await rack.reload({ waitUntil: 'load' });
+        await rack.reload({ waitUntil: 'domcontentloaded' });
         // The first worker reaches the bridge before its pane resolves, then before its session is live.
         const send = globalThis.fetch;
         const attempts: string[] = [];
@@ -174,7 +174,7 @@ describe('a finished run teaches a lesson', () => {
         assert.deepEqual([of_lessons(), await rack.locator('.review-counts').count()], [[], 0]);
         await assert.rejects(read_lessons(), /503/);
         await set_feature('lead_lessons', true);
-        await rack.reload({ waitUntil: 'load' });
+        await rack.reload({ waitUntil: 'domcontentloaded' });
         await shows(rack.locator('.review-counts'), 'Nothing waits for you. Findings are off.');
         assert.deepEqual(new Set(of_lessons()), new Set(['/lessons/counts']), 'the rack asks for the counts alone');
     });
@@ -182,7 +182,7 @@ describe('a finished run teaches a lesson', () => {
     test('a run that ended after it is counted, and its count opens it; one that ended before is not there', async () => {
         menu = await run_named('menu');
         assert.deepEqual(menu.told, off.told, 'a run ends the same');
-        await rack.reload({ waitUntil: 'load' }); // its next read is a wait of 15 seconds
+        await rack.reload({ waitUntil: 'domcontentloaded' }); // its next read is a wait of 15 seconds
         page = await open_from_count(await waiting_count(rack, 'runs', '1 run waits for a reflection'));
         assert.deepEqual(problems(rack), []);
         await rack.close();

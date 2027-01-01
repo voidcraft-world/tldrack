@@ -75,13 +75,15 @@ import {
     LEAD_DECISIONS_SLOT_ID,
     NEXT_STEP_SLOT_ID,
     PLAN_SLOT_ID,
+    SETTINGS_REQUESTS_SLOT_ID,
     canvas_column_range_px,
     canvas_page_url,
+    canvas_slot_id,
     canvas_under_range_px,
     clamp_canvas_column_px,
     clamp_canvas_under_px,
     parse_canvas_sizes,
-    settings_requests_slot_id,
+    type CanvasLayout,
     type CanvasSizes,
 } from './agent-canvas.ts';
 import { bridge_origin, set_bridge_origin } from '../config/bridge-origin.ts';
@@ -650,13 +652,14 @@ watch(canvas_layout, (value) => {
     if (value !== 'column') view.value = 'normal';
 });
 const canvas_shown = computed<boolean>(() => !board.value && !narrow.value && canvas_layout.value !== 'off');
-/** The slot of the pane that is mounted. Another pane has another slot, or the Teleport would stay in the one that went; and it is
- *  named after that pane is drawn (`post`), as a Teleport looks for its target at once. */
-const settings_requests_target = ref<string | null>(null);
+/** Teleport looks up its target immediately, so name the slots only after the new pane is drawn. */
+const mounted_layout = ref<Exclude<CanvasLayout, 'off'> | null>(null);
 watchPostEffect(() => {
-    settings_requests_target.value =
-        canvas_shown.value && canvas_layout.value !== 'off' ? `#${settings_requests_slot_id(canvas_layout.value)}` : null;
+    mounted_layout.value = canvas_shown.value && canvas_layout.value !== 'off' ? canvas_layout.value : null;
 });
+function canvas_target(slot: string): string | null {
+    return mounted_layout.value ? `#${canvas_slot_id(slot, mounted_layout.value)}` : null;
+}
 const canvas_src = computed<string | null>(() => canvas_page_url(canvas_bridge_origin, payload.value?.focused ?? null));
 const canvas_rack = computed(() => (payload.value ? office_rack(payload.value) : null));
 /** A verb from the Canvas office's menu. The guard: owned by engine/terminal/agent-office-link.ts — see the note there. */
@@ -1083,10 +1086,10 @@ onBeforeUnmount(() => {
                         @terminal="board = null"
                         :metrics_visible="!board && !wide_office && !history_open && (!narrow || mobile_pane === 'terminal')"
                         :render_options="render_options"
-                        :next_step_target="canvas_shown ? `#${NEXT_STEP_SLOT_ID}` : null"
-                        :lead_decisions_target="canvas_shown ? `#${LEAD_DECISIONS_SLOT_ID}` : null"
-                        :settings_requests_target="settings_requests_target"
-                        :plan_target="canvas_shown ? `#${PLAN_SLOT_ID}` : null"
+                        :next_step_target="canvas_target(NEXT_STEP_SLOT_ID)"
+                        :lead_decisions_target="canvas_target(LEAD_DECISIONS_SLOT_ID)"
+                        :settings_requests_target="canvas_target(SETTINGS_REQUESTS_SLOT_ID)"
+                        :plan_target="canvas_target(PLAN_SLOT_ID)"
                         @inspect="inspect_session = $event"
                         @update:render_options="apply_render"
                     >

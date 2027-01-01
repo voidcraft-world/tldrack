@@ -9,7 +9,8 @@ import {
     CANVAS_SIZE_KEY,
     LEAD_DECISIONS_SLOT_ID,
     PLAN_SLOT_ID,
-    settings_requests_slot_id,
+    SETTINGS_REQUESTS_SLOT_ID,
+    canvas_slot_id,
 } from '../../src/agent-rack/agent-canvas.ts';
 import { SPLIT_STORAGE_KEY, TERM_MIN_PX } from '../../src/agent-rack/rack-window-geometry.ts';
 import { REMOTE_STORAGE_KEY } from '../../src/agent-rack/rack-remote.ts';
@@ -691,7 +692,7 @@ test('a FOR YOU session link selects the requesting agent through the canvas', a
     await update({ sessions, focused: 'alpha', for_you_rev: '123456789abcdef020261218' });
     await flushPromises();
     const card = view.get('.canvas [aria-label="For you"]');
-    const decisions = view.get('#' + LEAD_DECISIONS_SLOT_ID).element;
+    const decisions = view.get('#' + canvas_slot_id(LEAD_DECISIONS_SLOT_ID, 'column')).element;
     expect(decisions.compareDocumentPosition(card.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(card.text()).not.toContain(item.text);
     await card.get('.heading').trigger('click');
@@ -734,6 +735,12 @@ const asking = (id: string): RackPayload['settings_requests'] => ({
     ],
 });
 
+async function place_canvas(layout: 'under' | 'column' | 'off') {
+    localStorage.setItem(CANVAS_LAYOUT_KEY, layout);
+    window.dispatchEvent(new StorageEvent('storage', { key: CANVAS_LAYOUT_KEY, newValue: layout }));
+    await flushPromises();
+}
+
 test('a settings request stays in sight when the canvas moves, and heads the list when it goes', async () => {
     localStorage.setItem(CANVAS_LAYOUT_KEY, 'column');
     const view = mount(AgentRackWindow, { attachTo: document.body });
@@ -741,13 +748,11 @@ test('a settings request stays in sight when the canvas moves, and heads the lis
     await vi.dynamicImportSettled();
     await flushPromises();
     const card = () => document.querySelectorAll('[data-request="r1"]');
-    const slot = (layout: 'column' | 'under') => document.getElementById(settings_requests_slot_id(layout));
+    const slot = (layout: 'column' | 'under') => document.getElementById(canvas_slot_id(SETTINGS_REQUESTS_SLOT_ID, layout));
     expect(slot('column')?.contains(card()[0]!)).toBe(true);
     const drawn = card()[0];
     for (const layout of ['under', 'column', 'off', 'under'] as const) {
-        localStorage.setItem(CANVAS_LAYOUT_KEY, layout);
-        window.dispatchEvent(new StorageEvent('storage', { key: CANVAS_LAYOUT_KEY, newValue: layout }));
-        await flushPromises();
+        await place_canvas(layout);
         expect(card()).toHaveLength(1);
         expect(card()[0], 'the same card, with its ticks').toBe(drawn);
         if (layout === 'off') expect(document.querySelector('.canvas')?.contains(drawn!) ?? false).toBe(false);
@@ -795,13 +800,16 @@ test('the rack and teleported plan share the map switch, and blocked windows lea
     const worker = { run: id, step: 'S1' };
     const lead = { runs: [{ id, title: 'Paper boats', steps: [], decisions: [], state: 'open' }] } as unknown as RackPayload['lead'];
     await update({ sessions: [{ ...rows.sessions[0], worker }, rows.sessions[1]], lead });
-    await vi.waitFor(() => expect(view.get('#' + PLAN_SLOT_ID).text()).toContain('Paper boats'));
+    await vi.waitFor(() => expect(view.get('#' + canvas_slot_id(PLAN_SLOT_ID, 'column')).text()).toContain('Paper boats'));
+    await place_canvas('under');
+    expect(view.get('#' + canvas_slot_id(PLAN_SLOT_ID, 'under')).text()).toContain('Paper boats');
+    await place_canvas('column');
     const buttons = () => view.findAll('button').filter(button => button.text().startsWith('PROJECT MAP'));
     expect(buttons()).toHaveLength(0);
     enabled = true;
     document.dispatchEvent(new Event('visibilitychange'));
     await vi.waitFor(() => expect(buttons()).toHaveLength(2));
-    expect(view.get('#' + PLAN_SLOT_ID).get('.plan__map').text()).toContain(id);
+    expect(view.get('#' + canvas_slot_id(PLAN_SLOT_ID, 'column')).get('.plan__map').text()).toContain(id);
     expect(vi.mocked(fetch).mock.calls.some(([input]) => new URL(String(input), location.href).pathname === '/map')).toBe(false);
     send.mockClear();
     for (const button of buttons()) {
@@ -894,7 +902,7 @@ test('MARK COMPLETE on the opened plan sends the state asked for, and nothing on
         update({ sessions, attached, plans: { plans: [{ ...plan, completed_at }] } as RackPayload['plans'] });
     await show(null);
     await flushPromises();
-    const slot = view.get('#' + PLAN_SLOT_ID);
+    const slot = view.get('#' + canvas_slot_id(PLAN_SLOT_ID, 'column'));
     // On the opened plan too: its own page is confined, so the button sits in the dialog's head.
     await vi.waitFor(() => expect(slot.find('.plan__title').exists()).toBe(true));
     await slot.get('.plan__title').trigger('click');
