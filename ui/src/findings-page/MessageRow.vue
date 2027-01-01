@@ -31,6 +31,9 @@ const hidden = use_hidden_lines(
     () => props.tell.text
 );
 const open = ref(false);
+/** An end as the rack shows it. Its tmux name, which is what `tldrack tell` prints, is in the title. */
+const from = computed(() => props.tell.from_name ?? props.tell.from);
+const to = computed(() => props.tell.to_name ?? props.tell.to);
 /** Folded, a blank line would be one of the two. */
 const shown = computed(() => (open.value ? props.tell.text : props.tell.text.replace(/\n\s*\n/g, '\n')));
 const when = (at: number): string => new Date(at * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -46,9 +49,9 @@ const when = (at: number): string => new Date(at * 1000).toLocaleString(undefine
             ></span
         >
         <p class="message__ends">
-            <b>{{ tell.from }}</b>{{ ' '
+            <b :title="tell.from">{{ from }}</b>{{ ' '
             }}<span class="message__to"><span aria-hidden="true">→</span><span class="message__unseen">to</span></span
-            >{{ ' ' }}<b>{{ tell.to }}</b>
+            >{{ ' ' }}<b :title="tell.to">{{ to }}</b>
         </p>
         <time class="message__age" :datetime="new Date(tell.at * 1000).toISOString()" :title="when(tell.at)">{{
             closed_ago(tell.at, now_ms)
@@ -58,7 +61,7 @@ const when = (at: number): string => new Date(at * 1000).toLocaleString(undefine
             type="button"
             class="message__more"
             :aria-expanded="open"
-            :aria-label="`Whole message from ${tell.from} to ${tell.to}`"
+            :aria-label="`Whole message from ${from} to ${to}`"
             :title="open ? 'Show less' : 'Show all'"
             @click="open = !open"
         >

@@ -1023,6 +1023,17 @@ def test_the_same_refusal_again_is_one_line_that_counts(world):
     assert len(world.rows()) == len([row for row in world.rows("typed_queue") if row["kind"] == MESSAGE_KIND]) == 4
 
 
+def test_the_log_has_what_the_page_calls_an_end_that_is_there(world):
+    world.session("vc-1", auto_name="port map")
+    world.session("vc-2", auto_name="tide table")
+    world.send("vc-1", "vc-2", "hello")
+    tell = world.tells.log()["tells"][0]
+    assert (tell["from"], tell["from_name"], tell["to"], tell["to_name"]) == ("vc-1", "port map", "vc-2", "tide table")
+    world.session("vc-2", auto_name="somebody else")  # another agent took the tmux name of one that is gone
+    tell = world.tells.log()["tells"][0]
+    assert (tell["from_name"], tell["to"], "to_name" in tell) == ("port map", "vc-2", False)
+
+
 @pytest.mark.parametrize("on", [True, False])
 def test_a_start_that_fails_is_a_line_in_the_log(world, on):
     world.row(B)["state"] = "busy"

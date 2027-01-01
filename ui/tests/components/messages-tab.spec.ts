@@ -70,6 +70,14 @@ test('a refusal that came again is one row with its count, which is read out too
     expect(row('M-1').find('.message__times').exists()).toBe(false);
 });
 
+test('an end is shown as the rack calls it, with its tmux name to copy from the title', async () => {
+    says({ enabled: true, tells: [tell({ from: 'rs-dev-a', from_name: 'port map', to: 'rs-dev-b' })] });
+    await open();
+    const [from, to] = row('M-1').findAll('.message__ends b');
+    expect([from.text(), from.attributes('title')]).toEqual(['port map', 'rs-dev-a']);
+    expect([to.text(), to.attributes('title')]).toEqual(['rs-dev-b', 'rs-dev-b']);
+});
+
 test('a long message opens where it is, stays open through the next reads, and says where it was cut', async () => {
     const long = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
         return this.textContent!.includes('Step 1') ? 400 : 20;

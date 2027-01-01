@@ -198,7 +198,7 @@ CLOSED = "{name} does not take messages from other sessions"
 TARGET_REFUSALS: Mapping[str, str] = MappingProxyType(
     {
         "closed": CLOSED,
-        "itself": "{name} is this session: a message goes to another one",
+        "itself": "{name} is the sender itself: a message goes to another session",
         "paused": "the operator paused {name}: it takes messages again once they resume it",
         "held": "{name} leads a run that is on hold: it takes messages again once the operator lifts the hold",
         "limit:waiting": "enough messages wait for it already",
@@ -885,17 +885,23 @@ class SessionTells:
         if not self.rack.on():
             return {"enabled": False, "tells": []}
         names = _names(self.rack.panes() or {})
+        called = {name: row["auto_name"] for name, row in self._rows().items() if row.get("auto_name")}
         with self.typist.db.read() as conn:
             rows = conn.execute(f"{_TELLS} ORDER BY t.id DESC LIMIT ?", (TELLS_SHOWN_MAX,)).fetchall()
         tells = []
         for row in rows:
             state, reason = _became(row)
+            sender, target = self._name(row, "sender", names), self._name(row, "target", names)
+            # Only for an end that is there: another session may have a gone one's tmux name by now.
+            shown = {"from_name": called.get(names.get(row["sender_lineage"], ""))}
+            shown["to_name"] = called.get(names.get(row["target_lineage"], ""))
             tells.append(
                 {
                     "id": tell_id(row["id"]),
                     "at": row["at"],
-                    "from": self._name(row, "sender", names),
-                    "to": self._name(row, "target", names),
+                    "from": sender,
+                    "to": target,
+                    **{end: name for end, name in shown.items() if name},
                     "text": row["text"][:TELL_TEXT_SHOWN_MAX],
                     "truncated": len(row["text"]) > TELL_TEXT_SHOWN_MAX,
                     "state": state,

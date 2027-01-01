@@ -121,6 +121,9 @@ export const session_tell_schema = z.object({
   /** Both ends by their tmux names as they are now, or were last. */
   from: session_schema,
   to: session_schema,
+  /** What the rack's page calls each end, while it is there and has such a name: its `auto_name`. */
+  from_name: z.string().min(1).optional(),
+  to_name: z.string().min(1).optional(),
   text: text_of(TELL_TEXT_SHOWN_MAX),
   truncated: z.boolean(),
   state: z.enum(TELL_STATES),

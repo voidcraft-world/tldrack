@@ -189,7 +189,7 @@
             "text": "Hello.",
             "truncated": false,
             "state": "refused",
-            "reason": "rs-dev-a is this session: a message goes to another one"
+            "reason": "rs-dev-a is the sender itself: a message goes to another session"
           },
           {
             "id": "M-5",
@@ -267,7 +267,7 @@
             "text": "Hello.",
             "truncated": false,
             "state": "refused",
-            "reason": "rs-dev-a is this session: a message goes to another one"
+            "reason": "rs-dev-a is the sender itself: a message goes to another session"
           },
           {
             "id": "M-5",
