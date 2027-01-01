@@ -110,6 +110,16 @@ def test_classify_no_tool_name():
     assert classify_activity("", {}) is None
 
 
+def test_a_result_command_hides_its_input_even_when_the_command_is_past_the_preview():
+    for command in (
+        "tldrack turn result <<EOF\nprivate card\nEOF",
+        f"printf 'private card {'x' * 100}' | /bin/tldrack --quiet turn result",
+        "uv run tldrack turn result < private.json",
+    ):
+        activity = classify_activity("Bash", {"command": command})
+        assert activity == {"tool": "Bash", "zone": "computer", "detail": "bash: tldrack turn result"}
+
+
 def test_detail_bash_command_squashed_and_clipped():
     activity = classify_activity("Bash", {"command": "aws   s3\n  ls " + "x" * 200})
     assert activity["detail"].startswith("bash: aws s3 ls")
