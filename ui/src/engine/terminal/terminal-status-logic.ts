@@ -138,6 +138,9 @@ export interface SessionStatus {
      *  when both are valid: `parse_row_progress` owns the choice. Absent on older bridges and plain rows;
      *  null-or-malformed draws from `tasks` instead. */
     plan?: ProgressWire | null;
+    /** The session RUNS a plan: it holds the step in `current`. How far the plan is, in `plan`'s shape. Absent when it holds
+     *  none and on older bridges. Owned by `bridge/tldrack/plans.py` `running` — see the note there. */
+    plan_run?: ProgressWire | null;
     /** How many background jobs a `background` row is running; null when the
      *  bridge cannot count them. Absent on other rows and older bridges.
      *  Validated by `parse_session_rows`; render with `background_jobs_label`. */
@@ -520,6 +523,7 @@ export function parse_session_row(value: unknown): SessionStatus | null {
     // Progress crossed HTTP: a malformed source reads as none, so `parse_row_progress` falls through it.
     if (raw.tasks !== undefined) row.tasks = progress_wire(parse_progress(raw.tasks, 'tasks'));
     if (raw.plan !== undefined) row.plan = progress_wire(parse_progress(raw.plan, 'plan'));
+    if (raw.plan_run !== undefined) row.plan_run = progress_wire(parse_progress(raw.plan_run, 'plan'));
     if (raw.inferred_job !== true) delete row.inferred_job;
     delete row.exited;
     delete row.exit_code;

@@ -1855,6 +1855,7 @@ def build_status_handler(
         # retells an open loop; and `stuck` (stuck.py) on a busy row circling or silent.
         children = children_now(sessions)
         checklist_rows = checklists.summaries() if checklists is not None else {}
+        plan_runners = plans.running() if plans is not None else {}
         parked = loops.parked() if loops is not None else set()
         capture_inputs: dict[str, tuple[int, float]] | None = {} if switches.on(INCIDENT_CAPTURE) else None
         classes = loops.last_class() if loops is not None else {}
@@ -1890,6 +1891,9 @@ def build_status_handler(
             owner = (row.get("lineage") or {}).get("id")
             if not row.get("plan") and owner in checklist_rows:
                 row["plan"] = checklist_rows[owner]
+            # Additive `plan_run`, `plan`'s shape, while the session holds a step of the plan it follows (plans.py `running`).
+            if owner and (plan_run := plan_runners.get((owner, row["session"]))) is not None:
+                row["plan_run"] = plan_run
         # Additive per-row `pr_links` `[{url, number, repo}]`, newest first, on a live row whose conversation
         # linked TWO or more pull requests (transcript.py `fold_pr_links`). One is the usual case, and its
         # branch's PR button already opens it, so the rack is told nothing new.

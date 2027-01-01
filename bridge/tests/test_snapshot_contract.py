@@ -54,6 +54,7 @@ UNPRIMED = {
     "crew": "needs a LEAD run",
     "next_step": "the row's key needs the suggester's model; the envelope's is primed",
     "plan": "needs a LEAD run or a synced checklist",
+    "plan_run": "needs a claim pushed by a session the bridge resolves through tmux (test_plans.py reaches it)",
     "quiet": "needs a declaration from a pane the bridge resolves through tmux (test_quiet_turns.py reaches it)",
 }
 
