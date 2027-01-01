@@ -208,9 +208,11 @@ export function fix_job_holds(state: FixState, standing: FixStanding): boolean {
 
 /**
  * Why a queued job did not start when its turn came. `no_account`: none can run a turn now. `no_worktrees`: the worktree
- * plugin is not there. `not_served`: the plugin does not serve its repository. `failed`: the start itself did.
+ * plugin is not there. `not_served`: the plugin does not serve its repository. `failed`: the start itself did. The last two are of a
+ * problem that was only ever seen in pull requests, by their reviewer, so the default branch has nothing to fix yet: `pull_open`
+ * until one of them lands, and `pull_closed` when none is open any more and none landed. Neither keeps another job waiting.
  */
-export const FIX_HELD = ['no_account', 'no_worktrees', 'not_served', 'failed'] as const;
+export const FIX_HELD = ['no_account', 'no_worktrees', 'not_served', 'failed', 'pull_open', 'pull_closed'] as const;
 export type FixHeld = (typeof FIX_HELD)[number];
 
 /** What a job's session does now: `asks` is a question or a permission it waits for, `gone` is no session. */
@@ -418,6 +420,8 @@ export const fix_report_schema = z.object({
   impact: finding_record_schema.shape.impact,
   evidence: z.array(finding_evidence_schema),
   next_check: finding_record_schema.shape.next_check,
+  /** The pull request it was seen in, and the commit of it that was read: it brought the problem in, so it is no fix of it. Absent: it was seen in none. */
+  pull: z.object({ url: finding_link_schema, revision: z.string().regex(FINDING_REVISION_RE) }).optional(),
 });
 export type FixReport = z.infer<typeof fix_report_schema>;
 

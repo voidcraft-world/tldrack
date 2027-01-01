@@ -311,10 +311,16 @@ const place_fields = {
   turn: stamp_schema.nullable(),
   /** The commit or digest that was looked at: always set by an audit. */
   revision: z.string().regex(FINDING_REVISION_RE).nullable(),
+  /**
+   * The pull request an audit read, at `revision`: what was seen in it may be nowhere else until it lands. Left out, or null, it
+   * was none. It is a place and never a fix: `fix` names the pull request that repairs the finding.
+   */
+  pull: finding_link_schema.nullable().optional(),
 };
 
 /** What is wrong with an observer beside the place it reported from, or null. */
-function place_issue(observer: FindingObserver, place: { source: { lineage: string }; revision: string | null }): string | null {
+function place_issue(observer: FindingObserver, place: { source: { lineage: string }; revision: string | null; pull?: string | null }): string | null {
+  if (observer.kind === 'agent' && place.pull) return 'only an audit reads a pull request';
   if (observer.kind === 'agent') return observer.lineage === place.source.lineage ? null : 'an agent reports from its own session';
   return place.revision !== null ? null : 'an audit names the revision it read';
 }

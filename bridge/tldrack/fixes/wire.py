@@ -53,7 +53,8 @@ FIX_CHANGES = MappingProxyType(
 )
 FIX_STARTS = ("came_back", "fix_waits", "open", "deferred", "kept", "paused", "applied_came_back", "applied_fix_waits")
 FIX_READY_HOLDS = ("fix_waits", "kept", "paused", "applied_fix_waits")
-FIX_HELD = ("no_account", "no_worktrees", "not_served", "failed")
+#: The last two came after the CHECK of `fix_jobs.held`: the file keeps them in `held_for` (`_SCHEMA_V48` of `rack_db.py`).
+FIX_HELD = ("no_account", "no_worktrees", "not_served", "failed", "pull_open", "pull_closed")
 FIX_SESSION_STATES = ("busy", "asks", "idle", "gone")
 
 FIX_WAITS_ITSELF = ("turn", "checks", "repairing", "merging")

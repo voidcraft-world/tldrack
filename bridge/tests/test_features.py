@@ -15,6 +15,7 @@ from tldrack.features import (
     ADVERSARIAL_REVIEW,
     LEAD_LESSONS,
     AUTO_PR,
+    AUTO_REVIEWS,
     PLAYBOOKS,
     PROJECT_MAP,
     AUTO_UPDATE,
@@ -92,6 +93,7 @@ def test_no_file_runs_everything(tmp_path):
         SCRIPT_RUNNER,
         QUIET_TURNS,
         ADVERSARIAL_REVIEW,
+        AUTO_REVIEWS,
         LEAD_LESSONS,
         PLAYBOOKS,
         PROJECT_MAP,
@@ -101,6 +103,26 @@ def test_no_file_runs_everything(tmp_path):
     ]
     assert switches.view()["error"] is None and switches.off_keys() == []
     assert not switches.path.exists()  # reading never writes
+
+
+def test_every_line_of_a_part_fits_what_the_page_reads():
+    """`ui/src/settings/features-client.ts` takes at most 600 characters for each, and drops the whole row past that."""
+    for feature in BRIDGE_FEATURES:
+        for line in (feature.does, feature.cost, feature.without):
+            assert 0 < len(line) <= 600, feature.key
+
+
+def test_automatic_reviews_are_a_yes_of_their_own_beside_the_reviewer(tmp_path):
+    """Pausing them leaves REVIEW as it is, and one press can switch on all that they need."""
+    switches = store(tmp_path)
+    keys = [feature.key for feature in BRIDGE_FEATURES]
+    assert keys.index(AUTO_REVIEWS) == keys.index(ADVERSARIAL_REVIEW) + 1
+    row = rows_of(switches)[AUTO_REVIEWS]
+    assert (row["title"], row["default"], row["lite"], row["applies"]) == ("Automatic reviews", False, True, "now")
+    switches.save({"set": {AUTO_REVIEWS: True, ADVERSARIAL_REVIEW: True, SHARED_MEMORY: True}})
+    assert all(switches.on(key) for key in (AUTO_REVIEWS, ADVERSARIAL_REVIEW, SHARED_MEMORY))
+    switches.save({"set": {AUTO_REVIEWS: False}})
+    assert [switches.on(key) for key in (AUTO_REVIEWS, ADVERSARIAL_REVIEW, SHARED_MEMORY)] == [False, True, True]
 
 
 def test_a_missing_file_is_made_by_the_first_save_with_nothing_else_in_it(tmp_path):

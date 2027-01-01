@@ -15,7 +15,8 @@ on a timer: a stranger's rack makes no network request they did not ask for) and
 `plugins/worktree/worktree/auto_cleanup.py`). An EXPERIMENTAL part starts off the same way, so a stranger's rack runs
 only what has proved itself: `shared_memory` (the `/memory` and `/findings` routes; `shared_memory.py` owns what
 it is), `incident_capture` (owned by `diagnostics.py`), `quiet_turns` (owned by `quiet_turns.py`), `adversarial_review`
-(`/reviews`; owned by `review_service.py`) and `lead_lessons` (`/lessons`; owned by `lessons/service.py`), the two parts that
+(`/reviews`; owned by `review_service.py`), `auto_reviews` (a review of each new pull request, with no press; owned by
+`auto_reviews.py`) and `lead_lessons` (`/lessons`; owned by `lessons/service.py`), the three parts that
 can use the operator's Claude plan, each with its own yes, `playbooks` (the PLAYBOOKS page and the buttons that open it, above the canvas and in a terminal;
 `ui/src/playbooks/`; `playbook_close`, which closes the session of a step that is done, is on, for it acts in a run the operator
 started and in no other place), `project_map` (`/map`; owned by `project_map/`), `test_gate` (one line in DEVICES; owned by `plugins/devices/devices_plugin/gate_view.py`),
@@ -150,6 +151,7 @@ AUTO_PR = "auto_pr"
 SESSION_INSPECTOR = "session_inspector"
 INCIDENT_CAPTURE = "incident_capture"
 ADVERSARIAL_REVIEW = "adversarial_review"
+AUTO_REVIEWS = "auto_reviews"
 LEAD_LESSONS = "lead_lessons"
 PLAYBOOKS, PLAYBOOK_CLOSE = "playbooks", "playbook_close"
 PROJECT_MAP = "project_map"
@@ -319,14 +321,30 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "Experimental. REVIEW on a session has a second model try to prove its work wrong: its whole branch, or its last "
         "finished turn. It returns a report and changes nothing.",
         "Each review is one call to Anthropic on your own Claude login: it counts against your plan, at most 2.00 USD at "
-        "list price. Nothing is sent until you add a login (`tldrack review login`) and press REVIEW. A review past the "
-        "plan's limit would be billed if extra usage is on in your Claude account: the rack refuses near the limit, and "
-        "switching extra usage off there is the sure way.",
-        "No REVIEW button, no REVIEWS on the findings page, and nothing can start one. A review that is running is cancelled. "
+        "list price. Nothing is sent until you add a login (`tldrack review login`) and press REVIEW, give a LEAD run "
+        "its reviews, or switch Automatic reviews on. A review past the plan's limit would be billed if extra usage is on "
+        "in your Claude account: the rack refuses near the limit, and switching extra usage off there is the sure way.",
+        "No REVIEW button, no reviews on the findings page, and nothing can start one. A review that is running is cancelled. "
         "Reports already stored stay on disk for when it is back on.",
         lite=True,
         default=False,
         marks=(SPENDS, SENDS),
+    ),
+    Feature(
+        AUTO_REVIEWS,
+        BRIDGE,
+        "Automatic reviews",
+        "Experimental. When one of your sessions opens a pull request, a second model checks it for bugs, once. Each bug it "
+        "confirms goes to FINDINGS. It never holds up a merge and writes nothing on GitHub. Only pull requests opened while "
+        "this is on are checked, and none that changes only docs.",
+        "Each review is one call to Anthropic on your own Claude login: it counts against your plan, at most 2.00 USD at "
+        "list price. It makes at most 40 a day, or the number you set, and waits while your plan is nearly full. It needs "
+        "Adversarial review, Shared memory and a login (`tldrack review login`).",
+        "No review starts by itself. One that was already sent finishes. REVIEW on a session works as before, and every "
+        "report and finding stays.",
+        lite=True,
+        default=False,
+        marks=(SPENDS, SENDS, ACTS),
     ),
     Feature(
         LEAD_LESSONS,

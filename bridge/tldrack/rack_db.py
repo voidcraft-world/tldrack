@@ -1652,6 +1652,65 @@ WHEN NEW.kind = 'delivery' AND NEW.bytes IS NULL AND (OLD.kind <> 'delivery' OR 
 BEGIN SELECT RAISE(ABORT, 'a delivery needs its size'); END;
 """
 
+#: Automatic reviews, one row for each pull request that was opened while they ran: owned by auto_reviews.py — see the note there.
+#: `repo` is in lower case, for the unique index is what keeps a pull request at one review. A row in state `bound` says the rest
+#: through its audit, so the two can never disagree, and the triggers hold what must be true whatever the code above them does: a
+#: pull request that was skipped, or whose review was sent, is settled for good. One whose attempt ended unsent may wait again.
+#: `at` is when the row last moved. `auto_review_switch` has when they were last switched on (NULL: they are off), and
+#: `auto_review_limit` the operator's own number a day.
+#:
+#: `review_audits.pull` is the link of the pull request an audit is of, for the findings it makes: once the session is closed
+#: nothing else says which repository a `pr-<number>` was in. `fix_jobs.held_for` has the reasons of the wire's `held` that came
+#: after V28, whose CHECK takes four words and cannot be changed: it names none, so a new one needs no rung. A job has one of the two.
+_SCHEMA_V48 = """
+CREATE TABLE auto_reviews (
+    seq INTEGER PRIMARY KEY,
+    repo TEXT NOT NULL CHECK (repo = lower(repo)),
+    number INTEGER NOT NULL CHECK (number > 0),
+    url TEXT NOT NULL,
+    title TEXT NOT NULL,
+    lineage TEXT NOT NULL,
+    opened_at REAL NOT NULL,
+    seen_at REAL NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('waiting', 'bound', 'skipped')),
+    reason TEXT CHECK (reason IN (
+        'docs_only', 'reviewed', 'session_gone', 'unsupported', 'no_evidence', 'too_large', 'too_old', 'day_full', 'closed', 'gave_up'
+    )),
+    audit TEXT REFERENCES review_audits(id),
+    tries INTEGER NOT NULL DEFAULT 0 CHECK (tries >= 0),
+    at REAL NOT NULL,
+    CHECK ((reason IS NOT NULL) = (state = 'skipped')),
+    CHECK ((audit IS NOT NULL) = (state = 'bound'))
+);
+CREATE UNIQUE INDEX auto_reviews_pull ON auto_reviews(repo, number);
+CREATE UNIQUE INDEX auto_reviews_audit ON auto_reviews(audit) WHERE audit IS NOT NULL;
+CREATE INDEX auto_reviews_state ON auto_reviews(state, seq);
+CREATE TABLE auto_review_switch (
+    one INTEGER PRIMARY KEY CHECK (one = 1),
+    since REAL
+);
+CREATE TABLE auto_review_limit (
+    one INTEGER PRIMARY KEY CHECK (one = 1),
+    a_day INTEGER NOT NULL CHECK (a_day BETWEEN 1 AND 200)
+);
+CREATE TRIGGER auto_reviews_never_removed BEFORE DELETE ON auto_reviews
+BEGIN SELECT RAISE(ABORT, 'an automatic review is never removed'); END;
+CREATE TRIGGER auto_reviews_pull_fixed BEFORE UPDATE OF seq, repo, number, opened_at, seen_at ON auto_reviews
+BEGIN SELECT RAISE(ABORT, 'an automatic review stays of its pull request'); END;
+CREATE TRIGGER auto_reviews_skipped_once BEFORE UPDATE ON auto_reviews WHEN OLD.state = 'skipped'
+BEGIN SELECT RAISE(ABORT, 'a skipped pull request stays skipped'); END;
+CREATE TRIGGER auto_reviews_sent_once BEFORE UPDATE ON auto_reviews
+WHEN OLD.state = 'bound' AND EXISTS (
+    SELECT 1 FROM review_audits WHERE id = OLD.audit AND (sent_at IS NOT NULL OR state IN ('reserved', 'running'))
+)
+BEGIN SELECT RAISE(ABORT, 'a pull request whose review was sent gets no other'); END;
+ALTER TABLE review_audits ADD COLUMN pull TEXT CHECK (pull IS NULL OR scope = 'pull_request');
+CREATE TRIGGER review_audits_pull_once BEFORE UPDATE OF pull ON review_audits
+WHEN OLD.pull IS NOT NULL AND NEW.pull IS NOT OLD.pull
+BEGIN SELECT RAISE(ABORT, 'an audit stays of its pull request'); END;
+ALTER TABLE fix_jobs ADD COLUMN held_for TEXT CHECK (held_for IS NULL OR (state = 'queued' AND held IS NULL));
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1700,6 +1759,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V45,
     _SCHEMA_V46,
     _SCHEMA_V47,
+    _SCHEMA_V48,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

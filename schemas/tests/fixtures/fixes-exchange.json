@@ -285,6 +285,30 @@
           "came": {"session":"fixer-1","event":"lost"}
         },
         {
+          "note": "The problem was only seen in a pull request, and that is open still",
+          "at": 1770100102,
+          "hold": {"job":"FIX-00000001","why":"pull_open"}
+        },
+        {
+          "note": "The job waits for the pull request",
+          "at": 1770100104,
+          "read": "subjects=f-000000000001",
+          "status": 200,
+          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":"pull_open","session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null,"finish":null}}]}
+        },
+        {
+          "note": "That pull request was closed and never merged",
+          "at": 1770100106,
+          "hold": {"job":"FIX-00000001","why":"pull_closed"}
+        },
+        {
+          "note": "The job waits still, and says that",
+          "at": 1770100108,
+          "read": "subjects=f-000000000001",
+          "status": 200,
+          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":"pull_closed","session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null,"finish":null}}]}
+        },
+        {
           "note": "No account could start it",
           "at": 1770100110,
           "hold": {"job":"FIX-00000001","why":"no_account"}

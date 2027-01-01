@@ -16,8 +16,11 @@
  *   which confirmed defects reached the findings. None implies another: a stale review is still complete, and an
  *   unsaved defect is still in the report.
  * - **One audit is one attempt.** A rerun is a new audit with its own id, so a late answer to a cancelled or
- *   interrupted attempt matches nothing. Only `start` and `rerun` can cost anything. Both are safe to send again: an
- *   attempt that exists is the answer (`started: false`), never a second one.
+ *   interrupted attempt matches nothing. Of the requests only `start` and `rerun` can cost anything. Both are safe to send
+ *   again: an attempt that exists is the answer (`started: false`), never a second one.
+ * - **An automatic review is a review.** While the operator has `auto_reviews` on, the bridge starts one for each new pull
+ *   request, once. It is an audit as any other, read and cancelled the same way; REVIEWS_AUTO_ROUTE says which ones were
+ *   started so, what they used and what was skipped. Owned by `bridge/tldrack/auto_reviews.py`.
  * - **Only a confirmed defect is a finding** (`review_finding_submission`). Missing proof and improvements stay in the
  *   report. Findings may be off or full: the report is stored first and stays readable, and `retry_save` stores what is
  *   missing without running the reviewer.
@@ -35,6 +38,7 @@ import {
   FINDING_STAMP_RE,
   type FindingSubmission,
   finding_id_schema,
+  finding_link_schema,
   finding_paged,
   finding_submission_reply_schema,
   finding_text_schema,
@@ -50,6 +54,7 @@ import {
   REVIEW_OMISSIONS_MAX,
   REVIEW_TASKS_MAX,
   REVIEW_UNAVAILABLE_REASONS,
+  type ReviewUnavailableReason,
   review_counts_schema,
   review_id_schema,
   review_incomplete_reason_schema,
@@ -69,7 +74,9 @@ export const REVIEWS_CAPABILITY_ROUTE = '/reviews/capability';
 export const REVIEWS_OFFER_ROUTE = '/reviews/offer';
 /** GET: one status without its report (`?id=`): what a page polls. */
 export const REVIEWS_STATUS_ROUTE = '/reviews/status';
-/** POST: the operator's start, cancel, rerun and save retry, with the decision secret. */
+/** GET: the automatic reviews: whether they run, what holds them, and what they used. It answers also while every switch is off. */
+export const REVIEWS_AUTO_ROUTE = '/reviews/auto';
+/** POST: the operator's start, cancel, rerun and save retry, and the daily limit, with the decision secret. */
 export const REVIEWS_ACTION_ROUTE = '/reviews/action';
 
 // ── Bounds ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -104,9 +111,12 @@ export const REVIEW_EXCERPT_MAX_BYTES = FINDING_EVIDENCE_MAX_BYTES;
 export const REVIEW_CHOICES_MAX = 8;
 /** A `POST` body. */
 export const REVIEW_BODY_MAX_BYTES = 4 * 1024;
-/** Audits the store holds, and their JSON bytes. A start past either is refused (`full`) before anything is sent. */
-export const REVIEW_STORE_MAX = 2000;
-export const REVIEW_STORE_MAX_BYTES = 64 * 1024 * 1024;
+/**
+ * Audits the store holds, and their JSON bytes. A start past either is refused (`full`) before anything is sent. Automatic
+ * reviews stop well before it (`store_full`), so that the operator's own press still has room.
+ */
+export const REVIEW_STORE_MAX = 10_000;
+export const REVIEW_STORE_MAX_BYTES = 512 * 1024 * 1024;
 export const REVIEWS_PAGE_DEFAULT = 25;
 export const REVIEWS_PAGE_MAX = 100;
 
@@ -600,7 +610,7 @@ export const review_status_schema = z
     /** 1, then one more per rerun of the same target; `rerun_of` is the attempt before it. */
     attempt: seq_schema,
     rerun_of: review_id_schema.nullable(),
-    /** The operator's pick. The model that ran is in `usage`. */
+    /** The operator's pick, or the bridge's default for an automatic one. The model that ran is in `usage`. */
     model: review_model_schema,
     /** Of the pinned evidence (`review_evidence_digest_input`). Null until it is captured. */
     evidence_digest: digest_schema.nullable(),
@@ -655,7 +665,8 @@ export function review_unsaved(status: Pick<ReviewStatus, 'saves'>): string[] {
  * `cancel`: the attempt ends now, and an answer that comes later is dropped; one that is over stays as it is.
  * `rerun`: one more attempt at the target of `id`, once `id` is over; if it is not, or it already has a later attempt,
  * the newest one is the answer. Work that has moved gets a new `start`, not a rerun.
- * `retry_save`: every unsaved defect of `id` once more. Never the reviewer.
+ * `retry_save`: every unsaved defect of `id` once more. Never the reviewer. The route takes one more, which is about no audit:
+ * `review_auto_limit_schema`.
  */
 export const review_action_schema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('start'), target: requested_target_schema, model: review_model_schema }),
@@ -719,6 +730,138 @@ export const review_detail_reply_schema = z.object({ review: review_status_schem
   if (!defects.every((id) => review.saves.some((save) => save.concern === id))) issue('a save names a confirmed defect of the report');
 });
 export type ReviewDetailReply = z.infer<typeof review_detail_reply_schema>;
+
+// ── Automatic reviews: GET /reviews/auto ──────────────────────────────────────────────────────────────────────
+
+/** The switch, by the name `features.py` gives it. `POST /features` is the only way to turn it: on is RUNNING, off is PAUSED. */
+export const REVIEW_AUTO_FEATURE = 'auto_reviews';
+/** The switches an automatic review cannot do without: the first is the reviewer, the second the place a confirmed defect is kept. */
+export const REVIEW_AUTO_NEEDS = ['adversarial_review', 'shared_memory'] as const;
+export type ReviewAutoNeed = (typeof REVIEW_AUTO_NEEDS)[number];
+
+/** Automatic reviews sent in one local day: the least and the most the operator can allow, and what it is before they say. None at all is PAUSED. */
+export const REVIEW_AUTO_LIMIT_MIN = 1;
+export const REVIEW_AUTO_LIMIT_MAX = 200;
+export const REVIEW_AUTO_LIMIT_DEFAULT = 40;
+/** Local days in one view, today included. */
+export const REVIEW_AUTO_DAYS = 7;
+/** Pull requests in one view. */
+export const REVIEW_AUTO_RECENT_MAX = 25;
+/** A pull request's repository as the bridge keeps it: owner and name in lower case, for GitHub gives one in more than one case. */
+export const REVIEW_AUTO_REPO_RE = /^[a-z0-9][a-z0-9_-]{0,99}\/(?!\.{1,2}$)[a-z0-9._-]{1,100}$/;
+
+/** `waiting`: its turn has not come. `sent`: it has its review, `review`. `skipped`: it gets none, ever, and `reason` says why. */
+export const REVIEW_AUTO_STATES = ['waiting', 'sent', 'skipped'] as const;
+export type ReviewAutoState = (typeof REVIEW_AUTO_STATES)[number];
+/**
+ * Why a pull request gets no automatic review. `docs_only`: every file it changes is prose or a picture. `reviewed`: a press or a
+ * LEAD run has a review of that work already. `session_gone`: its session closed before the evidence was read. `unsupported`: that
+ * session is of a client whose conversation is not read. `no_evidence`: GitHub, or the checkout, did not give the work.
+ * `too_large`: it fits no packet. `too_old`: it waited too long. `day_full`: the limit of that day was used up. `closed`: it was
+ * closed before its turn. `gave_up`: every attempt ended before anything was sent.
+ */
+export const REVIEW_AUTO_SKIPS = ['docs_only', 'reviewed', 'session_gone', 'unsupported', 'no_evidence', 'too_large', 'too_old', 'day_full', 'closed', 'gave_up'] as const;
+export type ReviewAutoSkip = (typeof REVIEW_AUTO_SKIPS)[number];
+/**
+ * What can hold every automatic review, beside REVIEW_UNAVAILABLE_REASONS. `day_full`: the day's limit is used up. `busy`: another
+ * review is under way, whoever asked for it. `store_full`: they have used their share of the store. `failing`: the last ones were
+ * sent and brought no report, or one was billed another way; off and on again tries once more.
+ */
+export const REVIEW_AUTO_WAITS = ['day_full', 'busy', 'store_full', 'failing'] as const;
+export type ReviewAutoWait = ReviewUnavailableReason | (typeof REVIEW_AUTO_WAITS)[number];
+
+const auto_count_schema = z.int().min(0).max(MEMORY_REV_MAX);
+const auto_limit_schema = z.int().min(REVIEW_AUTO_LIMIT_MIN).max(REVIEW_AUTO_LIMIT_MAX);
+
+/**
+ * What the automatic reviews sent on one local day came to, by when each was sent. `unknown` are those that are over with no price
+ * known: each may have been charged, so a reader says "at least" beside the sum and never counts them as nothing. `list_usd` is
+ * the sum of the known prices, and null when reviews were sent and none of them has one. A day without a review is all zeros.
+ */
+export const review_auto_day_schema = z
+  .object({
+    /** `YYYY-MM-DD`, on the bridge's own clock. */
+    day: z.iso.date(),
+    reviews: auto_count_schema,
+    /** Confirmed defects in their reports, saved as findings or not. */
+    bugs: auto_count_schema,
+    input_tokens: auto_count_schema,
+    output_tokens: auto_count_schema,
+    duration_ms: auto_count_schema,
+    list_usd: review_list_usd_schema,
+    unknown: auto_count_schema,
+  })
+  .superRefine(({ day: _day, reviews, unknown, list_usd, ...used }, ctx) => {
+    const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
+    if (unknown > reviews) issue('unknown', 'a review of unknown price was sent');
+    if (reviews === 0 && (list_usd !== 0 || Object.values(used).some((n) => n !== 0))) issue('reviews', 'a day without a review used nothing');
+    if (reviews > 0 && unknown === reviews && list_usd !== null) issue('list_usd', 'no price is known, and that is no sum');
+  });
+export type ReviewAutoDay = z.infer<typeof review_auto_day_schema>;
+
+const auto_pull_fields = {
+  repo: z.string().regex(REVIEW_AUTO_REPO_RE),
+  number: z.int().min(1),
+  /** The pull request's own, with what looks like a secret removed. It is on this route alone: in no log line, push, event, snapshot or hook reply. */
+  title: line_schema,
+};
+
+/** One pull request that was opened while automatic reviews ran. */
+export const review_auto_row_schema = z
+  .object({
+    ...auto_pull_fields,
+    url: finding_link_schema,
+    /** When the bridge first saw it. */
+    seen_at: at_schema,
+    state: z.enum(REVIEW_AUTO_STATES),
+    reason: z.enum(REVIEW_AUTO_SKIPS).nullable(),
+    review: review_status_schema.nullable(),
+  })
+  .superRefine(({ repo, number, url, state, reason, review }, ctx) => {
+    const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
+    if (!url.toLowerCase().endsWith(`/${repo}/pull/${number}`)) issue('url', 'the link is the pull request’s');
+    if ((state === 'skipped') !== (reason !== null)) issue('reason', 'a skipped pull request, and no other, says why');
+    if ((state === 'sent') !== (review !== null)) issue('review', 'a pull request has a review once it is sent');
+    if (review !== null && review_pull_number(review.target) !== number) issue('review', 'the review is of that pull request');
+  });
+export type ReviewAutoRow = z.infer<typeof review_auto_row_schema>;
+
+const next_day = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+
+/** 200, whatever is switched on. It reads what the bridge has: it asks no git and no GitHub, and proves no sandbox, so a page may poll it. */
+export const review_auto_schema = z
+  .object({
+    /** The `auto_reviews` switch. On is not yet at work: `needs` and `waits` say what is in the way. */
+    on: z.boolean(),
+    /** The switches it needs that are off now. */
+    needs: z.array(z.enum(REVIEW_AUTO_NEEDS)).max(REVIEW_AUTO_NEEDS.length).refine(distinct, 'a switch is there twice'),
+    /** Only a pull request opened after this gets a review. Null: it is off. */
+    since: at_schema.nullable(),
+    /** The last reading the bridge made, never a new one. Null: nothing holds them. */
+    waits: z.enum([...REVIEW_UNAVAILABLE_REASONS, ...REVIEW_AUTO_WAITS]).nullable(),
+    limit: auto_limit_schema,
+    limit_max: z.literal(REVIEW_AUTO_LIMIT_MAX),
+    /** Pull requests whose turn has not come. */
+    waiting: auto_count_schema,
+    /** The one under way. `review` is its id alone: REVIEWS_STATUS_ROUTE has the rest. */
+    now: z.object({ ...auto_pull_fields, started_at: at_schema, review: review_id_schema }).nullable(),
+    today: review_auto_day_schema,
+    /** Oldest first, and the last one is today. */
+    days: z.array(review_auto_day_schema).length(REVIEW_AUTO_DAYS),
+    /** Newest first. */
+    recent: z.array(review_auto_row_schema).max(REVIEW_AUTO_RECENT_MAX),
+  })
+  .refine(({ days }) => days.every(({ day }, i) => i === 0 || day === next_day(days[i - 1]!.day)), { path: ['days'], message: 'the days follow each other' })
+  .refine(({ days, today }) => (Object.keys(today) as Array<keyof ReviewAutoDay>).every((name) => days.at(-1)?.[name] === today[name]), { path: ['today'], message: 'the last day is today' })
+  .refine(({ recent }) => distinct(recent.map(({ repo, number }) => `${repo} ${number}`)), { path: ['recent'], message: 'a pull request is there once' });
+export type ReviewAuto = z.infer<typeof review_auto_schema>;
+
+/** POST on REVIEWS_ACTION_ROUTE: how many automatic reviews a day, from now on. It works also while every switch is off. */
+export const review_auto_limit_schema = z.strictObject({ action: z.literal('auto_limit'), limit: auto_limit_schema });
+export type ReviewAutoLimit = z.infer<typeof review_auto_limit_schema>;
+/** 200: the limit as it is kept. */
+export const review_auto_limit_reply_schema = z.object({ ok: z.literal(true), limit: auto_limit_schema });
+export type ReviewAutoLimitReply = z.infer<typeof review_auto_limit_reply_schema>;
 
 // ── Refusals ──────────────────────────────────────────────────────────────────────────────────────────────────
 
