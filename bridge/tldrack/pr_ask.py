@@ -20,7 +20,9 @@ All of these, and only while the operator has the switch on (`features.py` `auto
 because the answer to it is a push to GitHub):
 
 - a main-thread turn of a plain session. A LEAD's workers end in PRs through their own close
-  (`lead/close.py`), and a lead edits nothing;
+  (`lead/close.py`), and a lead edits nothing. A playbook step ends as its brief says, and a later step may be the
+  one that pushes. Its session is known by its tmux stamp (`session_lineage.py`), not by what the engine holds: the
+  last step's `done` closes the run before its agent's turn ends. tmux that cannot be read puts the ask off;
 - it ended: nothing it started is still running, it is not a continuation a Stop hook asked for, and it
   is not in plan mode;
 - its last message is not a question. An agent waiting for an answer has not finished;
@@ -107,10 +109,17 @@ def work_words(view: Mapping) -> str:
 
 
 class PrAsks:
-    """Who has been asked about which branch. `view` is the worktree plugin's `pull_request_view`, or None without it."""
+    """Who has been asked about which branch. `view` is the worktree plugin's `pull_request_view`, or None without it.
+    `plain` says that a session's own process does not decide how its work ends. It is asked only about a tree that owes a PR."""
 
-    def __init__(self, view: Callable[[str], dict | None], clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        view: Callable[[str], dict | None],
+        clock: Callable[[], float] = time.monotonic,
+        plain: Callable[[str], bool] = lambda _session: True,
+    ) -> None:
         self._view = view
+        self._plain = plain
         self._clock = clock
         self._lock = threading.Lock()
         self._told: dict[str, set[tuple]] = {}
@@ -131,7 +140,7 @@ class PrAsks:
             self._opened.discard(session)
         view = self._owed(path)
         work = work_words(view) if view else ""
-        if view is None or not work or self._clock() - started > ANSWER_BUDGET_SECONDS:
+        if view is None or not work or not self._plain(session) or self._clock() - started > ANSWER_BUDGET_SECONDS:
             return None
         due = self._due(session, conversation, view)  # recorded even where the agent opened one itself: it was not asked
         return ASK.format(branch=branch_words(view.get("branch")), work=work) if due and not opened else None
@@ -139,7 +148,7 @@ class PrAsks:
     def at_prompt(self, session: str, conversation: str, path: str | None) -> str | None:
         """The same rule, ahead of the work, for a client whose `Stop` cannot be answered."""
         view = self._owed(path)
-        if view is None or not self._due(session, conversation, view):
+        if view is None or not self._plain(session) or not self._due(session, conversation, view):
             return None
         words = branch_words(view.get("branch"))
         return HINT.format(branch=words[0].lower() + words[1:])

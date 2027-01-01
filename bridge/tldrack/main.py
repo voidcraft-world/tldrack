@@ -1597,8 +1597,13 @@ def build_status_handler(
         worked = getattr(capability("worktree"), "worked_pulls", None)
         return worked(watch=watch) if callable(worked) else []
 
+    def runs_no_playbook_step(session: str) -> bool:
+        """By tmux's stamp, and False when tmux cannot be read (pr_ask.py § WHEN IT ASKS)."""
+        panes = read_tmux_sessions()
+        return panes is not None and (panes.get(session, {}).get("lineage") or {}).get("purpose") != "playbook"
+
     # Which agents have been asked to open their pull request (pr_ask.py).
-    pr_asks = pr_ask.PrAsks(pull_request_view)
+    pr_asks = pr_ask.PrAsks(pull_request_view, plain=runs_no_playbook_step)
 
     def works_in(session: str, cwd: object) -> str | None:
         """The linked worktree a session works in now, as its row says it (work_trees.py § WHAT WINS ON THE ROW)."""
