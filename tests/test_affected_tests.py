@@ -376,6 +376,17 @@ def test_a_stray_node_modules_above_a_project_skips_it(root):
     assert marker(root, "RAN").exists()
 
 
+def test_snapshot_tracks_changes_to_executable_bits(root, monkeypatch):
+    add_project(root)
+    hook = load_hook(root, monkeypatch)
+    dest = root.parent / "copy"
+    name = "ui/ok.test.js"
+    for mode in (0o755, 0o644):
+        (root / name).chmod(mode)
+        hook.sync_snapshot(dest, {})
+        assert (dest / name).stat().st_mode & 0o111 == mode & 0o111
+
+
 def test_the_copy_holds_the_bytes_it_checked(root, monkeypatch):
     add_project(root)
     hook = load_hook(root, monkeypatch)

@@ -240,11 +240,31 @@ def test_append_many_checks_every_row_and_both_caps_before_the_first_byte(data, 
     assert os.lstat(path).st_size == size, "a refused press writes nothing"
 
 
-def test_no_data_folder_is_params_unavailable(tree):
-    with pytest.raises(Refusal) as caught, review_log.writing(tree.base, SURFACE):
-        pass
+def test_first_answer_creates_a_private_folder(tree):
+    row = answer()
+    write(tree.base, row)
+    assert stat.S_IMODE((tree.base / "data").stat().st_mode) == 0o700
+    assert review_log.read_operator_log(review_log.operator_path(tree.base, SURFACE))[0] == [row]
+
+
+def test_writing_requires_an_existing_store(tree):
+    with pytest.raises(Refusal) as caught:
+        write(tree.base / "missing", answer())
     assert (caught.value.status, caught.value.code) == (503, "params_unavailable")
-    assert not (tree.base / "data").exists(), "the plugin never creates the params tree"
+
+
+def test_a_linked_data_folder_is_refused(tree):
+    (tree.base / "data").symlink_to(tree.base)
+    with pytest.raises(Refusal) as caught:
+        write(tree.base, answer())
+    assert caught.value.code == "source_refused"
+
+
+def test_a_file_in_the_way_blocks_first_write(tree):
+    (tree.base / "data").touch()
+    with pytest.raises(Refusal) as caught:
+        write(tree.base, answer())
+    assert caught.value.code == "review_unwritable"
 
 
 def test_a_wider_log_is_tightened_on_append(data):

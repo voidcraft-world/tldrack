@@ -382,7 +382,7 @@ class CanvasDesk:
         with self._lock:
             pending = list(self._queued.items())
         for key, entry in pending:
-            if now - entry.at > QUEUE_TTL_SECONDS:
+            if now - entry.at > QUEUE_TTL_SECONDS or self._current(entry.session, entry.rev)[0] != key:
                 with self._lock:
                     if self._queued.get(key) is entry:
                         del self._queued[key]

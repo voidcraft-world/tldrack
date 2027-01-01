@@ -165,7 +165,13 @@ def test_no_closing_message_never_reaches_the_model():
 
 def test_the_capped_opener_never_waits_longer_than_our_budget(monkeypatch):
     seen = {}
-    monkeypatch.setattr(ns.urllib.request, "urlopen", lambda request, timeout: seen.setdefault("t", timeout))
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+
+    def capture(opener, request, timeout):
+        assert not any(isinstance(handler, ns.urllib.request.ProxyHandler) for handler in opener.handlers)
+        seen["t"] = timeout
+
+    monkeypatch.setattr(ns.urllib.request.OpenerDirector, "open", capture)
     ns.capped_opener(25.0)("req", timeout=300.0)
     assert seen["t"] == 25.0
 

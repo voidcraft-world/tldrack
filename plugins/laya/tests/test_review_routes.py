@@ -374,12 +374,13 @@ def test_answer_413_when_the_log_is_full(plugin, labelled, monkeypatch):
     )
 
 
-def test_answer_without_a_data_folder_is_503(tree, fake_runtime):
+def test_first_answer_still_checks_the_card(tree, fake_runtime):
     plugin = LayaPlugin(context=None, runtime=fake_runtime, params_dir=lambda: tree.base)
     status, body = post(
         plugin, "/review/answer", {"surface": SURFACE, "key": "0" * 16, "answer": "agree", "reference_open": True}
     )
-    assert_refusal((status, body), 503, "params_unavailable")
+    assert_refusal((status, body), 409, "unknown_item")
+    assert (tree.base / "data").is_dir()
 
 
 # -- restart ---------------------------------------------------------------------

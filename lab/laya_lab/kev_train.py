@@ -145,7 +145,7 @@ class Recipe:
 
 RECIPES = {
     "0.8b": Recipe(batch=8, accum=1, weights_dtype="fp32", checkpointing=1, memory_gb=12.0),
-    "4b": Recipe(batch=2, accum=4, weights_dtype="bf16", checkpointing=1, memory_gb=16.5),
+    "4b": Recipe(batch=2, accum=4, weights_dtype="bf16", checkpointing=1, memory_gb=17.0),
 }
 
 

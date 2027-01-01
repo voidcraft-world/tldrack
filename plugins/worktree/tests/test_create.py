@@ -763,9 +763,17 @@ class TestExecutableBootstrapRunner:
     def test_a_timeout_names_the_hook_and_the_copy_is_still_removed(self, monkeypatch, lay):
         from worktree import create as create_mod
 
+        bounded = create_mod.run_bounded
+        copies = []
+
+        def observe(command, timeout, **options):
+            copies.append(Path(command[0]))
+            return bounded(command, timeout, **options)
+
+        monkeypatch.setattr(create_mod, "run_bounded", observe)
         monkeypatch.setattr(create_mod, "BOOTSTRAP_TIMEOUT_SECONDS", 1)
-        assert self.run(lay, bash_shebang_recorder(lay.record, tail="exec sleep 30\n")) == f"`{EXEC_LABEL}` timed out after 1s"
-        assert not Path(read_record(lay.record)["self"]).exists()
+        assert self.run(lay, "#!/bin/sh\nexec sleep 30\n") == f"`{EXEC_LABEL}` timed out after 1s"
+        assert len(copies) == 1 and not copies[0].exists()
 
     def test_a_missing_interpreter_is_named(self, lay):
         note = self.run(lay, "#!/nonexistent/interpreter -x\ntrue\n")

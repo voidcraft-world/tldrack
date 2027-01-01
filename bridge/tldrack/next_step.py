@@ -567,8 +567,10 @@ def capped_opener(cap: float) -> Callable[..., Any]:
     """`urlopen` with OUR budget: the core's Ollama adapter passes its own five-minute chat budget,
     which is right for a question and wrong for a chip."""
 
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
     def open_capped(request: urllib.request.Request, timeout: float = cap, **_: Any) -> Any:
-        return urllib.request.urlopen(request, timeout=min(timeout, cap))  # noqa: S310 — loopback only
+        return direct.open(request, timeout=min(timeout, cap))
 
     return open_capped
 

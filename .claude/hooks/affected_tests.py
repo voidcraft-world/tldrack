@@ -476,6 +476,7 @@ def copy_checked(src: Path, dst: Path, expected: str | None) -> bool:
         return False
     tmp = dst.with_name(f".{dst.name}.{os.getpid()}.tmp")
     tmp.write_bytes(data)
+    os.chmod(tmp, (tmp.stat().st_mode & 0o666) | (before.st_mode & 0o111))
     os.utime(tmp, ns=(before.st_atime_ns, before.st_mtime_ns))
     os.replace(tmp, dst)
     return True
@@ -515,7 +516,7 @@ def sync_snapshot(dest: Path, authored: dict) -> set[str]:
         content_trusted = name not in tracked or name.rsplit("/", 1)[-1] in manifests
         if not content_trusted and dst.is_file():
             have, need = dst.stat(), src.stat()
-            if (have.st_size, have.st_mtime_ns) == (need.st_size, need.st_mtime_ns):
+            if (have.st_size, have.st_mtime_ns, have.st_mode & 0o111) == (need.st_size, need.st_mtime_ns, need.st_mode & 0o111):
                 continue  # an ordinary tracked file, unchanged since the last copy
         if not copy_checked(src, dst, None if name in tracked else authored.get(name)):
             dst.unlink(missing_ok=True)  # an untracked file whose bytes are no longer the agent's

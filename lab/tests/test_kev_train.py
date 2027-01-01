@@ -571,3 +571,7 @@ def test_kevs_own_loader_reads_the_export(tmp_path):
     done = subprocess.run(argv, cwd=checkout, env=kev_server.child_env(offline=True), capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr[-500:]
     assert json.loads(done.stdout) == [[row["expected"][name] for name in sorted(row["expected"])] for row in made]
+
+
+def test_4b_recipe_leaves_the_reserve_above_the_full_fit_peak():
+    assert kev_train.RECIPES["4b"].memory_gb >= 15.0 + kev_train.MIN_FREE_MEMORY_GB

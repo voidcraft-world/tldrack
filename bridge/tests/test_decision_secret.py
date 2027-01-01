@@ -111,7 +111,15 @@ def test_the_preflight_allows_the_secret_header_on_operator_verbs_only(server):
     status, headers = allowed("/inbox/answer")
     assert status == 204 and "X-VC-Decision-Secret" in headers and "Content-Type" in headers
     assert "X-VC-Decision-Secret" in allowed("/plugin/laya/votes")[1], "a rack page on an allowed origin turns a voter on"
-    for path in ("/spawn", "/plugin/laya/kev", "/plugin/laya/votes/x"):
+    for path in ("/plugin/devices/cloud/start", "/plugin/devices/cloud/stop"):
+        assert "X-VC-Decision-Secret" in allowed(path)[1]
+    for path in (
+        "/spawn",
+        "/plugin/laya/kev",
+        "/plugin/laya/votes/x",
+        "/plugin/devices/cloud/start/x",
+        "/plugin/devices/cloud/status",
+    ):
         assert "X-VC-Decision-Secret" not in allowed(path)[1], path
 
 

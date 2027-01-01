@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from conftest import IDLE_PANE, RULE, Clock, write_canvas, write_doc
 
 from agent_canvas.delivery import QUESTION_MESSAGE_PREFIX
@@ -84,12 +86,19 @@ def test_a_second_click_replaces_the_queued_answer(canvas_root, tmux, host):
     assert tmux.typed == [("vc-1", "canvas › Ship it? → yes")]
 
 
-def test_a_queued_answer_expires(canvas_root, tmux, host):
+@pytest.mark.parametrize("change", ["expired", "new canvas", "new session"])
+def test_only_current_answers_may_leave_the_queue(canvas_root, tmux, host, change):
     desk, clock = make_desk(host, tmux)
     wire(tmux, host, state="busy")
     write_canvas(canvas_root, KEY, QUESTION)
     desk.reply("vc-1", "no", None, None)
-    clock.now += QUEUE_TTL_SECONDS + 1
+    if change == "expired":
+        clock.now += QUEUE_TTL_SECONDS + 1
+    elif change == "new canvas":
+        write_canvas(canvas_root, KEY, QUESTION.replace("Ship it?", "New question?"))
+    else:
+        tmux.keys["vc-1"] = "8-1760000001"
+        write_canvas(canvas_root, tmux.keys["vc-1"], QUESTION)
     host.rows["vc-1"]["state"] = "free"
     desk.tick()
     assert tmux.typed == [] and desk.queued_sessions() == []
