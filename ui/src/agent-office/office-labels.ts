@@ -13,6 +13,7 @@ export interface LabelAnchor extends LabelRect {
     /** Camera-space depth: smaller is nearer. */
     depth: number;
     focused: boolean;
+    floating?: boolean;
     lines: number;
     previous?: LabelPlacement;
 }
@@ -60,9 +61,12 @@ export function place_office_labels(
         );
         const natural = Math.min(1, cap);
         const radius = Math.min(40, Math.max(12, anchor.height * 1.4));
+        // A floating bot can have a second row of faces directly behind its name. Let the leader
+        // reach above that row while keeping sideways movement within the usual local radius.
+        const lift = anchor.floating ? Math.max(radius, Math.min(96, anchor.height * 3)) : radius;
         // Only nearby obstacles can constrain this name. Slide just past the blocking edge,
         // trying both sides before lifting. Penalise reversing direction as the camera drifts.
-        const bounds = padded(label_rect(anchor, cap), radius);
+        const bounds = padded(label_rect(anchor, cap), lift);
         const nearby = obstacles.filter((box) => overlap_area(box, bounds) > 0);
         const previous = anchor.previous;
         let best = Infinity;
@@ -80,7 +84,8 @@ export function place_office_labels(
                 const box = { ...base };
                 box.left = Math.max(4, Math.min(box.left, width - 4 - box.width));
                 box.top = Math.min(box.top, height - 4 - box.height);
-                while (box.top >= 4 && Math.hypot(box.left - base.left, box.top - base.top) <= radius) {
+                const reach = direction === 0 ? lift : radius;
+                while (box.top >= 4 && Math.hypot(box.left - base.left, box.top - base.top) <= reach) {
                     const blocker = nearby.find((other) => overlap_area(box, other) > 0.01);
                     if (!blocker) {
                         const dx = box.left - base.left;

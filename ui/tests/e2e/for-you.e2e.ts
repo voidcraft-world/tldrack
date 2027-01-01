@@ -37,7 +37,9 @@ test('FOR YOU pools two sessions, opens a task where it was asked and keeps tick
     const printed = await terminal_ready(page, 'build');
     await type_in_terminal(page, printed, "echo '  - [ ] Pull main in the main checkout'");
     await terminal_holds(printed, 'Pull main in the main checkout', 2);
-    await card.getByRole('button', { name: /review/ }).click();
+    // A session's label may have been replaced by its auto-name since the task was filed.
+    const review = card.locator('.group').filter({ has: page.getByRole('button', { name: 'Check the new login flow', exact: true }) });
+    await review.locator('button.session').click();
     await terminal_ready(page, 'review');
     // A press on the task opens its session and marks the request there: the printed line, which
     // the text opens, and not the command above it.
@@ -63,7 +65,7 @@ test('FOR YOU pools two sessions, opens a task where it was asked and keeps tick
 
     await close_session('review');
     await card.getByText('2 open').waitFor({ timeout: UI_TIMEOUT_MS });
-    assert.equal(await card.getByText('Check the new login flow').count(), 0);
+    await eventually('the closed session leaves the task list', async () => await card.getByText('Check the new login flow').count() === 0);
     await spawn_shell('review');
     await page.getByRole('button', { name: /CLOSED 1/ }).click({ timeout: UI_TIMEOUT_MS });
     await page.getByRole('button', { name: /^Reopen review / }).click({ timeout: UI_TIMEOUT_MS });

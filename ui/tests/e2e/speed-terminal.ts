@@ -281,12 +281,13 @@ export class StandIns {
     }
 
     /** Forget what the stand-in of `session` read, so that its next answer is of the next keys. A session that is none is left alone. */
-    async clear(session: string): Promise<void> {
+    async clear(session: string): Promise<string> {
         const pane = this.pane(session);
         const count = this.log(pane).length;
-        if (!count) return;
+        if (!count) return pane;
         this.send(session, 'C-u');
         await until(`${session} forgot its keys`, () => this.log(pane).slice(count).some(({ kind }) => kind === 'cleared'), 5_000);
+        return pane;
     }
 
     /** Each one that starts from now on waits this long before it takes its terminal. */
@@ -395,7 +396,9 @@ export interface Press {
 
 /** Press, type from then on, and say when the right terminal was painted and when its process read the first key. */
 export async function open_terminal({ page, heard, stand_ins, path, button, session, known = [], letters, limit_ms, key_ms = KEY_MS }: Press): Promise<Opened> {
-    if (session) await stand_ins.clear(session);
+    // A switch targets the exact tmux pane cleared before the press. Looking it up again after the
+    // measurement can lose its identity on a failed tmux read and count all its keys as misdirected.
+    const cleared = session ? await stand_ins.clear(session) : null;
     await button.click({ trial: true, timeout: 15_000 });
     await button.hover({ timeout: 15_000 });
     const before = new Map([...stand_ins.logs()].map(([pane, lines]) => [pane, lines.length]));
@@ -427,7 +430,7 @@ export async function open_terminal({ page, heard, stand_ins, path, button, sess
     const target = session ?? aims.map(({ src }) => arg_of(src)).find((name) => name !== null && !known.includes(name)) ?? null;
     let pane = '';
     try {
-        pane = target ? stand_ins.pane(target) : '';
+        pane = cleared ?? (target ? stand_ins.pane(target) : '');
     } catch { /* it is not there: said below */ }
     const fresh = new Map([...stand_ins.logs()].map(([name, lines]) => [name, lines.slice(before.get(name) ?? 0)]));
     const read_by = (name: string): Read[] => (fresh.get(name) ?? []).filter(({ kind }) => kind === 'read').map(({ letters: came, at }) => ({ letters: came!, at }));
