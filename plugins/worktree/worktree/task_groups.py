@@ -228,16 +228,20 @@ def first_publication_failed(worker: dict) -> bool:
     return bool(worker.get("error")) and not worker.get("pr_url") and not worker.get("withdrawn")
 
 
+def member_of(group: dict, branch: object) -> dict:
+    worker = next((w for w in group["workers"] if w["branch"] == branch), None)
+    if worker is None:
+        raise ValueError("branch is not a member of this group")
+    return worker
+
+
 def withdraw(group: dict, branch: object) -> None:
     """The caller gave this worker's work up (a LEAD step that was abandoned): nothing of it is published from now on.
     The group cannot tell by itself, since a worker that was given up looks like one whose publication failed or is
     paused. It is final. In a batch the others' release waits for every member, so one cannot be taken out of it."""
     if release_of(group) != "each":
         raise TaskGroupConflict("this task group publishes its workers together; none can be withdrawn")
-    worker = next((w for w in group["workers"] if w["branch"] == branch), None)
-    if worker is None:
-        raise ValueError("branch is not a member of this group")
-    worker["withdrawn"] = True
+    member_of(group, branch)["withdrawn"] = True
 
 
 def new_group(body: dict, parent: dict) -> dict:
@@ -548,9 +552,7 @@ class TaskGroups:
                     raise ValueError(f"ready requires a nonempty PR {field} (max {limit})")
 
         def update(group):
-            worker = next((w for w in group["workers"] if w["branch"] == body.get("branch")), None)
-            if worker is None:
-                raise ValueError("branch is not a member of this group")
+            worker = member_of(group, body.get("branch"))
             if (worker["pr_status"] == "opening" or delivered(worker)) and not outruns_landing(group, worker, body):
                 raise ValueError("publication is already claimed; worker report is frozen")
             if worker.get("landing"):
