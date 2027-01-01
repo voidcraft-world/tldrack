@@ -96,7 +96,7 @@ from tldrack.memory_cli import FINDING_CUE, memory as memory_group
 from tldrack.playbook_cli import playbook as playbook_group
 from tldrack.settings_cli import settings as settings_group
 from tldrack.session_tell import FOLDER as TELLS_FOLDER
-from tldrack.session_tell import TELL_BODY_MAX_BYTES, SessionTells, TellRack, TellRefused
+from tldrack.session_tell import TELL_BODY_MAX_BYTES, TELL_CUE, SessionTells, TellRack, TellRefused
 from tldrack.tell_cli import tell as tell_command
 from tldrack.turn_cli import turn as turn_group
 from tldrack.turn_witness import NoTurn, RunningTurn, TurnWitness
@@ -1581,6 +1581,8 @@ def build_status_handler(
     signals = SignalQueue(rack_metrics, records.get if records is not None else (lambda _: None), worker=signal_worker)
     # Who has heard where a finding goes (`_handle_hook`, `finding_context`).
     finding_cues = OncePerConversation()
+    # Who has heard of `tldrack tell` (`_handle_hook`, `tell_context`).
+    tell_cues = OncePerConversation()
     # Busy rows that are circling or silent (stuck.py). Evaluated at snapshot time.
     stuck = StuckDetector(on_flagged=lambda session, kind: signals.put("stuck_flagged", session, kind))
     # When each row's newest verdict landed (wall s): the digest's "done since the last one".
@@ -1731,6 +1733,7 @@ def build_status_handler(
             loops.forget(session)
         stuck.forget(session)
         finding_cues.forget(session)
+        tell_cues.forget(session)
         pr_asks.forget(session)
         if auto_reviews is not None:
             auto_reviews.forget(session)
@@ -4674,6 +4677,7 @@ def build_status_handler(
                 loops.rename(old, new)
             stuck.rename(old, new)
             finding_cues.rename(old, new)
+            tell_cues.rename(old, new)
             pr_asks.rename(old, new)
             stamp = clean_lineage((panes.get(old) or {}).get("lineage"))
             if auto_reviews is not None:
@@ -7020,7 +7024,10 @@ def build_status_handler(
                 operator_tasks.forget_hint(session)
             if event in ("SessionStart", "SessionEnd"):  # a compaction starts one too, and drops what was said
                 finding_cues.forget(session)
+                tell_cues.forget(session)
                 pr_asks.forget(session)
+            if event == "SessionStart" and session_tells is not None:
+                session_tells.look()  # here, so that no prompt waits for it
             if event == "UserPromptSubmit":
                 if missions is not None:
                     hook_contexts.append(missions.context_for_prompt(session, answerable=answerable))
@@ -7057,6 +7064,20 @@ def build_status_handler(
                     else None
                 )
                 hook_contexts.append(finding_context)
+                # That a session can message another: session_tell.py § WHO HEARS OF THE COMMAND. The same conditions.
+                tell_context = (
+                    TELL_CUE
+                    if session_tells is not None
+                    and switches.on(SESSION_TELL)
+                    and pane_resolved
+                    and conversation
+                    and not antigravity
+                    and not is_subagent_hook(payload)
+                    and session_tells.may_send(session)
+                    and tell_cues.due(session, conversation)
+                    else None
+                )
+                hook_contexts.append(tell_context)
                 # Codex's Stop cannot be answered, so it hears the rule here (pr_ask.py § THE MOMENT IS THE STOP).
                 if may_ask_pr and profiles is not None and profiles.profile_for_path(transcript_path, kind="codex") is not None:
                     hook_contexts.append(pr_asks.at_prompt(session, conversation, works_in(session, payload.get("cwd"))))
