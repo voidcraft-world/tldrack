@@ -1,6 +1,7 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import fixture from '../../../schemas/tests/fixtures/map-cases.json';
+import { map_goals_reply_schema, map_revise_goal_request_schema } from '@tldrack/schemas/map-goals.ts';
 import GoalMatrix from '../../src/project-map/GoalMatrix.vue';
 
 const reply_of = (note: string) => fixture.exchange.find((step) => step.note === note)!.reply as any;
@@ -180,4 +181,44 @@ test('a map that is switched off takes the page away, and any other failure can 
     await view.get('[role=alert] button').trigger('click');
     await flushPromises();
     expect(view.emitted('failed')).toHaveLength(1);
+});
+
+test('the roadmap withholds evidence for a different revision and keeps the links on a retried edit', async () => {
+    const { default: RoadmapPanel } = await import('../../src/project-map/RoadmapPanel.vue');
+    const { default: goals } = await import('../../../schemas/tests/fixtures/map-goals.json');
+    const page = map_goals_reply_schema.parse(goals.exchange.find((step) => step.note === 'All of it now')!.reply);
+    const goal = page.goals[0];
+    const later = { ...cases, goal: goal.id, goals: [{ ...cases.goals[0], id: goal.id, rev: goal.rev + 1 }] };
+    const edits: unknown[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+        if (String(url).endsWith('/features')) return Response.json({ features: [{ key: 'project_map', on: true }] });
+        if (!init?.body) return Response.json({ secret: 'a'.repeat(32) });
+        const request = JSON.parse(String(init.body));
+        if (request.op === 'goals') return Response.json(page);
+        if (request.op === 'cases_at') return Response.json(later);
+        if (request.op === 'revise_goal') {
+            edits.push(map_revise_goal_request_schema.parse(request));
+            throw new Error('lost answer');
+        }
+        return Response.json({ project: page.project, rev: page.rev, read_at: goal.at, notices: [], more: 0, unavailable: 0 });
+    });
+    const view = mount(RoadmapPanel, { props: { project, selected: goal.id, known_at: null, feature: goal.features[0] } });
+    await flushPromises();
+    expect(view.text()).toContain('Goal changed elsewhere');
+    expect(view.find('[role=grid]').exists()).toBe(false);
+    await view.get('.intent button').trigger('click');
+    await view.get('form select').setValue('parked');
+    await view.findAll('form textarea')[1].setValue('Waiting for wind');
+    await view.get('form').trigger('submit');
+    await flushPromises();
+    expect(view.text()).toContain('Save unconfirmed');
+    await view.get('form').trigger('submit');
+    await flushPromises();
+    expect(edits).toHaveLength(2);
+    expect(edits[0]).toEqual(edits[1]);
+    expect(edits[0]).toMatchObject({
+        project, goal: goal.id, if_rev: goal.rev, state: 'parked', reason: 'Waiting for wind',
+        says: { cases: goal.cases, exclusions: goal.exclusions, decisions: goal.decisions, plans: goal.plans, features: goal.features },
+    });
+    view.unmount();
 });

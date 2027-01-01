@@ -6,6 +6,7 @@ import { MAP_RECORD_ID_RE } from '@tldrack/schemas/project-map-ids.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { use_section_switches } from '../findings-page/section-switches.ts';
 import { is_local_access_blocked, on_local_access_change } from '../engine/terminal/local-network-gate.ts';
+import { SHOW_GOAL } from './selection.ts';
 import { SPACE_LINK } from './space-link.ts';
 import type { MapCell } from './address.ts';
 import { MapFailure } from './client.ts';
@@ -34,6 +35,7 @@ const windows = ['prior', 'current'] as const;
 const labels = { both: 'Both periods', prior: 'Prior', current: 'Current', depth: 'Depth' };
 const page = shallowRef<MapDirectionReply>();
 const history = shallowRef<MapFeatureHistoryReply>();
+const show_goal = inject(SHOW_GOAL, null);
 const link = inject(SPACE_LINK, null);
 if (link) {
     watch([page, history], () => (link.grid.value = { page: page.value, history: history.value }), { immediate: true });
@@ -402,6 +404,7 @@ const strips = computed(() => {
                             <td colspan="4">
                                 <div class="direction-bar">
                                     <b>{{ row.name }} · {{ history ? 'All history' : labels[selected.column] }}</b>
+                                    <button v-if="row.id && show_goal" @click="show_goal">Compare goals · {{ row.name }}</button>
                                     <button @click="emit('feature', row.id)">Open timeline · {{ row.name }}</button>
                                     <button v-if="!history || history.next_after" :disabled="reading" @click="load_history">
                                         {{ reading ? 'Reading…' : history ? 'Load older entries' : 'Include earlier and excluded work' }}

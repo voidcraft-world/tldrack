@@ -1,18 +1,24 @@
 <script setup lang="ts">
 /** The cases of a goal by what shows each. Nothing is read until somebody opens it. What a case comes to: owned by
  * bridge/tldrack/project_map/coverage.py — see the note there. */
-import { computed, nextTick, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { MAP_CASE_GROUPS, type MapCaseGroup, type MapCasesReply } from '@tldrack/schemas/map-cases.ts';
 import CaseEvidence from './CaseEvidence.vue';
 import { cell_label, coverage_words, grid_move, GROUP_WORDS, is_map_lost, read_cases, STATE_WORDS, tally_words } from './case-client.ts';
 
-const props = defineProps<{ project: string; known_at: number | null }>();
-const emit = defineEmits<{ select: [id: string]; inspect: [source: string, event: MouseEvent]; failed: [error: unknown] }>();
+const props = defineProps<{ project: string; known_at: number | null; fixed?: { id: string; rev: number } }>();
+const emit = defineEmits<{
+    stale: [];
+    changed: [];
+    select: [id: string];
+    inspect: [source: string, event: MouseEvent];
+    failed: [error: unknown];
+}>();
 
-const open = ref(false);
+const open = ref(!!props.fixed);
 const page = shallowRef<MapCasesReply>();
 const state = ref<'reading' | 'ready' | 'failed'>('reading');
-const goal_id = ref<string | null>(null);
+const goal_id = ref<string | null>(props.fixed?.id ?? null);
 const focused = ref<[number, number]>([0, 0]);
 const opened = ref<{ case: string; group: MapCaseGroup }>();
 const table = ref<HTMLElement>();
@@ -36,6 +42,11 @@ async function read() {
     try {
         const reply = await read_cases(props.project, goal_id.value, props.known_at, signal);
         if (signal.aborted) return;
+        if (props.fixed && reply.goals.find((item) => item.id === reply.goal)?.rev !== props.fixed.rev) {
+            page.value = undefined;
+            state.value = 'failed';
+            return emit('stale');
+        }
         page.value = reply;
         goal_id.value = reply.goal;
         focused.value = [Math.min(focused.value[0], Math.max(reply.cases.length - 1, 0)), focused.value[1]];
@@ -85,16 +96,19 @@ watch(
     () => props.known_at,
     () => {
         opened.value = page.value = undefined;
-        goal_id.value = null;
+        goal_id.value = props.fixed?.id ?? null;
         if (open.value) void read();
     }
 );
+onMounted(() => {
+    if (props.fixed) void read();
+});
 onUnmounted(() => pending?.abort());
 </script>
 
 <template>
     <section aria-label="Goal cases">
-        <button :aria-expanded="open" aria-controls="map-goal-cases" @click="toggle">
+        <button v-if="!fixed" :aria-expanded="open" aria-controls="map-goal-cases" @click="toggle">
             {{ open ? '▾' : '▸' }} GOAL CASES · reveals what shows each
         </button>
         <div v-if="open" id="map-goal-cases" class="matrix">
@@ -109,7 +123,7 @@ onUnmounted(() => pending?.abort());
                     }}
                 </p>
                 <template v-else>
-                    <div class="controls">
+                    <div v-if="!fixed" class="controls">
                         <label>
                             Goal
                             <select :value="goal.id" @change="choose">
@@ -160,7 +174,7 @@ onUnmounted(() => pending?.abort());
                                         :aria-pressed="opened?.case === row.id && opened.group === group"
                                         @focus="focused = [y, x]"
                                         @keydown="move($event, [y, x])"
-                                        @keydown.esc="close"
+                                        @keydown.esc.stop="close"
                                         @click="opened = { case: row.id, group }"
                                     >
                                         <span class="column">{{ GROUP_WORDS[group] }}</span> {{ row.counts[group] }}
@@ -176,7 +190,10 @@ onUnmounted(() => pending?.abort());
                         :known_at="known_at"
                         :group="opened.group"
                         @close="close"
-                        @changed="read"
+                        @changed="
+                            read();
+                            emit('changed');
+                        "
                         @select="emit('select', $event)"
                         @inspect="(source, event) => emit('inspect', source, event)"
                         @failed="emit('failed', $event)"

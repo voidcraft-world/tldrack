@@ -1,4 +1,4 @@
-import { computed, shallowRef } from 'vue';
+import { computed, shallowRef, type InjectionKey } from 'vue';
 import {
     MAP_PAGE_MAX,
     MAP_REPLY_MAX,
@@ -29,7 +29,10 @@ export interface MapView {
 }
 
 export type TimelinePoint = Pick<TimelineRequest, 'feature' | 'cutoff' | 'ref' | 'file'> & { known_only: boolean; citation?: string };
+export const SHOW_GOAL: InjectionKey<(event: MouseEvent) => void> = Symbol('show-goal');
+
 interface Panels {
+    goal?: string | null;
     scene?: SceneSelection;
     cell?: MapCell;
     links?: boolean;
@@ -43,6 +46,7 @@ export function map_navigation(address: () => MapAddress, stack: Pick<History, '
     const cell = computed(() => panels.value.cell);
     const timeline = computed(() => panels.value.point);
     const scene = computed(() => panels.value.scene);
+    const goal = computed(() => panels.value.goal);
     const inspecting = computed(() => !!panels.value.links);
 
     function reset() {
@@ -57,6 +61,7 @@ export function map_navigation(address: () => MapAddress, stack: Pick<History, '
         const next = !ref && known_at === null ? saved.cell : undefined;
         const old = cell.value;
         panels.value = {
+            goal: saved.goal,
             scene: saved.scene,
             cell: next && old && next.id === old.id && next.column === old.column && next.days === old.days ? old : next,
             links: !!ref && known_at === null && saved.links === true,
@@ -115,6 +120,10 @@ export function map_navigation(address: () => MapAddress, stack: Pick<History, '
     function select_decision(ref: string, file: string | null, citation?: string) {
         if (timeline.value) write({ ...panels.value, scene: undefined, point: { ...timeline.value, ref, file, citation } });
     }
+    // Opening keeps the cell or dated timeline under it. Choosing another goal stays one Back away.
+    function show_goal(id: string | null = null) {
+        write({ ...panels.value, goal: id }, goal.value !== undefined);
+    }
     function inspect_link() {
         if (inspecting.value) stack.back();
         else write({ links: true });
@@ -122,6 +131,8 @@ export function map_navigation(address: () => MapAddress, stack: Pick<History, '
     return {
         cell,
         timeline,
+        goal,
+        show_goal,
         inspecting,
         scene,
         pick_scene,

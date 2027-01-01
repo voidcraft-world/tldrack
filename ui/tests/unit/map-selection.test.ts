@@ -173,6 +173,17 @@ test('one project history restores the exact cell, cutoff, decision and links, n
     nav.select_cell(cell);
     nav.select_feature(cell.id);
     nav.scrub({ feature: null, cutoff: 42, known_only: true });
+    nav.show_goal();
+    nav.show_goal('goal-000000000001');
+    nav.show_goal('goal-000000000002');
+    nav.reset();
+    nav.restore();
+    assert.equal(nav.goal.value, 'goal-000000000002');
+    stack.back();
+    nav.restore();
+    assert.equal(nav.goal.value, undefined);
+    assert.equal(nav.timeline.value?.cutoff, 42);
+    assert.deepEqual(nav.cell.value, cell);
     nav.select_decision(report.id, null);
     nav.select_decision(report.id, null, source.id);
     assert.equal(nav.timeline.value?.citation, source.id);
@@ -190,7 +201,11 @@ test('one project history restores the exact cell, cutoff, decision and links, n
     ]) {
         address = restricted;
         nav.restore();
-        if (address.reading || address.pilot) nav.select_feature(null);
+        if (address.reading || address.pilot) {
+            nav.select_feature(null);
+            nav.show_goal();
+            assert.equal(nav.goal.value, undefined);
+        }
         assert.equal(nav.timeline.value, undefined);
         assert.equal(nav.cell.value, undefined);
     }
