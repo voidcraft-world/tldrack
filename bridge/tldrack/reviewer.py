@@ -32,7 +32,7 @@ from typing import Any
 
 from tldrack.claude_cli import CALL_TIMEOUT_SECONDS, MAX_TURN_BUDGET_USD, MODEL_ALIASES, PlanLedger
 from tldrack.findings import compact_json, utf8_bytes
-from tldrack.review_plan import FiveHourLimit, Usage, nothing_said
+from tldrack.review_plan import REVIEW_STOPS, FiveHourLimit, Usage, nothing_said
 from tldrack.review_sandbox import Isolation, Room, Seatbelt, canary_holds
 from tldrack.review_wire import (
     REVIEW_CONCERNS_MAX,
@@ -108,7 +108,7 @@ class ReviewSetup:
     """What this bridge reviews with. `client` is the CLI as it was found, a link or not. `on` is the operator's switch,
     asked and never remembered. `login_refused`: there is a login file, and it is not one to use. `plans` and `usage` are
     the two readings of how full the login's plan is, and `five_hour_limit` what its profile says of it (`review_plan.py`).
-    The last three are what a test replaces."""
+    `stops` is how full it may be: lower for a review that can wait. The last three are what a test replaces."""
 
     client: str | None
     on: Callable[[], bool] = lambda: False
@@ -117,6 +117,7 @@ class ReviewSetup:
     plans: PlanLedger = field(default_factory=PlanLedger)
     usage: Usage = lambda _account: None
     five_hour_limit: FiveHourLimit = nothing_said
+    stops: Mapping[str, float] = field(default_factory=lambda: REVIEW_STOPS)
     limits: ReviewLimits = field(default_factory=ReviewLimits)
     isolation: Isolation = field(default_factory=Seatbelt)
     canary: Callable[[Isolation], bool] = canary_holds
@@ -163,6 +164,7 @@ def call_setup(setup: ReviewSetup) -> CallSetup:
         plans=setup.plans,
         usage=setup.usage,
         five_hour_limit=setup.five_hour_limit,
+        stops=setup.stops,
         isolation=setup.isolation,
         canary=setup.canary,
         clock=setup.clock,
@@ -300,7 +302,8 @@ def run_review(
 ) -> ReviewRun:
     """One attempt, start to end, on the calling thread. Every failure is an Incomplete with its reason.
 
-    `model` is the operator's pick, one of the client's aliases; the audited session's own model has no part in it.
+    `model` is the operator's pick, or DEFAULT_REVIEW_MODEL for an automatic one, as an alias of the client; the audited
+    session's own model has no part in it.
     `session_id` is a UUID the caller minted, so a hook that carries it can be told from a session's. `on_sending` is
     called once, just before the client is started with the evidence: what it raises is the caller's own, and then nothing
     is sent. Set `cancel` from another thread to end the attempt; the client is gone when this returns."""

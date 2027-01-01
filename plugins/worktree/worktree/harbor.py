@@ -120,6 +120,8 @@ def _index_row(_branch: str, row: dict) -> dict | None:
         "draft": row.get("draft") is True,
         "merged_at": row.get("merged_at") if isinstance(row.get("merged_at"), str) else None,
         "updated_at": row.get("updated_at") if isinstance(row.get("updated_at"), str) else "",
+        # Absent from an older file too: `worked_pulls` then names no such PR until the next list.
+        "created_at": row.get("created_at") if isinstance(row.get("created_at"), str) else None,
         # Absent from an index written before the field existed: `landed` then
         # refuses every PR-only verdict until the next FETCH rewrites it.
         "head_oid": row.get("head_oid") if is_full_oid(row.get("head_oid")) else None,
@@ -141,7 +143,7 @@ def parse_index_file(text: str) -> tuple[float | None, str | None, bool, dict[st
 
 class PrIndexStore(BranchRowStore):
     """Thread-safe `{headRefName: {number, state, url, draft, merged_at,
-    updated_at, head_oid, base_ref}}` plus when it was fetched and why it last could not be.
+    updated_at, created_at, head_oid, base_ref}}` plus when it was fetched and why it last could not be.
 
     `replace` is the only way rows change here — the index is a snapshot of one
     `gh pr list`, never edited a row at a time, so the base's per-row `drop`

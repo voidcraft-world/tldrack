@@ -47,11 +47,19 @@ async function shows(section: Locator, text: string | RegExp): Promise<void> {
     await section.getByText(text).first().waitFor({ timeout: UI_TIMEOUT_MS });
 }
 
+/** Open a fold of the open problem, which the next one that is read keeps open. */
+async function unfold(section: Locator, name: string): Promise<void> {
+    const shut = section.locator(`.pane [data-fold="${name}"]:not([open]) > summary`);
+    if (await shut.count()) await press(shut);
+}
+
 /** Read the bug `text` names, from the list of every state. */
 async function read_bug(section: Locator, text: string): Promise<void> {
-    await press(section.locator('[data-view="all"]'));
+    await press(section.locator('[data-act="more"]'));
+    await press(section.locator('.more__items [data-view="all"]'));
     await press(section.locator('.problems__open', { hasText: text }));
-    await shows(section.locator('.pane__what'), text);
+    await shows(section.locator('.pane__title'), text);
+    await unfold(section, 'where');
     await shows(section.locator('.pane'), `in ${SESSION}, 4 of 4 done`); // its session's work is read with it
 }
 
@@ -62,6 +70,7 @@ async function decide(section: Locator, decision: string, reason: string): Promi
 
 /** The bug on screen has exactly this history, newest first: `Open → Resolved · operator · <the reason>`. */
 async function has_history(section: Locator, expected: string[]): Promise<void> {
+    await unfold(section, 'history');
     let seen: string[] = [];
     await eventually(
         'the whole history',
@@ -129,7 +138,7 @@ describe('two bugs outlive the work they were seen beside', () => {
         rack = await open_rack();
         desk = await open_from_count(await waiting_count(rack, 'open', '2 problems to review'));
         const section = desk.locator('.problems');
-        await shows(section, 'WAITING · 2');
+        await section.locator('[data-view="waiting"]', { hasText: /WAITING\s*2$/ }).waitFor({ timeout: UI_TIMEOUT_MS });
         for (const bug of [LABEL_BUG, CLOCK_BUG]) {
             await read_bug(section, bug);
             await shows(section, `${SESSION} (closed)`);
@@ -145,7 +154,7 @@ describe('two bugs outlive the work they were seen beside', () => {
         await close_session(SESSION);
         assert.deepEqual(await held(), { findings: [], next_before: null, progress: null });
         await read_bug(desk.locator('.problems'), LABEL_BUG);
-        await shows(desk.locator('.problems'), 'ALL · 2');
+        await desk.locator('[data-view-now="all"]', { hasText: /ALL\s*2/ }).waitFor({ timeout: UI_TIMEOUT_MS });
         assert.deepEqual(watch(rack).problems(), []);
         await rack.close();
     });
@@ -194,7 +203,7 @@ describe('two bugs outlive the work they were seen beside', () => {
         await waiting_count(rack, 'open', '1 problem to review');
         desk = await findings_page();
         const section = desk.locator('.problems');
-        await shows(section, 'WAITING · 1');
+        await section.locator('[data-view="waiting"]', { hasText: /WAITING\s*1$/ }).waitFor({ timeout: UI_TIMEOUT_MS });
         await read_bug(section, LABEL_BUG);
         await shows(section.locator('.pane'), 'Done · 1 report');
         await has_history(section, ['Open → Resolved · operator · The rename keeps it now', `Reported · agent ${SESSION}`]);

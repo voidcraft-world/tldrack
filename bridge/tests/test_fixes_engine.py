@@ -11,20 +11,24 @@ import threading
 from pathlib import Path
 
 import pytest
-from test_fixes_store import BOX, PULL, moves, problems, queued, refusal, store_at
+from test_findings import agent, report
+from test_fixes_store import BOX, PULL, lineage_of, moves, problems, queued, refusal, store_at
 from test_playbook_engine import Killed, bridge  # noqa: F401 — a fixture
 from test_shared_memory import Clock
 
 from tldrack import session_engine
 from tldrack.features import SHARED_MEMORY
+from tldrack.findings import FindingDecision, FindingLink, FindingObserver, FindingProducer, FindingStore, read_request
 from tldrack.fixes import worktrees as fix_worktrees
 from tldrack.fixes.engine import FIRST_LINE, RETRY_SECONDS, FixEngine, Rack, wire_job
+from tldrack.fixes.landed import CLOSED, ELSEWHERE, LANDED, LAST_PAUSE, OPEN, Answer, unknown
 from tldrack.fixes.store import Asked, FixStore, StoredJob
 from tldrack.fixes.worktrees import Start, Worktrees, session_name
 from tldrack.lead.subscription import SubscriptionGate
 from tldrack.origin_tip import fetched_tip
 from tldrack.pane_typist import FIRST_BRIEF_KIND, RACK_TAGS
 from tldrack.profiles import ProfileRegistry
+from tldrack.rack_db import RackDb
 from tldrack.session_engine import START_GRACE_SECONDS, LiveSession
 
 
@@ -44,6 +48,8 @@ class World:
         self.kill_at: str | None = None
         self.before_start = lambda: None
         self.before_close = lambda: None
+        self.github: dict[str, Answer] = {}
+        self.looked: list[list[str]] = []
         self.asked, self.closed, self.logged, self.bridges, self.changed = [], [], [], 0, 0
         self.bridge()
 
@@ -61,6 +67,7 @@ class World:
             tell=self.tell,
             untell=self.untell,
             close=self.close,
+            pulls=self.became,
             on=lambda: self.on,
             changed=self.note_change,
             log=self.logged.append,
@@ -73,6 +80,10 @@ class World:
     def sessions(self) -> dict[str, LiveSession] | None:
         self.asked.append("tmux")
         return dict(self.live) if self.readable else None
+
+    def became(self, links) -> dict[str, Answer]:
+        self.looked.append(sorted(links))
+        return {link: self.github[link] for link in links}
 
     def account(self) -> str | None:
         self.asked.append("account")
@@ -395,6 +406,470 @@ def test_a_start_that_is_refused_gives_the_job_back_in_its_place(world, held, ot
     assert [start.job for start in world.starts] == [second][:others]
     world.advance(RETRY_SECONDS)
     assert {start.job for start in world.starts} == {first, second}
+
+
+# ── A problem that is only in a pull request ────────────────────────────────────────────────────────────────────
+
+ITS_PULL, OTHER_PULL = (f"https://github.com/sample-org/recipe-box/pull/{number}" for number in (690, 691))
+
+
+def reviewer(pull: str | None = ITS_PULL, audit: str = "audit-000000000690") -> FindingProducer:
+    observer, turn = FindingObserver("reviewer", audit, "Reviewer (opus)"), pull and f"pr-{pull.rpartition('/')[2]}"
+    return FindingProducer(observer, lineage_of(0xB), "rs-dev-b", turn=turn, revision="c" * 40, pull=pull)
+
+
+def fix_of(world: World, *reporters: FindingProducer, press: str = "press-000009") -> tuple[str, str]:
+    """FIX on one problem that each of these reported. The finding and the job."""
+    store = FindingStore(RackDb(world.path), clock=world.clock)
+    found = store.capture(report(f"{press}.first"), reporters[0]).id
+    for number, again in enumerate(reporters[1:]):
+        store.capture(report(f"{press}.again-{number}", repeats=found), again)
+    (one,) = world.store.start(press, [Asked(found, len(reporters), BOX)], [BOX]).subjects
+    assert one.job is not None
+    return found, one.job["id"]
+
+
+def looks(world: World, seconds: float = 0) -> None:
+    """A pass of each thread: the engine says which pull requests it waits for, GitHub is asked, and the engine reads that."""
+    world.advance(seconds)
+    world.engine.pulls.advance()
+    world.engine.advance()
+
+
+def held(world: World, job: str) -> tuple[str, str | None]:
+    return world.job(job)["state"], world.job(job)["held"]
+
+
+def test_a_job_waits_while_its_pull_request_is_open_and_starts_once_that_landed(world):
+    world.github = {ITS_PULL: OPEN}
+    _found, job = fix_of(world, reviewer())
+    others = queued(world.store, world.path, 2)
+    world.advance()
+    assert (
+        held(world, job) == ("queued", "pull_unknown") and [start.job for start in world.starts] == others
+    )  # the older one holds up none
+    looks(world)
+    assert held(world, job) == ("queued", "pull_open")
+    world.github[ITS_PULL] = LANDED
+    looks(world, LAST_PAUSE)
+    assert [start.job for start in world.starts] == [*others, job] and world.starts[-1].repository == BOX
+    looks(world, LAST_PAUSE)
+    assert world.job(job)["state"] == "working" and len(world.looked) == 2  # nothing waits for it any more
+
+
+def test_a_job_whose_pull_request_was_closed_never_starts_until_that_is_opened_again_and_lands(world):
+    world.github = {ITS_PULL: CLOSED}
+    _found, job = fix_of(world, reviewer())
+    for _ in range(5):
+        looks(world, LAST_PAUSE)
+    assert held(world, job) == ("queued", "pull_closed") and world.starts == []
+    for now, said in ((OPEN, "pull_open"), (LANDED, None)):
+        world.github[ITS_PULL] = now
+        looks(world, LAST_PAUSE)
+        assert world.job(job)["held"] == said
+    assert len(world.starts) == 1
+
+
+def test_it_says_what_it_waits_for_also_when_it_is_nobodys_turn_and_no_account_is_there(world):
+    world.store.set_limit(1)
+    busy, behind = queued(world.store, world.path, 2)
+    world.advance()
+    world.github, world.profile = {ITS_PULL: OPEN}, None
+    _found, job = fix_of(world, reviewer())
+    looks(world)
+    assert held(world, job) == ("queued", "pull_open") and held(world, behind) == ("queued", None)
+    world.closes_by_hand(busy)
+    looks(world)
+    assert held(world, job) == ("queued", "pull_open") and held(world, behind) == ("queued", "no_account")
+
+
+@pytest.mark.parametrize("decision", ["dismiss", "resolve", "defer"])
+def test_a_problem_that_was_decided_while_its_job_waited_gets_no_session(world, decision):
+    world.github = {ITS_PULL: OPEN}
+    found, job = fix_of(world, reviewer())
+    looks(world)
+    FindingStore(RackDb(world.path)).decide_problem(FindingDecision(decision, found, 1, reason="It is on purpose"))
+    changed = world.changed
+    looks(world)
+    assert world.job(job)["state"] == "stopped"
+    assert world.changed == changed + 1  # the open pages are told
+    world.github[ITS_PULL] = LANDED
+    looks(world, LAST_PAUSE)
+    assert world.starts == [] and len(world.looked) == 1
+
+
+@pytest.mark.parametrize("fails", ["the plugin says so", "the bridge was killed"])
+def test_later_while_a_session_is_made_that_never_comes_starts_no_second_one(world, fails):
+    world.at_once = False
+    found, job = fix_of(world, agent(lineage_of(0xA), "rs-dev-a"))
+    world.advance()
+    world.clock.now += 1
+    FindingStore(RackDb(world.path), clock=world.clock).transition(FindingDecision("defer", found, 1, reason="Later"))
+    assert world.store.decided(found) == 0 and world.job(job)["state"] == "starting"  # one that has started is left to STOP
+    if fails == "the plugin says so":
+        world.being_made[job] = "error"
+    else:
+        world.bridge()
+        world.advance()
+    world.advance(START_GRACE_SECONDS)
+    assert held(world, job) == ("stopped", None) and world.lines == []
+    world.advance(RETRY_SECONDS)
+    world.advance(RETRY_SECONDS)
+    assert len(world.starts) == 1
+
+
+@pytest.mark.parametrize(
+    "reporters",
+    [
+        [reviewer(), agent(lineage_of(0xA), "rs-dev-a")],
+        [agent(lineage_of(0xA), "rs-dev-a"), reviewer()],
+        [reviewer(None)],
+        [reviewer(), reviewer(None, "audit-000000000691")],
+    ],
+    ids=["an agent saw it too", "an agent saw it first", "a reviewer of a session's work", "both kinds of a review"],
+)
+def test_a_problem_that_was_seen_anywhere_else_waits_for_nothing(world, reporters):
+    _found, job = fix_of(world, *reporters)
+    looks(world)
+    assert [start.job for start in world.starts] == [job] and world.looked == []
+
+
+def test_a_report_from_elsewhere_lets_a_job_go_that_waited(world):
+    world.github = {ITS_PULL: OPEN}
+    found, job = fix_of(world, reviewer())
+    looks(world)
+    FindingStore(RackDb(world.path)).capture(report("sub-label-09", repeats=found), agent(lineage_of(0xA), "rs-dev-a"))
+    world.advance()
+    assert [start.job for start in world.starts] == [job]
+
+
+SPENT, GONE = unknown("failed"), unknown("not_readable")
+
+
+@pytest.mark.parametrize(
+    "first, second, said",
+    [
+        (LANDED, OPEN, "starts"),
+        (CLOSED, LANDED, "starts"),
+        (OPEN, CLOSED, "pull_open"),
+        (OPEN, GONE, "pull_open"),
+        (CLOSED, CLOSED, "pull_closed"),
+        (ELSEWHERE, LANDED, "starts"),
+        (ELSEWHERE, OPEN, "pull_open"),
+        (CLOSED, ELSEWHERE, "pull_elsewhere"),
+        (ELSEWHERE, GONE, "pull_elsewhere"),
+        (ELSEWHERE, SPENT, "pull_unknown"),
+        (CLOSED, SPENT, "pull_unknown"),
+        (GONE, SPENT, "pull_unknown"),
+        (CLOSED, GONE, "starts"),
+    ],
+)
+def test_a_problem_of_two_pull_requests_starts_when_any_of_them_landed(world, first, second, said):
+    world.github = {ITS_PULL: first, OTHER_PULL: second}
+    _found, job = fix_of(world, reviewer(), reviewer(OTHER_PULL, "audit-000000000691"))
+    looks(world)
+    assert world.looked == [[ITS_PULL, OTHER_PULL]]  # one read
+    assert len(world.starts) == (said == "starts") and (said == "starts" or held(world, job) == ("queued", said))
+
+
+@pytest.mark.parametrize("reason", ["no_gh", "signed_out", "not_readable", "not_github"])
+def test_where_github_can_never_be_asked_the_job_starts(world, reason):
+    world.github = {ITS_PULL: unknown(reason)}
+    fix_of(world, reviewer())
+    looks(world)
+    assert len(world.starts) == 1
+
+
+@pytest.mark.parametrize("reason", ["no_gh", "signed_out", "not_readable"])
+def test_a_job_that_github_never_said_anything_of_is_not_kept_by_that(world, reason):
+    world.github = {ITS_PULL: unknown("failed")}
+    _found, job = fix_of(world, reviewer())
+    for _ in range(3):
+        looks(world, LAST_PAUSE)
+    world.bridge()
+    looks(world)
+    assert held(world, job) == ("queued", "pull_unknown") and world.starts == []
+    world.github[ITS_PULL] = unknown(reason)
+    looks(world, LAST_PAUSE)
+    assert [start.job for start in world.starts] == [job]
+
+
+def test_a_job_that_github_never_said_anything_of_can_be_started_now(world):
+    world.github = {ITS_PULL: unknown("later")}
+    _found, job = fix_of(world, reviewer())
+    looks(world)
+    assert held(world, job) == ("queued", "pull_unknown") and world.store.start_now(job)["held"] is None
+    looks(world)
+    assert [start.job for start in world.starts] == [job]
+
+
+@pytest.mark.parametrize("reason", ["later", "too_slow", "failed"])
+def test_an_answer_that_did_not_come_is_told_as_what_was_said_before(world, reason):
+    world.github = {ITS_PULL: unknown(reason)}
+    _found, job = fix_of(world, reviewer())
+    looks(world)
+    assert held(world, job) == ("queued", "pull_unknown")
+    for known, said in (
+        (CLOSED, "pull_closed"),
+        (unknown(reason), "pull_closed"),
+        (OPEN, "pull_open"),
+        (unknown(reason), "pull_open"),
+    ):
+        world.github[ITS_PULL] = known
+        looks(world, LAST_PAUSE)
+        assert held(world, job) == ("queued", said)
+    world.bridge()
+    looks(world)
+    assert held(world, job) == ("queued", "pull_open") and world.starts == []
+
+
+@pytest.mark.parametrize("reason", ["no_gh", "signed_out", "not_readable"])
+@pytest.mark.parametrize("known, said", [(OPEN, "pull_open"), (CLOSED, "pull_closed"), (ELSEWHERE, "pull_elsewhere")])
+def test_github_that_cannot_be_asked_any_more_lets_no_job_go_that_it_held(world, reason, known, said):
+    world.github = {ITS_PULL: known}
+    _found, job = fix_of(world, reviewer())
+    looks(world)
+    world.github[ITS_PULL] = unknown(reason)
+    looks(world, LAST_PAUSE)
+    _again, later = fix_of(world, reviewer(), press="press-000010")
+    looks(world, LAST_PAUSE)
+    assert held(world, job) == held(world, later) == ("queued", said)  # also one that was pressed since
+    world.bridge()
+    looks(world)
+    looks(world, LAST_PAUSE)
+    assert held(world, job) == held(world, later) == ("queued", said) and world.starts == []
+    world.github[ITS_PULL] = LANDED
+    looks(world, LAST_PAUSE)
+    assert [start.job for start in world.starts] == [job, later]
+
+
+def resolved(world: World, finding: str, rev: int) -> None:
+    store = FindingStore(RackDb(world.path), clock=world.clock)
+    store.transition(FindingDecision("resolve", finding, rev, reason="It was fixed"))
+
+
+@pytest.mark.parametrize("how", ["repeated", "grouped", "reopened"])
+def test_a_problem_that_came_back_in_another_pull_request_waits_for_that_one(world, how):
+    store, other = FindingStore(RackDb(world.path), clock=world.clock), reviewer(OTHER_PULL, "audit-000000000691")
+    found = store.capture(report("sub-label-01"), reviewer()).id
+    store.capture(report("sub-label-02", repeats=found), agent(lineage_of(0xA), "rs-dev-a"))
+    world.clock.now += 60
+    resolved(world, found, 2)
+    world.clock.now += 60
+    if how == "grouped":
+        again = store.capture(report("sub-label-03"), other).id
+        store.link(FindingLink(again, 1, "repeat", found))
+    else:
+        store.capture(report("sub-label-03", repeats=found), other)
+    if how == "reopened":
+        world.clock.now += 60
+        store.transition(FindingDecision("reopen", found, 4, reason="It is back"))
+    rev = store.detail(read_request(f"id={found}")).finding.rev
+    world.github = {ITS_PULL: LANDED, OTHER_PULL: OPEN}
+    (one,) = world.store.start("press-000009", [Asked(found, rev, BOX)], [BOX]).subjects
+    assert one.job is not None
+    looks(world)
+    assert held(world, one.job["id"]) == ("queued", "pull_open") and world.starts == []
+    assert world.looked == [[OTHER_PULL]]
+    world.github[OTHER_PULL] = LANDED
+    looks(world, LAST_PAUSE)
+    assert len(world.starts) == 1
+
+
+def pressed(world: World, found: str) -> str:
+    """FIX on this problem as it stands now. The job."""
+    finding = FindingStore(RackDb(world.path)).detail(read_request(f"id={found}")).finding
+    assert finding is not None
+    (one,) = world.store.start("press-000009", [Asked(found, finding.rev, BOX)], [BOX]).subjects
+    assert one.job is not None
+    return one.job["id"]
+
+
+@pytest.mark.parametrize("how", ["repeated", "grouped"])
+@pytest.mark.parametrize("first", [agent(lineage_of(0xA), "rs-dev-a"), reviewer()], ids=["a session", "a landed pull request"])
+@pytest.mark.parametrize("when", ["before FIX", "while the job waits"])
+def test_a_problem_whose_fix_was_wrong_waits_for_no_pull_request_that_has_it_too(world, first, how, when):
+    store, other = FindingStore(RackDb(world.path), clock=world.clock), reviewer(OTHER_PULL, "audit-000000000691")
+    world.github, world.profile = {ITS_PULL: LANDED, OTHER_PULL: OPEN}, None
+    found = store.capture(report("sub-label-01"), first).id
+    world.clock.now += 60
+    resolved(world, found, 1)
+    world.clock.now += 60
+    store.transition(FindingDecision("reopen", found, 2, reason="The fix was wrong"))
+    world.clock.now += 60
+    job = pressed(world, found) if when == "while the job waits" else None
+    looks(world)
+    if how == "grouped":
+        again = store.capture(report("sub-label-02"), other).id
+        store.link(FindingLink(again, 1, "repeat", found))
+    else:
+        store.capture(report("sub-label-02", repeats=found), other)
+    job = job or pressed(world, found)
+    world.profile = "claude-1"
+    looks(world, LAST_PAUSE)
+    looks(world, LAST_PAUSE)
+    assert [start.job for start in world.starts] == [job]
+
+
+@pytest.mark.parametrize("grouped", ["before REOPEN", "after REOPEN"])
+def test_reopen_is_about_the_problem_as_it_was_when_it_was_pressed(world, grouped):
+    """The same bug comes as a finding of its own, from an open pull request, before REOPEN. Once it is in the problem, REOPEN takes
+    the problem up again. While it is not, REOPEN says that the fix was wrong, so the bug is where it was."""
+    store = FindingStore(RackDb(world.path), clock=world.clock)
+    found = store.capture(report("sub-label-01"), agent(lineage_of(0xA), "rs-dev-a")).id
+    resolved(world, found, 1)
+    again = store.capture(report("sub-label-02"), reviewer(OTHER_PULL, "audit-000000000691")).id
+    presses = [
+        lambda: store.link(FindingLink(again, 1, "repeat", found)),
+        lambda: store.transition(FindingDecision("reopen", found, 2, reason="Look at it again")),
+    ]
+    for press in presses if grouped == "before REOPEN" else reversed(presses):
+        press()
+    world.github = {OTHER_PULL: OPEN}
+    job = pressed(world, found)
+    looks(world)
+    if grouped == "before REOPEN":
+        assert held(world, job) == ("queued", "pull_open") and world.starts == []
+    else:
+        assert [start.job for start in world.starts] == [job]
+
+
+def test_what_was_resolved_says_nothing_of_the_finding_it_is_grouped_under(world):
+    """One was seen in an open pull request only. The other was fixed after that, where it had landed."""
+    store = FindingStore(RackDb(world.path), clock=world.clock)
+    found = store.capture(report("sub-label-01"), reviewer(OTHER_PULL, "audit-000000000691")).id
+    fixed = store.capture(report("sub-label-02"), reviewer()).id
+    world.clock.now += 60
+    resolved(world, fixed, 1)
+    store.link(FindingLink(fixed, 2, "repeat", found))
+    world.github = {ITS_PULL: LANDED, OTHER_PULL: OPEN}
+    job = pressed(world, found)
+    looks(world)
+    assert held(world, job) == ("queued", "pull_open") and world.looked == [[OTHER_PULL]]
+    world.github[OTHER_PULL] = LANDED
+    looks(world, LAST_PAUSE)
+    assert [start.job for start in world.starts] == [job]
+
+
+def test_a_problem_that_was_reopened_with_no_new_report_is_where_it_was_found(world):
+    store = FindingStore(RackDb(world.path), clock=world.clock)
+    found = store.capture(report("sub-label-01"), reviewer()).id
+    world.clock.now += 60
+    resolved(world, found, 1)
+    store.transition(FindingDecision("reopen", found, 2, reason="The fix was wrong"))
+    world.github = {ITS_PULL: OPEN}
+    world.store.start("press-000009", [Asked(found, 3, BOX)], [BOX])
+    looks(world)
+    assert world.looked == [[ITS_PULL]] and world.starts == []
+    world.github[ITS_PULL] = LANDED
+    looks(world, LAST_PAUSE)
+    assert len(world.starts) == 1
+
+
+@pytest.mark.parametrize("now, said", [(OPEN, "pull_open"), (CLOSED, "pull_closed"), (ELSEWHERE, "pull_elsewhere")])
+def test_a_job_that_is_started_now_waits_for_no_pull_request_also_in_a_later_bridge(world, now, said):
+    world.github, world.profile = {ITS_PULL: now}, None
+    _found, job = fix_of(world, reviewer())
+    looks(world)
+    looks(world, LAST_PAUSE)
+    assert held(world, job) == ("queued", said)
+    assert world.store.start_now(job)["held"] is None
+    looked = len(world.looked)
+    looks(world, LAST_PAUSE)
+    assert held(world, job) == ("queued", "no_account")  # what else holds it still does
+    world.bridge()
+    world.profile = "claude-1"
+    looks(world)
+    assert [start.job for start in world.starts] == [job] and len(world.looked) == looked
+
+
+def test_a_job_that_was_started_now_still_ends_with_its_problem(world):
+    world.github, world.profile = {ITS_PULL: OPEN}, None
+    found, job = fix_of(world, reviewer())
+    world.store.start_now(job)
+    FindingStore(RackDb(world.path)).decide_problem(FindingDecision("dismiss", found, 1, reason="It is on purpose"))
+    world.profile = "claude-1"
+    looks(world)
+    assert held(world, job) == ("stopped", None) and world.starts == [] == world.looked
+
+
+def test_a_new_bridge_asks_again_before_it_starts_anything(world):
+    world.github = {ITS_PULL: OPEN}
+    _found, job = fix_of(world, reviewer())
+    looks(world)
+    world.github[ITS_PULL] = LANDED
+    world.bridge()
+    world.advance()
+    assert held(world, job) == ("queued", "pull_open")
+    looks(world)
+    assert len(world.starts) == 1
+
+
+def test_github_is_asked_less_and_less_and_never_on_the_engines_own_pass(world):
+    world.github = {ITS_PULL: OPEN}
+    fix_of(world, reviewer())
+    fix_of(world, reviewer(), press="press-000010")
+    for _ in range(4 * 60):
+        world.advance(15)
+    assert world.looked == []
+    for _ in range(24 * 60 * 4):
+        world.clock.now += 15
+        world.engine.pulls.advance()
+    assert all(links == [ITS_PULL] for links in world.looked)  # two jobs, one question
+    assert 90 < len(world.looked) < 130
+    before = len(world.looked)
+    looks(world, 30 * 24 * 3600)
+    assert len(world.looked) == before + 1  # a pull request can be open for weeks
+
+
+def test_switched_off_or_stopped_github_is_asked_nothing(world):
+    world.github = {ITS_PULL: OPEN}
+    fix_of(world, reviewer())
+    world.advance()
+    world.on = False
+    world.engine.pulls.advance()
+    world.on = True
+    world.engine.stop()
+    world.engine.pulls.advance()
+    assert world.looked == []
+
+
+def test_a_job_that_was_stopped_is_waited_for_no_more(world):
+    world.github = {ITS_PULL: OPEN}
+    _found, job = fix_of(world, reviewer())
+    looks(world)
+    world.store.stop(job)
+    looks(world, LAST_PAUSE)
+    assert len(world.looked) == 1 and world.engine.pulls._open is False and held(world, job) == ("stopped", None)
+
+
+def test_the_two_threads_start_a_job_whose_pull_request_landed_and_one_look_that_fails_ends_nothing(world, monkeypatch):
+    monkeypatch.setattr(session_engine, "TICK_SECONDS", 0.01)
+    started, appears, became, failed = threading.Event(), world.appears, world.became, threading.Event()
+    world.appears = lambda start: (appears(start), started.set())
+    asked_on: set[str] = set()
+
+    def breaks(links):
+        asked_on.add(threading.current_thread().name)
+        if not failed.is_set():
+            failed.set()
+            raise OSError("zebra")
+        return became(links)
+
+    world.became = breaks
+    world.bridge()
+    world.github = {ITS_PULL: LANDED}
+    fix_of(world, reviewer())
+    world.engine.start()
+    try:
+        assert started.wait(5)
+    finally:
+        world.engine.stop()
+        for engine in (world.engine, world.engine.pulls):
+            engine._thread.join(timeout=5)
+            assert not engine._thread.is_alive()
+    assert asked_on == {"fixes, their pull requests"}
+    assert world.logged == ["fixes, their pull requests: a pass failed (OSError)"]
 
 
 # ── STOP ─────────────────────────────────────────────────────────────────────────────────────────────────────────

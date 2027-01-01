@@ -50,12 +50,13 @@ states, times and ids leave SQLite for it.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import re
 import secrets
 import sqlite3
 import time
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, NamedTuple
@@ -308,6 +309,7 @@ class FindingProducer:
     run_step: str | None = None
     turn: str | None = None
     revision: str | None = None
+    pull: str | None = None
 
     def __post_init__(self) -> None:
         def stamped(holds: bool, message: str) -> None:
@@ -321,17 +323,21 @@ class FindingProducer:
         stamped(self.run_id is not None or self.run_step is None, "a step belongs to a run")
         stamped(self.turn is None or _matches(FINDING_STAMP_RE, self.turn), "a turn is a plain id")
         stamped(self.revision is None or _matches(FINDING_REVISION_RE, self.revision), "a revision is a commit or a digest")
+        stamped(self.pull is None or is_link(self.pull), "a pull request is an https link")
         if self.observer.kind == "agent":
             stamped(self.observer.id == self.source_lineage, "an agent reports from its own session")
+            stamped(self.pull is None, "only an audit reads a pull request")
         else:
             stamped(self.revision is not None, "an audit names the revision it read")
 
     def place(self) -> dict[str, Any]:
+        """The wire's `place_fields`. `pull` is there only when an audit read one, as on every row from before it was kept."""
         return {
             "source": {"lineage": self.source_lineage, "label": self.source_label},
             "run": {"id": self.run_id, "step": self.run_step} if self.run_id is not None else None,
             "turn": self.turn,
             "revision": self.revision,
+            **({"pull": self.pull} if self.pull is not None else {}),
         }
 
 
@@ -757,19 +763,33 @@ class _Groups:
             self._under[over].discard(finding)
 
 
-def _groups(conn: sqlite3.Connection) -> _Groups:
-    """Every problem in the store. The rowid is the order the entries were written in: no row is ever removed."""
-    groups = _Groups()
-    for finding, kind, other in conn.execute(
-        "SELECT f.id, json_extract(e.entry, '$.kind') AS kind, json_extract(e.entry, '$.link.finding') AS other"
+#: A finding that was grouped under another, or under none (None), and the rowid of the entry that says so.
+_Regrouping = tuple[int, str, str | None]
+
+
+def _regroupings(conn: sqlite3.Connection) -> list[_Regrouping]:
+    """Every one in the store. The rowid is the order the entries were written in: no row is ever removed."""
+    rows = conn.execute(
+        "SELECT e.rowid, f.id, json_extract(e.entry, '$.kind') AS kind, json_extract(e.entry, '$.link.finding') AS other"
         " FROM finding_entries e JOIN findings f ON f.seq = e.finding"
         " WHERE e.producer_kind IS NULL AND e.rev > 1 AND (other IS NOT NULL OR kind = 'ungrouped') ORDER BY e.rowid"
-    ):
-        if kind == "ungrouped":
+    )
+    return [(row, finding, None if kind == "ungrouped" else other) for row, finding, kind, other in rows]
+
+
+def _grouped(regroupings: Iterable[_Regrouping]) -> _Groups:
+    groups = _Groups()
+    for _row, finding, other in regroupings:
+        if other is None:
             groups.leave(finding)
         else:
             groups.join(finding, other)
     return groups
+
+
+def _groups(conn: sqlite3.Connection) -> _Groups:
+    """Every problem in the store."""
+    return _grouped(_regroupings(conn))
 
 
 @dataclass
@@ -913,7 +933,12 @@ class FindingProblems:
     It reads the groups and the trails once, and a text only in `reports` and `moves`."""
 
     def __init__(self, conn: sqlite3.Connection) -> None:
-        self._conn, self._groups, self._trails = conn, _groups(conn), _trails(conn)
+        self._conn, self._regroupings, self._trails = conn, _regroupings(conn), _trails(conn)
+        self._groups = _grouped(self._regroupings)
+
+    def _groups_at(self, row: int) -> _Groups:
+        """The problems as they stood when the entry with this rowid was written."""
+        return _grouped(itertools.takewhile(lambda regrouping: regrouping[0] < row, self._regroupings))
 
     def head(self, finding_id: str) -> str:
         """The head of the problem a finding is in: itself, when it is under no other."""
@@ -938,6 +963,10 @@ class FindingProblems:
         decisions = [move.decision for move in self.moves(finding_id) if move.decision is not None]
         return "resolve" in decisions and "reopen" in decisions[decisions.index("resolve") :]
 
+    def state(self, finding_id: str) -> str:
+        """The state that the problem of a known finding is in: `open` while any of it is."""
+        return self._stands(finding_id).state
+
     def standing(self, finding_id: str) -> str:
         """Where the problem of a known finding stands."""
         return self._stands(finding_id).standing
@@ -959,6 +988,62 @@ class FindingProblems:
             (head, ids, ids, len(_CLAIM), _CLAIM),
         )
         return (FindingSighting(row["id"], row["at"], json.loads(row["said"])) for row in rows)
+
+    def pulls(self, finding_id: str) -> tuple[str, ...]:
+        """The pull requests that the problem of a known finding was ONLY ever seen in. None when a report of it that counts came from
+        somewhere else: then it may be on the default branch already. Only an audit's report names one (`FindingProducer`).
+
+        A REPORT COUNTS unless its own finding was resolved after it, and that resolve still stands: what was seen before a fix says
+        nothing of where the problem came back. A REOPEN before anything new was reported of the problem says that there was no fix, so
+        what was seen before it counts again. One that comes after a new report only takes the problem up again. A report of a
+        finding that was no part of the problem when REOPEN was pressed is not new of it. Each finding is asked for itself: one that was resolved and then grouped under another says nothing of that other one. When no report
+        counts, every one does.
+
+        The history is asked, in the order it was written, because REOPEN clears the state."""
+        rows = self._conn.execute(
+            "SELECT e.rowid AS row, f.id AS finding, CASE WHEN e.producer_kind IS NULL THEN json_extract(e.entry, '$.decision') END AS decision,"
+            " e.rev = 1 OR (e.producer_kind IS NOT NULL AND substr(e.digest, 1, ?) <> ?) AS is_report,"
+            " json_extract(CASE e.rev WHEN 1 THEN f.made ELSE e.entry END, '$.pull') AS pull"
+            " FROM finding_entries e JOIN findings f ON f.seq = e.finding"
+            " WHERE f.id IN (SELECT value FROM json_each(?)) ORDER BY e.rowid",
+            (len(_CLAIM), _CLAIM, compact_json(self.ids(finding_id))),
+        )
+        pulls: list[str | None] = []
+        reported: list[str] = []  # the finding that each of `pulls` is a report of
+        counts: dict[str, set[int]] = {}  # of each finding: its reports that count, as their places in `pulls`
+        undoable: dict[str, tuple[int, set[int]]] = {}  # of a resolved one: how many reports there were, and its own that counted
+        for row in rows:
+            finding = row["finding"]
+            if row["is_report"]:
+                counts.setdefault(finding, set()).add(len(pulls))
+                pulls.append(row["pull"])
+                reported.append(finding)
+            elif row["decision"] == "resolve":
+                undoable[finding] = (len(pulls), counts.pop(finding, set()))
+            elif row["decision"] == "reopen" and finding in undoable:
+                before, counted = undoable.pop(finding)
+                then = self._groups_at(row["row"])
+                if all(then.head(each) != then.head(finding) for each in reported[before:]):
+                    counts.setdefault(finding, set()).update(counted)
+        found = {pulls[each] for of_one in counts.values() for each in of_one} or set(pulls)
+        return tuple(sorted(pull for pull in found if pull is not None)) if None not in found else ()
+
+    def deferred_since(self, finding_id: str, rev: int, at: int) -> bool:
+        """Whether the problem of a known finding was deferred after this finding was at `rev`, in the second `at`. A decision on a
+        problem is stored on each finding of it that it applies to. Of this one its rev says the order for sure. Of the others only
+        the time does, and one in that same second counts as the earlier. What was decided of another before the two were one
+        problem says nothing of this one."""
+        later = self._conn.execute(
+            "SELECT e.rowid AS row, f.id AS finding FROM finding_entries e JOIN findings f ON f.seq = e.finding"
+            " WHERE f.id IN (SELECT value FROM json_each(?))"
+            " AND e.producer_kind IS NULL AND json_extract(e.entry, '$.decision') = 'defer'"
+            " AND CASE f.id WHEN ? THEN e.rev > ? ELSE e.at >= ? END",
+            (compact_json(self.ids(finding_id)), finding_id, rev, at + 1),
+        ).fetchall()
+        return any(
+            row["finding"] == finding_id or (then := self._groups_at(row["row"])).head(row["finding"]) == then.head(finding_id)
+            for row in later
+        )
 
     def seen(self, finding_id: str) -> list[float]:
         """When each report of the problem of a known finding came, the oldest first. No report is read."""

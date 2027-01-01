@@ -12,7 +12,7 @@ from test_reviewer import TOKEN
 
 from tldrack import doctor, review_cli
 from tldrack.atomic_store import replace_file
-from tldrack.features import ADVERSARIAL_REVIEW, FeatureSwitches
+from tldrack.features import ADVERSARIAL_REVIEW, AUTO_REVIEWS, FeatureSwitches
 from tldrack.main import main
 from tldrack.profiles import SHED_ENV, Profile, ProfileRegistry
 from tldrack.review_login import LoginRefused, login_path, login_state, read_login, remove_login, write_login
@@ -188,9 +188,17 @@ def test_doctor_says_which_half_is_missing() -> None:
     assert "logout" in off("ready").detail and "logout" not in off("none").detail
     assert (on("none").level, on("its mode is 0644").level) == (doctor.WARN, doctor.WARN)
     assert "0644" in on("its mode is 0644").detail
+    assert "pull request" in doctor.review_check(True, "ready", auto=True).detail and "pull request" not in on("ready").detail
 
 
 def test_doctor_asks_no_login_for_lessons() -> None:
     lessons = doctor.lessons_check
     assert [lessons(False).level, lessons(True).level] == [doctor.OFF, doctor.OK]
     assert "REFLECT" in lessons(True).detail
+
+
+def test_the_status_says_whether_new_pull_requests_get_one_too() -> None:
+    assert "Automatic reviews: off" in run("status")[1]
+    FeatureSwitches().save({"set": {AUTO_REVIEWS: True}})
+    said = run("status")[1]
+    assert "Automatic reviews: on" in said and "Adversarial review: off" in said

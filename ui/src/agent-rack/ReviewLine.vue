@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * One review in one line, beside its source: how far it is, CANCEL while it runs, and its report once it is over. Drawn
- * under the session's row, in Inspect and in REVIEWS on the findings page, so all three say and send the same thing. The words:
+ * under the session's row, in Inspect and in a review's dialog on the findings page, so all three say and send the same thing. The words:
  * owned by `review-view.ts` — see the note there.
  */
 import './rack-panel-action.css';

@@ -34,6 +34,7 @@ from tldrack.fixes.engine import FIRST_LINE
 from tldrack.fixes.finish import FixFinisher, Turn
 from tldrack.fixes.finish import Rack as FinishRack
 from tldrack.fixes.finishes import FixFinishes
+from tldrack.fixes.landed import LANDED, LAST_PAUSE, OPEN
 from tldrack.fixes.own_checks import Changed, decides
 from tldrack.fixes.store import Asked, note_finish
 from tldrack.pane_typist import RACK_TAGS
@@ -753,6 +754,35 @@ def test_an_existing_fix_resolves_and_closes_after_the_turn_even_across_restart(
     assert len(world.decided(job)) == 1 and len(world.closed) == 1
 
 
+@pytest.mark.parametrize("repaired", [True, False], ids=["repaired before it landed", "landed with the bug"])
+def test_a_problem_of_a_pull_request_waits_for_it_and_ends_in_it_when_that_repaired_it(world, repaired):
+    """FIX on a reviewer's finding of an open pull request, to the end: held, started at the merge, and resolved by that pull
+    request or by one of the job's own."""
+    world.pull(12, "earlier-change", head=TWO)
+    world.github = {PULL: OPEN}
+    found, job = test_fixes_engine.fix_of(world, test_fixes_engine.reviewer(PULL))
+    test_fixes_engine.looks(world)
+    world.looks()
+    assert (world.job(job)["held"], world.gh_calls, world.starts) == ("pull_open", [], [])
+    by_hand(world)
+    world.github[PULL] = LANDED
+    test_fixes_engine.looks(world, LAST_PAUSE)
+    world.advance()
+    assert world.job(job)["state"] == "working"
+    if repaired:
+        world.says_ready(job)
+        world.turn_ends(job)
+        world.looks()
+        finished_after_a_merge_by_hand(world, job)
+        assert history(world.path, found)[0]["reason"] == PULL
+        return
+    world.pull(13, job)
+    world.says_ready(job, PULL.replace("/12", "/13"))
+    world.turn_ends(job)
+    world.looks()
+    assert (world.standing(job), world.merges) == ("fix_waits", [])  # as of any job that nobody asked to finish
+
+
 def test_an_existing_fix_needs_proof_on_the_default_branch(world):
     job = world.started(finish=False)
     world.pull(12, "earlier-change")
@@ -1319,11 +1349,12 @@ def test_the_rung_keeps_every_row_index_and_trigger(tmp_path, monkeypatch):
                 conn.execute("INSERT INTO fix_job_moves (job, n, event, state, at) VALUES (?, 1, 'start', 'queued', 4)", (n,))
     before = dump(path)
     world = World(path)
-    monkeypatch.setattr(rack_db, "MIGRATIONS", rack_db.MIGRATIONS[: BEFORE + 1])  # a later rung changes nothing here
-    monkeypatch.setattr(rack_db, "SCHEMA_VERSION", BEFORE + 1)
-    with RackDb(path).read() as conn:
-        assert conn.execute("SELECT COUNT(*) FROM fix_finishes").fetchone()[0] == 0
-    after = dump(path)
+    with monkeypatch.context() as patch:
+        patch.setattr(rack_db, "MIGRATIONS", rack_db.MIGRATIONS[: BEFORE + 1])  # a later rung changes nothing here
+        patch.setattr(rack_db, "SCHEMA_VERSION", BEFORE + 1)
+        with RackDb(path).read() as conn:
+            assert conn.execute("SELECT COUNT(*) FROM fix_finishes").fetchone()[0] == 0
+        after = dump(path)
     added = {"fix_finishes", "fix_finish_moves"}
     assert set(after) - set(before) == added
     for name, rows in before.items():
@@ -1331,6 +1362,7 @@ def test_the_rung_keeps_every_row_index_and_trigger(tmp_path, monkeypatch):
             assert set(rows) <= set(after[name])
         else:
             assert after[name] == rows, name
+    world.bridge()
     # One from before is an ordinary job. It can be asked for, and needs a `ready` whose commit was read.
     assert world.job("FIX-00000002")["finish"] is None
     world.finishes.want("FIX-00000002", True)

@@ -460,7 +460,7 @@ export const SO_SWITCHES_APPLY = 'so the saved switches apply';
 
 /** What RESTART BRIDGE does, as the sentence its armed step puts on screen: what it is for, what is checked first, what it keeps. */
 export function restart_consequence(so_that: string = SO_SWITCHES_APPLY): string {
-    return `Restarts the bridge in place, ${so_that}. The code on disk is checked first, and a busy plugin holds the restart. ${RESTART_KEEPS}`;
+    return `Restarts the bridge in place, ${so_that}. The code on disk is checked first, and a busy plugin or a review that was sent holds the restart. ${RESTART_KEEPS}`;
 }
 
 /** The button's title: what a press does, what it keeps, and the same thing as a command for a terminal. */

@@ -4,6 +4,7 @@ written once, here.
 
     python3 scripts/dev_rack.py start [--root DIR]     # prints the root; the record is <root>/rack.json
     python3 scripts/dev_rack.py status --root DIR      # what it holds: ports, owner, sessions
+    python3 scripts/dev_rack.py again --root DIR       # its bridge alone: stopped, and started as it was
     python3 scripts/dev_rack.py stop --root DIR
     python3 scripts/dev_rack.py run -- <command…>      # start, run the command inside the seal, stop
     python3 scripts/dev_rack.py selftest               # prove the seal on this machine
@@ -30,7 +31,8 @@ would read this machine's own history switched off (`SEALED_FEATURES_OFF`).
 WHAT IT MAY STOP. Only what it started: `start` refuses while anything listens on either port, and
 never adopts or stops it. `stop` runs `tldrack kill` with both ports named only while no listener on
 either port lies outside the sealed tmux server's bridge pane (`foreign_ports`), then kills the tmux
-servers whose sockets sit inside the sealed `TMUX_TMPDIR`. Nothing else is ever signalled.
+servers whose sockets sit inside the sealed `TMUX_TMPDIR`. Nothing else is ever signalled. `again` runs the same `tldrack kill`
+on the same proof, and leaves every session alone. Unlike the restart a page asks for, nothing that is busy holds it.
 
 WHY START PROVES THE BRIDGE IS ITS OWN. The dev ports are shared with other callers' sealed racks,
 and `tldrack up` answers at once when a bridge is already up on its port. A rack that takes the ports
@@ -639,21 +641,27 @@ def _start_up(
     outer = base.get("TMUX_TMPDIR") if base is not None else None
     rack = Rack(str(root), port, status_port, list(tldrack), outer, seal.isolated)
     rack.save()  # before the start: a start that dies half-way still leaves `stop` its record
+    _bridge_up(rack, env, start_dir=seal.start_dir or root, timeout=timeout, say=say)
+    return rack
+
+
+def _bridge_up(rack: Rack, env: Mapping[str, str], *, start_dir: Path, timeout: float, say: Callable[[str], None]) -> None:
+    """`tldrack up` for a recorded rack, and the proof that the bridge is its own. A failure stops the rack."""
     argv = [
-        *tldrack,
+        *rack.tldrack,
         "up",
         "--port",
-        str(port),
+        str(rack.port),
         "--status-port",
-        str(status_port),
+        str(rack.status_port),
         "--no-open",
         "--no-build",
         "--start-dir",
-        str(seal.start_dir or root),
+        str(start_dir),
         "--timeout",
         str(timeout),
     ]
-    say(f"dev-rack: {shlex.join(argv)}  (root {root})")
+    say(f"dev-rack: {shlex.join(argv)}  (root {rack.root})")
     try:
         ran = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=timeout + 30, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -669,7 +677,14 @@ def _start_up(
         stop(rack, say=say)
         raise
     say(f"dev-rack: up at {rack.url}")
-    return rack
+
+
+def _bridge_kill(rack: Rack, env: Mapping[str, str], say: Callable[[str], None]) -> None:
+    """`tldrack kill` for a rack whose ports were proven its own."""
+    argv = [*rack.tldrack, "kill", "--port", str(rack.port), "--status-port", str(rack.status_port)]
+    say(f"dev-rack: {shlex.join(argv)}")
+    with suppress(OSError, subprocess.TimeoutExpired):
+        subprocess.run(argv, env=env, capture_output=True, text=True, timeout=60, check=False)
 
 
 def _wait_ports_free(rack: Rack, foreign: Sequence[int] = (), seconds: float = PORT_FREE_SECONDS) -> list[str]:
@@ -691,10 +706,7 @@ def stop(rack: Rack, *, say: Callable[[str], None] = print) -> list[str]:
         # `tldrack kill` stops whatever ttyd holds the port it names: never while another holds one.
         say("dev-rack: not this rack's, left alone: " + "; ".join(foreign.values()))
     elif _accepts(rack.status_port):
-        argv = [*rack.tldrack, "kill", "--port", str(rack.port), "--status-port", str(rack.status_port)]
-        say(f"dev-rack: {shlex.join(argv)}")
-        with suppress(OSError, subprocess.TimeoutExpired):
-            subprocess.run(argv, env=env, capture_output=True, text=True, timeout=60, check=False)
+        _bridge_kill(rack, env, say)
     sockets = tmux_socket_dir(Path(env["TMUX_TMPDIR"]))
     for path in sorted(sockets.iterdir()) if sockets.is_dir() else []:
         # Only a socket inside the sealed directory: by construction this rack's own server.
@@ -704,6 +716,21 @@ def stop(rack: Rack, *, say: Callable[[str], None] = print) -> list[str]:
     held = _wait_ports_free(rack, list(foreign))
     say("dev-rack: stopped" if not held else "dev-rack: still held: " + "; ".join(held))
     return held
+
+
+def again(rack: Rack, *, timeout: float = 90.0, say: Callable[[str], None] = print) -> None:
+    """Stop the bridge of a recorded rack and start it in the same root. Refuses, before it stops anything, a rack whose
+    bridge is not its own, and an isolated one: where that started is not in the record."""
+    if rack.isolated:
+        raise RackError("an isolated rack is not started again")
+    env = rack.env()
+    with start_lock(rack.port, rack.status_port, Path(rack.root), say=say):
+        require_own(rack)  # inside the lock: the ports can change hands while this waits for it
+        _bridge_kill(rack, env, say)
+        held = _wait_ports_free(rack)
+        if held:
+            raise RackError("the bridge did not stop: " + "; ".join(held))
+        _bridge_up(rack, env, start_dir=Path(rack.root), timeout=timeout, say=say)
 
 
 def snapshot(rack: Rack, timeout: float = 10.0) -> dict:
@@ -851,6 +878,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     rack_args(verbs.add_parser("start", help="start a sealed rack and print its root"), needs_root=False)
     rack_args(verbs.add_parser("status", help="what a recorded rack holds now"), needs_root=True)
+    rack_args(
+        verbs.add_parser("again", help="stop a recorded rack's bridge and start it, with its sessions kept"), needs_root=True
+    )
     rack_args(verbs.add_parser("stop", help="stop a recorded rack"), needs_root=True)
     run = verbs.add_parser("run", help="start, run a command inside the seal, stop")
     rack_args(run, needs_root=False)
@@ -866,8 +896,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.verb == "selftest":
             return selftest(tldrack=shlex.split(args.tldrack), port=args.port, status_port=args.status_port)
-        if args.verb in ("status", "stop"):
+        if args.verb in ("status", "again", "stop"):
             rack = Rack.load(args.root)
+            if args.verb == "again":
+                again(rack)
+                return 0
             if args.verb == "status":
                 print(json.dumps(status(rack), indent=2))
                 return 0

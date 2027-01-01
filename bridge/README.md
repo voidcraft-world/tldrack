@@ -62,6 +62,9 @@ network request you did not press a button for. Two switches, both off to start:
 and takes a press from the rack's own page only (`tldrack/decision_secret.py`).
 `"restart"` is the same route's third action, which a shell on this machine may send too: the
 PLUGINS tab's RESTART BRIDGE, the end of an update alone (step 3 when packages are behind, then the restart). The view's `last_run` says which kind of run wrote its `error` and `waiting`.
+A restart waits while a plugin is busy, and while an [adversarial review](#adversarial-review-and-your-claude-plan) that was sent is
+running: stopping it would waste what it used. `waiting` names what it waits for. Meanwhile the
+[automatic reviews](#automatic-reviews) make room for it, for 15 minutes at most.
 
 The page does the rest. **Settings** (the ⚙ in the rack, or `/settings.html`) shows the same checks
 as `tldrack doctor` with a button beside each one a request can fix, installs the hooks and Laya,
@@ -107,8 +110,9 @@ quota floors still take precedence over AUTO.
 | Session ledger ingest | no timed ingest; INGEST NOW still works | at once |
 | Session inspector | live explanations and execution chains are hidden | at once |
 | Incident capture | collection stops and retained incidents are cleared | at once |
-| Shared memory | no FINDINGS and no MEMORY on the findings page, agents can record nothing, and no fix job starts or answers. What is stored stays | at once |
-| Adversarial review | no REVIEW, and no review can start; one that is running is cancelled. Stored reports stay | at once |
+| Shared memory | no MEMORY on the findings page, and FINDINGS only for the reports of reviews while Adversarial review is on. Agents can record nothing, and no fix job starts or answers. What is stored stays | at once |
+| Adversarial review | no REVIEW, and no review can start, automatic or pressed; one that is running is cancelled. Stored reports stay | at once |
+| Automatic reviews | paused: no pull request is reviewed by itself, and a review that was sent finishes. REVIEW works as before, and a LEAD run still gets the reviews you chose for it | at once |
 | LEAD lessons | no LESSONS on the findings page, no lesson in a worker's brief, and no reflection can start; one that is running is cancelled, and its session stays open. Stored lessons stay | at once |
 | [Playbooks](../README.md#playbooks) | hides the board and refuses playbook requests. Open runs wait, existing sessions continue | at once |
 | Close finished playbook steps | the session of a finished step stays until you close it | at once |
@@ -118,7 +122,7 @@ quota floors still take precedence over AUTO.
 
 The bridge stores changes to built-in and plugin switches in `features.json` in the config directory. They
 apply across devices. Update check, Auto-update, Shared memory, Incident capture, Script runner,
-Adversarial review, LEAD lessons, Playbooks and Project map start off. The [plugin list](../plugins/README.md) shows which plugins mount on a fresh checkout.
+Adversarial review, Automatic reviews, LEAD lessons, Playbooks and Project map start off. The [plugin list](../plugins/README.md) shows which plugins mount on a fresh checkout.
 Each browser keeps its own display preferences. Rack metrics start on and store their recording
 preference in the [metrics database](#individual-path-overrides).
 
@@ -178,26 +182,37 @@ commands: when an agent's client denies one, the finding is not saved, and the a
 
 **TO REVIEW** in the rack counts what waits for you: problems that came back, fixes to confirm, problems to review and, with
 LEAD lessons on, runs and lesson drafts. Each count opens its tab of the findings page (`/findings.html`), and **OPEN** opens
-the page. Its tabs are FINDINGS, LESSONS, REVIEWS, MEMORY, TRIAL and SCRIPT RUNS; a part that is switched off has none.
+the page. Its tabs are FINDINGS, IDEAS, LESSONS, MEMORY and SCRIPT RUNS; a part that is switched off has none.
+FINDINGS is there with Shared memory or with Adversarial review on. Above the problems, one line has the switch and the numbers of
+the [automatic reviews](#automatic-reviews), and opens to every recent review.
+
+Each row is one problem: who found it, its first sentence, how often it was reported and its pull request. **WAITING** has what
+needs you, a fix that is ready first. **FIXING** has what an agent works on, and **SOLVED** what is done. The **…** menu has the
+rest: **Later**, **Not a bug**, **All**, the order, **Select**, **Group from a file** and the presses on the whole queue of fixes.
+**LATER** and **NOT A BUG** take one press, or two on a problem whose fix is ready. Either one also ends a fix of that problem that has
+not started yet; an agent that is at work goes on. **UNDO** is offered where it brings back exactly what was there, so not after a fix
+was ended: **REOPEN** the problem and press **FIX** again. Press a row to read the report, and **REPORT** there for the review that
+found it.
 
 1. **A report is compared with what the rack knows.** When it looks like a known problem, nothing is stored: the command shows
    that problem and exits 4. The agent runs it again, with `"repeats"` and the problem's id for the same bug, or with `--new`
    for another one. If the comparison cannot be made, the report is stored as new, so none is lost.
 2. **Only close wording stops a report.** The same bug told in other words may still be stored as new. Open a report to see
-   what LOOKS ALIKE, or select the rows yourself, and press **GROUP**: they are one problem from then on. Nothing is grouped
-   unless you do it, and **UNGROUP** takes a report out again.
+   what looks alike, or pick the rows yourself with **Select**, and press **GROUP**: they are one problem from then on. Nothing is
+   grouped unless you do it, and **UNGROUP** takes a report out again.
 3. **A session claims a fix** with `tldrack memory fixed <id> --pr <url>`. The problem then says **Ready for you**, and is not
    resolved until you press **RESOLVE**, which gives that pull request as the reason when you write none.
    You can also tell a session to resolve it. With `--proof "<what shows it>"` (and `--commit <url>` for a fix with no pull
    request) the rack resolves it at once, if GitHub shows the fix on the default branch of a repository it serves. GitHub cannot
-   tell whether the fix is of this bug, so SOLVED says **resolved by an agent**, and its history has the proof. **REOPEN** takes
+   tell whether the fix is of this bug, so SOLVED says **by an agent**, and its history has the proof. **REOPEN** takes
    it back, and no session can resolve it this way again.
 4. **SOLVED** keeps each resolved problem with its fix. A repeat after that shows it as **Came back**. It still counts as
    resolved until you press **REOPEN**.
 
-Every decision needs a reason, except a RESOLVE that names a waiting fix. It stays in the problem's history.
+Every decision is stored with a reason in the problem's history: what you wrote, else a fixed one such as "Later". Only a RESOLVE
+with no fix that waits has to be given one.
 
-**GROUP FROM A FILE** groups many reports at once from a JSON file that you or an agent prepared. The page shows each group
+**Group from a file** groups many reports at once from a JSON file that you or an agent prepared. The page shows each group
 before anything is stored, and **APPLY** stores them. A group that is refused says why and blocks no other, and you can press
 APPLY again: what is grouped already is left as it is. The format: [`grouping-file.ts`](../ui/src/findings-page/grouping-file.ts).
 
@@ -215,21 +230,30 @@ Nothing starts, lands or is resolved by itself, unless [the START asked for it](
 | **FIX**, **FIX ALL** on a lesson | The same: the box, then one session for each lesson | The same | Merge, or mark the lesson fixed |
 | **MARK FIXED**, **MARK ALL FIXED** | No agent. It takes the lesson out of every brief, because code took its place. One that comes back can be [fixed again](#lead-lessons) | Nothing of your plan | Tick a pull request that is not known to have landed. You can |
 
-FIX is on every row that is **To do**, and in the open problem. **FIX n** is for the rows you selected, and **FIX ALL** for every
-such row in the view. At most three agents work at once, for problems and lessons together. You can set 1 to 6, and the others
+FIX is on every row in **WAITING** that no fix waits for, and in that problem when it is open. A problem in Later, Not a bug or SOLVED
+has it again after **REOPEN**. **FIX n** is for the rows you selected, and **FIX ALL** for every such row in the view. At most three agents work at once, for problems and lessons together. You can set 1 to 6, and the others
 wait for their turn. Each works in a new worktree of the repository you confirm. The rack suggests one only when every report
 points at the same repository, and leaves it empty otherwise.
 
+**A bug in an open pull request.** A review can find a bug in a pull request that has not landed, so the default branch does not
+have it yet. FIX on such a problem is accepted, and its agent starts once the pull request is merged. The job goes on waiting, and the
+row says why, when the pull request is closed instead, or is merged into another branch and is not in the default branch yet, or
+while GitHub does not answer. When the bridge cannot ask GitHub at all (`gh` is missing, is logged out or cannot read that
+repository) and never had an answer before, the agent starts at once, and its brief names the pull request.
+**START NOW** has the agent start without that pull request, as soon as there is room for it, and a restart of the bridge does not
+undo that. **LATER** and **NOT A BUG** end the job. A problem that was also reported from anywhere else waits for nothing. A report
+that was resolved does not count once the problem is reported again, unless you pressed **REOPEN** first because the fix was wrong.
+
 | The row says | What it means | What you can press |
 |---|---|---|
-| **Working** | An agent has it, or it waits for its turn. The row says when the agent asks you something: answer in its session | **STOP** ends the job. Its session stays open |
+| **Working** | An agent has it, or it waits for its turn or for a pull request. The row says when the agent asks you something: answer in its session | **STOP** ends the job. Its session stays open. **START NOW** ends the wait for a pull request |
 | **Ready for you** | A pull request waits, with what GitHub says of it | Merge it, then **RESOLVE** or **RESOLVE ALL FIXED**. Closed it without merging? **SET ASIDE**, and FIX is back |
-| **To do**, with a reason | The agent could not fix it, or its session ended | **FIX AGAIN** |
+| Why there is no fix | The agent could not fix it, or its session ended | **FIX AGAIN** |
 | **Checks run**, **Repairs it (1 of 2)**, **Merging** | The job finishes by itself, and this is how far it is | **DON'T MERGE** takes that back, until the merge is sent |
 | **Done** | You resolved it, or its job did | |
 
-The line above the list counts the jobs. **STOP QUEUED** stops those that wait for their turn, and **CLOSE n FINISHED** closes the
-idle sessions whose pull request has landed. Their worktrees stay for the rack's CLEANUP. When the bridge restarts, the agents
+In FIXING, the line above the list counts the jobs. In the **…** menu, **STOP QUEUED** stops those that wait for their turn, and
+**CLOSE n FINISHED** closes the idle sessions whose pull request has landed. Their worktrees stay for the rack's CLEANUP. When the bridge restarts, the agents
 at work go on, the others keep their place, and none is started twice.
 
 The agent reads the reports with `tldrack fix brief`. They reach it as quoted data, with the rules after them. It ends with one of
@@ -263,7 +287,7 @@ even when the repository runs no checks.
 
 You can change your mind until the merge is sent:
 
-- **DON'T MERGE** on a row takes it back from that job, and **DON'T MERGE ANY** in the line above the list from all of them. The
+- **DON'T MERGE** on a row takes it back from that job, and **DON'T MERGE ANY** in the **…** menu from all of them. The
   agents go on, and their pull requests are yours to merge.
 - **MERGE WHEN GREEN** on a job that works or is ready asks for it later. It takes two presses.
 
@@ -298,7 +322,8 @@ Off by default. Each review is one call to Anthropic on your own Claude login: i
 2. Run `claude setup-token`, then `tldrack review login`, and paste the token when asked. `tldrack review status`
    shows what is stored, never the token. `tldrack review logout` removes it.
    It also names your Claude Code release and whether it is proven.
-3. Press **REVIEW** on a session and then **START REVIEW**, which shows the most it can use.
+3. Press **REVIEW** on a session and then **START REVIEW**, which shows the most it can use. Or switch on **Automatic reviews**,
+   which starts one for each new pull request with no press.
 
 REVIEW picks the session's own pull request, open or merged, when it has one. The reviewer gets its diff, its description, the
 results of its checks and every message you typed in that conversation, and looks for bugs in every change. It does not get
@@ -316,8 +341,41 @@ Claude Code and Codex sessions can be reviewed, and Claude is the reviewer of bo
 Antigravity session as evidence. Codex records what its patches changed and not what a shell command wrote, so an uncommitted
 file that a command wrote is named in the review and not shown.
 
+#### Automatic reviews
+
+They need **Adversarial review** and **Shared memory**, and their switch turns on whichever of the two is off. From the moment you
+switch them on, each pull request that a session, a worker or the PR button opens gets one review, one at a time, with the same model and limits as a press. Pull requests
+opened before that, those of SHIP, and those with changes to documents and pictures alone get none, and a new push buys no second one.
+A draft waits until it is ready. They send at most **40** a day, from midnight on this machine (Settings → Features changes the number),
+and wait while the plan is more than 70% used in the five-hour window or 80% in the weekly one. One that could not start within two
+hours, or was over the limit of its day, is skipped and never made up for; you can still press REVIEW. So is one whose review you
+cancelled. Switching them off, **PAUSED**, lets a review that was already sent finish.
+
+The switch reads **RUNNING** only while nothing is in the way, and else **WAITING** with the reason beside it, and how to
+get past it. Four reasons in more words:
+
+- **The last reviews failed**: three in a row were sent and brought no report. Switch them off and on again to try once more. A review
+  that a restart cut off does not count.
+- **The last review may have been billed**: it may have been charged outside your plan. Check the login, and whether extra usage is on
+  in your Claude account, before you switch them off and on again.
+- **No room for more reports**: the rack keeps every review and removes none. Automatic ones stop at three quarters of the 10,000
+  reviews, or of the 512 MiB, that it can keep, whoever asked for them. REVIEW still works until it is full.
+- **Making room for a restart**: a restart or an update of the bridge was refused, because a plugin is busy or a review that was sent is
+  not over yet. No automatic review starts while that lasts and for five minutes after, so that you can press again, or auto-update
+  can. After 15 minutes at most they go on by themselves, unless you pressed again.
+
+A pull request that was waiting, drafts included, keeps its place across a restart.
+
+The switch, the limit and what today used are in Settings → Features and on FINDINGS alike. What each of the last seven days used is on
+FINDINGS: open the line. A review that stopped before it said what it used counts with the time it ran. Its tokens and price are not
+known, so the sums say **at least**, or **unknown**, and never zero. The price is what the tokens cost at list price. It counts against
+your plan, and is billed only [past the plan's limit with extra usage on](#the-plans-limit-the-release-and-the-login). A review never
+blocks a merge and writes nothing to the pull request. A confirmed bug is a problem on FINDINGS.
+
+#### The plan's limit, the release and the login
+
 A review past the plan's limit would be billed if extra usage is on in your Claude account: the rack refuses near the
-limit, and switching extra usage off there is the sure way. The rack refuses at 98% of either window, and also when it
+limit, and switching extra usage off there is the sure way. The rack refuses a press at 98% of either window, and also when it
 does not know: it needs a reading of both windows from the last hour, or of the weekly one alone when the profile says
 its plan has no five-hour window ([`"five_hour_limit": false`](#which-account-gets-the-next-session) in `profiles.json`).
 A reading comes from the profile's sessions in the rack. Each new response there starts its hour again, and an idle session

@@ -17,7 +17,8 @@ One action of `/update` is an agent's too: `restart`, from a shell on this machi
 builds nothing, and it starts only on code and settings that pass its checks (update.py). When an agent may: the root
 `CLAUDE.md`. A page, and a client on another machine, still needs the secret for it.
 So must an action on a finding (`/findings/action`): the agent that reported one never settles it. And one on a review
-(`/reviews/action`): it can spend the operator's plan, and no session starts a review of itself.
+(`/reviews/action`): it can spend the operator's plan, and no session starts a review of itself. The automatic ones are
+the operator's switch and limit, which carry it too.
 And one on a playbook (`/playbooks/action`): RUN starts agents that may merge and push.
 And a plugin's route that spends the operator's money: it asks through its context (`operator_refusal`, plugin_context.py),
 as DEVICES does before it starts or stops a rented machine, and LAYA before `POST /plugin/laya/votes`

@@ -22,6 +22,13 @@ WHAT HOLDS A JOB is asked before the claim, and stored with it, so the page says
 memory: after RETRY_SECONDS, or at once by a new bridge. No account, or no plugin, holds every job. A repository that is not
 served, or a start that failed, holds its own job alone, and the ones behind it go on.
 
+A PROBLEM THAT IS ONLY IN A PULL REQUEST waits until that lands (`pull_waits.py`, see the note there). That is asked first, and of
+every queued job, also while the most are at work: it is not their turn that these wait for. It holds its own job alone.
+
+A PROBLEM THAT WAS DECIDED WHILE ITS JOB WAITED ends the job: it is stopped, as the operator's STOP does, and gets no session. LATER
+does that too (`store.py` `is_over`). A decision on the page does it at once (`FixStore.decided`). What that missed is found here: each
+pass looks, and the claim looks again in its own transaction. So a job whose start failed after LATER does not get another.
+
 THE FIRST LINE is FIRST_LINE, the same for every job: what the job is about is never typed, and its agent asks for it. It is typed
 as a LEAD's worker gets its brief (`pane_typist.py`), pinned to the job's lineage, and queued BEFORE the session is asked for. So
 no session is ever there without it, and one of a start that never came goes to nobody.
@@ -38,6 +45,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from tldrack.fixes.pull_waits import Ask, PullWaits
 from tldrack.fixes.store import Claimed, FixStore, StoredJob
 from tldrack.fixes.wire import FIX_UNSETTLED, fix_is_lesson
 from tldrack.fixes.worktrees import Start
@@ -61,6 +69,7 @@ class Rack:
     - `sessions`: the live sessions by the lineage each wears. None: tmux could not be read.
     - `repositories`, `start` and `making`: `worktrees.py` has them.
     - `account`: AUTO's account that can start a worker now, or None.
+    - `pulls`: what became of each of these pull requests (`landed.py`). It can be slow, and is asked on a thread of its own.
     - `tell`: have FIRST_LINE typed into the session of this name, once the one with this lineage can take it.
     - `untell`: drop what waits to be typed into the session of this name, whoever it was meant for.
     """
@@ -73,6 +82,7 @@ class Rack:
     tell: Callable[[str, str], object]
     untell: Callable[[str], object]
     close: Close
+    pulls: Ask
     on: Callable[[], bool] = lambda: True
     changed: Callable[[], None] = lambda: None
     log: Callable[[str], None] = lambda _line: None
@@ -110,9 +120,28 @@ class FixEngine(SessionEngine):
     _paused: dict[str, tuple[float, str]] = field(default_factory=dict, init=False, repr=False)
     #: The same of every job at once, or None.
     _all_paused: tuple[float, str] | None = field(default=None, init=False, repr=False)
+    #: What GitHub says of the pull requests that queued jobs wait for. Its thread starts and stops with this one.
+    pulls: PullWaits = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self.pulls = PullWaits(
+            ask=lambda links: self.rack.pulls(links),
+            moved=lambda: self.wake(),
+            on=lambda: self.rack.on(),
+            log=self._log,
+            monotonic=self.monotonic,
+        )
 
     def _log(self, line: str) -> None:
         self.rack.log(line)
+
+    def start(self) -> None:
+        super().start()
+        self.pulls.start()
+
+    def stop(self) -> None:
+        super().stop()
+        self.pulls.stop()
 
     # ── A pass ──
 
@@ -126,6 +155,7 @@ class FixEngine(SessionEngine):
             if not self._open:
                 self._paused.clear()
                 self._await_only(())
+                self.pulls.only(())
                 return
             moved = self._settle(at_work)
             started = moved is not None and self._start_queued()
@@ -166,6 +196,10 @@ class FixEngine(SessionEngine):
     def _start_queued(self) -> bool:
         """Start the oldest jobs that can start, and say why the others did not. Whether anything changed."""
         queued, at_work, limit = self.store.queue()
+        over, pulls = self.store.outlook(queued)
+        ended = bool(over) and self.store.let_go(over) > 0
+        queued = [job for job in queued if job["id"] not in over]
+        self.pulls.only({link for links in pulls.values() for link in links})
         free = limit - len(at_work)
         self._paused = {job["id"]: self._paused[job["id"]] for job in queued if job["id"] in self._paused}
         why: dict[str, str | None] = {}
@@ -176,13 +210,17 @@ class FixEngine(SessionEngine):
         for job in queued:
             if self._stopped.is_set():
                 break
+            waits = self.pulls.waits(pulls[job["id"]], job["held"]) if job["id"] in pulls else None
+            if waits is not None:
+                why[job["id"]] = waits
+                continue
             held = self._waits(job["id"], now)
             if held is None and free > 0:
                 held, claimed = self._try(job, repositories or ())
                 started = started or claimed
                 free -= claimed and held is None
             why[job["id"]] = held
-        return self.store.hold(why) or started
+        return self.store.hold(why) or started or ended
 
     def _try(self, job: StoredJob, repositories: Collection[str]) -> tuple[str | None, bool]:
         """Start one job that is queued. Why it is held, or None, and whether it was claimed."""
@@ -193,7 +231,7 @@ class FixEngine(SessionEngine):
             return self._pause(None, "no_account"), False
         claimed = self.store.claim(job["id"])
         if claimed is None:
-            return None, False  # it was stopped meanwhile, or another bridge filled the limit
+            return None, False  # it was stopped or decided meanwhile, or another bridge filled the limit
         return self._start(claimed, profile), True
 
     def _start(self, claimed: Claimed, profile: str) -> str | None:

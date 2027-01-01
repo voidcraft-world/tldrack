@@ -7,7 +7,7 @@
   "bridge/tldrack/codex_usage.py": 4,
   "bridge/tldrack/decisions.py": 1,
   "bridge/tldrack/ensure.py": 4,
-  "bridge/tldrack/freshness.py": 5,
+  "bridge/tldrack/freshness.py": 4,
   "bridge/tldrack/inbox.py": 1,
   "bridge/tldrack/launch_pick.py": 1,
   "bridge/tldrack/lead/models.py": 3,

@@ -1,7 +1,7 @@
 """Whether a Claude plan has room for a review. For a review, not knowing means no.
 
 A CALLER THAT CAN WAIT brings its own `stops`, lower than PLAN_STOP_UTILIZATION, and leaves the rest of the plan to the
-operator's work (`subscription_calls.py`). The readings, their age and what is needed are the same for everyone.
+operator's work: a plugin's question (`subscription_calls.py`) and an automatic review (`auto_reviews.py`). The readings, their age and what is needed are the same for everyone.
 
 WHY IT IS STRICTER THAN `claude_cli.plan_block`. That one lets a call through when nothing was read yet, and its ledger is
 empty after every start of a bridge. With extra usage on in the operator's Claude account, a call past the plan's limit is

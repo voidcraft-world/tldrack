@@ -2,13 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
+import { FINDING_ID_RE } from '@tldrack/schemas/findings.ts';
 import { LESSONS_FEATURE } from '@tldrack/schemas/lessons.ts';
 
 import { parse_reviews_command } from '../../src/agent-rack/review-client.ts';
 import { SCRIPT_RUNNER_FEATURE } from '../../src/agent-rack/script-runs-client.ts';
 import { SHARED_MEMORY_FEATURE } from '../../src/agent-rack/shared-memory-client.ts';
 import { idea_hash, idea_in_hash } from '../../src/project-map/address.ts';
-import { PAGE_TABS, SECTION_SWITCHES, page_view, review_in_hash, tab_in_hash, tabs_on } from '../../src/findings-page/page-tabs.ts';
+import {
+    PAGE_TABS, SECTION_SWITCHES, finding_in_hash, page_view, review_in_hash, reviews_in_hash, tab_in_hash, tabs_on,
+} from '../../src/findings-page/page-tabs.ts';
 
 const ALL = SECTION_SWITCHES.map(({ key }) => key);
 
@@ -18,24 +21,41 @@ test('a hash names its tab, on or off, and anything else names none', () => {
     for (const hash of ['', '#', '#nope', '#lessons/extra', '#__proto__', '# lessons']) assert.equal(tab_in_hash(hash), null, hash);
 });
 
-test('an address of one review, or of one session to review, is REVIEWS, and one that its client would refuse is none', () => {
+test('an address of the reviews, of one, or of one session to review is FINDINGS, and one that their client would refuse is none', () => {
     const id = 'audit-000000000001';
     const lineage = 'a0a0a0a0-0000-4000-8000-00000000000a';
     for (const [hash, ask] of [[`#review=${id}`, { do: 'read', id }], [`#review-of=${lineage}`, { do: 'open', lineage }]] as const) {
-        assert.equal(tab_in_hash(hash), 'reviews');
+        assert.equal(tab_in_hash(hash), 'findings');
         assert.deepEqual(review_in_hash(hash), ask);
+        assert.deepEqual(reviews_in_hash(hash), ask);
         assert.deepEqual(parse_reviews_command(JSON.stringify(review_in_hash(hash))), ask);
     }
     for (const hash of ['', '#', '#reviews', '#review=', '#review=../../x', '#review-of=', `#plan=${id}`, `#review=${id}&x`, `#review=${id}0`, `#review=${lineage}`, `#review-of=${id}`]) {
         assert.equal(review_in_hash(hash), null, hash);
-        if (hash !== '#reviews') assert.equal(tab_in_hash(hash), null, hash);
+        if (hash === '#reviews') continue;
+        assert.equal(tab_in_hash(hash), null, hash);
+        assert.equal(reviews_in_hash(hash), null, hash);
+    }
+    // REVIEWS was a tab, and every rack page that is still open links to it.
+    assert.deepEqual([tab_in_hash('#reviews'), reviews_in_hash('#reviews')], ['findings', { do: 'list' }]);
+    assert.equal(tab_in_hash('#REVIEWS'), 'findings');
+});
+
+test('an address of one finding is FINDINGS, in the shape the bridge gives it', () => {
+    const id = 'f-0123456789ab';
+    assert.match(id, FINDING_ID_RE);
+    assert.deepEqual([tab_in_hash(`#finding=${id}`), finding_in_hash(`#finding=${id}`)], ['findings', id]);
+    for (const hash of ['#finding=', '#finding=f-1', `#finding=${id}0`, `#finding=${id}/x`, '#finding=f-0123456789AB', '#finding=../../x']) {
+        assert.equal(finding_in_hash(hash), null, hash);
+        assert.equal(tab_in_hash(hash), null, hash);
     }
 });
 
 test('a section whose switch is off has no tab', () => {
     const ids = (on: readonly string[]) => tabs_on(on).map((tab) => tab.id);
-    assert.deepEqual(ids(ALL), ['findings', 'ideas', 'lessons', 'reviews', 'memory', 'script-runs']);
+    assert.deepEqual(ids(ALL), ['findings', 'ideas', 'lessons', 'memory', 'script-runs']);
     assert.deepEqual(ids(['shared_memory']), ['findings', 'memory']);
+    assert.deepEqual(ids(['adversarial_review']), ['findings'], 'a report is read there with Shared memory off');
     assert.deepEqual(ids(['script_runner', 'lead_lessons']), ['lessons', 'script-runs']);
     assert.deepEqual(ids(['playbooks']), []);
 });

@@ -21,7 +21,7 @@ async function scan(screen: string, page: Page) {
     return { screen, violations };
 }
 
-/** What FIX, RESOLVE ALL FIXED, MAKE A LESSON and the FIX of a lesson draw, on the open findings page: seven screens. */
+/** What FIX, RESOLVE ALL FIXED, MAKE A LESSON and the FIX of a lesson draw, on the open findings page: eight screens. */
 async function scan_fixes(session: string, findings: Page, results: Awaited<ReturnType<typeof scan>>[]): Promise<void> {
     const timeout = UI_TIMEOUT_MS;
     const act = (name: string) => findings.locator(`[data-act="${name}"]`).first();
@@ -55,9 +55,15 @@ async function scan_fixes(session: string, findings: Page, results: Awaited<Retu
     await findings.locator('[data-act="start-fixes"]:enabled', { hasText: 'THEN MERGE' }).waitFor({ timeout });
     results.push(await scan('Findings · What FIX starts, then merges', findings));
     await act('start-fixes').click({ timeout });
+    await findings.locator('[data-view="fixing"]').click({ timeout });
     await findings.locator('.problems__standing', { hasText: 'Working' }).first().waitFor({ timeout });
-    await act('dont-merge').waitFor({ timeout });
+    await findings.locator('.pane [data-act="dont-merge"]').waitFor({ timeout });
     results.push(await scan('Findings · Fix jobs', findings));
+    await findings.locator('.pane__head button').click({ timeout });
+    await act('more').click({ timeout });
+    await findings.locator('.more__items').waitFor({ timeout });
+    results.push(await scan('Findings · Rows and the menu', findings));
+    await findings.keyboard.press('Escape');
     await tab('LESSONS');
     await come_back(findings);
     await findings.locator(`[data-card="${lesson}"]`).waitFor({ timeout });
@@ -100,9 +106,11 @@ describe('accessibility on the sealed rack', () => {
         await findings.locator('.problems__open', { hasText: bug.description }).click({ timeout });
         await findings.locator('.pane').getByText(bug.impact).waitFor({ timeout });
         results.push(await scan('Findings', findings));
+        await findings.getByRole('button', { name: 'Recent reviews' }).click({ timeout });
+        await findings.getByText('None yet. REVIEW on a finished').waitFor({ timeout });
+        results.push(await scan('Findings · automatic reviews', findings));
         for (const [tab, words] of [
             ['LESSONS', 'No finished run to reflect on.'],
-            ['REVIEWS', 'None yet. Start one with REVIEW'],
             ['MEMORY', 'A label can be empty'],
         ] as const) {
             await findings.getByRole('tab', { name: tab }).click({ timeout });

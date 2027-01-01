@@ -62,6 +62,10 @@ describe('two sessions meet the same bug', () => {
     const row = (text: string) => page.locator('.problems__row', { hasText: text });
     const press = (act: string) => page.locator(`.pane [data-act="${act}"]`).first().click({ timeout });
     const view = (id: string) => page.locator(`[data-view="${id}"]`).click({ timeout });
+    /** A list of the bar has this many. */
+    const counts = (id: string, many: number) => page.locator(`[data-view="${id}"]`, { hasText: new RegExp(`[A-Z]\\s*${many}$`) }).waitFor({ timeout });
+    /** What is folded in the open problem. */
+    const unfold = (name: string) => page.locator(`.pane [data-fold="${name}"]:not([open]) > summary`).click({ timeout });
     const says = (text: string | RegExp) => page.locator('.problems').getByText(text).first().waitFor({ timeout });
 
     before(async () => {
@@ -95,18 +99,19 @@ describe('two sessions meet the same bug', () => {
     });
 
     test('the operator resolves it with that fix, and it is in SOLVED', async () => {
-        await says('WAITING · 1');
+        await counts('waiting', 1);
         await row(BUG).getByText('Ready for you').waitFor({ timeout });
         await row(BUG).locator('.problems__open').click({ timeout });
         await says('Ready for you · 2 reports');
+        await unfold('history');
         await page.locator('.pane [aria-label="History"]').getByText(SAME_BUG).waitFor({ timeout }); // the repeat's own words
         await page.locator('.pane [data-act="resolve"]', { hasText: FIX }).waitFor({ timeout });
         await press('resolve');
         await says('Recorded: Resolved.');
-        await says('WAITING · 0');
+        await counts('waiting', 0);
         await view('solved');
-        await says('SOLVED · 1');
-        assert.match(await row(BUG).innerText(), new RegExp(`resolved .*by ${FIX}`, 's'));
+        await counts('solved', 1);
+        assert.equal(await row(BUG).locator('.problems__pull', { hasText: '#12' }).getAttribute('href'), PULL);
         await come_back(rack);
         await rack.locator('.review-counts').getByText('Nothing waits for you.').waitFor({ timeout: 2 * timeout });
     });
@@ -124,7 +129,7 @@ describe('two sessions meet the same bug', () => {
         await row(BUG).getByText('Came back').waitFor({ timeout });
         await says('Came back · 3 reports');
         await says('It was reported again after it was resolved.');
-        await says('SOLVED · 0');
+        await counts('solved', 0);
         await page.locator('.pane__decide textarea').fill('The fix missed the export', { timeout });
         await press('reopen');
         await says('Recorded: Open.');
@@ -139,19 +144,21 @@ describe('two sessions meet the same bug', () => {
         stored(await reports(FIRST, NEAR_BUG, { is_new: true }));
         assert.deepEqual(await held(), [[BUG, 'open', 2], [OTHER_WORDS, 'open', 0], [NEAR_BUG, 'open', 0]]);
 
-        await says('WAITING · 3'); // on the page's own poll
+        await counts('waiting', 3); // on the page's own poll
         for (const text of [BUG, OTHER_WORDS]) await row(text).locator('.problems__check').check({ timeout });
         await page.locator('.problems__under select').selectOption(bug);
         await page.locator('.problems__group [data-act="group"]').click({ timeout });
         await says('Grouped: 1 joined it.');
-        await says('WAITING · 2');
+        await counts('waiting', 2);
+        await unfold('reports');
         await page.locator(`.pane [data-report="${other}"]`).waitFor({ timeout });
         await says('To do · 4 reports');
         // The other bug is offered this one when it is opened, and stays its own.
         await row(NEAR_BUG).locator('.problems__open').click({ timeout });
+        await unfold('alike');
         const alike = page.locator('.pane [aria-label="Looks alike"] li', { hasText: BUG });
         await alike.getByText('likely the same bug · Open · 4 reports').waitFor({ timeout });
-        await says('WAITING · 2');
+        await counts('waiting', 2);
         assert.deepEqual([...watch(rack).problems(), ...watch(page).problems()], []);
     });
 });

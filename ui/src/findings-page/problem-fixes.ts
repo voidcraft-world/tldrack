@@ -13,8 +13,10 @@ import {
     decide_problem,
     offered_reason,
     one_line,
+    only_in_pulls,
     presses_for,
     revs_of,
+    title_of,
     waiting_fix,
     type Problem,
 } from './problems-view.ts';
@@ -26,7 +28,7 @@ function problem_subject(problem: Problem): FixSubject {
     return {
         id,
         names: findings.map((finding) => finding.id),
-        line: one_line(findings[0].description),
+        line: one_line(title_of(problem)[0]),
         about: counted(reports, 'report'),
         rev: findings[0].rev,
         revs: revs_of(problem),
@@ -40,6 +42,7 @@ function problem_subject(problem: Problem): FixSubject {
         startable: !headless,
         fix,
         waits: waiting_fix(problem) !== null,
+        found_in: only_in_pulls(problem),
         settles: offered_reason(problem) !== null && presses_for(problem).some(({ decision }) => decision === 'resolve'),
     };
 }

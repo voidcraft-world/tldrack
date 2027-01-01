@@ -328,7 +328,8 @@ a session on the default tmux server, where it would be a row on the operator's 
 
 A rack whose reviewer is a test double: `--tldrack "uv run --project bridge python scripts/review_double.py"`. What a test controls, and why no other bridge can do it: owned by
 `scripts/review_double.py`. A journey takes one with `start_rack({ reviewer: 'double' })` and switches
-`adversarial_review` or `lead_lessons` on itself: `reviews.e2e.ts`, `lead-review.e2e.ts` and `lessons.e2e.ts` do. With
+`adversarial_review` or `lead_lessons` on itself: `reviews.e2e.ts`, `lead-review.e2e.ts` and `lessons.e2e.ts` do, and
+`auto-reviews.e2e.ts` runs the automatic ones, from a session's `gh pr create` to the bug on FINDINGS. With
 `lesson_draw` too, `POST /lead/spawn` starts a double of `claude` or `codex` and the bridge types it its brief, and a FIX on
 the findings page starts one that reads `tldrack fix brief` (`fix-jobs.e2e.ts`, and `fixes.e2e.ts` for all of it, from the
 reports to what is resolved, and `lesson-cards.e2e.ts`, one lesson from REFLECT to MARK FIXED, by keys and on a phone). The `gh` of such a rack is a double too, so no journey asks GitHub: it says of each pull request what
