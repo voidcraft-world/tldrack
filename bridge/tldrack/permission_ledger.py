@@ -158,7 +158,8 @@ def tool_pattern(tool_name: object, tool_input: object) -> str:
     name = tool_name if isinstance(tool_name, str) else "?"
     data = tool_input if isinstance(tool_input, dict) else {}
     if name == "Bash":
-        command = data.get("command") if isinstance(data.get("command"), str) else ""
+        given = data.get("command")
+        command = given if isinstance(given, str) else ""
         if hidden_names(command):
             return "Bash tldrack"
         words = [w for w in command.split() if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w)]
