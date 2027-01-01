@@ -22,6 +22,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { text_texture } from './office-text.ts';
 import { fnv1a } from '../../utils/fnv1a.ts';
 import { OFFICE_GEOMETRY, type OfficeLayout, type OfficeRoom } from './agent-office-logic.ts';
+import type { IslandGround } from './island-status.ts';
 import { FACE_HEIGHT, TILE_RADIUS, SIGN_SPACE, drifts, type Gesture } from './floating-agents.ts';
 
 const ivory = 0xe3edef,
@@ -55,11 +56,36 @@ function shell(...parts: Part[]) {
 
 const high_bank = 0.4;
 const low_bank = 0.105;
+/** The top of the bare tile's inner disc (`tile`), where an agent with no island casts its shadow. */
+const tile_top = 0.027;
+
+/** The cap, the lip round it and the soil under that. What each ground means: owned by `island-status.ts` — see
+ *  the note at `island_ground`. */
+const GROUND: Record<IslandGround, { cap: number; lip: number; soil: number }> = {
+    sand: { cap: 0xffdc87, lip: 0xffc258, soil: 0xe99340 },
+    grass: { cap: 0xa6e465, lip: 0x67ad49, soil: 0x956442 },
+    bloom: { cap: 0xc9a2f2, lip: 0x8f63cf, soil: 0x6d4a6b },
+};
+const SLATE = new Color(0x445568);
+
+/** A blossom tree standing at x, z on a cap at height `top`: a trunk and three clumps. */
+function blossom(x: number, z: number, top: number, size: number): Part[] {
+    const clump = (r: number) => new IcosahedronGeometry(r * size, 1);
+    return [
+        [new CylinderGeometry(0.035 * size, 0.06 * size, 0.6 * size, 5), 0x6b4638, x, top + 0.28 * size, z],
+        [clump(0.29), 0xff9fd6, x, top + 0.74 * size, z],
+        [clump(0.2), 0xffc4e6, x + 0.2 * size, top + 0.6 * size, z + 0.1 * size],
+        [clump(0.19), 0xe879c0, x - 0.2 * size, top + 0.62 * size, z - 0.04 * size],
+    ];
+}
 
 // The coastline follows the same lobes from the waterline to the cap. Bake
-// the whole miniature landscape once per state, including its pool and plants.
-function islet(kind: 'grass' | 'sand' | 'rock') {
-    const idle = kind === 'rock';
+// the whole miniature landscape once per ground and height, including its pool and plants.
+// An idle island is low, small and greyed, on dark water. It keeps its ground: most open and
+// merged work belongs to an agent that has stopped.
+function islet(kind: IslandGround, idle: boolean) {
+    const ground = GROUND[kind];
+    const dull = (hex: number) => (idle ? new Color(hex).lerp(SLATE, 0.3).getHex() : hex);
     const top = idle ? low_bank : high_bank;
     const parts: Part[] = [];
     const segments = 36;
@@ -84,37 +110,46 @@ function islet(kind: 'grass' | 'sand' | 'rock') {
     bank(coast + 0.06, 0.045, idle ? 0x437080 : 0x54dcd2);
     bank(coast, 0.053, idle ? 0x638894 : 0xdffff6);
     if (idle) {
-        bank(0.94, top, 0x445568);
+        bank(0.94, top, dull(ground.lip));
     } else {
         bank(1.38, 0.173, 0xffda8d);
-        bank(1.26, 0.323, kind === 'grass' ? 0x956442 : 0xe99340);
-        bank(1.18, top, kind === 'grass' ? 0x67ad49 : 0xffc258);
+        bank(1.26, 0.323, ground.soil);
+        bank(1.18, top, ground.lip);
         for (const a of [0.42, 0.69, 2.07, 3.54, 5.38]) {
             const ripple = new RingGeometry(1.82, 1.847, 5, 1, a, 0.15 + 0.07 * Math.sin(5 * a));
             parts.push([ripple.rotateX(-Math.PI / 2), 0x92e8ee, 0, 0.04, 0]);
         }
     }
-    bank(0, top + 0.001, idle ? 0x64778a : kind === 'grass' ? 0xa6e465 : 0xffdc87);
+    bank(0, top + 0.001, dull(ground.cap));
+    const reach = idle ? 0.78 : 1.04;
+    const plant = idle ? 0.7 : 1;
     for (const side of [-1, 1]) {
         for (let j = 0; j < 3; j++) {
             const r = (idle ? 0.085 : 0.15) * (1 - 0.24 * j);
             const stone = new IcosahedronGeometry(r).scale(1.25, 0.88, 1);
             parts.push([stone, j === 0 ? 0x586079 : 0x9aa6b2, side * (coast - 0.15 * j), 0.036 + 0.68 * r, side * (0.3 + 0.21 * j)]);
         }
-        if (kind !== 'grass') continue;
+        if (kind === 'sand') continue;
+        if (kind === 'bloom') {
+            parts.push(
+                ...blossom(side * reach, -0.42 * reach, top, 1.25 * plant),
+                ...blossom(side * 0.9 * reach, 0.5 * reach, top, 0.75 * plant)
+            );
+            continue;
+        }
         for (let j = 0; j < 4; j++) {
             const a = (side * Math.PI) / 2 + 0.57 * j - 0.85;
-            const x = 1.04 * Math.sin(a),
-                z = 1.04 * Math.cos(a);
+            const x = reach * Math.sin(a),
+                z = reach * Math.cos(a);
             for (const lean of [-1, 0, 1]) {
-                const blade = new CylinderGeometry(0, 0.064, lean ? 0.24 : 0.32, 4).rotateZ(lean * 0.61);
-                parts.push([blade, lean ? 0x479547 : 0x228355, x - 0.08 * lean, top + 0.072, z]);
+                const blade = new CylinderGeometry(0, 0.064 * plant, (lean ? 0.24 : 0.32) * plant, 4).rotateZ(lean * 0.61);
+                parts.push([blade, dull(lean ? 0x479547 : 0x228355), x - 0.08 * lean * plant, top + 0.072 * plant, z]);
             }
-            if (j % 2) parts.push([new IcosahedronGeometry(0.068), j === 1 ? 0xffe075 : 0xffffef, x, top + 0.25, z]);
+            if (j % 2) parts.push([new IcosahedronGeometry(0.068 * plant), j === 1 ? 0xffe075 : 0xffffef, x, top + 0.25 * plant, z]);
         }
     }
     const mesh = shell(...parts);
-    mesh.name = kind;
+    mesh.name = idle ? `${kind}_low` : kind;
     return mesh;
 }
 
@@ -131,9 +166,12 @@ function face_parts() {
             [box(0.5, 0.12, 0.41, 0.05), steel, 0, 0.98, 0]
         ),
         display: new PlaneGeometry(1.75, 1.67),
-        grass: islet('grass'),
-        sand: islet('sand'),
-        rock: islet('rock'),
+        sand: islet('sand', false),
+        grass: islet('grass', false),
+        bloom: islet('bloom', false),
+        sand_low: islet('sand', true),
+        grass_low: islet('grass', true),
+        bloom_low: islet('bloom', true),
         lamp: box(0.39, 0.075, 0.27, 0.03),
         shadow: shade,
         mast: box(0.09, 2.8, 0.09),
@@ -329,7 +367,7 @@ export function floating_bot(parts: BotParts, solid: MeshBasicMaterial, lamp: Me
     part(head, g.lamp, lamp, 0, 1.054, 0);
     const display = part(head, g.display, m.dark, 0, 0, 0.565);
     display.name = 'status-screen';
-    const island = part(platform, g.grass, m.flat);
+    const island = part(platform, g.sand, m.flat);
     island.name = 'bot-island';
     const shade = part(platform, g.shadow, m.shadow);
     shade.name = 'contact-shadow';
@@ -341,6 +379,18 @@ export function floating_bot(parts: BotParts, solid: MeshBasicMaterial, lamp: Me
     part(signal, g.line, m.dark, 1.31, 2.755, 0.15).scale.set(0.27, 11, 1);
     part(signal, g.dot, m.dark, 1.31, 2.43, 0.15).scale.setScalar(1.35);
     let gesture: Gesture | undefined;
+    let ground: IslandGround | null = null;
+    function lay_ground() {
+        const parked = gesture === 'rest';
+        island.visible = ground !== null;
+        if (ground) island.geometry = g[parked ? (`${ground}_low` as const) : ground];
+        shade.position.y = (ground ? (parked ? low_bank : high_bank) : tile_top) + 0.006;
+    }
+    /** Null takes the island away: the agent stands on its bare tile. */
+    function show_ground(next: IslandGround | null) {
+        ground = next;
+        lay_ground();
+    }
     function show_status(emoji: string) {
         display.material = parts.screen(emoji);
     }
@@ -453,8 +503,7 @@ export function floating_bot(parts: BotParts, solid: MeshBasicMaterial, lamp: Me
             gesture = next;
             act = pose(next);
             signal.visible = next === 'alert';
-            island.geometry = parked ? g.rock : signal.visible ? g.sand : g.grass;
-            shade.position.y = (parked ? low_bank : high_bank) + 0.006;
+            lay_ground();
             head.scale.setScalar(parked ? 0.67 : 1);
         }
         const hover = drifts(next);
@@ -465,5 +514,5 @@ export function floating_bot(parts: BotParts, solid: MeshBasicMaterial, lamp: Me
         head.rotation.set(parked ? -0.58 : -0.46, 0, 0);
         act(t);
     }
-    return { root, platform, show_status, update };
+    return { root, platform, show_status, show_ground, update };
 }
