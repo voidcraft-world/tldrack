@@ -1758,6 +1758,31 @@ CREATE TRIGGER map_feature_versions_never_edited BEFORE UPDATE ON map_feature_ve
 BEGIN SELECT RAISE(ABORT, 'a version of the features is never edited'); END;
 """
 
+#: Operator corrections live apart from the map index: owned by project_map/hints.py — see the note there.
+_SCHEMA_V51 = """
+CREATE TABLE map_link_events (
+    project TEXT NOT NULL REFERENCES map_projects(id),
+    event INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    press TEXT NOT NULL,
+    asked TEXT NOT NULL,
+    link TEXT NOT NULL,
+    from_id TEXT NOT NULL,
+    to_id TEXT NOT NULL,
+    basis TEXT NOT NULL,
+    map_rev INTEGER NOT NULL,
+    previous INTEGER NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('confirm','reject','hide','undo')),
+    PRIMARY KEY (project, event),
+    UNIQUE (project, press),
+    UNIQUE (project, link, previous)
+);
+CREATE TRIGGER map_link_keep BEFORE DELETE ON map_link_events
+BEGIN SELECT RAISE(ABORT, 'a link correction is never removed'); END;
+CREATE TRIGGER map_link_preserve BEFORE UPDATE ON map_link_events
+BEGIN SELECT RAISE(ABORT, 'a link correction is never edited'); END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1808,6 +1833,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V47,
     _SCHEMA_V48,
     _SCHEMA_V49,
+    _SCHEMA_V51,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

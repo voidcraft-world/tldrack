@@ -29,6 +29,7 @@ and on-disk rows are strict. `project-map` is strict in its replies too: its hea
 | `map-catch-up` | The operator’s digest and complete history between review boundaries, with the latest worker investigation and any gaps |
 | `map-digest` | What is worth reading today of a project of the map: at most so many cards a day over all projects, each with its reason, whether it was seen, and the limit. Ops of `/map`, for the operator alone |
 | `map-features` | The features of a project of the map: the operator's list with its versions, the path globs and overrides of each, what belongs to them and what to none, what another list would move, and the acceptance of one. Ops of `/map`: a session may look and try, and only the operator accepts |
+| `map-links` | Inspect visible evidence for a link and record or undo an operator correction |
 | `map-near` | Evidence near a repository path for `tldrack map near <path>`. The caller’s pane determines the project |
 | `map-questions` | The question of a project of the map that is worth answering next, and at most two about something else: what is at stake, why now, the check, what either outcome leads to, when to stop, and what put it first. It also counts what was left out, by why. An op of `/map`, for the operator alone |
 | `map-return` | Where the operator left a project of the map: the last question or piece of evidence that they opened, and the revision that they reviewed it to. The two move apart, each at a revision of its own, and each can be undone, cleared or forgotten. Ops of `/map`, for the operator alone |
