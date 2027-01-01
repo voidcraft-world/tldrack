@@ -42,6 +42,7 @@ from tldrack.lessons.reflector import PROBLEM_INSTRUCTION, REFLECTOR_SCHEMA, SES
 from tldrack.lessons.store import LessonRefused
 from tldrack.lessons.wire import Answer, AnyPacket, LessonInvalid, check_any_packet, check_said, subject_of
 from tldrack.sandboxed_call import AnswerRefused
+from tldrack.session_lineage import LESSON_STAMP
 
 #: How often the attempt looks whether its session is still there.
 LOOK_SECONDS = 1.0
@@ -71,7 +72,7 @@ class Rack:
     - `answered`: the answer of the session with this lineage was taken, so it can go.
     """
 
-    start: Callable[[str, Mapping[str, str], str], tuple[int, Mapping[str, Any]]]
+    start: Callable[[str, Mapping[str, object], str], tuple[int, Mapping[str, Any]]]
     live: Callable[[], Mapping[str, str] | None]
     answered: Callable[[str], None]
 
@@ -104,7 +105,7 @@ class SessionReader:
             self._open[lineage] = opened
         try:
             status, _body = self._rack.start(
-                PROBLEM_PROMPT if "problem" in packet else FIRST_PROMPT, {"id": lineage}, packet["repository"]
+                PROBLEM_PROMPT if "problem" in packet else FIRST_PROMPT, {"id": lineage, LESSON_STAMP: True}, packet["repository"]
             )
             if status >= 400:
                 return Reflection("no_session", sent=False)

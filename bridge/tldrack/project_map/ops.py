@@ -15,25 +15,40 @@ from functools import partial
 from types import MappingProxyType
 from typing import Any
 
+from tldrack.findings import FindingStore
 from tldrack.lead.runs import LeadRuns
+from tldrack.lessons.store import LessonStore
 from tldrack.plans import PlanStore
 from tldrack.project_map import wire
 from tldrack.project_map.access import Caller
 from tldrack.project_map.run_index import RunIndex
 from tldrack.project_map.store import MapProject, MapRefused, MapStore
+from tldrack.review_store import ReviewStore
 
 OFF = "the project map is off: the operator switches on Project map on the rack's Settings page"
 
 
 @dataclass(frozen=True)
+class TriedStores:
+    """What only the operator is shown beside a tree: who may see what of it is owned by `visibility.py`, see the note there. `on` says
+    whether the part of the rack that a kind of it is of (`tried_wire.MAP_TRIED_KINDS`) is switched on."""
+
+    findings: FindingStore
+    reviews: ReviewStore
+    lessons: LessonStore
+    on: Callable[[str], bool]
+
+
+@dataclass(frozen=True)
 class MapRack:
-    """What the map reads and keeps. `on` is the switch. `reading` lets one run be read and kept at a time: of two reads at once,
-    the older one would be kept last."""
+    """What the map reads and keeps. `on` is the switch. `tried` is read by the op `tried` alone. `reading` lets one run be read and
+    kept at a time: of two reads at once, the older one would be kept last."""
 
     store: MapStore
     runs: LeadRuns
     plans: PlanStore
     on: Callable[[], bool]
+    tried: TriedStores | None = None
     reading: threading.Lock = field(default_factory=threading.Lock)
 
     @property

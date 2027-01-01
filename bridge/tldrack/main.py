@@ -235,7 +235,7 @@ from tldrack.presence import PresenceStore, parse_presence
 from tldrack.closed_sessions import ClosedSessionStore, is_closed_id, reopen_name, resolve_closed_path
 from tldrack.restore import find_transcript, open_conversations, plan_restore, restore_argv
 from tldrack.session_engine import DoneSessions
-from tldrack.session_lineage import lineage_args
+from tldrack.session_lineage import LESSON_STAMP, lineage_args
 from tldrack.decision_secret import (
     NO_OPERATOR_PROOF,
     SECRET_HEADER,
@@ -367,7 +367,7 @@ from tldrack.project_map.access import Caller as MapCaller
 from tldrack.project_map.card_prompt import CardPrompts
 from tldrack.project_map.card_routes import CardRoutes
 from tldrack.project_map.cards import MAP_CARD_ROUTE
-from tldrack.project_map.ops import MapRack
+from tldrack.project_map.ops import MapRack, TriedStores
 from tldrack.project_map.routes import MapRoutes
 from tldrack.project_map.store import MapStore
 from tldrack.project_map.wire import MAP_BODY_MAX_BYTES, MAP_ROUTE
@@ -2000,6 +2000,11 @@ def build_status_handler(
         if not runs.access.rack_on():
             for row in sessions:
                 row.pop("runner_trial", None)
+        # The same way: a restore replays the mark of a session that works for a lesson, and no row says it, because any
+        # session can read this (project_map/visibility.py).
+        for row in sessions:
+            if LESSON_STAMP in (row.get("lineage") or {}):
+                row["lineage"] = {key: value for key, value in row["lineage"].items() if key != LESSON_STAMP}
         reopenable = len(closed_plans(check_transcript=False)) if closed is not None else 0
         profile_summaries = account_rows()
         return {
@@ -3308,7 +3313,7 @@ def build_status_handler(
     # Lessons from finished LEAD runs (lessons/service.py), in the same file, on a switch of their own. The LEAD service has two
     # things of them, what a worker's own brief shows and that worker's word that one is wrong: a run ends the same whatever
     # becomes of this, and what a step is given is stored beside its first spawn with no word to its lead (lessons/assign.py).
-    def start_reflection(text: str, lineage: Mapping[str, str], repository: str) -> tuple[int, dict]:
+    def start_reflection(text: str, lineage: Mapping[str, object], repository: str) -> tuple[int, dict]:
         """REFLECT and MAKE A LESSON (lessons/session.py): a session on AUTO, in the repository while the worktree plugin serves it."""
         profile_id = profiles.pick_launch(kinds=PROMPT_KINDS) if profiles is not None else None
         if profile_id is None:
@@ -3481,7 +3486,15 @@ def build_status_handler(
     card_prompts: CardPrompts | None = None
     if rack_db is not None and plans is not None:
         map_store = MapStore(rack_db, lambda: lead_service.served_repositories() if lead_service is not None else None)
-        map_rack = MapRack(map_store, LeadRuns(rack_db), plans, on=lambda: switches.on(PROJECT_MAP))
+        # What only the operator is shown beside a tree (project_map/visibility.py), each kind under the switch of its own part.
+        tried_switches = {"finding": SHARED_MEMORY, "review": ADVERSARIAL_REVIEW, "lesson": LEAD_LESSONS}
+        tried_stores = TriedStores(
+            FindingStore(rack_db),
+            ReviewStore(rack_db),
+            LessonStore(rack_db, rack_db.path.parent / "runs"),
+            on=lambda kind: switches.on(tried_switches[kind]),
+        )
+        map_rack = MapRack(map_store, LeadRuns(rack_db), plans, on=lambda: switches.on(PROJECT_MAP), tried=tried_stores)
         map_routes = MapRoutes(map_rack, log=lambda message: click.echo(message, err=True))
         card_prompts = CardPrompts(map_rack)
         card_routes = CardRoutes(map_rack, log=lambda message: click.echo(message, err=True))
@@ -6489,7 +6502,9 @@ def build_status_handler(
             session = resolved[1] if resolved is not None else None
             rows = snapshot_payload().get("sessions") or [] if session is not None else []
             row = next((row for row in rows if row.get("session") == session), None) or {}
-            lineage, directory = (row.get("lineage") or {}).get("id"), row.get("cwd")
+            # Off the pane itself: the row leaves out that a session works for a lesson.
+            stamp = (list_tmux_sessions().get(session) or {}).get("lineage") or {} if session is not None else {}
+            lineage, directory = stamp.get("id"), row.get("cwd")
             return MapCaller(
                 not_operator=answer_refusal(self.headers, secret, self._allows_origin),
                 page=browser_origin(self.headers, self._allows_origin) is not None,
@@ -6497,6 +6512,7 @@ def build_status_handler(
                 session=session,
                 lineage=lineage if isinstance(lineage, str) else None,
                 directory=directory if isinstance(directory, str) else None,
+                for_lesson=stamp.get(LESSON_STAMP) is True,
             )
 
         def _handle_turn_quiet(self) -> None:
