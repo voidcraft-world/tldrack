@@ -34,30 +34,41 @@ cannot be written there, to add it to the project's own manifest, where it is a 
 
     "tldrack": {"reads": ["bridge/tldrack/features.py"]}          (package.json)
 
+BEFORE THE HAND-OVER (`--changed`). CI does that around a whole suite, minutes after the work was handed over, and the tests
+themselves pass. So `.claude/hooks/ready_gate.py` asks it of the Python test files the branch changed, and of nothing else:
+each project's are run in a clone made for it, and deleted after it, within one limit for all (`CHANGED_S`). Whether they pass
+is not judged here. A file opened before the limit is a finding all the same. A Node project, and a test that did not change
+over source that did, are left to CI.
+
 Stdlib only: the selector runs before anything is installed.
 
     python3 scripts/project_reads.py                  # every project and what it reads outside itself
     python3 scripts/project_reads.py --mark           # CI, before a suite: every tracked file is unread
     python3 scripts/project_reads.py --check bridge   # CI, after it: every file it opened would select it
+    python3 scripts/project_reads.py --changed origin/main   # both, here, around the test files changed since it
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import fnmatch
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
+import tempfile
+import time
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import cache, cached_property
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from projects import MANIFESTS, ROOT
+from projects import MANIFESTS, ROOT, TEST_FILES, Project, projects_of
 
 #: The Gradle build is no project of `scripts/projects.py` (android.yml says why), and it depends on files as one does.
 ANDROID = "android"
@@ -68,6 +79,10 @@ SKIP_FILES = frozenset({"package-lock.json", "uv.lock"})
 LICENCES = frozenset({"LICENSE", "NOTICE"})
 #: The access time of a file nobody has opened since `--mark`: a moment no checkout has.
 UNREAD_NS = 1_000_000_000
+#: How long `--changed` runs tests, for all projects together.
+CHANGED_S = 120
+#: How long a stopped run has to take down what its tests started.
+STOP_S = 10
 
 _QUOTED = re.compile(r"""(['"`])((?:\\.|(?!\1)[^\\\n])*)\1""")
 _COMMENT = re.compile(r"/\*.*?\*/|(?:^|(?<=\s))//[^\n]*", re.DOTALL | re.MULTILINE)
@@ -408,10 +423,77 @@ def check(tree: Tree, project: str) -> list[str]:
     return [name for name in seen if not runs_project(tree, project, name)]
 
 
+# ── What the changed tests opened ────────────────────────────────────────────────────────────────
+
+
+def changed_tests(root: Path, base: str) -> dict[Project, list[str]]:
+    """Each Python project → the test files that HEAD adds or changes since it left `base`, named from the project."""
+    listing = subprocess.run(
+        ["git", "diff", "--name-only", "-z", "--diff-filter=d", f"{base}...HEAD"], cwd=root, capture_output=True, check=True
+    ).stdout
+    found: dict[Project, list[str]] = {}
+    for name in filter(None, os.fsdecode(listing).split("\0")):
+        path = root / name
+        if any(fnmatch.fnmatch(path.name, pattern) for pattern in TEST_FILES["python"]):
+            for project in projects_of(path, root):
+                if project.kind == "python":
+                    found.setdefault(project, []).append(path.relative_to(project.path).as_posix())
+    return found
+
+
+def run_until(deadline: float, command: list[str], cwd: Path, shares: list[dict[str, str]]) -> None:
+    """Run it once for each share's environment, side by side, and at the deadline stop every one with all it started.
+    Interrupted first: pytest then takes its fixtures down."""
+    quiet = subprocess.DEVNULL
+    env = {**os.environ, "UV_NO_SYNC": "1"}
+    running = [
+        subprocess.Popen(command, cwd=cwd, env={**env, **share}, stdout=quiet, stderr=quiet, start_new_session=True)
+        for share in shares
+    ]
+    for until, stop in ((deadline, signal.SIGINT), (deadline + STOP_S, signal.SIGKILL)):
+        for ran in running:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                ran.wait(max(0.0, until - time.monotonic()))
+        running = [ran for ran in running if ran.poll() is None]
+        for ran in running:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(ran.pid, stop)
+    for ran in running:
+        ran.wait()
+
+
+def check_changed(root: Path, base: str, seconds: float = CHANGED_S) -> dict[str, list[str]]:
+    """Each project whose changed tests opened a file that would not run them → those files (module note)."""
+    found = {}
+    if not changed_tests(root, base):
+        return found
+    with tempfile.TemporaryDirectory(prefix="tldrack-reads-", ignore_cleanup_errors=True) as made:
+        clone = Path(made).resolve() / "tree"
+        subprocess.run(["git", "clone", "-q", "--shared", str(root), str(clone)], check=True)
+        tree, deadline = Tree(clone), time.monotonic() + seconds
+        for its, files in changed_tests(root, base).items():
+            project = Project(its.kind, clone / its.rel(root))
+            subprocess.run(project.prepare_command(), cwd=project.path, check=True, capture_output=True, timeout=seconds)
+            mark(tree)
+            shares = [share.env for share in project.shards()] or [{}]
+            run_until(deadline, [*project.test_command(), *files], project.path, shares)
+            if missed := check(tree, project.rel(clone)):
+                found[project.rel(clone)] = missed
+    return found
+
+
+def say_missed(project: str, missed: list[str]) -> None:
+    for name in missed:
+        print(f"project_reads: {project}'s tests opened {name}, and a change to it would not run them", file=sys.stderr)
+    if missed:
+        print("project_reads: name the path where it is used, or add it to `reads` in the project's manifest", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--mark", action="store_true", help="set every tracked file's access time back")
     parser.add_argument("--check", metavar="DIR", help="fail on a file this project's suite opened and does not depend on")
+    parser.add_argument("--changed", metavar="BASE", help="the same of the test files changed since BASE, run in a clone")
     args = parser.parse_args(argv)
     tree = Tree()
     if args.check and args.check not in tree.projects:
@@ -426,19 +508,16 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.check:
             missed = check(tree, args.check)
-            for name in missed:
-                print(
-                    f"project_reads: {args.check}'s tests opened {name}, and a change to it would not run them", file=sys.stderr
-                )
-            if missed:
-                print(
-                    "project_reads: name the path where it is used, or add it to `reads` in the project's manifest",
-                    file=sys.stderr,
-                )
-            else:
+            say_missed(args.check, missed)
+            if not missed:
                 print(f"project_reads: a change to any tracked file that {args.check}'s tests opened runs them")
             return 1 if missed else 0
-    except (RuntimeError, ValueError, OSError) as error:
+        if args.changed:
+            found = check_changed(ROOT, args.changed)
+            for project, missed in found.items():
+                say_missed(project, missed)
+            return 1 if found else 0
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"project_reads: {error}", file=sys.stderr)
         return 2
     for project, reads in tree.reads.items():

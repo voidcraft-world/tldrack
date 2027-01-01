@@ -3,8 +3,9 @@
 
 A worker that hands a commit over ends its turn. CI's lint job then went red minutes later for something one local command
 shows, and the step came back for another round. So the command that hands over waits for that command
-(`scripts/verify.py --source`, 40 seconds), and for the route table's test when the bridge changed
-(`tests/test_covered.py`), which no source check covers.
+(`scripts/verify.py --source`, 40 seconds), and beside it for two things no source check covers: the route table's test when
+the bridge changed (`tests/test_covered.py`), and what the changed tests open in other projects (`scripts/project_reads.py`
+owns why, and how long it may take).
 
 A COMMIT IS REFUSED ONCE. The failure can be main's, or a tool this machine lacks, and neither may keep finished work
 back. So the refusal says what failed, and the same commit goes through the next time. A new commit is checked again. A
@@ -41,6 +42,7 @@ NODE_TOOLS = ("node_modules/.bin/oxlint", "schemas/node_modules", "ui/node_modul
 INSTALL = "npm ci --ignore-scripts && npm ci --prefix schemas && npm ci --prefix ui"
 SOURCE = ("scripts/verify.py", "--source")
 ROUTES = ("uvx", "--from", "pytest==9.2.0", "pytest", "-q", "tests/test_covered.py")
+READS = ("scripts/project_reads.py", "--changed", "origin/main")
 ENDS = frozenset(";&|()\n")
 
 
@@ -109,7 +111,7 @@ def failures(root: Path, commands: list[tuple[str, ...]]) -> list[str]:
             process.terminate()
             code = 0
         out.seek(0)
-        if code:
+        if code and not (code == 2 and READS[0] in command):  # 2: it could not look, with no network to install from
             text = out.read().strip()
             # verify.py prints what failed first and its advice after it. pytest sums up at the end.
             shown = text if len(text) <= SHOWN else f"{text[:SHOWN]}\n…" if SOURCE[0] in command else f"…\n{text[-SHOWN:]}"
@@ -136,7 +138,10 @@ def judge(payload: dict) -> str | None:
         return None
     changed = git(root, "diff", "--name-only", "origin/main...HEAD") or ""
     routes = [ROUTES] if any(name.startswith("bridge/tldrack/") for name in changed.splitlines()) else []
-    failed = failures(root, [(sys.executable, *SOURCE), *routes])
+    # A branch from before the script had the option is left to CI.
+    script = root / READS[0]
+    reads = [(sys.executable, *READS)] if script.is_file() and READS[1] in script.read_text(encoding="utf-8") else []
+    failed = failures(root, [(sys.executable, *SOURCE), *routes, *reads])
     if not failed:
         return None
     return "\n\n".join(

@@ -396,7 +396,8 @@ Run `python3 scripts/verify.py --list` to inspect the commands without running t
 | `python3 scripts/verify.py --tests` | Unit tests. Add `--project ui`, `--project bridge` or `--project .` for one project or the root |
 | `python3 scripts/verify.py --fix` | Write safe Ruff fixes and format Python and UI source, then run lint. Review the diff |
 
-A worker's `tldrack lead ready` runs `--source` first and is refused once for a commit that fails it
+A worker's `tldrack lead ready` runs `--source` first, and the Python test files the branch changed
+(`python3 scripts/project_reads.py --changed origin/main`), and is refused once for a commit that fails either
 (`.claude/hooks/ready_gate.py` owns when and why).
 
 Independent checks run two at a time. Use `--jobs 1` to serialize them and `--verbose` for successful output.
