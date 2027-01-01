@@ -540,6 +540,7 @@ describe('the Python twins', () => {
       ViewTotals: map_trial.map_view_totals_schema,
       RatingTotals: map_trial.map_rating_totals_schema,
       ReplyTotals: map_trial.map_reply_totals_schema,
+      ExposureTotals: map_trial.map_exposure_totals_schema,
       ArmTotals: map_trial.map_arm_totals_schema,
       Difference: map_trial.map_difference_schema,
       SummaryReply: map_trial.map_summary_reply_schema,

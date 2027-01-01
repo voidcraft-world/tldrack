@@ -885,10 +885,7 @@
           "micro_usd": 0,
           "missing": 0,
           "problems": 0,
-          "delivery": 0,
-          "lookup": 0,
-          "sized": 0,
-          "bytes": 0
+          "exposure": null
         },
         "excerpt": {
           "assigned": 0,
@@ -905,10 +902,7 @@
           "micro_usd": 0,
           "missing": 0,
           "problems": 0,
-          "delivery": 0,
-          "lookup": 0,
-          "sized": 0,
-          "bytes": 0
+          "exposure": null
         },
         "difference": null,
         "findings_on": false,
@@ -983,10 +977,11 @@
           "micro_usd": 0,
           "missing": 0,
           "problems": 0,
-          "delivery": 0,
-          "lookup": 0,
-          "sized": 0,
-          "bytes": 0
+          "exposure": {
+            "sized": 0,
+            "bytes": 0,
+            "lookup": 1
+          }
         },
         "excerpt": {
           "assigned": 2,
@@ -1003,10 +998,11 @@
           "micro_usd": 0,
           "missing": 0,
           "problems": 0,
-          "delivery": 0,
-          "lookup": 0,
-          "sized": 0,
-          "bytes": 0
+          "exposure": {
+            "sized": 1,
+            "bytes": 327,
+            "lookup": 1
+          }
         },
         "difference": {
           "points": 0,
@@ -1478,10 +1474,14 @@
       "of": "reply",
       "at": [
         "excerpt",
-        "delivery"
+        "exposure"
       ],
-      "value": 1,
-      "refused_at": "reply.excerpt.delivery"
+      "value": {
+        "sized": 1,
+        "bytes": 327,
+        "lookup": 0
+      },
+      "refused_at": "reply.excerpt.exposure"
     },
     {
       "why": "no difference without denominators",

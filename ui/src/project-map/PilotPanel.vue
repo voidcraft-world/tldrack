@@ -428,17 +428,21 @@ onUnmounted(() => controller.abort());
                         <div class="grid">
                             <div v-for="(label, arm) in arms" :key="arm">
                                 <strong>{{ label }} · {{ summary[arm].assigned }} assigned</strong>
-                                <p>
-                                    {{ summary[arm].delivery }} excerpts delivered · {{ summary[arm].lookup }} steps with a map lookup{{
-                                        arm === 'brief' ? ' (crossover)' : ''
-                                    }}
-                                </p>
-                                <p v-if="summary[arm].sized">
-                                    {{ summary[arm].bytes }} UTF-8 bytes across {{ summary[arm].sized }} first deliveries
-                                </p>
-                                <p v-if="summary[arm].delivery > summary[arm].sized">
-                                    {{ summary[arm].delivery - summary[arm].sized }} excerpt sizes unknown
-                                </p>
+                                <p v-if="!summary[arm].exposure">Excerpt delivery and map lookups are unknown.</p>
+                                <template v-else>
+                                    <p>
+                                        Steps with a map lookup{{ arm === 'brief' ? ' (crossover)' : '' }} ·
+                                        {{ summary[arm].exposure.lookup }}
+                                    </p>
+                                    <p v-if="summary[arm].exposure.sized">
+                                        Measured first deliveries · {{ summary[arm].exposure.sized }} ·
+                                        {{ summary[arm].exposure.bytes }} UTF-8 bytes total
+                                    </p>
+                                    <p v-if="arm === 'excerpt' && summary[arm].assigned > summary[arm].exposure.sized">
+                                        Delivery unconfirmed for {{ summary[arm].assigned - summary[arm].exposure.sized }} of
+                                        {{ summary[arm].assigned }} assignments without a recorded size.
+                                    </p>
+                                </template>
                                 <p>{{ summary[arm].questions }} questions in {{ summary[arm].observed }} observed steps</p>
                                 <p>{{ summary[arm].missing }} missing outcomes</p>
                                 <p v-if="summary[arm].known">

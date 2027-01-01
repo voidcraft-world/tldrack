@@ -199,6 +199,12 @@ class ReplyTotals(TypedDict):
     missing: int
 
 
+class ExposureTotals(TypedDict):
+    sized: int
+    bytes: int
+    lookup: int
+
+
 class ArmTotals(TypedDict):
     assigned: int
     observed: int
@@ -213,10 +219,7 @@ class ArmTotals(TypedDict):
     priced: int
     micro_usd: int
     problems: int
-    delivery: int
-    lookup: int
-    sized: int
-    bytes: int
+    exposure: ExposureTotals | None
     missing: int
 
 
@@ -373,7 +376,8 @@ def check_summary_reply(value: object) -> SummaryReply:
     for name, shape in (("brief", ArmTotals), ("excerpt", ArmTotals), ("ratings", RatingTotals), ("replies", ReplyTotals)):
         group = _fields(f"reply.{name}", reply[name], shape)
         for key, count in group.items():
-            _count(f"reply.{name}.{key}", count)
+            if key != "exposure":
+                _count(f"reply.{name}.{key}", count)
     for side in assignment.SIDES:
         arm = reply[side]
         if (
@@ -381,8 +385,13 @@ def check_summary_reply(value: object) -> SummaryReply:
             or not arm["corrected"] <= arm["known"] <= arm["observed"] <= arm["assigned"]
         ):
             raise wire.MapInvalid(f"reply.{side}.known", "counts only observed outcomes")
-        if not arm["sized"] <= arm["delivery"] <= arm["assigned"] or arm["lookup"] > arm["assigned"]:
-            raise wire.MapInvalid(f"reply.{side}.delivery", "counts steps once")
+        if arm["exposure"] is not None:
+            path = f"reply.{side}.exposure"
+            exposure = _fields(path, arm["exposure"], ExposureTotals)
+            for key, count in exposure.items():
+                _count(f"{path}.{key}", count)
+            if max(exposure["sized"], exposure["lookup"]) > arm["assigned"]:
+                raise wire.MapInvalid(path, "counts steps once")
     for at, item in _items("reply.views", reply["views"], most=len(trial.VIEWS) * 4):
         row = _fields(at, item, ViewTotals)
         _one_of(f"{at}.view", row["view"], trial.VIEWS)

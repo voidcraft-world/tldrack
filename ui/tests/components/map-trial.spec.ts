@@ -106,6 +106,7 @@ test('comparison includes losses, later changes and uncertainty alongside the po
     });
     await press('Check evidence');
     for (const text of [
+        'Excerpt delivery and map lookups are unknown',
         '6 without a match',
         '2 failed',
         '1 missing outcome',
@@ -142,4 +143,12 @@ test('an answer from another project or a malformed aggregate clears the evidenc
         view.unmount();
         vi.restoreAllMocks();
     }
+});
+
+test('a measured excerpt differs from an assignment with no size', async () => {
+    const { view, press } = await panel(reply('Equal rates from two small groups'));
+    await press('Check evidence');
+    expect(view.text()).toContain('327 UTF-8 bytes');
+    expect(view.text()).toContain('Delivery unconfirmed for 1 of 2');
+    expect(view.text()).toContain('Steps with a map lookup (crossover) · 1');
 });

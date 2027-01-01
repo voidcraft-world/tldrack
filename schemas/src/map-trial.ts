@@ -253,6 +253,8 @@ export const map_reply_totals_schema = z.strictObject({
   unknown: count_schema,
   missing: count_schema,
 });
+/** Null exposure means the bridge has no delivery reader. Only first deliveries with a recorded size count toward bytes. */
+export const map_exposure_totals_schema = z.strictObject({ sized: count_schema, bytes: count_schema, lookup: count_schema });
 export const map_arm_totals_schema = z.strictObject({
   assigned: count_schema,
   observed: count_schema,
@@ -267,13 +269,10 @@ export const map_arm_totals_schema = z.strictObject({
   priced: count_schema,
   micro_usd: count_schema,
   problems: count_schema,
-  delivery: count_schema,
-  lookup: count_schema,
-  sized: count_schema,
-  bytes: count_schema,
+  exposure: map_exposure_totals_schema.nullable(),
   missing: count_schema,
 }).refine(arm => arm.missing + arm.known === arm.assigned && arm.corrected <= arm.known && arm.known <= arm.observed && arm.observed <= arm.assigned, { path: ['known'] })
-  .refine(arm => arm.sized <= arm.delivery && arm.delivery <= arm.assigned && arm.lookup <= arm.assigned, { path: ['delivery'] });
+  .refine(arm => arm.exposure === null || Math.max(arm.exposure.sized, arm.exposure.lookup) <= arm.assigned, { path: ['exposure'] });
 export const map_difference_schema = z.strictObject({
   points: points_schema,
   low: points_schema,

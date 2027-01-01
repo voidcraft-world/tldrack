@@ -2,6 +2,7 @@
 
 import json
 from collections import Counter
+from types import SimpleNamespace
 
 import pytest
 from test_map_metrics import rack as rack
@@ -183,25 +184,29 @@ def test_repeat_reports_are_distinct_and_switches_still_apply(rack):
     assert summary(rack)["brief"]["problems"] == 0
 
 
-def test_delivery_is_measured_separately_from_assignment_and_lookup(rack):
+def test_delivery_is_measured_separately_from_assignment_and_lookup(rack, monkeypatch):
     rack.asks("begin_trial")
     rack.asks("compare_briefs", begun=1, on=True)
     assign(rack, "S1", "brief")
     assign(rack, "S2", "excerpt")
     assign(rack, "S3", "excerpt")
-    with rack.map.store.db.write() as conn:
-        if not any(row["name"] == "bytes" for row in conn.execute("PRAGMA table_info(map_brief_exposures)")):
-            conn.execute("ALTER TABLE map_brief_exposures ADD COLUMN bytes INTEGER")
-        conn.execute(
-            "INSERT INTO map_brief_exposures (assignment, kind, at, bytes) SELECT seq, 'lookup', 1, NULL FROM map_brief_assignments WHERE step_id='S1'"
-        )
-        conn.execute(
-            "INSERT INTO map_brief_exposures (assignment, kind, at, bytes) SELECT seq, 'delivery', 1, 327 FROM map_brief_assignments WHERE step_id='S2'"
-        )
+    monkeypatch.delattr(comparison.brief, "delivered_in", raising=False)
+    unknown = summary(rack)
+    assert unknown["brief"]["exposure"] is None and unknown["excerpt"]["exposure"] is None
+
+    def delivered_in(conn, project):
+        assert conn.in_transaction and project == rack.project
+        return [
+            SimpleNamespace(run_id=rack.run_id, step_id=step, bytes=size, looked=looked)
+            for step, size, looked in (("S1", None, True), ("S2", 327, False), ("S3", None, False))
+        ]
+
+    monkeypatch.setattr(comparison.brief, "delivered_in", delivered_in, raising=False)
     result = summary(rack)
-    assert result["brief"]["lookup"] == 1 and result["brief"]["delivery"] == 0
-    assert result["excerpt"]["assigned"] == 2 and result["excerpt"]["delivery"] == 1
-    assert result["excerpt"]["bytes"] == 327 and result["excerpt"]["sized"] == 1
+    assert result["brief"]["exposure"] == {"lookup": 1, "bytes": 0, "sized": 0}
+    assert result["excerpt"]["assigned"] == 2
+    assert result["excerpt"]["exposure"] == {"lookup": 0, "bytes": 327, "sized": 1}
+    assert rack.run_id not in json.dumps(result)
 
 
 def test_a_switch_changed_during_summary_refuses_all_of_it(rack, monkeypatch):

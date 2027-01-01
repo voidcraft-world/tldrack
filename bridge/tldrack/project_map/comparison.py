@@ -19,7 +19,7 @@ from typing import Any
 
 from tldrack.lead.close import merge_proof
 from tldrack.lessons import compare, outcome
-from tldrack.project_map import assignment, metrics, reply_sample, trial
+from tldrack.project_map import assignment, brief, metrics, reply_sample, trial
 from tldrack.project_map.ops import MapCall
 from tldrack.project_map.store import MapRefused, project_of_record_in
 
@@ -151,7 +151,7 @@ def _workers(call: MapCall, conn: sqlite3.Connection) -> Row:
             observed[run, name] = side
             if reviews and _on(call, "review"):
                 _cost(conn, run, name, arm)
-    _exposures(conn, project, arms)
+    exposure = _exposures(conn, project, assigned)
     if observed and findings and _on(call, "finding"):
         # A repeat must name an assigned step and an original finding from this same project.
         repeats = conn.execute(
@@ -170,26 +170,24 @@ def _workers(call: MapCall, conn: sqlite3.Connection) -> Row:
         "reviews_on": reviews,
         "no_match": counts["no_match"],
         "failed": counts["failed"],
-        **{side: _totals(arm) for side, arm in arms.items()},
+        **{side: {**_totals(arm), "exposure": exposure.get(side)} for side, arm in arms.items()},
         "difference": _difference(runs),
     }
 
 
-def _exposures(conn: sqlite3.Connection, project: str, arms: dict[str, Counter[str]]) -> None:
-    """Only the first delivery and lookup per assignment. Never estimate the bytes from today's map."""
-    columns = {row["name"] for row in conn.execute("PRAGMA table_info(map_brief_exposures)")}
-    size = "e.bytes" if "bytes" in columns else "NULL"
-    rows = conn.execute(
-        f"SELECT a.arm, e.kind, {size} FROM map_brief_exposures e JOIN map_brief_assignments a ON a.seq = e.assignment"
-        " WHERE a.project = ? AND a.arm IN (?, ?)",
-        (project, *assignment.SIDES),
-    )
-    for side, kind, length in rows:
-        arm = arms[side]
-        arm[kind] += 1
-        if kind == "delivery" and length is not None:
-            arm["sized"] += 1
-            arm["bytes"] += length
+def _exposures(conn: sqlite3.Connection, project: str, assigned: Mapping[str, Mapping[str, str]]) -> dict[str, dict[str, int]]:
+    """Only the shared reader knows delivery. A missing size cannot prove that an excerpt was delivered."""
+    read = getattr(brief, "delivered_in", None)
+    if read is None:
+        return {}
+    totals = {side: {"sized": 0, "bytes": 0, "lookup": 0} for side in assignment.SIDES}
+    for row in read(conn, project):
+        side = assigned[row.run_id][row.step_id]
+        totals[side]["lookup"] += int(row.looked)
+        if row.bytes is not None:
+            totals[side]["sized"] += 1
+            totals[side]["bytes"] += row.bytes
+    return totals
 
 
 def _measure(record: outcome.RunRecord, step: Row, arm: Counter[str]) -> str:
@@ -252,10 +250,6 @@ def _totals(arm: Counter[str]) -> Row:
                 "priced",
                 "micro_usd",
                 "problems",
-                "delivery",
-                "lookup",
-                "sized",
-                "bytes",
             )
         },
         "missing": arm["assigned"] - arm["known"],
