@@ -152,9 +152,9 @@ class FakeGit:
     def __call__(self, argv: list[str]) -> tuple[int, str]:
         self.calls.append(list(argv))
         args = argv[3:] if argv[:2] == ["git", "-C"] else argv[1:]
-        if args[:2] == ["status", "--porcelain=v2"]:
+        if args[:3] == ["--no-optional-locks", "status", "--porcelain=v2"]:
             return (1, "") if self.fail_status else (0, "" if self.clean else self.status_v2)
-        if args[:2] == ["status", "--porcelain"]:
+        if args[:3] == ["--no-optional-locks", "status", "--porcelain"]:
             return (1, "") if self.fail_status else (0, "" if self.clean else " M x.py")
         if args[:1] == ["ls-remote"]:
             branch = args[2].removeprefix("refs/heads/")

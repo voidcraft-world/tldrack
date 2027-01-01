@@ -10,6 +10,7 @@ from worktree.pr import (
     build_pr_create_command,
     build_pr_view_command,
     build_push_command,
+    build_status_command,
     commit_message_for,
     decide_pr,
 )
@@ -53,6 +54,9 @@ class TestDecidePr:
 
 
 class TestArgv:
+    def test_status_cannot_take_the_optional_index_lock(self):
+        assert build_status_command() == ["git", "--no-optional-locks", "status", "--porcelain"]
+
     def test_commit_stages_everything_first(self):
         add, commit = build_commit_commands("msg")
         assert add == ["git", "add", "-A"]

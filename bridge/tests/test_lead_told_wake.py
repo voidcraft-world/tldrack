@@ -26,11 +26,11 @@ class TreeGit(FakeGit):
     """`git status` read off the worktree's own files: every file in a fresh tree is untracked."""
 
     def __call__(self, argv: list[str]) -> tuple[int, str]:
-        if argv[:2] == ["git", "-C"] and argv[3:5] in (["status", "--porcelain"], ["status", "--porcelain=v2"]):
+        if argv[3:5] == ["--no-optional-locks", "status"] and argv[5] in ("--porcelain", "--porcelain=v2"):
             self.calls.append(list(argv))
             tree = Path(argv[2])
             files = sorted(p.relative_to(tree).as_posix() for p in tree.rglob("*") if p.is_file())
-            if argv[4] == "--porcelain":
+            if argv[5] == "--porcelain":
                 return 0, "\n".join(f"?? {f}" for f in files)
             return 0, "".join(f"? {f}\0" for f in files)
         return super().__call__(argv)

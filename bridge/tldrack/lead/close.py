@@ -311,7 +311,7 @@ def tree_clean(path: Path | None, git: Runner = run_git) -> bool | None:
     helper reads a git failure as clean, which is right for a button and wrong for a kill."""
     if path is None or not path.is_dir():
         return None
-    code, out = git(["git", "-C", str(path), "status", "--porcelain"])
+    code, out = git(["git", "-C", str(path), "--no-optional-locks", "status", "--porcelain"])
     return None if code else out == ""
 
 
@@ -384,7 +384,7 @@ def dirty_paths(
         return None
     # Every untracked file, not its new directory alone: the refusal names the file the worker left, and a report's
     # copy in a new folder is judged by its own bytes.
-    code, out = git(["git", "-C", str(path), "status", "--porcelain=v2", "-z", "--untracked-files=all"])
+    code, out = git(["git", "-C", str(path), "--no-optional-locks", "status", "--porcelain=v2", "-z", "--untracked-files=all"])
     return None if code else read_status(out, limit, report_copy(path, report_sha256))
 
 

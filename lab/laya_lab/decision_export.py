@@ -461,9 +461,8 @@ def tuned_record(study: Study, entry: Mapping[str, Any]) -> Mapping[str, Any] | 
     """The report `laya-lab kev-train` keeps beside a tuned Kev voter's folder."""
     from laya_lab import kev_train
 
-    raw = files.read_capped(rows.record_folder(study.base / entry["folder"]) / kev_train.REPORT_FILE, PERF_CAP)
-    record = files.loads(raw) if raw is not None else None
-    return record if isinstance(record, dict) and {"from", "arm", "seed", "rows"} <= record.keys() else None
+    record = kev_train.training_report(study.base / entry["folder"])
+    return record if record is not None and {"from", "arm", "seed", "rows"} <= record.keys() else None
 
 
 def learning_curve_block(part: Part, say: Say) -> Block | None:

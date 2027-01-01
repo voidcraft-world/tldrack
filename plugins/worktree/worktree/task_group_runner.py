@@ -65,7 +65,7 @@ def preflight(group, worker, managed, base):
     head = checked(["git", "rev-parse", "HEAD"], path)
     if current != branch or head != worker["head"]:
         raise ValueError("branch moved after validation; report the tested commit again")
-    if checked(["git", "status", "--porcelain"], path):
+    if checked(pr.build_status_command(), path):
         raise ValueError("publication worktree has uncommitted changes")
     remote = f"refs/remotes/origin/{base}"
     checked(["git", "rev-parse", "--verify", remote], path)

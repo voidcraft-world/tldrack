@@ -1170,10 +1170,33 @@ def test_a_tuned_voter_is_scored_only_on_rows_it_never_trained_on(study, one_dea
     assert scores["tuned"]["left_out"] == 9 and verdict["misses"]["count"] == verdict["misses"]["n"] == 17
     assert verdict["checked"]["n"] == 34 and scores["tuned"]["auc"] == 0.5
     assert verdict["needs_inside"] is False and verdict["compared"]["rows"] == 51
+    revision = v.folder_digest(tuned)
+    (row_keys.record_folder(tuned) / "report.json").write_text(json.dumps({"revision": revision}))
+    (tuned / "head.pt").write_text("different weights")
+    assert v.trained_on(entries[1], revision, base) is None
+    (tuned / "head.pt").unlink()
+    tuned.rmdir()
+    after = report.scored(study.folder, setup, {"heldout": rows})["heldout"]
+    assert after["positions"] == found["positions"] and after["scores"]["tuned"] == scores["tuned"]
     capsys.readouterr()
     report.study_report(study.folder, setup, private=True)
     text = capsys.readouterr().out
     assert "9 rows left out: trained on" in text and "skipped: training record missing" in text
+
+
+def test_only_a_matching_training_report_can_stand_in_for_removed_weights(lab):
+    entry = {"kind": "kev", "folder": "voters/retired"}
+    folder = lab.base / entry["folder"]
+    record(folder, private(2))
+    report_file = row_keys.record_folder(folder) / "report.json"
+    report_file.write_text(json.dumps({"revision": "sha256:old"}))
+    assert v.trained_on(entry, "sha256:other", lab.base) is None
+    folder.touch()
+    assert v.trained_on(entry, "sha256:old", lab.base) is None
+    folder.unlink()
+    for raw in ("broken", "[]", "{}"):
+        report_file.write_text(raw)
+        assert v.trained_on(entry, "sha256:old", lab.base) is None
 
 
 def test_a_comparison_and_a_stack_use_only_rows_clean_for_all(one_deal):

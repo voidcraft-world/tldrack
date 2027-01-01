@@ -221,6 +221,33 @@ describe('the published comparison', () => {
   const published = new URL('../../bench/studies/2026-12-29.json', import.meta.url);
   const study = studyResultsSchema.parse(JSON.parse(readFileSync(published, 'utf8')));
 
+  it('rejects a subset with more misses than all open turns', () => {
+    const file = structuredClone(study);
+    const row = study_blocks(file, 'ensembles')[0]!.systems[0]!;
+    assert.ok(row.kind === 'checks');
+    row.running = { count: row.misses.count + 1, n: row.misses.n };
+    refused(file, 'blocks.0.systems.0');
+  });
+
+  it('rejects an inside standing when the measured miss rate exceeds the limit', () => {
+    const file = structuredClone(study);
+    const rows = study_blocks(file, 'ensembles')[0]!.systems;
+    const at = rows.findIndex((row) => row.kind === 'checks' && row.standing === 'over');
+    assert.ok(at >= 0);
+    rows[at]!.standing = 'inside';
+    refused(file, `blocks.0.systems.${at}.standing`);
+  });
+
+  it('requires the drop method only for operating points', () => {
+    const file = structuredClone(study);
+    study_blocks(file, 'gap')[0]!.interval.drops = 'mover';
+    refused(file, 'blocks.1.interval.drops');
+    const full = copy();
+    const { at, block } = block_at(full, 'gap');
+    delete block.interval.drops;
+    refused(full, `blocks.${at}.interval.drops`);
+  });
+
   it('keeps the checks separate from full rankings and the AUCs separate from operating points', () => {
     const final = study_blocks(study, 'ensembles')[0]!;
     assert.ok(final.systems.every((row) => row.kind === 'checks'));
