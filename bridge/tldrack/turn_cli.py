@@ -7,7 +7,7 @@ whole identity: no verb takes a session, a project or a turn.
   on the rack and what it never hides: owned by `quiet_turns.py` — see the note there. It sends an empty body.
 - `result`: what came of the turn, as a card on the project map. What the bridge proves of the caller: owned by
   `project_map/card_routes.py` — see the note there. The card is JSON on stdin, and is checked here first, so that a mistake in it
-  costs no request.
+  costs no request. Its words stay out of the pane's activity: owned by `activity.py` — see the note there.
 
 A refusal is the bridge's own sentence on stderr and exit 1 (`mission_cli.BridgeRefused`). Neither verb is needed for a turn to end:
 one that is refused `quiet` ends marked, and one that is refused `result` has no card.
