@@ -22,7 +22,8 @@ import { office_menu, office_menu_key, OFFICE_MENU_ARM_MS, type OfficeMenuItem, 
 import IslandMark from '../agent-rack/IslandMark.vue';
 import { island_status } from '../engine/terminal/island-status.ts';
 import { mdiFolder } from '../config/icons.ts';
-import { directory_name } from '../engine/terminal/multi-terminal-layout.ts';
+import { use_office_icons } from './office-icons.ts';
+import { cohort_label_for, directory_name } from '../engine/terminal/multi-terminal-layout.ts';
 import { is_service_row } from '../engine/terminal/service-sessions.ts';
 import { state_label } from '../engine/terminal/rack-board-logic.ts';
 import { display_state_color_css } from '../config/terminal-status-flags.ts';
@@ -69,6 +70,7 @@ const emit = defineEmits<{
     (event: 'repo', value: string): void;
 }>();
 const rack = computed(() => props.rack);
+const icons = use_office_icons(() => rack.value);
 const stale = computed(() => props.stale === true);
 const background = ref(read_scene(null));
 try {
@@ -159,7 +161,9 @@ const current_directory = computed(() => {
     const data = rack.value;
     const row = data?.sessions.find((entry) => entry.session === data.focused);
     const path = row?.island?.path || row?.cwd || row?.repo;
-    return path ? { path, name: directory_name(path) ?? path } : null;
+    const project = row && cohort_label_for(row);
+    const icon = project && icons.value.get(project);
+    return path ? { path, name: directory_name(path) ?? path, icon } : null;
 });
 const inspected_session = computed(() => hovered.value?.session ?? rack.value?.focused ?? null);
 const inspected_agent = computed(() => {
@@ -1044,7 +1048,7 @@ function clear_hover(): void {
 
 function update_office(next: OfficeLayout | null): void {
     if (!office || !next) return;
-    office.update(next);
+    office.update(next, icons.value);
     update_resources();
     update_board();
     follow_camera();
@@ -1052,6 +1056,10 @@ function update_office(next: OfficeLayout | null): void {
     if (hovered.value) hovered.value = agent_for(hovered.value.session);
 }
 watch(layout, update_office);
+watch(icons, () => {
+    update_office(layout.value);
+    frames.wake('stage');
+});
 
 const histories = inject(ACTIVITY_HISTORIES, new Map());
 const lens = ref<Vision>('links');
@@ -1597,10 +1605,13 @@ function state_color(agent: OfficeAgent): string {
                 @click="change_room"
                 :title="current_directory.path"
             >
-                <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                    <path :d="mdiFolder" />
-                </svg>
-                <bdi>{{ current_directory.name }}</bdi>
+                <img v-if="current_directory.icon" :src="current_directory.icon.src" :alt="current_directory.name" width="26" height="26" />
+                <template v-else>
+                    <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+                        <path :d="mdiFolder" />
+                    </svg>
+                    <bdi>{{ current_directory.name }}</bdi>
+                </template>
             </button>
             <span v-if="current_agent.island" class="office__worktree">{{ island_status(current_agent.island).label }}</span>
         </div>

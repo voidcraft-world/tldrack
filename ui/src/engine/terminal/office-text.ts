@@ -65,7 +65,7 @@ export function text_texture(
     return { texture: office_texture(canvas), aspect: canvas.width / canvas.height };
 }
 
-export function office_texture(canvas: HTMLCanvasElement): CanvasTexture {
+export function office_texture<T extends HTMLCanvasElement | HTMLImageElement>(canvas: T): CanvasTexture<T> {
     const texture = new CanvasTexture(canvas);
     texture.colorSpace = SRGBColorSpace;
     texture.minFilter = LinearMipmapLinearFilter;

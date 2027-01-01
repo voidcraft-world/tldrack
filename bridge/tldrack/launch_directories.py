@@ -8,8 +8,10 @@ Worktrees and LEAD still use their own repository configuration, never this defa
 
 from __future__ import annotations
 
+import base64
 import json
 import os
+import struct
 import tempfile
 from pathlib import Path
 from threading import RLock
@@ -20,8 +22,31 @@ from tldrack import paths
 
 
 #: A saved folder in words, for `settings_catalogue.py`.
-SETTING_DOES = "A saved folder that a new session can start in."
+SETTING_DOES = "A saved folder that a new session can start in, with an optional image for the rack and office."
 SETTING_READ_ONLY = "the operator edits the saved folders on Settings, Directories"
+
+
+# Sixteen 40 KiB thumbnails plus the labels and absolute paths in UTF-8.
+DIRECTORIES_BODY_BYTES = 1024 * 1024
+_ICON_PREFIX = "data:image/png;base64,"
+
+
+def _directory_icon(value: object) -> str:
+    """Only a small square PNG from the editor can travel with a folder. Never resolve an image path or URL."""
+    problem = "Use an 80 × 80 PNG thumbnail for the directory image"
+    if not isinstance(value, str) or len(value) > 40960 or not value.startswith(_ICON_PREFIX):
+        raise ValueError(problem)
+    try:
+        png = base64.b64decode(value[len(_ICON_PREFIX) :], validate=True)
+    except ValueError as exc:
+        raise ValueError(problem) from exc
+    if (
+        not png.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", 80, 80))
+        or b"IDAT" not in png
+        or not png.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82")
+    ):
+        raise ValueError(problem)
+    return value
 
 
 def directory_path(value: object) -> str:
@@ -58,7 +83,10 @@ def parse_directories(body: object) -> dict:
         if path in seen:
             raise ValueError("That directory is already in the list")
         seen.add(path)
-        entries.append({"label": label.strip(), "path": path})
+        entry = {"label": label.strip(), "path": path}
+        if "icon" in row:
+            entry["icon"] = _directory_icon(row["icon"])
+        entries.append(entry)
     default = directory_path(data.get("default_path"))
     if default not in seen:
         raise ValueError("Choose a default from the saved directories")

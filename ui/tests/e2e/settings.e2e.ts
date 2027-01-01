@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
-import { open_page, open_rack, start_rack, stop_rack } from './harness.ts';
+import { UI_TIMEOUT_MS, open_page, open_rack, save_directories, spawn_shell, start_rack, stop_rack } from './harness.ts';
 
 describe('settings from a sealed rack', () => {
     before(async () => { await start_rack(); });
@@ -57,6 +57,58 @@ describe('settings from a sealed rack', () => {
         await settings.locator('.dir-row').first().waitFor();
         assert.equal(await settings.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         await settings.close();
+        await rack.close();
+    });
+
+    test('a directory image survives a reload and replaces the launch and group labels until removed', async () => {
+        await save_directories('example');
+        const settings = await open_page('settings.html#directories');
+        settings.setDefaultTimeout(UI_TIMEOUT_MS);
+        const edit = settings.getByRole('button', { name: 'Edit example' });
+        await edit.click();
+        const png = await settings.evaluate(() => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 240;
+            canvas.height = 120;
+            const ctx = canvas.getContext('2d')!;
+            ctx.fillStyle = '#f08';
+            ctx.fillRect(0, 0, 240, 120);
+            return canvas.toDataURL().split(',')[1];
+        });
+        const [picker] = await Promise.all([
+            settings.waitForEvent('filechooser'),
+            settings.getByRole('button', { name: 'Choose image' }).click(),
+        ]);
+        await picker.setFiles({
+            name: 'sample.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64'),
+        });
+        await settings.getByRole('button', { name: 'Remove image' }).waitFor();
+        const save = settings.getByRole('button', { name: 'Save directory' });
+        await save.click();
+        await settings.locator('.dir-row img').waitFor();
+        await settings.reload();
+        await settings.locator('.dir-row img').waitFor();
+        await spawn_shell('example-shell');
+        const rack = await open_rack();
+        rack.setDefaultTimeout(UI_TIMEOUT_MS);
+        const launch = rack.getByRole('button', { name: 'New session in example' });
+        const heading = rack.getByTitle('Collapse example', { exact: true });
+        await launch.locator('img').waitFor();
+        await heading.locator('img').waitFor();
+        assert.equal(await heading.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth), 80);
+        const office = await open_page('office.html');
+        await office.locator('.office__directory img[alt="example"]').waitFor({ timeout: UI_TIMEOUT_MS });
+        if (process.env.SHOT) await office.screenshot({ path: `${process.env.SHOT}/directory-office.png` });
+        await office.close();
+        await edit.click();
+        await settings.getByRole('button', { name: 'Remove image' }).click();
+        await save.click();
+        await settings.locator('.dir-row img').waitFor({ state: 'detached' });
+        await rack.reload();
+        await launch.getByText('example').waitFor();
+        await heading.getByText('example').waitFor();
+        await settings.close();
+        await rack.close();
     });
 
     test('the automatic cleanup is off, and its wait is saved for every device', async () => {

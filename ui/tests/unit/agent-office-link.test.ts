@@ -547,3 +547,30 @@ describe('the REPO slot on the wire', () => {
         }
     });
 });
+
+test('only matched project icons cross the office channel and invalid images fall back to text', () => {
+    const path = '/code/app';
+    const icon = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFAAAABQAAAA';
+    const directories = [{ label: 'Custom', path, icon }, { label: 'Unused', path: '/other', icon }];
+    const source: OfficeSource = {
+        sessions: [
+            row('linked', { repo: 'app', cwd: '/trees/fix', work_tree: { main: path, path: '/trees/fix', by: 'cwd', branch: 'fix' } }),
+            row('nested', { repo: 'app', cwd: path + '/ui' }),
+            row('sibling', { repo: 'other', cwd: '/other-project' }),
+        ],
+        launch_directories: { state: { directories, default_path: path, bridge_path: path } },
+        reachable: true, focused: null,
+    };
+    const rack = office_rack(source);
+    assert.deepEqual(rack.icons, [['app', icon]]);
+    const read = (icons: unknown) => {
+        const message = parse_office_message({ type: 'office:rack', rack: { ...rack, icons } });
+        assert.ok(message?.type === 'office:rack');
+        return message.rack.icons;
+    };
+    assert.deepEqual(read(rack.icons), rack.icons);
+    assert.equal(read([['app', 'https://example.org/icon']]), undefined);
+    assert.equal(read(Array(17).fill(['app', icon])), undefined);
+    directories.push({ label: 'Another', path: '/elsewhere/app', icon });
+    assert.equal(office_rack({ ...source, sessions: [...source.sessions, row('another', { cwd: '/elsewhere/app' })] }).icons, undefined);
+});

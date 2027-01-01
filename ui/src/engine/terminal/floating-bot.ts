@@ -19,7 +19,7 @@ import {
 } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { text_texture } from './office-text.ts';
+import { office_texture, text_texture } from './office-text.ts';
 import { fnv1a } from '../../utils/fnv1a.ts';
 import { OFFICE_GEOMETRY, type OfficeLayout, type OfficeRoom } from './agent-office-logic.ts';
 import type { IslandGround } from './island-status.ts';
@@ -290,7 +290,7 @@ export class BotParts {
 }
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
 /** Shared tile meshes, one accent and one label per island. The frontmost row owns the plaque. */
-export function island_floor(room: OfficeRoom, parts: BotParts, layout: OfficeLayout) {
+export function island_floor(room: OfficeRoom, parts: BotParts, layout: OfficeLayout, icon?: HTMLImageElement) {
     const group = new Group();
     group.name = 'agent-island';
     const accent = new Color().setHSL((fnv1a(room.key) % 360) / 360, 0.62, 0.64);
@@ -330,7 +330,9 @@ export function island_floor(room: OfficeRoom, parts: BotParts, layout: OfficeLa
         group.add(tile);
     }
     // Leave the full front of the island for its name, even if the last row has just one tile.
-    const { texture, aspect } = text_texture([{ text: room.label, color: '#ffffff' }], { px: 96, fill: '#071827' });
+    const { texture, aspect } = icon
+        ? { texture: office_texture(icon), aspect: 1 }
+        : text_texture([{ text: room.label, color: '#ffffff' }], { px: 96, fill: '#071827' });
     const width = Math.min(1.68 * aspect, room.width + 0.55);
     const plaque = new Sprite(new SpriteMaterial({ map: texture }));
     plaque.name = 'island-name';

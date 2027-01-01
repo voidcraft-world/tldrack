@@ -2,12 +2,15 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import type { LaunchDirectory } from '@tldrack/schemas/launch-directories.ts';
 import { mdiFolder, mdiFolderStar, mdiPencilOutline, mdiStar, mdiStarOutline, mdiTrashCanOutline } from '../config/icons.ts';
+import DirectoryIcon from './DirectoryIcon.vue';
+import { directory_thumbnail } from './directory-thumbnail.ts';
 import type { LaunchDirectoriesView } from './launch-directories-client.ts';
 
 const props = defineProps<{ view?: LaunchDirectoriesView; disabled: boolean }>();
 const emit = defineEmits<{ save: [value: string] }>();
 const state = computed(() => props.view?.state);
-const blocked = computed(() => props.disabled || props.view?.saving);
+const processing = ref(false);
+const blocked = computed(() => props.disabled || props.view?.saving || processing.value);
 const query = ref('');
 const grid = ref(false);
 const selected = ref('');
@@ -15,6 +18,7 @@ const preview = computed(() => state.value?.directories.find((row) => row.path =
 const draft = ref<LaunchDirectory | null>(null);
 const target = ref('');
 const remove = ref(false);
+const image_input = ref<HTMLInputElement>();
 const name_input = ref<HTMLInputElement>();
 const error = ref('');
 const pending = ref(false);
@@ -23,6 +27,28 @@ const rows = computed(() => {
     const text = query.value.toLowerCase().trim();
     return state.value?.directories.filter((row) => [row.label, row.path].some((value) => value.toLowerCase().includes(text))) ?? [];
 });
+
+async function choose_image(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    const row = draft.value;
+    if (!row || !file || blocked.value) return;
+    input.value = '';
+    error.value = '';
+    processing.value = true;
+    try {
+        row.icon = await directory_thumbnail(file);
+    } catch (problem) {
+        if (draft.value === row) error.value = problem instanceof Error ? problem.message : 'Could not read this image.';
+    } finally {
+        processing.value = false;
+    }
+}
+
+function remove_image(): void {
+    if (draft.value) delete draft.value.icon;
+    error.value = '';
+}
 
 function cancel(): void {
     draft.value = null;
@@ -57,6 +83,7 @@ function submit(directories: LaunchDirectory[], default_path: string): void {
 }
 function save(): void {
     if (!state.value || !draft.value) return;
+    error.value = '';
     const entries = [...state.value.directories];
     const index = target.value ? entries.findIndex((row) => row.path === target.value) : entries.length;
     const label = draft.value.label.trim();
@@ -68,7 +95,7 @@ function save(): void {
     else if (!label) error.value = 'Enter a display name.';
     else if (!/^~?\//.test(path)) error.value = 'Use an absolute path or start with ~/.';
     else if (entries.some((row, i) => i !== index && row.path === path)) error.value = 'This folder already has a shortcut.';
-    else entries[index] = { label, path };
+    else entries[index] = { label, path, icon: draft.value.icon };
     if (!error.value) submit(entries, replacing_default ? path : state.value.default_path);
 }
 </script>
@@ -120,6 +147,28 @@ function save(): void {
                             :disabled="view?.saving"
                             @input="error = ''"
                     /></label>
+                    <div class="dir-buttons">
+                        <DirectoryIcon :src="draft.icon" label="Directory image preview" :size="48">
+                            <svg class="folder" viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiFolder" /></svg>
+                        </DirectoryIcon>
+                        <input
+                            ref="image_input"
+                            type="file"
+                            hidden
+                            aria-label="Directory image (optional)"
+                            accept="image/png,image/jpeg,image/webp,image/gif"
+                            data-setting="launch_folder.*"
+                            :disabled="blocked"
+                            @change="choose_image"
+                        />
+                        <button type="button" data-setting="launch_folder.*" :disabled="blocked" @click="image_input?.click()">
+                            {{ processing ? 'Preparing…' : draft.icon ? 'Change image' : 'Choose image' }}
+                        </button>
+                        <button v-if="draft.icon" type="button" data-setting="launch_folder.*" :disabled="blocked" @click="remove_image">
+                            Remove image
+                        </button>
+                    </div>
+                    <p>Use an image instead of the name in the sidebar and 3D office. Only a thumbnail is saved.</p>
                 </template>
                 <p v-if="problem" role="alert">{{ problem }}</p>
                 <div class="dir-buttons">
@@ -131,9 +180,11 @@ function save(): void {
             </form>
             <div v-if="rows.length" class="dir-list" :class="{ grid }">
                 <div v-for="row in rows" :key="row.path" class="dir-row">
-                    <svg class="folder" viewBox="0 0 24 24" aria-hidden="true">
-                        <path :d="row.path === state.default_path ? mdiFolderStar : mdiFolder" />
-                    </svg>
+                    <DirectoryIcon :src="row.icon" label="" :size="40">
+                        <svg class="folder" viewBox="0 0 24 24" aria-hidden="true">
+                            <path :d="row.path === state.default_path ? mdiFolderStar : mdiFolder" />
+                        </svg>
+                    </DirectoryIcon>
                     <div class="dir-name">
                         <strong>{{ row.label }}</strong>
                         <span v-if="row.path === state.default_path" class="default">Default</span>
@@ -172,9 +223,11 @@ function save(): void {
                         v-for="row in state.directories"
                         :key="row.path"
                         :aria-pressed="row.path === preview"
+                        :title="row.label"
                         @click="selected = row.path"
                     >
-                        <span v-if="row.path === state.default_path" aria-hidden="true">★</span>{{ row.label }}
+                        <span v-if="row.path === state.default_path" aria-hidden="true">★</span>
+                        <DirectoryIcon :src="row.icon" :label="row.label" :size="26">{{ row.label }}</DirectoryIcon>
                     </button>
                 </div>
                 <code>{{ preview }}</code>

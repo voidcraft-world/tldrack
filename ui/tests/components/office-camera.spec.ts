@@ -1,4 +1,4 @@
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi } from 'vitest';
 import { Raycaster, Vector2, Vector3, type Object3D, type PerspectiveCamera } from 'three';
 import { SCENE_KEY } from '../../src/agent-office/agent-scenery.ts';
@@ -309,6 +309,48 @@ test('the bottom row follows the current desk and clears when its session disapp
     expect(title().text()).toBe('beta');
     await page.setProps({ rack: { ...rack, focused: 'beta' } });
     expect(title().exists()).toBe(false);
+    page.unmount();
+});
+
+test.each([true, false])('a changed directory image replaces the room sign and restores it on removal (floating %s)', async (floating) => {
+    const { page, rack, tick } = mount_office(true, floating);
+    const sessions = [{ ...row('alpha'), repo: 'app', cwd: '/projects/app' }];
+    const data = { ...rack, sessions, focused: 'alpha' };
+    const decode = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('Image', class {
+        src = '';
+        decode = decode;
+    });
+    const show = async (src?: string) => {
+        const icons: [string, string][] = src ? [['app', src]] : [];
+        await page.setProps({ rack: { ...data, icons } });
+        await flushPromises();
+        tick();
+    };
+    const sign = () => {
+        let found: { image: HTMLImageElement; dispose: () => void } | undefined;
+        drawn.traverse((object) => {
+            const map = (object as import('three').Sprite).material?.map;
+            if (map?.image instanceof Image) found = map as typeof found;
+        });
+        return found;
+    };
+    await show('first');
+    expect(page.get('.office__directory img').attributes('alt')).toBe('app');
+    expect(sign()?.image.src).toBe('first');
+    const dispose = vi.spyOn(sign()!, 'dispose');
+    await show('first');
+    expect(decode).toHaveBeenCalledOnce();
+    expect(dispose).not.toHaveBeenCalled();
+    await show('next');
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(sign()?.image.src).toBe('next');
+    await show();
+    expect(sign()).toBeUndefined();
+    expect(page.get('.office__directory').text()).toBe('app');
+    decode.mockRejectedValueOnce(new Error('unreadable'));
+    await show('bad');
+    expect(page.get('.office__directory').text()).toBe('app');
     page.unmount();
 });
 

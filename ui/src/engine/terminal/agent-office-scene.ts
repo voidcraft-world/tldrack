@@ -61,7 +61,15 @@ import { place_office_labels, type LabelAnchor, type LabelRect, type LabelPlacem
 import { display_state_color, state_pulse_period_ms } from '../../config/terminal-status-flags.ts';
 import { should_animate } from '../../config/fui-motion-flags.ts';
 import { session_label_color } from './agent-zone-logic.ts';
-import { board_texture, OFFICE_CHROME, dispose_sprite, nameplate_sprite, text_texture, type LabelLine } from './office-text.ts';
+import {
+    board_texture,
+    office_texture,
+    OFFICE_CHROME,
+    dispose_sprite,
+    nameplate_sprite,
+    text_texture,
+    type LabelLine,
+} from './office-text.ts';
 import { resource_readout, type OfficeResources } from './office-resources.ts';
 import { OfficeIsland, OFFICE_ISLAND_LIFT, OFFICE_WATER_LEVEL, WATER_WRAP_S, float_phase, island_float } from './office-island.ts';
 import { island_ground, island_status } from './island-status.ts';
@@ -814,7 +822,7 @@ function mix_hex(from: number, to: number, amount: number): number {
 }
 
 /** A room's floor, outline, bands and name. */
-function build_room(room: OfficeRoom, chrome: LineBasicMaterial): { group: Group; dispose: () => void } {
+function build_room(room: OfficeRoom, chrome: LineBasicMaterial, icon?: HTMLImageElement): { group: Group; dispose: () => void } {
     const group = new Group();
     group.position.set(room.x, 0, room.z);
     const owned: { dispose: () => void }[] = [];
@@ -860,8 +868,10 @@ function build_room(room: OfficeRoom, chrome: LineBasicMaterial): { group: Group
 
     // The name, painted on the floor along the room's front (+z) edge.
     const head = room.kind === 'team' ? `FEATURE ${room.label}` : room.label;
-    const { texture, aspect } = text_texture([{ text: head, color: hex_css(PALETTE.chrome) }], { px: 56 });
-    const label_h = OFFICE_GEOMETRY.label_strip * 0.5;
+    const { texture, aspect } = icon
+        ? { texture: office_texture(icon), aspect: 1 }
+        : text_texture([{ text: head, color: hex_css(PALETTE.chrome) }], { px: 56 });
+    const label_h = OFFICE_GEOMETRY.label_strip * (icon ? 0.85 : 0.5);
     const service_icon_size = room.kind === 'services' ? OFFICE_GEOMETRY.label_strip * 0.55 : 0;
     const label_w = Math.min(label_h * aspect, room.width - 0.4 - (service_icon_size ? service_icon_size + 0.2 : 0));
     const label_material = new MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false });
@@ -1049,6 +1059,7 @@ export class AgentOfficeScene {
     private readonly marker = selection_floor();
     private readonly rigs = new Map<string, OfficeRig>();
     private geometry_key = '';
+    private icons?: ReadonlyMap<string, HTMLImageElement>;
     private hovered: string | null = null;
     private focused: string | null = null;
     private readonly readouts = new Map<string, FloorReadout>();
@@ -1097,17 +1108,19 @@ export class AgentOfficeScene {
         return { width, depth, height };
     }
 
-    /** Apply a layout. Floors rebuild only when a room or desk MOVED; desks update in place. */
-    update(layout: OfficeLayout): void {
-        if (layout.geometry_key !== this.geometry_key) {
+    /** Floors rebuild when geometry or the decoded signs change. Desks update in place. */
+    update(layout: OfficeLayout, icons?: ReadonlyMap<string, HTMLImageElement>): void {
+        if (layout.geometry_key !== this.geometry_key || icons !== this.icons) {
+            this.icons = icons;
             this.geometry_key = layout.geometry_key;
             for (const room of this.rooms) {
                 this.rooms_group.remove(room.group);
                 room.dispose();
             }
-            this.rooms = layout.rooms.map((room) =>
-                this.bots ? island_floor(room, this.bots, layout) : build_room(room, this.shared.chrome)
-            );
+            this.rooms = layout.rooms.map((room) => {
+                const icon = room.kind === 'project' ? icons?.get(room.key.slice('project:'.length)) : undefined;
+                return this.bots ? island_floor(room, this.bots, layout, icon) : build_room(room, this.shared.chrome, icon);
+            });
             for (const room of this.rooms) this.rooms_group.add(room.group);
             const margin = 6;
             this.ground.scale.set(Math.max(layout.width, 1) + margin * 2, Math.max(layout.depth, 1) + margin * 2, 1);

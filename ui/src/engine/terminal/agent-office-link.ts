@@ -41,6 +41,8 @@ import { office_accounts, office_machines, parse_office_board, type OfficeBoardD
 import type { DevicesHistory } from './device-history.ts';
 import type { DeviceRow } from './device-readout.ts';
 import { z } from 'zod';
+import { directory_icon_schema, type LaunchDirectories } from '@tldrack/schemas/launch-directories.ts';
+import { directory_icons } from './directory-icons.ts';
 import { session_lineage_schema } from '@tldrack/schemas/session-lineage.ts';
 import type { RackSession } from './multi-terminal-layout.ts';
 import { is_service_row } from './service-sessions.ts';
@@ -65,8 +67,11 @@ const MAX_WAITING_DECISIONS = 64;
 const ACTIONS = ['inspect', 'kill', 'pr', 'cleanup'] as const;
 export type OfficeAction = (typeof ACTIONS)[number];
 
+const icons_schema = z.array(z.tuple([z.string().min(1).max(400), directory_icon_schema])).max(16);
+
 /** The rack's sessions, as the office reads it. */
 export interface OfficeRack {
+    icons?: [string, string][];
     sessions: RackSession[];
     resources?: OfficeResources;
     /** The managed worktree behind a session, by session name: what its PR / CLEAN
@@ -314,10 +319,12 @@ export function parse_office_message(raw: unknown): OfficeMessage | null {
             const worktrees = parse_office_worktrees(rack.worktrees, sessions);
             const board = parse_office_board(rack.board);
             const repo = parse_office_repo(rack.repo);
+            const icons = Array.isArray(rack.icons) ? icons_schema.safeParse(rack.icons).data : undefined;
             return {
                 type: 'office:rack',
                 rack: {
                     sessions,
+                    ...(icons ? { icons } : {}),
                     focused: optional_string(rack.focused) ?? null,
                     reachable: rack.reachable !== false,
                     frozen: rack.frozen === true,
@@ -336,6 +343,7 @@ export function parse_office_message(raw: unknown): OfficeMessage | null {
 
 /** The part of a `RackPayload` the office reads. */
 export interface OfficeSource {
+    launch_directories?: { state: LaunchDirectories | null };
     sessions: readonly RackSession[];
     focused: string | null;
     reachable: boolean;
@@ -359,6 +367,7 @@ function has_inspector(source: OfficeSource): boolean {
 
 /** What a rack relays for its payload. */
 export function office_rack(payload: OfficeSource): OfficeRack {
+    const icons = directory_icons(payload.sessions, payload.launch_directories?.state?.directories);
     const worktrees: Record<string, WorktreeButtonRow> = {};
     const worktree_of = worktree_lookup(payload.worktrees);
     for (const session of payload.sessions) {
@@ -371,6 +380,7 @@ export function office_rack(payload: OfficeSource): OfficeRack {
     });
     return {
         sessions: payload.sessions.map((entry) => office_session(entry, undefined, waiting_decisions(payload.lead, entry.lead))),
+        ...(icons.size ? { icons: [...icons] } : {}),
         focused: payload.focused,
         reachable: payload.reachable,
         frozen: payload.attached === false,

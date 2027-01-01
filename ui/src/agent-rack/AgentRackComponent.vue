@@ -159,6 +159,8 @@ import {
     write_fold_choices,
     type FamilyFoldReadout,
 } from './family-fold.ts';
+import DirectoryIcon from './DirectoryIcon.vue';
+import { directory_icons } from '../engine/terminal/directory-icons.ts';
 import IslandGlyph from './IslandGlyph.vue';
 import DeviceEntry from './DeviceEntry.vue';
 import DevicesHead from './DevicesHead.vue';
@@ -855,6 +857,7 @@ function report_shown(rows: readonly RackRow[]): void {
 // bridge's repository configuration, so their forks stay fenced to its startup directory.
 // Directory persistence and validation: bridge/tldrack/launch_directories.py.
 const directory_state = computed(() => payload.value?.launch_directories?.state);
+const project_icons = computed(() => directory_icons(payload.value?.sessions ?? [], directory_state.value?.directories));
 const chosen_directory = ref<string | null>(null);
 const launch_directory = computed(() =>
     directory_state.value?.directories.find((entry) => entry.path === (chosen_directory.value ?? directory_state.value?.default_path))
@@ -2593,10 +2596,10 @@ onUnmounted(() => {
                         :disabled="frozen"
                         @click="pick_directory(directory.path, $event)"
                     >
-                        <span aria-hidden="true">{{ directory.path === directory_state.default_path ? '★' : '+' }}</span><span
-                            class="rack__project-name"
-                            >{{ directory.label }}</span
-                        >
+                        <span aria-hidden="true">{{ directory.path === directory_state.default_path ? '★' : '+' }}</span>
+                        <DirectoryIcon :src="directory.icon" :label="directory.label" :size="26">
+                            <span class="rack__project-name">{{ directory.label }}</span>
+                        </DirectoryIcon>
                     </button>
                     <button
                         type="button"
@@ -3568,11 +3571,10 @@ onUnmounted(() => {
                             @click.stop="toggle_directory(row)"
                         >
                             <span class="row__directory-arrow" aria-hidden="true">{{ directory_expanded(row) ? '▾' : '▸' }}</span>
-                            <span class="row__directory-name">{{ row.text }}</span><span
-                                v-if="session_stats === 'on'"
-                                class="row__directory-count"
-                                >{{ row.cohort_count }}</span
-                            >
+                            <DirectoryIcon :src="project_icons.get(row.text)" :label="row.text" :size="32">
+                                <span class="row__directory-name">{{ row.text }}</span>
+                            </DirectoryIcon>
+                            <span v-if="session_stats === 'on'" class="row__directory-count">{{ row.cohort_count }}</span>
                             <!-- Said with SESSION STATS off too: it is where a session went, not a statistic. -->
                             <span v-if="row.cohort_hidden" class="row__directory-hidden">{{ row.cohort_hidden }} hidden</span>
                         </button>
