@@ -1,0 +1,17 @@
+{
+  "counts": ["/decision-secret", "/features", "/findings/counts", "/lessons/counts", "/plugin/laya/votes", "/reviews/capability"],
+  "lists": {
+    "/lead/state": "the runs of LEAD, with their steps and open decisions",
+    "/missions": "the groups that rows are drawn in",
+    "/plans": "one line for each mirrored plan, and whole only those that a live row follows",
+    "/plugin/dev-services/state": "one row for each local service",
+    "/plugin/devices/history": "one day's graph for each device",
+    "/plugin/devices/state": "one row for each device",
+    "/plugin/devices/vitals": "one row for each device",
+    "/plugin/worktree/repos": "one row for each repository",
+    "/plugin/worktree/state": "one row for each worktree of the repository that is drawn",
+    "/reviews": "a page of the newest reviews: ids, counts and times",
+    "/settings/requests": "the open requests, asked for only while the snapshot names one",
+    "/snapshot": "one row for each session"
+  }
+}
