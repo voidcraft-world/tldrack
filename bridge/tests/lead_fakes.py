@@ -58,6 +58,8 @@ class FakeWorktree:
         self.creates: list[dict] = []
         self.reports: list[dict] = []
         self.launch_models = True
+        #: The status a `withdraw` fails with.
+        self.withdraw_fault: int | None = None
         self.repos: list[dict] | None = [repo_row("repo-1", "/repo", default=True)]
         self.calls: list[tuple[str, str, str | None]] = []
 
@@ -113,7 +115,15 @@ class FakeWorktree:
                 worker["head"] = body["head"]
             return 200, {"group": self.group}
         if path == "/group-control":
-            assert body["action"] == "base", "the one control the lead sends"
+            if body["action"] == "withdraw":
+                if self.withdraw_fault:
+                    return self.withdraw_fault, {"error": "the store is locked"}
+                member = next((w for w in self.group["workers"] if w["branch"] == body["branch"]), None)
+                if member is None:
+                    return 400, {"error": "branch is not a member of this group"}
+                member["withdrawn"] = True
+                return 200, {"group": self.group}
+            assert body["action"] == "base", "the other control the lead sends"
             taken = next((w for w in self.group["workers"] if w["pr_url"] and w["pr_state"] != "closed"), None)
             if taken is not None:
                 return 409, {"error": f"{taken['branch']} already has {taken['pr_url']} on {self.group['base']}"}

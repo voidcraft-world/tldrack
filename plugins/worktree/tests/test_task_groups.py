@@ -314,6 +314,48 @@ def test_a_moved_base_is_where_the_next_pull_request_opens(store, repo, monkeypa
     assert store.get(group["id"])["workers"][0]["pr_url"].endswith("/pull/1")
 
 
+def failed_publication(store, *branches):
+    group = led_group(store, SHA, *branches)
+    for branch in branches:
+        store.report(
+            group["id"], {"branch": branch, "stage": "ready", "validated": True, "head": "b" * 40, "title": "T", "body": "B"}
+        )
+        store.worker_result(group["id"], branch, pr_status="error", error="no changes against origin")
+    return group["id"]
+
+
+@pytest.mark.parametrize("again", [("base", "feature"), ("retry",)])
+def test_a_withdrawn_worker_is_never_published_by_what_tries_a_failure_again(store, again):
+    group_id = failed_publication(store, "lead/a", "lead/b")
+    store.control(group_id, "withdraw", branch="lead/a")
+    store.control(group_id, *again)
+    group = store.get(group_id)
+    abandoned, kept = group["workers"]
+    assert not publishable(group, abandoned) and abandoned["error"] == "no changes against origin"
+    assert publishable(group, kept) and kept["error"] is None
+
+
+def test_a_withdrawn_worker_stays_out_when_a_paused_group_resumes(store):
+    group = led_group(store, SHA, "lead/a")
+    store.control(group["id"], "pause")
+    store.report(
+        group["id"], {"branch": "lead/a", "stage": "ready", "validated": True, "head": "b" * 40, "title": "T", "body": "B"}
+    )
+    store.control(group["id"], "withdraw", branch="lead/a")
+    resumed = store.control(group["id"], "resume")
+    assert resumed["auto_pr"] and not publishable(resumed, resumed["workers"][0])
+    assert store.control(group["id"], "withdraw", branch="lead/a")["workers"] == resumed["workers"], "said twice, it is one"
+
+
+def test_only_a_member_of_a_group_that_publishes_each_worker_is_withdrawn(store):
+    group = led_group(store, SHA, "lead/a")
+    with pytest.raises(ValueError, match="not a member"):
+        store.control(group["id"], "withdraw", branch="lead/z")
+    batch = store.create(new_group({"label": "Batch", "start_sha": SHA, "workers": [{"branch": "batch/a"}]}, PARENT))
+    with pytest.raises(TaskGroupConflict, match="together"):
+        store.control(batch["id"], "withdraw", branch="batch/a")
+
+
 @pytest.mark.parametrize(
     "fields",
     [

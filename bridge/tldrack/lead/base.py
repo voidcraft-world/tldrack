@@ -13,7 +13,8 @@ WHEN IT MAY MOVE. `tldrack lead base <branch>`, until the run's first pull reque
   moves its own copy of the base (the worktree plugin's `task_groups.py` `rebase_group`).
 - A branch already cut is kept as it is: its worker goes on and its pull request opens against the new base. So the
   new base must hold every commit the branch took from the old one (`stray`), or that pull request would carry
-  commits that are not the step's. An abandoned step publishes nothing, so its branch is not asked about.
+  commits that are not the step's. An abandoned step publishes nothing (service.py `_withdraw_from_group`), so its
+  branch is not asked about.
 - The branch must be on origin.
 - Never while a worker is being spawned (service.py `_base_settled`): a spawn reads the base, cuts a branch from it
   and joins the group, and a move between two of those would leave that worker on neither base.

@@ -119,9 +119,9 @@ def test_abandon_kills_only_the_unstarted_worker_and_keeps_its_tree_and_branch(t
     assert service.runs.step(run_id, "S1")["state"] == "abandoned"
     kinds = [e["kind"] for e in service.runs.history(run_id, 200) if e["step_id"] == "S1"]
     assert "killed_unstarted" in kinds and kinds[-1] == "abandoned"
-    # Cleanup is the operator's button: no worktree-plugin write and no git call touches the tree or the branch.
+    # Cleanup is the operator's button: the one plugin write tells the task group, and no git call touches the tree or the branch.
     assert tree.is_dir() and step["branch"] in fake.worktree.trees
-    assert [c for c in fake.worktree.calls[len(before) :] if c[0] == "POST"] == []
+    assert [c for c in fake.worktree.calls[len(before) :] if c[0] == "POST"] == [("POST", "/group-control", "repo-1")]
     assert not [argv for argv in fake.git.calls if {"branch", "worktree", "push", "reset", "clean"} & set(argv)]
     assert service.typist.pending(sessions["S1"]) == [], "nothing waits for a session that is gone"
 
