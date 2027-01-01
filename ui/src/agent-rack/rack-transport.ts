@@ -39,6 +39,7 @@ export type RackAction =
     /** Save Settings' launch directories; handled by launch-directories-client.ts. */
     | 'directories'
     | 'profile_pause'
+    | 'profile_move'
     | 'select'
     | 'kill'
     | 'rename'

@@ -486,7 +486,7 @@ test('a vanished row or a cancelled rename invalidates a pending kill confirmati
     expect(send.mock.calls.filter(([a]) => a === 'kill').map(([, name]) => name)).toEqual(['alpha']);
 });
 
-test('profile codes follow configured accounts across launches, usage and every session row', async () => {
+test('active profiles stay consecutive across launches, usage and every session row', async () => {
     const { view } = list();
     const shell = rows.profiles![0]!;
     const accounts = ['First', 'Second', 'Third'].map((label) => ({
@@ -505,22 +505,40 @@ test('profile codes follow configured accounts across launches, usage and every 
     await view.get('.rack__create-toggle').trigger('click');
     await update({ sessions, launch_pick, profiles: [first!, shell, { ...second!, paused: true },
         { ...third!, usage: { seven_day: { used_percentage: 24, resets_at: null }, age_seconds: 0 } }] });
-    expect(labels('.rack__chip-label')).toEqual(['P1', 'P3']);
-    expect(row_codes()).toEqual({ alpha: 'P2', beta: 'P3' });
-    expect(view.get('.rack__chip-target').text()).toBe('→ P3');
+    expect(labels('.rack__chip-label')).toEqual(['P1', 'P2']);
+    expect(row_codes()).toEqual({ alpha: 'P3', beta: 'P2' });
+    expect(view.get('.rack__chip-target').text()).toBe('→ P2');
     expect(labels('.rack__weekly-profile')).toEqual(['—', '24%']);
     await view.findAll('.rack__weekly-profile')[1]!.trigger('click');
-    expect(view.get('.usage-dialog strong').text()).toBe('P3 · Third');
+    expect(view.get('.usage-dialog strong').text()).toBe('P2 · Third');
     expect(send.mock.calls.some(([action]) => action === 'new')).toBe(false);
     await view.get('.usage-dialog').trigger('close');
-    const launch = view.get('[aria-label="Launch P3 Third"]');
+    const launch = view.get('[aria-label="Launch P2 Third"]');
     expect(launch.attributes('title')).toContain('Third');
     await launch.trigger('click');
     expect(send).toHaveBeenCalledWith('new', undefined, 'third');
     await view.get('.rack__profile-edit').trigger('click');
-    expect(view.get('.rack__profiles').text()).toContain('P2 · Second');
+    expect(view.get('.rack__profiles').text()).toContain('P3 · Second');
     await update({ profiles, sessions: [rows.sessions[0]!, { ...rows.sessions[1]!, profile: 'shell' }] });
     expect(row_codes()).toEqual({ alpha: '—', beta: '>_' });
+    view.unmount();
+});
+
+test('a move uses the target position through paused profiles and follows the saved order on every row', async () => {
+    const { view } = list();
+    const profiles = ['one', 'paused', 'two'].map(id => ({ ...rows.profiles![0], id, label: id, kind: 'claude' as const }));
+    const sessions = rows.sessions.map((row, i) => ({ ...row, profile: i ? 'two' : 'one' }));
+    const render = (order: string[]) => update({ profiles, sessions,
+        profile_availability: { state: { paused: ['paused'], order, error: null }, error: null, saving: false, saved: false },
+    });
+    await render(['one', 'paused', 'two']);
+    await view.get('[data-profile-id="one"] button').trigger('keydown', { key: 'ArrowRight', altKey: true });
+    expect(send).toHaveBeenCalledWith('profile_move', undefined, JSON.stringify({ profile: 'one', position: 3 }));
+    await render(['paused', 'two', 'one']);
+    expect(view.get('.rack__chip-label').text()).toBe('P1');
+    expect(view.get('.row__profile[title="Launched as two"]').text()).toBe('P1');
+    expect(view.get('.row__profile[title="Launched as one"]').text()).toBe('P2');
+    expect(view.get('.rack__tile').attributes('data-profile-id')).toBe('two');
     view.unmount();
 });
 

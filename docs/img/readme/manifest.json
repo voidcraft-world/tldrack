@@ -1,19 +1,26 @@
 {
   "scene": "scripts/readme-images/scene.json",
-  "source_commit": "c0a8278d41c498ab7a8f635e512b577187b65a60",
-  "sources_sha256": "632994dfacb3cafecad00369eb3915cafd0e706475de5913e249a66c2e93beaa",
-  "scene_sha256": "f277bf0f9ecbc097b7887866b9e79f3a562a3a2d22b4e50800c32b0a25891ce2",
+  "source_commit": "9b8675aae341ae70ed98033cbeb50d53a8985e36",
+  "sources_sha256": "6f320a57145f9167f0054f6d89c5fa610ae32070e17ea483639ccad71246f8b0",
+  "scene_sha256": "4754ae21d84a3d8141274192e1a46a87757cd17916aa220dc6e7a9940c73637c",
   "viewport": {
     "width": 1920,
     "height": 1320
   },
   "blocked": [
+    "/decision-secret",
+    "/features",
     "/missions",
+    "/plans",
+    "/plugin/devices/history",
+    "/plugin/laya/votes",
+    "/reviews/capability",
+    "/session-images",
     "/update",
     "POST /rack-metrics/event"
   ],
   "images": {
-    "rack-demo.webp": "e4779cd38371c238a2744cbe2441192e8d5aff854aa5a105503f8e5a45437302",
-    "rack-annotated.webp": "44fde54b364761eb2e54f99583db787e791d08673f577a8c131e77fe43457f8e"
+    "rack-demo.webp": "579ac77f7416e57541f907bc9f01519f65a6bc45f4a1b721243d455f2ec09c21",
+    "rack-annotated.webp": "dd7f640e29dbcb55344889b3019bbf77f585ecf1b90a03574fecb1cfee6a13a0"
   }
 }

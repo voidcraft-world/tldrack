@@ -1,7 +1,9 @@
 import { z } from 'zod';
 
+const ids = z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/)).max(256);
 export const profile_availability_schema = z.object({
-    paused: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/)).max(256),
+    paused: ids,
+    order: ids.refine((list) => new Set(list).size === list.length).optional(),
     error: z.string().nullable(),
 });
 type ProfileAvailability = z.infer<typeof profile_availability_schema>;
@@ -67,7 +69,7 @@ export function with_profile_availability(
 
     return {
         send(action, session, value) {
-            if (action === 'profile_pause') {
+            if (action === 'profile_pause' || action === 'profile_move') {
                 if (value !== undefined) void request(value);
             } else base.send(action, session, value);
         },

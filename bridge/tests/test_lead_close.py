@@ -140,6 +140,30 @@ def test_an_open_question_or_a_busy_worker_blocks_the_close(published):
     assert fake.killed == []
 
 
+def escalate(service, lead, **fields):
+    return ok(service.handle("escalate", {"title": "Main is red: fix it here?", "detail": "", "steps": ["S1"], **fields}, lead))[
+        "key"
+    ]
+
+
+def test_a_decision_with_an_assumption_does_not_hold_the_close_and_its_answer_still_reopens(published):
+    service, fake, lead, run_id, worker, _ = published
+    key = escalate(service, lead, blocking=False, assume="leave it to another step")
+    assert ok(service.handle("close", {"step": "S1"}, lead))["killed"] is True and fake.killed == [worker]
+    assert [row["key"] for row in service.inbox.open_rows(run_id)] == [key], "the operator is still asked"
+    assert service.inbox.answer(key, "text", "fix it in this step")["reopened"] == ["S1"]
+    assert service.runs.step(run_id, "S1")["state"] == "reopened"
+
+
+def test_a_blocking_decision_holds_the_close_until_it_is_answered(published):
+    service, fake, lead, _, _, _ = published
+    key = escalate(service, lead, blocking=True)
+    status, body = service.handle("close", {"step": "S1"}, lead)
+    assert status == 409 and body["code"] == "open_question" and key in body["error"] and fake.killed == []
+    service.inbox.answer(key, "text", "leave it")
+    assert ok(service.handle("close", {"step": "S1"}, lead))["killed"] is True
+
+
 def test_a_name_reused_by_another_agent_is_never_killed(published):
     service, fake, lead, run_id, worker, _ = published
     fake.row(worker, "55555555-5555-4555-8555-555555555555", parent=service.runs.run(run_id)["lead_identity"])

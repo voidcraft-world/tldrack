@@ -37,6 +37,7 @@ Append-only JSONL at ~/.local/state/tldrack/permission-ledger.jsonl (env
 TLDRACK_PERMISSIONS_PATH): `request` lines and `outcome` lines, joined by
 id on read. The summary is REDACTED and clipped (`summarize`) — a Bash command can
 carry a token, and an Edit's `new_string` is a whole file, which is never stored.
+Of a command that hands the rack words, only its name is stored: owned by activity.py — see the note there.
 This never leaves the Mac: no route sends it anywhere but loopback.
 """
 
@@ -54,6 +55,7 @@ from collections.abc import Callable, Mapping
 from urllib.parse import urlparse
 
 from tldrack import paths
+from tldrack.activity import hidden_names, shown_command
 
 PERMISSIONS_PATH_ENV = "TLDRACK_PERMISSIONS_PATH"
 FILE_NAME = "permission-ledger.jsonl"
@@ -144,7 +146,7 @@ def summarize(tool_name: object, tool_input: object) -> str:
     for field in ("command", "file_path", "notebook_path", "url", "pattern", "path", "description"):
         value = data.get(field)
         if isinstance(value, str) and value:
-            return _clip(redact(_squash(value)), SUMMARY_MAX)
+            return _clip(redact(shown_command(value) if field == "command" else _squash(value)), SUMMARY_MAX)
     return name
 
 
@@ -157,6 +159,8 @@ def tool_pattern(tool_name: object, tool_input: object) -> str:
     data = tool_input if isinstance(tool_input, dict) else {}
     if name == "Bash":
         command = data.get("command") if isinstance(data.get("command"), str) else ""
+        if hidden_names(command):
+            return "Bash tldrack"
         words = [w for w in command.split() if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w)]
         if not words:
             return "Bash"

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
-import { UI_TIMEOUT_MS, open_page, open_rack, save_directories, spawn_shell, start_rack, stop_rack } from './harness.ts';
+import { UI_TIMEOUT_MS, bridge_json, open_page, open_rack, save_directories, snapshot, spawn_shell, start_rack, stop_rack } from './harness.ts';
 
 describe('settings from a sealed rack', () => {
     before(async () => { await start_rack(); });
@@ -141,5 +141,31 @@ describe('settings from a sealed rack', () => {
         await settings.locator('[data-setting^="browser."]').first().waitFor();
         assert.equal(await settings.evaluate(() => localStorage.getItem('tldrack:rack-density')), 'compact');
         await settings.close();
+    });
+});
+
+describe('profile display order', () => {
+    before(async () => { await start_rack({ reviewer: 'double', lesson_draw: 0 }); });
+    after(async () => { await stop_rack(); });
+
+    test('dragging a launch tile moves the profile without starting a session and keeps its position after reload', async () => {
+        const rack = await open_rack();
+        const options = { timeout: UI_TIMEOUT_MS };
+        const first = rack.locator('[data-profile-id="invented"]');
+        const second = rack.locator('[data-profile-id="invented-codex"]');
+        await rack.locator('.rack__project').first().click(options);
+        await second.locator('.rack__chip').dragTo(first, options);
+        await second.locator('.rack__chip-label', { hasText: 'P1' }).waitFor(options);
+        assert.equal(await rack.locator('.rack__fork, .usage-dialog').count(), 0);
+        assert.deepEqual((await snapshot()).sessions, []);
+        assert.deepEqual((await bridge_json<{ order: string[] }>('/profile-availability')).order, ['invented-codex', 'invented']);
+        await rack.reload();
+        await second.locator('.rack__chip-label', { hasText: 'P1' }).waitFor(options);
+        await second.locator('.rack__weekly-profile').press('Alt+ArrowRight', options);
+        await first.locator('.rack__chip-label', { hasText: 'P1' }).waitFor(options);
+        await first.locator('.rack__weekly-profile').click(options);
+        await rack.locator('.usage-dialog').waitFor(options);
+        await rack.keyboard.press('Escape');
+        assert.deepEqual((await snapshot()).sessions, []);
     });
 });

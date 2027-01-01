@@ -386,7 +386,7 @@ Run `python3 scripts/verify.py --list` to inspect the commands without running t
 | `python3 scripts/verify.py` | All local checks, including unit tests, types, coverage, install, browser journeys, packaging and size |
 | `python3 scripts/verify.py --quick` | Purity, Ruff lint and layout, standard Oxlint |
 | `python3 scripts/verify.py --lint` | All source checks plus the workflow audit |
-| `python3 scripts/verify.py --source` | The lint job in CI. Ruff, both Oxlint passes, Vue ESLint, Prettier, duplication, repository scans and the context budget |
+| `python3 scripts/verify.py --source` | The lint job in CI. Ruff, both Oxlint passes, Vue ESLint, Prettier, duplication, repository scans, the context budget and hosts looked for inside a URL (`scripts/url_checks.py`) |
 | `python3 scripts/verify.py --scans` | Gitleaks, Knip, documentation, Python, history and Deptry |
 | `python3 scripts/verify.py --architecture` | Python imports, shared contracts, schema declarations and release contents |
 | `python3 scripts/verify.py --maintenance` | Documentation drift, aging code, unused assets, tests, exceptions, suppressions, spelling and Markdown |
@@ -395,6 +395,9 @@ Run `python3 scripts/verify.py --list` to inspect the commands without running t
 | `python3 scripts/verify.py --dupes` | Block, message and explanation duplicates only |
 | `python3 scripts/verify.py --tests` | Unit tests. Add `--project ui`, `--project bridge` or `--project .` for one project or the root |
 | `python3 scripts/verify.py --fix` | Write safe Ruff fixes and format Python and UI source, then run lint. Review the diff |
+
+A worker's `tldrack lead ready` runs `--source` first and is refused once for a commit that fails it
+(`.claude/hooks/ready_gate.py` owns when and why).
 
 Independent checks run two at a time. Use `--jobs 1` to serialize them and `--verbose` for successful output.
 The summary sorts failures first. Use `--details` for each scanner location and symbol.
