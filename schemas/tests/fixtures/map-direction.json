@@ -114,7 +114,11 @@
         "breadth": {
           "current": 0,
           "prior": 0,
-          "of": 2
+          "of": 3,
+          "unproven_only": {
+            "current": 0,
+            "prior": 0
+          }
         },
         "totals": {
           "current": {
@@ -147,6 +151,7 @@
               "experiments": 0,
               "verifications": 0,
               "further": 0,
+              "unproven_merges": 0,
               "entries": []
             },
             "prior": {
@@ -155,6 +160,7 @@
               "experiments": 0,
               "verifications": 0,
               "further": 0,
+              "unproven_merges": 0,
               "entries": []
             },
             "exceptions": 0
@@ -173,6 +179,7 @@
               "experiments": 0,
               "verifications": 0,
               "further": 0,
+              "unproven_merges": 0,
               "entries": []
             },
             "prior": {
@@ -181,6 +188,7 @@
               "experiments": 0,
               "verifications": 0,
               "further": 0,
+              "unproven_merges": 0,
               "entries": []
             },
             "exceptions": 0
@@ -199,6 +207,7 @@
               "experiments": 0,
               "verifications": 0,
               "further": 0,
+              "unproven_merges": 0,
               "entries": []
             },
             "prior": {
@@ -207,6 +216,35 @@
               "experiments": 0,
               "verifications": 0,
               "further": 0,
+              "unproven_merges": 0,
+              "entries": []
+            },
+            "exceptions": 0
+          },
+          {
+            "id": "feature-000000000004",
+            "slot": 4,
+            "name": "Flags",
+            "mapped": true,
+            "touch": null,
+            "first_at": null,
+            "last_at": null,
+            "current": {
+              "changes": 0,
+              "decisions": 0,
+              "experiments": 0,
+              "verifications": 0,
+              "further": 0,
+              "unproven_merges": 0,
+              "entries": []
+            },
+            "prior": {
+              "changes": 0,
+              "decisions": 0,
+              "experiments": 0,
+              "verifications": 0,
+              "further": 0,
+              "unproven_merges": 0,
               "entries": []
             },
             "exceptions": 0
@@ -219,6 +257,7 @@
             "experiments": 0,
             "verifications": 0,
             "further": 0,
+            "unproven_merges": 0,
             "entries": []
           },
           "prior": {
@@ -227,6 +266,7 @@
             "experiments": 0,
             "verifications": 0,
             "further": 0,
+            "unproven_merges": 0,
             "entries": []
           },
           "exceptions": 0
@@ -249,7 +289,11 @@
           "breadth": {
             "current": 0,
             "prior": 0,
-            "of": 1
+            "of": 1,
+            "unproven_only": {
+              "current": 0,
+              "prior": 0
+            }
           },
           "moved": []
         }
@@ -364,7 +408,11 @@
         "breadth": {
           "current": 2,
           "prior": 2,
-          "of": 2
+          "of": 3,
+          "unproven_only": {
+            "current": 1,
+            "prior": 0
+          }
         },
         "totals": {
           "current": {
@@ -397,6 +445,7 @@
               "experiments": 1,
               "verifications": 0,
               "further": 2,
+              "unproven_merges": 1,
               "entries": [
                 "entry-59f041707d18",
                 "entry-69d6346c7269"
@@ -408,12 +457,13 @@
               "experiments": 1,
               "verifications": 0,
               "further": 0,
+              "unproven_merges": 0,
               "entries": [
                 "entry-16caa335d66e",
                 "entry-df0bf251d5d0"
               ]
             },
-            "exceptions": 1
+            "exceptions": 2
           },
           {
             "id": "feature-000000000002",
@@ -429,6 +479,7 @@
               "experiments": 1,
               "verifications": 1,
               "further": 3,
+              "unproven_merges": 0,
               "entries": [
                 "entry-59f041707d18",
                 "entry-69d6346c7269",
@@ -442,6 +493,7 @@
               "experiments": 1,
               "verifications": 0,
               "further": 0,
+              "unproven_merges": 0,
               "entries": [
                 "entry-16caa335d66e",
                 "entry-df0bf251d5d0"
@@ -463,6 +515,7 @@
               "experiments": 0,
               "verifications": 0,
               "further": 0,
+              "unproven_merges": 0,
               "entries": []
             },
             "prior": {
@@ -471,9 +524,38 @@
               "experiments": 0,
               "verifications": 0,
               "further": 0,
+              "unproven_merges": 0,
               "entries": []
             },
             "exceptions": 0
+          },
+          {
+            "id": "feature-000000000004",
+            "slot": 4,
+            "name": "Flags",
+            "mapped": true,
+            "touch": null,
+            "first_at": null,
+            "last_at": null,
+            "current": {
+              "changes": 0,
+              "decisions": 0,
+              "experiments": 0,
+              "verifications": 0,
+              "further": 0,
+              "unproven_merges": 1,
+              "entries": []
+            },
+            "prior": {
+              "changes": 0,
+              "decisions": 0,
+              "experiments": 0,
+              "verifications": 0,
+              "further": 0,
+              "unproven_merges": 0,
+              "entries": []
+            },
+            "exceptions": 1
           }
         ],
         "unassigned": {
@@ -483,6 +565,7 @@
             "experiments": 0,
             "verifications": 0,
             "further": 0,
+            "unproven_merges": 0,
             "entries": [
               "entry-d2169a8d2df5"
             ]
@@ -493,6 +576,7 @@
             "experiments": 0,
             "verifications": 0,
             "further": 0,
+            "unproven_merges": 0,
             "entries": []
           },
           "exceptions": 0
@@ -501,6 +585,10 @@
           {
             "reason": "undated",
             "entries": 1
+          },
+          {
+            "reason": "unproven",
+            "entries": 2
           },
           {
             "reason": "planned",
@@ -1023,7 +1111,11 @@
           "breadth": {
             "current": 1,
             "prior": 1,
-            "of": 1
+            "of": 1,
+            "unproven_only": {
+              "current": 0,
+              "prior": 0
+            }
           },
           "moved": [
             {
@@ -1200,7 +1292,11 @@
         "breadth": {
           "current": 1,
           "prior": 1,
-          "of": 1
+          "of": 1,
+          "unproven_only": {
+            "current": 0,
+            "prior": 0
+          }
         },
         "totals": {
           "current": {
@@ -1233,6 +1329,7 @@
               "experiments": 1,
               "verifications": 1,
               "further": 3,
+              "unproven_merges": 1,
               "entries": [
                 "entry-59f041707d18",
                 "entry-69d6346c7269",
@@ -1246,12 +1343,13 @@
               "experiments": 1,
               "verifications": 0,
               "further": 0,
+              "unproven_merges": 0,
               "entries": [
                 "entry-16caa335d66e",
                 "entry-df0bf251d5d0"
               ]
             },
-            "exceptions": 2
+            "exceptions": 3
           }
         ],
         "unassigned": {
@@ -1261,6 +1359,7 @@
             "experiments": 0,
             "verifications": 0,
             "further": 0,
+            "unproven_merges": 1,
             "entries": [
               "entry-d2169a8d2df5"
             ]
@@ -1271,14 +1370,19 @@
             "experiments": 0,
             "verifications": 0,
             "further": 0,
+            "unproven_merges": 0,
             "entries": []
           },
-          "exceptions": 0
+          "exceptions": 1
         },
         "exceptions": [
           {
             "reason": "undated",
             "entries": 1
+          },
+          {
+            "reason": "unproven",
+            "entries": 2
           },
           {
             "reason": "planned",
@@ -1786,12 +1890,21 @@
               "id": "feature-000000000003",
               "slot": 3,
               "name": "Flag"
+            },
+            {
+              "id": "feature-000000000004",
+              "slot": 4,
+              "name": "Flags"
             }
           ],
           "breadth": {
             "current": 2,
             "prior": 2,
-            "of": 2
+            "of": 3,
+            "unproven_only": {
+              "current": 1,
+              "prior": 0
+            }
           },
           "moved": [
             {
@@ -1967,7 +2080,11 @@
         "breadth": {
           "current": 0,
           "prior": 0,
-          "of": 0
+          "of": 0,
+          "unproven_only": {
+            "current": 0,
+            "prior": 0
+          }
         },
         "totals": {
           "current": {
@@ -1993,6 +2110,7 @@
             "experiments": 2,
             "verifications": 1,
             "further": 3,
+            "unproven_merges": 2,
             "entries": [
               "entry-16caa335d66e",
               "entry-df0bf251d5d0",
@@ -2009,14 +2127,19 @@
             "experiments": 0,
             "verifications": 0,
             "further": 0,
+            "unproven_merges": 0,
             "entries": []
           },
-          "exceptions": 2
+          "exceptions": 4
         },
         "exceptions": [
           {
             "reason": "undated",
             "entries": 1
+          },
+          {
+            "reason": "unproven",
+            "entries": 2
           },
           {
             "reason": "planned",
@@ -2474,7 +2597,11 @@
           "breadth": {
             "current": 1,
             "prior": 0,
-            "of": 1
+            "of": 1,
+            "unproven_only": {
+              "current": 0,
+              "prior": 0
+            }
           },
           "moved": [
             {
@@ -2635,9 +2762,55 @@
           "slot": 1,
           "name": "Hull"
         },
-        "total": 6,
+        "total": 7,
         "counted": 5,
         "entries": [
+          {
+            "id": "entry-7f866f6974ae",
+            "kind": "change",
+            "title": "Pull request 5",
+            "state": "merged",
+            "at": 7992000,
+            "window": "current",
+            "exception": "unproven",
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "by": "path"
+              }
+            ],
+            "unplaced": null,
+            "questions": [
+              {
+                "ref": "pr-8f353159208f",
+                "place": null
+              }
+            ],
+            "paths": [
+              "hull/c.md"
+            ],
+            "path_count": 1,
+            "records": [
+              {
+                "ref": "pr-8f353159208f",
+                "kind": "pr",
+                "locator": {
+                  "number": 5
+                },
+                "title": "Pull request 5",
+                "state": "merged",
+                "at": 7992000,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": "https://github.com/o/boats/pull/5"
+              }
+            ],
+            "record_count": 1
+          },
           {
             "id": "entry-69d6346c7269",
             "kind": "decision",
@@ -2752,103 +2925,21 @@
               }
             ],
             "record_count": 2
-          },
-          {
-            "id": "entry-df0bf251d5d0",
-            "kind": "change",
-            "title": "Fold a wide hull",
-            "state": "merge",
-            "at": 6955200,
-            "window": "prior",
-            "exception": null,
-            "features": [
-              {
-                "feature": "feature-000000000001",
-                "by": "path"
-              },
-              {
-                "feature": "feature-000000000002",
-                "by": "path"
-              }
-            ],
-            "unplaced": null,
-            "questions": [
-              {
-                "ref": "src-afdcd6ffde6c2db3",
-                "place": 2
-              }
-            ],
-            "paths": [
-              "hull/a.md",
-              "sail/a.md"
-            ],
-            "path_count": 2,
-            "records": [
-              {
-                "ref": "src-e6c9c2003c7e42ed",
-                "kind": "merge",
-                "locator": {
-                  "run": "R1231-00aa",
-                  "step": "S3"
-                },
-                "title": "Fold a wide hull",
-                "state": "merge",
-                "at": 6955200,
-                "standing": "unknown",
-                "coverage": {
-                  "state": "covered",
-                  "reason": null
-                },
-                "proof": true,
-                "link": "https://github.com/o/boats/pull/3"
-              },
-              {
-                "ref": "src-f9ba834ea3128513",
-                "kind": "step",
-                "locator": {
-                  "run": "R1231-00aa",
-                  "step": "S3"
-                },
-                "title": "Fold a wide hull",
-                "state": "closed",
-                "at": null,
-                "standing": "unknown",
-                "coverage": {
-                  "state": "covered",
-                  "reason": null
-                },
-                "proof": false,
-                "link": null
-              },
-              {
-                "ref": "pr-e2ae8a0f0a09",
-                "kind": "pr",
-                "locator": {
-                  "number": 3
-                },
-                "title": "Pull request 3",
-                "state": "merged",
-                "at": 6955200,
-                "standing": "unknown",
-                "coverage": {
-                  "state": "covered",
-                  "reason": null
-                },
-                "proof": false,
-                "link": "https://github.com/o/boats/pull/3"
-              }
-            ],
-            "record_count": 3
           }
         ],
         "questions": [
+          {
+            "ref": "pr-8f353159208f",
+            "kind": "pr",
+            "title": "Pull request 5"
+          },
           {
             "ref": "src-afdcd6ffde6c2db3",
             "kind": "decision",
             "title": "How wide?"
           }
         ],
-        "next_after": "entry-df0bf251d5d0"
+        "next_after": "entry-59f041707d18"
       }
     },
     {
@@ -2860,7 +2951,7 @@
         "limit": 3,
         "cutoff": 8640000,
         "version": 2,
-        "after": "entry-df0bf251d5d0"
+        "after": "entry-59f041707d18"
       },
       "status": 200,
       "reply": {
@@ -2966,9 +3057,96 @@
           "slot": 1,
           "name": "Hull"
         },
-        "total": 6,
+        "total": 7,
         "counted": 5,
         "entries": [
+          {
+            "id": "entry-df0bf251d5d0",
+            "kind": "change",
+            "title": "Fold a wide hull",
+            "state": "merge",
+            "at": 6955200,
+            "window": "prior",
+            "exception": null,
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "by": "path"
+              },
+              {
+                "feature": "feature-000000000002",
+                "by": "path"
+              }
+            ],
+            "unplaced": null,
+            "questions": [
+              {
+                "ref": "src-afdcd6ffde6c2db3",
+                "place": 2
+              }
+            ],
+            "paths": [
+              "hull/a.md",
+              "sail/a.md"
+            ],
+            "path_count": 2,
+            "records": [
+              {
+                "ref": "src-e6c9c2003c7e42ed",
+                "kind": "merge",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S3"
+                },
+                "title": "Fold a wide hull",
+                "state": "merge",
+                "at": 6955200,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": "https://github.com/o/boats/pull/3"
+              },
+              {
+                "ref": "src-f9ba834ea3128513",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S3"
+                },
+                "title": "Fold a wide hull",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              },
+              {
+                "ref": "pr-e2ae8a0f0a09",
+                "kind": "pr",
+                "locator": {
+                  "number": 3
+                },
+                "title": "Pull request 3",
+                "state": "merged",
+                "at": 6955200,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": "https://github.com/o/boats/pull/3"
+              }
+            ],
+            "record_count": 3
+          },
           {
             "id": "entry-16caa335d66e",
             "kind": "experiment",
@@ -3100,71 +3278,6 @@
               }
             ],
             "record_count": 2
-          },
-          {
-            "id": "entry-1cd6dd7a0b26",
-            "kind": "change",
-            "title": "Wax the hull",
-            "state": "merge",
-            "at": null,
-            "window": null,
-            "exception": "undated",
-            "features": [
-              {
-                "feature": "feature-000000000001",
-                "by": "path"
-              }
-            ],
-            "unplaced": null,
-            "questions": [
-              {
-                "ref": "src-a180de420879b960",
-                "place": null
-              }
-            ],
-            "paths": [
-              "hull/b.md"
-            ],
-            "path_count": 1,
-            "records": [
-              {
-                "ref": "src-cdfa210218f22c1b",
-                "kind": "merge",
-                "locator": {
-                  "run": "R1231-00aa",
-                  "step": "S7"
-                },
-                "title": "Wax the hull",
-                "state": "merge",
-                "at": null,
-                "standing": "unknown",
-                "coverage": {
-                  "state": "covered",
-                  "reason": null
-                },
-                "proof": true,
-                "link": null
-              },
-              {
-                "ref": "src-a180de420879b960",
-                "kind": "step",
-                "locator": {
-                  "run": "R1231-00aa",
-                  "step": "S7"
-                },
-                "title": "Wax the hull",
-                "state": "closed",
-                "at": null,
-                "standing": "unknown",
-                "coverage": {
-                  "state": "covered",
-                  "reason": null
-                },
-                "proof": false,
-                "link": null
-              }
-            ],
-            "record_count": 2
           }
         ],
         "questions": [
@@ -3177,14 +3290,9 @@
             "ref": "src-1adde4ee1080ad07",
             "kind": "step",
             "title": "Fold a hull"
-          },
-          {
-            "ref": "src-a180de420879b960",
-            "kind": "step",
-            "title": "Wax the hull"
           }
         ],
-        "next_after": null
+        "next_after": "entry-897f6828b447"
       }
     },
     {
@@ -3738,8 +3846,57 @@
         "breadth",
         "of"
       ],
-      "value": 3,
+      "value": 4,
       "refused_at": "reply.breadth.of"
+    },
+    {
+      "why": "features with such merges that are not there",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "breadth",
+        "unproven_only",
+        "current"
+      ],
+      "value": 2,
+      "refused_at": "reply.breadth.unproven_only.current"
+    },
+    {
+      "why": "merges that are known where how many features have them is not",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "breadth",
+        "unproven_only",
+        "prior"
+      ],
+      "value": null,
+      "refused_at": "reply.breadth.unproven_only.prior"
+    },
+    {
+      "why": "more merges that nothing proves than what does not count",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "features",
+        0,
+        "current",
+        "unproven_merges"
+      ],
+      "value": 9,
+      "refused_at": "reply.features.0.exceptions"
+    },
+    {
+      "why": "merges below none",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "unassigned",
+        "prior",
+        "unproven_merges"
+      ],
+      "value": -1,
+      "refused_at": "reply.unassigned.prior.unproven_merges"
     },
     {
       "why": "a denominator of something where there is no feature",
@@ -4429,7 +4586,7 @@
       "at": [
         "counted"
       ],
-      "value": 7,
+      "value": 8,
       "refused_at": "reply.counted"
     },
     {
@@ -4461,71 +4618,6 @@
         "entries"
       ],
       "value": [
-        {
-          "id": "entry-1cd6dd7a0b26",
-          "kind": "change",
-          "title": "Wax the hull",
-          "state": "merge",
-          "at": null,
-          "window": null,
-          "exception": "undated",
-          "features": [
-            {
-              "feature": "feature-000000000001",
-              "by": "path"
-            }
-          ],
-          "unplaced": null,
-          "questions": [
-            {
-              "ref": "src-a180de420879b960",
-              "place": null
-            }
-          ],
-          "paths": [
-            "hull/b.md"
-          ],
-          "path_count": 1,
-          "records": [
-            {
-              "ref": "src-cdfa210218f22c1b",
-              "kind": "merge",
-              "locator": {
-                "run": "R1231-00aa",
-                "step": "S7"
-              },
-              "title": "Wax the hull",
-              "state": "merge",
-              "at": null,
-              "standing": "unknown",
-              "coverage": {
-                "state": "covered",
-                "reason": null
-              },
-              "proof": true,
-              "link": null
-            },
-            {
-              "ref": "src-a180de420879b960",
-              "kind": "step",
-              "locator": {
-                "run": "R1231-00aa",
-                "step": "S7"
-              },
-              "title": "Wax the hull",
-              "state": "closed",
-              "at": null,
-              "standing": "unknown",
-              "coverage": {
-                "state": "covered",
-                "reason": null
-              },
-              "proof": false,
-              "link": null
-            }
-          ],
-          "record_count": 2
-        },
         {
           "id": "entry-897f6828b447",
           "kind": "change",
@@ -4657,6 +4749,93 @@
             }
           ],
           "record_count": 2
+        },
+        {
+          "id": "entry-df0bf251d5d0",
+          "kind": "change",
+          "title": "Fold a wide hull",
+          "state": "merge",
+          "at": 6955200,
+          "window": "prior",
+          "exception": null,
+          "features": [
+            {
+              "feature": "feature-000000000001",
+              "by": "path"
+            },
+            {
+              "feature": "feature-000000000002",
+              "by": "path"
+            }
+          ],
+          "unplaced": null,
+          "questions": [
+            {
+              "ref": "src-afdcd6ffde6c2db3",
+              "place": 2
+            }
+          ],
+          "paths": [
+            "hull/a.md",
+            "sail/a.md"
+          ],
+          "path_count": 2,
+          "records": [
+            {
+              "ref": "src-e6c9c2003c7e42ed",
+              "kind": "merge",
+              "locator": {
+                "run": "R1231-00aa",
+                "step": "S3"
+              },
+              "title": "Fold a wide hull",
+              "state": "merge",
+              "at": 6955200,
+              "standing": "unknown",
+              "coverage": {
+                "state": "covered",
+                "reason": null
+              },
+              "proof": true,
+              "link": "https://github.com/o/boats/pull/3"
+            },
+            {
+              "ref": "src-f9ba834ea3128513",
+              "kind": "step",
+              "locator": {
+                "run": "R1231-00aa",
+                "step": "S3"
+              },
+              "title": "Fold a wide hull",
+              "state": "closed",
+              "at": null,
+              "standing": "unknown",
+              "coverage": {
+                "state": "covered",
+                "reason": null
+              },
+              "proof": false,
+              "link": null
+            },
+            {
+              "ref": "pr-e2ae8a0f0a09",
+              "kind": "pr",
+              "locator": {
+                "number": 3
+              },
+              "title": "Pull request 3",
+              "state": "merged",
+              "at": 6955200,
+              "standing": "unknown",
+              "coverage": {
+                "state": "covered",
+                "reason": null
+              },
+              "proof": false,
+              "link": "https://github.com/o/boats/pull/3"
+            }
+          ],
+          "record_count": 3
         }
       ],
       "refused_at": "reply.entries.1.at"

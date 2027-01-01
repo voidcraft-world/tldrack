@@ -14,6 +14,12 @@ the operator's: an answer, a dismissal, a dated line of a decision record, or wh
 WHAT DOES NOT COUNT IS SAID, WITH WHY (`MAP_DIRECTION_EXCEPTIONS`), and stays in the history of its feature. A plan's step is not work
 that was done, also when the plan has it ticked. Neither is a claim, a pull request that no proof names, or a suggestion.
 
+MERGES THAT NOTHING PROVES are counted beside that, and never in it. Where most work is not led by a run, nearly every merged pull request
+is one, so that a busy project would read as a quiet one. `unproven_merges` is how many the saved index has as merged in a window, for each
+feature, and `unproven_only` how many features have nothing else there. They are in no breadth, depth or `touch`. This number is not effort,
+and not quality either: one pull request can be a word or a year. It says how much is there that could not be looked at. It is None, not 0,
+where there was no index to read.
+
 WHEN. Only `effective_at` puts an entry in a window: the earliest time that anything says it happened. A merge that nobody stamped has
 the time of its pull request in the saved index. With neither it is `undated`, never given the day on which the map learned of it. An
 entry after the cutoff is counted as `later` and nothing is made of it. What is known of the rest is what is known now.
@@ -117,6 +123,11 @@ class Evidence:
     coverage: Mapping[str, wire.Coverage]
 
     @property
+    def merges_read(self) -> bool:
+        """Whether there was a saved list of pull requests to read, also one that is cut or old."""
+        return self.coverage["pr"]["state"] != "unavailable" or any(row.kind == "pr" for row in self.rows)
+
+    @property
     def partial(self) -> bool:
         """Whether what could count, or its time, was lost, cut or unreadable. What the operator has off is no loss: `coverage` says it."""
         areas = [self.coverage[kind] for kind in _TELLING if kind in self.coverage]
@@ -144,9 +155,18 @@ class Entry:
     def order(self) -> tuple[bool, int, str]:
         return self.at is None, self.at or 0, self.id
 
+    @property
+    def is_unproven_merge(self) -> bool:
+        """Whether the saved index has it as merged, with the time of that, and nothing proves it."""
+        return self.exception == "unproven" and any(_is_dated_merge(row) for row in self.rows)
+
     def cited(self, cutoff: int) -> list[HistoryRecord]:
         """Its records as far as they were there by the cutoff. What proves it is, whenever that was looked at."""
         return [row for row in self.rows if row.work is not None or row.effective_at is None or row.effective_at <= cutoff]
+
+
+def _is_dated_merge(row: HistoryRecord) -> bool:
+    return row.kind == "pr" and row.state == "merged" and row.effective_at is not None
 
 
 class Place(NamedTuple):
@@ -256,6 +276,7 @@ class Body:
     entries: tuple[Entry, ...]
     questions: Mapping[str, Question]
     later: int
+    merges_read: bool
 
     @cached_property
     def places(self) -> Mapping[tuple[str, str], int]:
@@ -280,7 +301,13 @@ def body_of(evidence: Evidence, cutoff: int) -> Body:
     entries = _asked(kept)
     names = {_question(row): Question(row.kind, row.title) for row in evidence.rows}
     questions = {ref: names[ref] for entry in entries for ref in entry.questions}
-    return Body(evidence.project, tuple(sorted(entries, key=lambda entry: entry.order)), questions, len(made) - len(kept))
+    return Body(
+        evidence.project,
+        tuple(sorted(entries, key=lambda entry: entry.order)),
+        questions,
+        len(made) - len(kept),
+        evidence.merges_read,
+    )
 
 
 class _Gatherer:
@@ -336,6 +363,8 @@ class _Gatherer:
             return "step", wire.source_id(
                 self.project, {"kind": "step", "run": str(row.locator["run"]), "step": str(row.locator["step"])}
             )
+        if row.kind == "pr" and row.about:  # the steps that have this very pull request, at the head that they tested
+            return next((steps[ref] for ref in row.about if ref in steps), ("step", row.about[0]))
         return row.kind, row.id
 
     def _entry(self, key: tuple[str, ...], rows: list[HistoryRecord]) -> Entry:
@@ -343,11 +372,12 @@ class _Gatherer:
         first, at = rows[0], None
         if first.work is not None:
             kind, exception = "experiment" if first.kind == "report" else "change", None
-            dated = [row for row in rows if row.work is not None or (row.kind == "pr" and row.state == "merged")]
+            dated = [row for row in rows if row.work is not None or _is_dated_merge(row)]
         else:
-            first = next((row for row in rows if row.kind in ("merge", "report")), first)
+            merged = [row for row in rows if _is_dated_merge(row)]
+            first = next((row for row in rows if row.kind in ("merge", "report")), next(iter(merged), first))
             kind, exception = self._unproven(first, rows)
-            dated = [first, *rows]
+            dated = [*merged, first, *rows]
         times = [row.effective_at for row in dated if row.effective_at is not None]
         if times:
             at = min(times) if first.work is not None else times[0]
@@ -432,8 +462,10 @@ def paths_of(entry: Entry) -> tuple[str, ...]:
 
 
 def _speaking(entry: Entry) -> list[HistoryRecord]:
-    """The rows that say where an entry is: once it is proven, only what proves it."""
-    return [row for row in entry.rows if row.work is not None] or list(entry.rows)
+    """The rows that say where an entry is: once it is proven, only what proves it. The commit that a step tested is only the last one of
+    its branch, so it says nothing beside the merge."""
+    proven = [row for row in entry.rows if row.work is not None]
+    return proven or [row for row in entry.rows if row.kind != "step" or not entry.is_unproven_merge]
 
 
 def places_of(body: Body, rules: FeatureRules) -> dict[str, Place]:
@@ -513,17 +545,21 @@ class Mapped:
 
     def touched(self, window: str) -> int:
         """How many features have a change or a decision in a window."""
-        return len(
-            {
-                feature
-                for entry in self.counted(window)
-                if entry.kind in MAP_BREADTH_KINDS
-                for feature in self.places[entry.id].features
-            }
-        )
+        return len(self._features(entry for entry in self.counted(window) if entry.kind in MAP_BREADTH_KINDS))
 
-    def breadth(self) -> dict[str, int]:
-        return {**{window: self.touched(window) for window in MAP_WINDOWS}, "of": len(self.active)}
+    def breadth(self) -> dict[str, Any]:
+        """`unproven_only`: the features of each window in which nothing counts, and something was merged that nothing proves."""
+        only: dict[str, int | None] = {}
+        for window in MAP_WINDOWS:
+            bare = self._features(self.unproven_merges(window)) - self._features(self.counted(window))
+            only[window] = len(bare) if self.body.merges_read else None
+        return {**{window: self.touched(window) for window in MAP_WINDOWS}, "of": len(self.active), "unproven_only": only}
+
+    def unproven_merges(self, window: str) -> list[Entry]:
+        return [entry for entry in self.body.entries if entry.is_unproven_merge and self.windows.of(entry.at) == window]
+
+    def _features(self, entries: Iterable[Entry]) -> set[str]:
+        return {feature for entry in entries for feature in self.places[entry.id].features}
 
     def tally(self, entries: Iterable[Entry]) -> dict[str, int]:
         held = list(entries)
@@ -542,7 +578,12 @@ class Mapped:
         cells = {}
         for window in MAP_WINDOWS:
             within = [entry for entry in held if entry.exception is None and self.windows.of(entry.at) == window]
-            cells[window] = {**self.tally(within), "entries": [entry.id for entry in within]}
+            merges = [entry for entry in held if entry.is_unproven_merge and self.windows.of(entry.at) == window]
+            cells[window] = {
+                **self.tally(within),
+                "unproven_merges": len(merges) if self.body.merges_read else None,
+                "entries": [entry.id for entry in within],
+            }
         return {**cells, "exceptions": sum(entry.exception is not None for entry in held)}
 
     def touch(self, entries: Iterable[Entry]) -> str | None:

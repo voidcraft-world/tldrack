@@ -5,7 +5,9 @@ browser reads too is what those rows come to. The last part runs on a real rack 
 
 import copy
 import json
+from dataclasses import replace
 from pathlib import Path
+import subprocess
 
 import pytest
 from test_map_features import PAGE, Shop
@@ -107,8 +109,10 @@ class Book:
         locator = {"kind": "plan_step", "plan": "0" * 16, "step": step}
         return self.add("plan_step", locator, f"Plan {step}", planned=paths, state=state, at=at)
 
-    def pull(self, number, *, at, state="merged"):
-        return self.add("pr", {"number": number}, f"Pull request {number}", at=at, state=state, link=PR + str(number))
+    def pull(self, number, *paths, at, state="merged", steps=()):
+        about = tuple(wire.source_id(self.project, self.of_step("step", step)) for step in steps)
+        said = {"link": PR + str(number), "paths": paths, "about": about}
+        return self.add("pr", {"number": number}, f"Pull request {number}", at=at, state=state, **said)
 
     def fix(self, number, *, at, state="landed", pr=None, commit=None, about=(), paths=()):
         said = {"link": PR + str(pr) if pr else None, "revision": commit, "proof": "landed" if state != "claimed" else None}
@@ -154,6 +158,15 @@ def by_name(reply):
     return {row["name"].lower(): row for row in reply["features"]}
 
 
+def breadth(reply):
+    return {name: reply["breadth"][name] for name in ("current", "prior", "of")}
+
+
+def merges(row):
+    """Those of a feature that nothing proves, in this window and the one before."""
+    return row["current"]["unproven_merges"], row["prior"]["unproven_merges"]
+
+
 def counts(cell):
     return tuple(cell[name] for name in ("changes", "decisions", "experiments", "verifications", "further"))
 
@@ -169,7 +182,7 @@ def book():
 def test_a_broad_change_is_one_change_in_five_features_and_no_depth(book):
     book.merge("S1", *(f"{name}/plan.md" for name in NAMES[:5]), "hull/again.md", at=day(90))
     reply = worked_out(book.mapped(rules_for()))
-    assert reply["breadth"] == {"current": 5, "prior": 0, "of": 6}
+    assert breadth(reply) == {"current": 5, "prior": 0, "of": 6}
     assert counts(reply["totals"]["current"]) == (1, 0, 0, 0, 0)
     rows = by_name(reply)
     assert [counts(rows[name]["current"]) for name in NAMES] == [(1, 0, 0, 0, 0)] * 5 + [(0, 0, 0, 0, 0)]
@@ -185,7 +198,7 @@ def test_five_dated_tests_on_one_question_are_depth_in_one_feature_and_no_breadt
     asked = record_id("decision", book.project, "fold")
     mapped = book.mapped(rules_for(overrides=[override(["hull"], record=asked)]))
     reply = worked_out(mapped)
-    assert reply["breadth"] == {"current": 0, "prior": 0, "of": 6}
+    assert breadth(reply) == {"current": 0, "prior": 0, "of": 6}
     hull = by_name(reply)["hull"]
     assert counts(hull["current"]) == (0, 0, 5, 0, 4) and hull["touch"] is None
     tests = [entry for entry in mapped.body.entries if entry.id in hull["current"]["entries"]]
@@ -259,7 +272,7 @@ def test_a_plan_is_no_work_even_when_it_is_ticked(book):
     book.plan("1.2", "hull/c", state="done", at=day(95))
     mapped = book.mapped(rules_for())
     reply = worked_out(mapped)
-    assert reply["breadth"] == {"current": 0, "prior": 0, "of": 6}
+    assert breadth(reply) == {"current": 0, "prior": 0, "of": 6}
     assert counts(reply["totals"]["current"]) == (0,) * 5
     assert reply["exceptions"] == [{"reason": "planned", "entries": 2}]
     assert [by_name(reply)[name]["exceptions"] for name in ("hull", "sail", "mast")] == [2, 1, 0]
@@ -340,6 +353,89 @@ def test_a_review_counts_once_and_only_for_what_it_settled_of_what_was_delivered
     assert hull["exceptions"] == 3
 
 
+# ── Merges that nothing proves ────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_a_project_with_no_runs_says_what_was_merged_and_still_counts_none_of_it(book):
+    del book.rows[:]
+    book.pull(1, "hull/a", "sail/a", at=day(90))
+    book.pull(2, "hull/b", at=day(91))
+    book.pull(3, "hull/c", at=day(80))
+    book.pull(4, at=day(92))
+    book.pull(5, "elsewhere/a", at=day(75))
+    book.pull(6, "mast/a", at=day(93), state="open")
+    book.pull(7, "flag/a", at=day(93), state="closed")
+    book.pull(8, "shop/a", at=None)
+    book.pull(9, "dock/a", at=day(20))
+    reply = worked_out(book.mapped(rules_for()))
+    assert breadth(reply) == {"current": 0, "prior": 0, "of": 6}
+    assert reply["breadth"]["unproven_only"] == {"current": 2, "prior": 1}
+    rows = by_name(reply)
+    assert {name: merges(row) for name, row in rows.items()} == {
+        "hull": (2, 1),
+        "sail": (1, 0),
+        **dict.fromkeys(("mast", "flag", "shop", "dock"), (0, 0)),
+    }
+    assert merges(reply["unassigned"]) == (1, 1)
+    assert {row["touch"] for row in rows.values()} == {None}
+    assert all(counts(reply["totals"][window]) == (0,) * 5 for window in ("current", "prior"))
+    assert reply["exceptions"] == [{"reason": "unproven", "entries": 8}, {"reason": "unscoped", "entries": 1}]
+
+
+def test_proven_work_and_merges_that_nothing_proves_are_told_apart_by_feature(book):
+    book.merge("S1", "hull/a", at=day(90), pr=1)
+    book.pull(1, "hull/a", at=day(90))
+    book.report("S2", at=day(91))
+    book.decision("fold", "S2", at=day(70), state="asked")
+    book.pull(2, "hull/b", "sail/b", at=day(91))
+    book.pull(3, "mast/a", at=day(92))
+    book.pull(4, "flag/a", at=day(93))
+    asked = override(["flag"], record=record_id("decision", book.project, "fold"))
+    mapped = book.mapped(rules_for(overrides=[asked]))
+    reply = worked_out(mapped)
+    rows = by_name(reply)
+    assert {name: merges(rows[name])[0] for name in NAMES} == {"hull": 1, "sail": 1, "mast": 1, "flag": 1, "shop": 0, "dock": 0}
+    assert breadth(reply) == {"current": 1, "prior": 0, "of": 6}
+    assert reply["breadth"]["unproven_only"] == {"current": 2, "prior": 0}, (
+        "the flag has a test that counts, though in no breadth"
+    )
+    assert [rows[name]["touch"] for name in ("hull", "sail")] == ["new", None]
+    # Each of them can be opened in its feature.
+    assert [entry.title for entry in mapped.within(feature("mast"))] == ["Pull request 3"]
+
+
+def test_a_merge_that_a_step_proves_is_not_counted_again_when_its_record_has_no_link(book):
+    book.merge("S1", "hull/a", at=None)
+    book.pull(1, "sail/a", at=day(90), steps=["S1"])
+    mapped = book.mapped(rules_for())
+    (change,) = mapped.counted("current")
+    assert change.at == day(90) and mapped.places[change.id].features == {feature("hull"): "path"}
+    assert worked_out(mapped)["breadth"]["unproven_only"] == {"current": 0, "prior": 0}
+
+
+def test_a_step_and_its_merge_that_nothing_proves_are_one_where_and_when_it_was_merged(book):
+    step = book.step("S1", at=day(70), state="working")
+    book.rows[-1] = replace(book.rows[-1], paths=("dock/a",))
+    book.pull(1, "sail/a", at=day(90), steps=["S1"])
+    mapped = book.mapped(rules_for())
+    (entry,) = mapped.body.entries
+    assert (entry.kind, entry.exception, entry.at) == ("change", "unproven", day(90)) and step in {row.id for row in entry.rows}
+    assert mapped.places[entry.id].features == {feature("sail"): "path"}, "a step tested only the last commit of its branch"
+
+
+def test_with_no_index_the_merges_are_unknown_and_not_none(book):
+    book.merge("S1", "hull/a", at=day(90))
+    book.coverage["pr"] = wire.Coverage(state="unavailable", reason="off")
+    reply = worked_out(book.mapped(rules_for()))
+    assert reply["breadth"]["unproven_only"] == {"current": None, "prior": None}
+    assert {merges(row) for row in (*reply["features"], reply["unassigned"])} == {(None, None)}
+    book.pull(1, "sail/a", at=day(90))
+    book.coverage["pr"] = wire.Coverage(state="unavailable", reason="unreadable")
+    assert worked_out(book.mapped(rules_for()))["breadth"]["unproven_only"] == {"current": 1, "prior": 0}, (
+        "what an old list has is known"
+    )
+
+
 # ── Where ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -347,7 +443,7 @@ def test_a_zero_denominator_is_said_and_nothing_is_lost(book):
     book.merge("S1", "hull/a", at=day(90))
     for rules in (FeatureRules(), rules_for("hull", hull=[])):
         reply = worked_out(book.mapped(rules))
-        assert reply["breadth"] == {"current": 0, "prior": 0, "of": 0}
+        assert breadth(reply) == {"current": 0, "prior": 0, "of": 0}
         assert counts(reply["unassigned"]["current"]) == counts(reply["totals"]["current"]) == (1, 0, 0, 0, 0)
         assert [row["mapped"] for row in reply["features"]] == [False] * len(rules.features)
 
@@ -445,9 +541,9 @@ def test_both_windows_are_read_with_one_version_and_another_says_what_only_its_b
     before, now = rules_for("hull", hull=["hull/**", "sail/**"]), rules_for("hull", "sail", version=2)
     mapped = book.mapped(now)
     slots = {feature("hull"): 1, feature("sail"): 2}
-    assert worked_out(mapped)["breadth"] == {"current": 2, "prior": 1, "of": 2}
+    assert breadth(worked_out(mapped)) == {"current": 2, "prior": 1, "of": 2}
     said = direction.remapping(mapped, before, slots)
-    assert said["breadth"] == {"current": 1, "prior": 1, "of": 1}
+    assert breadth(said) == {"current": 1, "prior": 1, "of": 1}
     (moved,) = said["moved"]
     assert (moved["before"], moved["after"]) == ([feature("hull")], [feature("hull"), feature("sail")])
     assert moved["entry"] == mapped.counted("current")[0].id, "what stayed where it was is not there"
@@ -529,6 +625,7 @@ class Yard(Shop):
                 {"id": "feature-000000000001", "name": "Hull", "globs": ["hull/**"]},
                 {"id": "new-1", "name": "Sail", "globs": ["sail/**"]},
                 {"id": "new-2", "name": "Flag", "globs": []},
+                {"id": "new-3", "name": "Flags", "globs": ["flags/**"]},
             ],
         )
         for at, wanted in zip((60, 95), lists, strict=True):
@@ -554,6 +651,8 @@ class Yard(Shop):
         self.book.merge("S6", "shop/till.md", at=day(94), title="Open a shop")
         self.book.merge("S7", "hull/b.md", at=None, title="Wax the hull")
         self.book.pull(3, at=day(80))
+        self.book.pull(4, "flags/red.md", at=day(91))
+        self.book.pull(5, "hull/c.md", at=day(92))
         self.book.coverage["lesson"] = wire.Coverage(state="unavailable", reason="off")
 
 
@@ -639,8 +738,9 @@ def test_accepts_and_refuses_where_the_browser_does():
 def test_the_reading_of_the_exchange_by_hand():
     said = {step["note"]: step["reply"] for step in fixture()["exchange"]}
     reply = said["It went on and spread"]
-    hull, sail, flag = reply["features"]
-    assert reply["breadth"] == {"current": 2, "prior": 2, "of": 2} and not flag["mapped"]
+    hull, sail, flag, flags = reply["features"]
+    assert reply["breadth"]["unproven_only"] == {"current": 1, "prior": 0} and merges(flags) == merges(hull) == (1, 0)
+    assert breadth(reply) == {"current": 2, "prior": 2, "of": 3} and not flag["mapped"]
     assert (hull["touch"], sail["touch"]) == ("continuing", "continuing")
     assert counts(hull["current"]) == (0, 1, 1, 0, 2), "a second test and the answer, both on how wide"
     assert counts(sail["current"]) == (1, 1, 1, 1, 3)
@@ -666,7 +766,7 @@ def test_the_pages_of_a_feature_hold_everything_once_with_what_has_no_time_last(
             break
         reply = yard.ask({**asked, "cutoff": reply["cutoff"], "version": reply["version"], "after": reply["next_after"]})
     assert len({entry["id"] for entry in seen}) == len(seen) == reply["total"]
-    assert seen[-1]["exception"] == "undated" and reply["counted"] == len(seen) - 1
+    assert seen[-1]["exception"] == "undated" and reply["counted"] == len(seen) - 2
     whole = yard.ask({"op": "project_direction", "project": yard.boats})
     cells = {ref for window in ("current", "prior") for ref in whole["features"][0][window]["entries"]}
     assert cells <= {entry["id"] for entry in seen}, "each thing that was counted can be opened"
@@ -748,7 +848,7 @@ def test_runs_ideas_and_owners_of_a_rack_come_to_one_reading_and_nothing_is_kept
         idea["id"],
         rack.ref(rack.project, "decision", decision=answer["records"][0]["locator"]["decision"]),
     }
-    assert reply["breadth"] == {"current": 1, "prior": 0, "of": 1}
+    assert breadth(reply) == {"current": 1, "prior": 0, "of": 1}
     told = ask(rack, "feature_history", feature=sail)
     assert {entry["id"] for entry in told["entries"]} >= set(row["current"]["entries"])
     assert ask(rack, pane=PANE_OF["rs-dev-a"], status=403)["code"] == "not_operator"
@@ -802,13 +902,55 @@ class Index:
         return {"truncated": False}
 
 
+class Merged(Index):
+    """A saved index of what was merged into the main branch of a repository."""
+
+    def __init__(self, path, *commits):
+        self.rows = {
+            f"work-{number}": {
+                "number": number,
+                "state": "merged",
+                "base_ref": "main",
+                "url": PR + str(number),
+                "merged_at": "1970-04-05T00:00:00Z",
+                "head_oid": said_by_git(path, "rev-parse", f"{commit}^2"),
+            }
+            for number, commit in enumerate(commits, 41)
+        }
+
+    def snapshot(self):
+        return NOW, self.rows
+
+
+def said_by_git(path, *asked):
+    return subprocess.run(["git", "-C", path, *asked], check=True, capture_output=True, text=True, timeout=30).stdout.strip()
+
+
 class Worktrees:
-    def __init__(self):
-        self.asked = []
+    def __init__(self, index=None):
+        self.asked, self.index = [], index or Index()
 
     def pull_request_index(self, key):
         self.asked.append(key)
-        return Index()
+        return self.index
+
+
+def test_what_was_merged_outside_a_run_is_shown_in_the_features_that_it_changed(rack, monkeypatch):
+    (hull, sail, mast) = accept(rack, Hull=["hull/**"], Sail=["sail/**"], Mast=["mast/**"])
+    path = rack.rows[0]["path"]
+    repo = Repo(path)
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "1970-04-05T00:00:00Z")
+    led, alone = repo.merge("hull/a.md"), repo.merge("sail/a.md")
+    said_by_git(path, "update-ref", "refs/remotes/origin/main", "main")
+    merged_step(rack, "S3", led, by="lead merge")
+    monkeypatch.setattr(rack.rack.handler, "plugins", {"worktree": Worktrees(Merged(path, alone))})
+    reply = ask(rack)
+    rows = {row["id"]: row for row in reply["features"]}
+    assert [merges(rows[each]) for each in (hull, sail, mast)] == [(0, 0), (1, 0), (0, 0)]
+    assert breadth(reply) == {"current": 1, "prior": 0, "of": 3}
+    assert reply["breadth"]["unproven_only"] == {"current": 1, "prior": 0}
+    (told,) = ask(rack, "feature_history", feature=sail)["entries"]
+    assert (told["exception"], told["paths"], told["records"][0]["locator"]) == ("unproven", ["sail/a.md"], {"number": 41})
 
 
 class Audits:

@@ -733,6 +733,7 @@ describe('the Python twins', () => {
       FeatureHistoryRequest: map_direction.map_feature_history_request_schema,
       BothWindows: direction.windows,
       Window: direction.windows.shape.current,
+      UnprovenOnly: map_direction.map_unproven_only_schema,
       Breadth: map_direction.map_breadth_schema,
       Counts: map_direction.map_direction_counts_schema,
       Totals: direction.totals,

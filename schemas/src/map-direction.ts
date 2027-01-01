@@ -15,6 +15,9 @@
  * - **What does not count is never silent.** `exceptions` has how many entries there are of each reason, up to the cutoff, and
  *   `feature_history` has each of them in its feature. `later` is how many are after the cutoff. `partial` and `coverage` say what could
  *   not be read: what was not read is unknown, never zero.
+ * - **`unproven_merges` are pull requests that the saved index has as merged in a window and that nothing proves**, and `unproven_only` is
+ *   how many features have only such merges there: "3 of 12 features with proven work, 5 more with merges that nothing proves". They are in
+ *   no breadth, depth or `touch`, `feature_history` has them as `unproven`, and how many there are is not effort. Null: no index was read.
  * - **`groups` is for the page that drew top-level path groups before there were features**: each group with the features that have its
  *   entries now. An entry with paths in two groups is in both. The group with no path has what names no path.
  * - **`remapping` is the same entries under another version**, so what differs in it is a moved border and no work. By default that is the
@@ -236,11 +239,12 @@ const counts_fields = { changes: count_schema, decisions: count_schema, experime
 export const map_direction_counts_schema = z.strictObject(counts_fields);
 export type MapDirectionCounts = z.infer<typeof map_direction_counts_schema>;
 /** One feature in one window. `entries` are ids of those beside it, the oldest first. */
-export const map_cell_schema = z.strictObject({ ...counts_fields, entries: z.array(entry_id_schema).max(MAP_REPLY_MAX) });
+export const map_cell_schema = z.strictObject({ ...counts_fields, unproven_merges: count_schema.nullable(), entries: z.array(entry_id_schema).max(MAP_REPLY_MAX) });
 /** `exceptions` is how many entries of the feature do not count, whenever they were. `feature_history` has them. */
 const cells_fields = { current: map_cell_schema, prior: map_cell_schema, exceptions: count_schema };
 export const map_cells_schema = z.strictObject(cells_fields);
-export const map_breadth_schema = z.strictObject({ current: count_schema, prior: count_schema, of: count_schema });
+export const map_unproven_only_schema = z.strictObject({ current: count_schema.nullable(), prior: count_schema.nullable() });
+export const map_breadth_schema = z.strictObject({ current: count_schema, prior: count_schema, of: count_schema, unproven_only: map_unproven_only_schema });
 
 const feature_fields = { id: map_feature_id_schema, slot: rev_schema, name: line_schema };
 export const map_named_feature_schema = z.strictObject(feature_fields);
@@ -340,6 +344,11 @@ function direction_wrong(reply: MapDirectionReply): Wrong {
   for (const window of MAP_WINDOWS) {
     if (breadth[window] !== features.filter((feature) => touched(feature[window])).length) return wrong(['breadth', window], 'counts the features with a change or a decision');
     if (!same_counts(totals[window], map_direction_counts(entries.filter((entry) => entry.window === window)))) return wrong(['totals', window], 'counts each entry once');
+    const only = breadth.unproven_only[window];
+    const at = ['breadth', 'unproven_only', window];
+    if ([...features, reply.unassigned].some((row) => (row[window].unproven_merges === null) !== (only === null))) return wrong(at, 'is unknown where the merges of each feature are');
+    const bare = features.filter((row) => row[window].unproven_merges && row[window].entries.length === 0);
+    if ((only ?? 0) !== bare.length) return wrong(at, 'counts the features with such merges and nothing that counts');
   }
   if (breadth.of !== features.filter(({ mapped }) => mapped).length) return wrong(['breadth', 'of'], 'counts the features that something can belong to');
   if (!once(reply.exceptions.map(({ reason }) => reason))) return wrong(['exceptions'], 'a reason is there once');
@@ -357,7 +366,8 @@ function cells_wrong(cells: z.infer<typeof map_cells_schema>, held: readonly Map
     if (cells[window].entries.join() !== within.map(({ id }) => id).join()) return wrong([window, 'entries'], 'are the entries of this window that belong here, in their order');
     if (!same_counts(cells[window], map_direction_counts(within))) return wrong([window], 'counts its entries');
   }
-  return null;
+  const merges = MAP_WINDOWS.reduce((sum, window) => sum + (cells[window].unproven_merges ?? 0), 0);
+  return merges > cells.exceptions ? wrong(['exceptions'], 'has the merges that nothing proves') : null;
 }
 
 function touch_wrong({ touch, current, prior, first_at, last_at }: MapDirectionFeature): Wrong {

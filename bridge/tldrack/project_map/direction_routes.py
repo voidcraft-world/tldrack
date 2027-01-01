@@ -7,8 +7,8 @@ What an entry is, when it counts and where it belongs: owned by `direction.py`, 
 THE OPERATOR'S ALONE. What is counted has findings, reviews and the fixes of lessons in it, so a total is as private as they are
 (`visibility.py`). No session's pane is answered, whatever else it carries.
 
-A CHECK OF A REPLY COUNTS AGAIN. Every number and every cell is worked out of the entries beside it, in both languages, so that none
-leaves which the records behind it do not add up to.
+A CHECK OF A REPLY COUNTS AGAIN. Every number of what counts and every cell is worked out of the entries beside it, in both languages, so
+that none leaves which the records behind it do not add up to. What does not count is not beside it, and is held to what it can be.
 """
 
 from __future__ import annotations
@@ -96,10 +96,16 @@ class BothWindows(TypedDict):
     prior: Window
 
 
+class UnprovenOnly(TypedDict):
+    current: int | None
+    prior: int | None
+
+
 class Breadth(TypedDict):
     current: int
     prior: int
     of: int
+    unproven_only: UnprovenOnly
 
 
 class Counts(TypedDict):
@@ -116,6 +122,7 @@ class Totals(TypedDict):
 
 
 class Cell(Counts):
+    unproven_merges: int | None
     entries: list[str]
 
 
@@ -351,8 +358,10 @@ def _old_feature(at: str, value: object, shape: type = OldFeature) -> Mapping[st
 
 def _breadth(at: str, value: object) -> Mapping[str, Any]:
     breadth = _fields(at, value, Breadth)
-    for name in breadth:
+    for name in ("current", "prior", "of"):
         _count(f"{at}.{name}", breadth[name])
+    for window, number in _fields(f"{at}.unproven_only", breadth["unproven_only"], UnprovenOnly).items():
+        _maybe(f"{at}.unproven_only.{window}", number, _count)
     return breadth
 
 
@@ -460,14 +469,17 @@ def _check_cells(at: str, row: Mapping[str, Any], feature: str | None, entries: 
         cell = _fields(where, row[window], Cell)
         for name in Counts.__annotations__:
             _count(f"{where}.{name}", cell[name])
+        _maybe(f"{where}.unproven_merges", cell["unproven_merges"], _count)
         for each, ref in _items(f"{where}.entries", cell["entries"], most=wire.MAP_REPLY_MAX):
             _entry_id(each, ref)
         of = [entry for entry in entries if entry["window"] == window]
         held = [e for e in of if (any(m["feature"] == feature for m in e["features"]) if feature else not e["features"])]
         if cell["entries"] != [entry["id"] for entry in held]:
             raise wire.MapInvalid(f"{where}.entries", "are the entries of this window that belong here, in their order")
-        if cell != {**_counts(held), "entries": cell["entries"]}:
+        if cell != {**_counts(held), "unproven_merges": cell["unproven_merges"], "entries": cell["entries"]}:
             raise wire.MapInvalid(where, "counts its entries")
+    if sum(row[window]["unproven_merges"] or 0 for window in MAP_WINDOWS) > row["exceptions"]:
+        raise wire.MapInvalid(f"{at}.exceptions", "has the merges that nothing proves")
 
 
 def check_direction_reply(value: object) -> DirectionReply:
@@ -507,6 +519,14 @@ def check_direction_reply(value: object) -> DirectionReply:
             _count(f"reply.totals.{window}.{name}", number)
         if totals[window] != _counts(entry for entry in entries if entry["window"] == window):
             raise wire.MapInvalid(f"reply.totals.{window}", "counts each entry once")
+        bare = [f for f in features if f[window]["unproven_merges"] and not f[window]["entries"]]
+        cells = [row[window]["unproven_merges"] for row in (*features, reply["unassigned"])]
+        if any((number is None) != (breadth["unproven_only"][window] is None) for number in cells):
+            raise wire.MapInvalid(f"reply.breadth.unproven_only.{window}", "is unknown where the merges of each feature are")
+        if (breadth["unproven_only"][window] or 0) != len(bare):
+            raise wire.MapInvalid(
+                f"reply.breadth.unproven_only.{window}", "counts the features with such merges and nothing that counts"
+            )
     if breadth["of"] != sum(feature["mapped"] for feature in features):
         raise wire.MapInvalid("reply.breadth.of", "counts the features that something can belong to")
     _exceptions(reply["exceptions"])
