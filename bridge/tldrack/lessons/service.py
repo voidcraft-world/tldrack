@@ -13,6 +13,12 @@ It takes its turn with the presses and answers under the same rules, and what it
 does: to keep one is never a session's. It names a run, so what it may not have is refused here: a run it led or worked in, whose
 reader must have had no part in it, and a second one while it has one. Who it is, is its lineage, for a session's name is used again.
 
+A SESSION MAY RETIRE A LESSON THAT BECAME CODE (`_retire`, `tldrack lesson retire`), and decide nothing else of one. GitHub has
+to show first that the change is on the default branch of a repository the rack serves, as for a problem that a session resolves. That
+the change does what the lesson asked is the session's word, so the history holds its proof and its name. What the operator decided
+stands: a dropped or retired lesson is out of reach, but for one that came back. A wrong retirement is found as a change that did
+not hold is: the next run that teaches the lesson brings it back.
+
 ONLY A PRESS STARTS A SESSION. No timer, hook, read or restart does, and neither does the end of a run: `lead end` knows nothing
 of this package, and the runs that wait are read from the store. So a reader that is broken, slow or missing cannot change how
 a run ends.
@@ -73,11 +79,14 @@ from tldrack.lessons.wire import (
     ReflectAction,
     Reflection,
     ReflectProblemAction,
+    Retirement,
     RunsRead,
+    applied_again,
     check_action,
     check_said,
     check_wrong,
     comparison_request,
+    next_state,
     read_request,
 )
 from tldrack.review_wire import digest_of
@@ -94,6 +103,12 @@ TURN_SECONDS = 3.0
 STORED_SECONDS = 5.0
 #: The waiting runs that a session is shown.
 RUNS_SHOWN = 20
+#: Why a lesson was not retired, in the words of `landed.py` `unproven`.
+NOT_LANDED = {
+    "not_served": "that change is in no repository the rack serves",
+    "unproven": "GitHub did not say whether that change has landed: try again in a minute",
+    "not_landed": "that change is not on the default branch: run this again once it is merged",
+}
 OFF = "LEAD lessons are off: the operator switches on LEAD lessons on the rack's Settings page"
 PROBLEMS_OFF = (
     "Shared memory is off, and with it the problems that sessions report: the operator switches it on on the rack's Settings page"
@@ -152,10 +167,12 @@ class LessonService:
         on: Callable[[], bool],
         problems_on: Callable[[], bool] = lambda: False,
         serves: Callable[[str], bool] = lambda _repository: False,
+        unproven: Callable[[str], str | None] = lambda _link: "unproven",
     ) -> None:
+        """`unproven` asks GitHub why a change has not landed, None when it has (fixes/landed.py)."""
         self.store = store
         self._reader = reader
-        self._on, self._problems_on, self._serves = on, problems_on, serves
+        self._on, self._problems_on, self._serves, self._unproven = on, problems_on, serves, unproven
         self._lock = threading.Lock()
         #: Held while a session asks for a run, so that one that asks twice at once has one.
         self._asking = threading.Lock()
@@ -286,8 +303,8 @@ class LessonService:
             raise LessonRefused("invalid", str(invalid)) from None
         return {"ok": True, **self.store.wrong(report, *worker)._asdict()}
 
-    def said(self, lineages: Iterable[str], body: object) -> Json:
-        """`POST /lessons/session`, from the lineage of the pane that asked, or none. Raises LessonRefused."""
+    def said(self, lineages: Iterable[str], body: object, name: str = "") -> Json:
+        """`POST /lessons/session`, from the lineage and the name of the pane that asked, or none. Raises LessonRefused."""
         self._need_on()
         try:
             verb, said = check_said(body)
@@ -298,6 +315,8 @@ class LessonService:
         own = list(lineages)
         if verb == "reflect":
             return self._ask(cast(str, said), own)
+        if verb == "retire":
+            return self._retire(cast(Retirement, said), own, name)
         has = self._has(own)
         if has is not None and verb == "leave":
             has.cancel.set()
@@ -332,6 +351,24 @@ class LessonService:
             if pressed["replayed"] and has is None:
                 raise LessonRefused("bad_transition", "another session reads that run now")
             return pressed
+
+    def _retire(self, said: Retirement, lineages: list[str], name: str) -> Json:
+        """A session says that a lesson became code (A SESSION MAY RETIRE A LESSON THAT BECAME CODE). `replayed`: it was said before."""
+        if not lineages:
+            raise LessonRefused("no_reflection", "only a session of the rack can retire a lesson: this pane is none")
+        lesson = self.store.detail(DetailRead(id=said["id"]))["lesson"]
+        if lesson is None:
+            raise LessonRefused("unknown_lesson", "there is no such lesson")
+        applied = lesson["applied"]
+        if applied is not None and applied["link"] == said["link"] and lesson["back"] is None:
+            return {"ok": True, "lesson": lesson, "replayed": True}
+        if next_state(lesson["state"], "applied") is None and not applied_again(lesson, "applied"):
+            raise LessonRefused("bad_transition", f"that lesson is {lesson['state']} already")
+        why = self._unproven(said["link"])
+        if why is not None:
+            raise LessonRefused("not_landed", NOT_LANDED[why])
+        action = AppliedAction(action="applied", id=said["id"], if_rev=lesson["rev"], link=said["link"], reason=said["proof"])
+        return {"ok": True, "lesson": self.store.decide(action, {"lineage": lineages[0], "name": name}), "replayed": False}
 
     def off(self) -> LessonRefused | None:
         """The refusal of every route while the switch is off, or None."""

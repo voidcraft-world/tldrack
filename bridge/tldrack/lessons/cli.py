@@ -1,24 +1,28 @@
 """`tldrack lesson`: how a session reads a finished run and answers, one that REFLECT started or one that asked for the run.
 
 A client of the running bridge. The pane header (`mission_cli.call`) is the caller's whole identity, so no command takes a session.
-What a verb does: `session.py`. A worker's word that a lesson is wrong is `tldrack lead lesson`, and only the operator keeps or
-drops one, on the page."""
+What a verb does: `session.py`, and for `retire` `service.py`. A worker's word that a lesson is wrong is `tldrack lead lesson`, and only
+the operator keeps or drops one, on the page."""
 
 from __future__ import annotations
 
 import json
+import sys
 from typing import Any, BinaryIO
 
 import click
 
 from tldrack.lessons.wire import LESSON_ANSWER_MAX_BYTES, LESSON_SESSION_ROUTE
-from tldrack.mission_cli import BridgeUnreachable, call
+from tldrack.memory_cli import RESOLVE_SECONDS
+from tldrack.mission_cli import BRIDGE_TIMEOUT_SECONDS, BridgeUnreachable, call
 
 MISSING = "this bridge is older than reflections in a session: it takes them after a restart"
+#: GitHub is asked before the bridge answers, which can take a few calls.
+RETIRE_SECONDS = RESOLVE_SECONDS
 
 
-def _say(**said: Any) -> dict[str, Any]:
-    return call(LESSON_SESSION_ROUTE, said, missing=MISSING)
+def _say(timeout: float = BRIDGE_TIMEOUT_SECONDS, **said: Any) -> dict[str, Any]:
+    return call(LESSON_SESSION_ROUTE, said, missing=MISSING, timeout=timeout)
 
 
 @click.group(name="lesson")
@@ -26,7 +30,9 @@ def lesson() -> None:
     """Read one finished LEAD run for what it teaches: its brief, and your answer.
 
     A session that REFLECT started has its run: `brief`, then `answer`. When the operator asks you to reflect on runs, take
-    one at a time: `runs`, `reflect R…`, `brief`, `answer`. Each ends in at most one draft, and only the operator keeps one."""
+    one at a time: `runs`, `reflect R…`, `brief`, `answer`. Each ends in at most one draft, and only the operator keeps one.
+
+    A lesson that a merged change made unnecessary ends with `retire`."""
 
 
 @lesson.command()
@@ -82,3 +88,25 @@ def answer(file: BinaryIO) -> None:
     except BridgeUnreachable as lost:
         raise click.ClickException(f"{lost.message}. It may be taken or not: run the same command again") from None
     click.echo("Taken. The operator decides what becomes of it.")
+
+
+@lesson.command()
+@click.argument("lesson_id", metavar="ID")
+@click.option("--pr", "pull_request", metavar="URL", help="The https link of the merged pull request that made it code.")
+@click.option("--commit", metavar="URL", help="Instead of --pr: the https link of the commit, when there was no pull request.")
+@click.option("--proof", required=True, metavar="TEXT", help="What you saw that shows it. With `-` it is read from stdin.")
+def retire(lesson_id: str, pull_request: str | None, commit: str | None, proof: str) -> None:
+    """Retire the lesson ID, a draft too, because a merged change makes its mistake impossible or catches it.
+
+    The rack retires it only if GitHub shows that change on the default branch. Look at the code there first: the rack cannot
+    tell whether it does what the lesson asked, and the operator reads your proof beside your name. Running the same command again
+    is safe. To keep or drop a lesson is the operator's."""
+    if (pull_request is None) == (commit is None):
+        raise click.UsageError("name one: --pr or --commit")
+    shown = sys.stdin.read().strip() if proof == "-" else proof
+    said = {"id": lesson_id, "link": pull_request or commit, "proof": shown}
+    try:
+        retired = _say(timeout=RETIRE_SECONDS, verb="retire", lesson=said)
+    except BridgeUnreachable as lost:
+        raise click.ClickException(f"{lost.message}. It may be retired or not: run the same command again") from None
+    click.echo(f"{lesson_id} was retired with that change before." if retired["replayed"] else f"{lesson_id} is retired.")

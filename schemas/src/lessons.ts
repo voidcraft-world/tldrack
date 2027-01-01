@@ -48,7 +48,8 @@
  *   back. The history keeps both. No other retired lesson is ever decided about again.
  * - **Four doors.** The operator's page POSTs an *action* to LESSONS_ACTION_ROUTE. A worker's pane POSTs a *wrong report*
  *   to LESSON_WRONG_ROUTE. The session that reads a run asks and answers at LESSON_SESSION_ROUTE,
- *   and one that had no part in a run may ask there to read it. The rest happens inside the bridge: a run ends, an attempt ends, a step gets its arm.
+ *   and one that had no part in a run may ask there to read it. Any session may say there that a merged change made a lesson
+ *   code: the bridge asks GitHub first, and the history names the session and its proof. The rest happens inside the bridge: a run ends, an attempt ends, a step gets its arm.
  * - **Who is never in a request.** Requests are strict. The bridge knows the operator by the decision secret and a worker
  *   by its pane, so a request that names a session, an author or a state is refused.
  * - **An arm is no news to a worker or its lead.** The refusal to a held-out step is the one any other step gets.
@@ -561,7 +562,7 @@ export const LESSON_TRANSITIONS: Readonly<Record<LessonDecided | 'wrong', Readon
   drop: { draft: 'dropped' },
   renew: { kept: 'kept' },
   retire: { kept: 'retired', paused: 'retired' },
-  applied: { kept: 'retired', paused: 'retired' },
+  applied: { draft: 'retired', kept: 'retired', paused: 'retired' },
   wrong: { kept: 'paused', paused: 'paused', retired: 'retired' },
 };
 
@@ -585,9 +586,10 @@ export function lesson_standing({ state, expires_at }: Pick<LessonRecord, 'state
   return state === 'kept' && expires_at !== null && expires_at <= now ? 'expired' : state;
 }
 
-/** The date after a decision: KEEP dates a draft and leaves a paused lesson's, RENEW counts from now. */
+/** The date after a decision: KEEP dates a draft and leaves a paused lesson's, RENEW counts from now. A draft that is applied was never advice, so its date is that moment. */
 export function lesson_expires_at({ state, expires_at }: Pick<LessonRecord, 'state' | 'expires_at'>, decision: LessonDecided, now: number): number | null {
-  return decision === 'renew' || (decision === 'keep' && state === 'draft') ? now + LESSON_KEEP_SECONDS : expires_at;
+  if (decision === 'renew' || (decision === 'keep' && state === 'draft')) return now + LESSON_KEEP_SECONDS;
+  return decision === 'applied' && state === 'draft' ? now : expires_at;
 }
 
 /** What a lesson says and where: what the operator can edit, and what one rev of it fixes. */
@@ -648,7 +650,7 @@ export const lesson_record_schema = z
   .superRefine((record, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
     if ((record.state === 'draft') !== (record.rev === 1)) issue('rev', 'a lesson is a draft until its first decision');
-    if ((record.state === 'draft' || record.state === 'dropped') !== (record.expires_at === null)) issue('expires_at', 'a lesson has a date once it was kept');
+    if ((record.state === 'draft' || record.state === 'dropped') !== (record.expires_at === null)) issue('expires_at', 'a lesson has a date once it was kept or applied');
     if ((record.reports > 0) !== (record.wrong !== null)) issue('wrong', 'the newest wrong report, when there is one');
     if (record.state === 'paused' && record.wrong === null) issue('wrong', 'only a wrong report pauses a lesson');
     if (record.applied && record.state !== 'retired') issue('applied', 'an applied lesson is retired');
@@ -693,6 +695,8 @@ export const lesson_entry_schema = z
       link: finding_link_schema.optional(),
       /** An `applied` of a lesson that was applied before and came back. `from` is what it was when it was last advice, as the first one says. */
       again: z.literal(true).optional(),
+      /** The session that retired it, with its proof as the `reason`. Absent: the operator did, or the finisher of their fix job. */
+      by: memory_author_schema.optional(),
     }),
     z.object({ kind: z.literal('reported'), ...entry_fields, ...wrong_fields, ...change_fields }),
     /** A session's word that a pull request turns it into code. It changes no state, whatever that is by then. */
@@ -709,6 +713,7 @@ export const lesson_entry_schema = z
     if (entry.decision === 'keep' && entry.reason !== null) issue('reason', 'a KEEP takes no reason');
     if ((entry.decision === 'applied') !== (entry.link !== undefined)) issue('link', 'an applied lesson, and no other, names what took its place');
     if (entry.again && entry.decision !== 'applied') issue('again', 'only `applied` is said again');
+    if (entry.by && (entry.decision !== 'applied' || entry.reason === null)) issue('by', 'a session only applies, and says what it saw');
     if ((entry.to === 'dropped') !== (entry.expires_at === null)) issue('expires_at', 'a lesson has a date once it was kept');
   });
 export type LessonEntry = z.infer<typeof lesson_entry_schema>;
@@ -1057,7 +1062,7 @@ export type LessonComparisonReply = z.infer<typeof lesson_comparison_reply_schem
  * Every refusal, with its status; each one stored nothing and sent nothing. A request that parses is asked in this order:
  * what it is about, its rev, its state, its edit, the room. `invalid`: the request does not parse, or an edit no longer
  * fits a brief with the words it leaves. `not_operator`: an action without the decision secret. `no_worker`: a wrong report
- * from no pane of a worker in an open run. `no_reflection`: a session that reads no run, or no longer. `stale_rev`: the lesson, the run or the problem has moved past `if_rev`. `unknown_run`: no
+ * from no pane of a worker in an open run. `no_reflection`: a session that reads no run, or no longer. `not_landed`: GitHub does not show the change a session named on a default branch. `stale_rev`: the lesson, the run or the problem has moved past `if_rev`. `unknown_run`: no
  * finished run that lessons can be read from. `unknown_problem`: no such finding. `unknown_repository`: the rack serves no such
  * one. `too_few_reports`: fewer than LESSON_PROBLEM_REPORTS. `unknown_lesson`: no such lesson. `not_assigned`: this step was given no such
  * lesson, whether it exists or not. `bad_transition`: the action does not apply to the state, or `applied` to a lesson that did not come back. `off`: the switch
@@ -1069,6 +1074,7 @@ export const LESSON_REFUSALS = {
   no_worker: 403,
   no_reflection: 403,
   stale_rev: 409,
+  not_landed: 409,
   unknown_run: 422,
   unknown_problem: 422,
   unknown_repository: 422,

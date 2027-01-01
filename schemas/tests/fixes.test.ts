@@ -324,10 +324,19 @@ describe('an applied lesson', () => {
   const back = reply_to<lessons.LessonDetailReply>('The applied lesson came back');
   const claimed = reply_to<lessons.LessonDetailReply>('The lesson has the claim once');
 
-  it('goes from kept or paused to retired, and from no other state', () => {
-    assert.deepEqual(lessons.LESSON_STATES.map((state) => lessons.lesson_next_state(state, 'applied')), [null, 'retired', 'retired', null, null]);
+  it('goes from a draft, kept or paused to retired, and from no other state', () => {
+    assert.deepEqual(lessons.LESSON_STATES.map((state) => lessons.lesson_next_state(state, 'applied')), ['retired', 'retired', 'retired', null, null]);
     assert.ok(!(lessons.LESSON_DECISIONS as readonly string[]).includes('applied'), 'no list of plain buttons offers it');
     assert.equal(lessons.lesson_expires_at({ state: 'paused', expires_at: 1200 }, 'applied', 1000), 1200);
+    assert.equal(lessons.lesson_expires_at({ state: 'draft', expires_at: null }, 'applied', 1000), 1000, 'a draft was never advice');
+  });
+
+  it('names the session that retired it, with what it saw, and on no other decision', () => {
+    const by = { lineage: 'a0a0a0a0-0000-4000-8000-000000000001', name: 'sample-1' };
+    const entry = { kind: 'decided', rev: 2, at: 5, decision: 'applied', from: 'draft', to: 'retired', reason: 'A test refuses it.', words: null, expires_at: 5, link: 'https://github.com/sample-org/recipe-box/pull/12', by };
+    assert.ok(lessons.lesson_entry_schema.safeParse(entry).success);
+    for (const wrong of [{ reason: null }, { decision: 'retire', from: 'kept', link: undefined }, { by: 'sample-1' }])
+      assert.equal(lessons.lesson_entry_schema.safeParse({ ...entry, ...wrong }).success, false, JSON.stringify(wrong));
   });
 
   it('is asked for with a link, and never as a plain decision', () => {

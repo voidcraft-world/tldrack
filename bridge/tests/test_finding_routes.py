@@ -27,6 +27,7 @@ from tldrack import transcript
 from tldrack.decision_secret import SECRET_HEADER, DecisionSecret
 from tldrack.features import SHARED_MEMORY
 from tldrack.findings import FINDING_BODY_MAX_BYTES, FindingDetailRead, FindingStore, submission_request
+from tldrack.fixes.landed import LandedFixes
 from tldrack.rack_db import RackDb
 from tldrack.session_records import SessionRecordStore
 
@@ -125,7 +126,7 @@ def rack(build) -> Findings:
     return build()
 
 
-class OnGitHub:
+class OnGitHub(LandedFixes):
     """What GitHub says of every fix, and which this rack serves. `asked` is what it was asked."""
 
     def __init__(self, state: str, served: bool) -> None:

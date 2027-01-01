@@ -213,6 +213,8 @@ describe('what became code, and what keeps recurring', () => {
         assert.equal(standing_text(lesson, NOW), 'Fixed');
         assert.equal(standing_text({ ...lesson, applied: null }, NOW), 'Retired');
         assert.equal(entry_text({ kind: 'decided', rev: 3, at: 5, decision: 'applied', from: 'paused', to: 'retired', reason: null, words: null, expires_at: 9, link: LINK }), 'Paused → Fixed');
+        const by = { lineage: 'a0a0a0a0-0000-4000-8000-000000000001', name: 'sample-1' };
+        assert.equal(entry_text({ kind: 'decided', rev: 2, at: 5, decision: 'applied', from: 'draft', to: 'retired', reason: 'Seen.', words: null, expires_at: 5, link: LINK, by }), 'Draft → Fixed, says sample-1');
         const sent = { action: 'applied', id: lesson.id, if_rev: 2, link: LINK } as const;
         assert.equal(outcome_text({ sent, status: 'done', current: { kind: 'lesson', lesson }, replayed: false }), 'Fixed.');
     });
