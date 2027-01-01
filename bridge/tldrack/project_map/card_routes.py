@@ -10,7 +10,8 @@ attributed by is proved here, in this order, and the first thing that is wrong i
 5. the LEAD run of the session, when it has one, is that project's too (`unknown_project`). A worker that stands in another repository
    than its step's would leave its card there;
 6. its hooks show that the turn it is in ran the command, and not a subagent (`turn_witness.py`: `no_turn`, `not_main`, `unproven_turn`);
-7. what it cites is this project's (`reads.py` `have_refs`: `unknown_ref`).
+7. it repeats no lesson that the session's own step was given (`ops.py` `check_own_words`: `invalid`), and that could be checked;
+8. what it cites is this project's (`reads.py` `have_refs`: `unknown_ref`).
 
 It touches nothing but the project's store: not the session's row, not whether its turn is quiet, not what Laya says of it.
 
@@ -25,10 +26,11 @@ from types import MappingProxyType
 from typing import Any, cast
 
 from tldrack.lead.runs import LeadError
+from tldrack.lessons.own_words import CannotTell
 from tldrack.project_map import cards, wire
 from tldrack.project_map.access import NO_REF, Caller, own_project
 from tldrack.project_map.card_links import card_row, session_of, words_of
-from tldrack.project_map.ops import MapCall, MapRack, Op
+from tldrack.project_map.ops import UNCHECKED, MapCall, MapRack, Op, check_own_words
 from tldrack.project_map.reads import have_refs
 from tldrack.project_map.scope import ScopeRefused
 from tldrack.project_map.store import MapRefused, MapView, in_batches
@@ -62,6 +64,8 @@ class CardRoutes:
             return _refused(refused.code, str(refused))
         except ScopeRefused as refused:
             return _refused("unplaced", str(refused), refused.reason)
+        except CannotTell:
+            return 500, {"ok": False, "error": UNCHECKED}
         except (sqlite3.Error, OSError, ValueError, LeadError) as fault:
             self.log(f"  map: turn result: {type(fault).__name__}")
             return 500, {"ok": False, "error": FAULT}
@@ -74,6 +78,7 @@ class CardRoutes:
         project = self.rack.store.opened(own.id)
         work = self._work(project.id, actor)
         turn = turn_of(asked["press"])
+        check_own_words(self.rack, actor, asked)
         have_refs(MapCall(self.rack, caller, project), asked["evidence"])
         kept = cards.save_card(self.rack.store, project.id, actor=actor, turn=turn, work=work, asked=asked)
         return cards.check_receipt(
