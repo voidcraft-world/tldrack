@@ -108,7 +108,7 @@ def test_one_busy_night_is_a_batch_and_its_inventory_says_which_proof_makes_it_o
         assert [[ref, view.items([ref])[ref]["rev"]] for ref, _ in pinned] == pinned
     ((quiet, _),) = taken["quiet"]
     assert view.items([quiet])[quiet]["title"] == "Tidy the shelf"
-    assert not any(word in json.dumps(answer) for word in ("shelf", "Which way", "short one", "wt-other", OTHER, "github"))
+    assert not any(word in json.dumps(answer) for word in ("shelf", "Which way", "short one", "wt-other", OTHER, "/pull/"))
 
 
 def test_each_case_is_read_once_and_each_view_has_as_many(world):
