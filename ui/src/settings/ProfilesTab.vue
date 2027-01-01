@@ -36,7 +36,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { profile_codes } from '../engine/terminal/profile-codes.ts';
+import { is_profile_paused, profile_codes } from '../engine/terminal/profile-codes.ts';
 import { z } from 'zod';
 import { profile_availability_schema } from '../agent-rack/profile-availability-client.ts';
 import { bridge_read, bridge_write } from './bridge-call.ts';
@@ -56,8 +56,8 @@ type ProfileInfo = z.infer<typeof account>;
 
 const emit = defineEmits<{ models: [id: string] }>();
 const profiles = ref<ProfileInfo[]>([]);
-const codes = computed(() => profile_codes(profiles.value));
 const availability = ref<z.infer<typeof profile_availability_schema>>();
+const codes = computed(() => profile_codes(profiles.value, availability.value?.paused));
 const loading = ref(false);
 const error = ref('');
 const route = '/profile-availability';
@@ -65,7 +65,7 @@ const bridge = use_reload(() => void load());
 const available = computed(() => profiles.value.filter((profile) => profile.cli_found && !paused(profile)));
 
 function paused(profile: ProfileInfo): boolean {
-    return availability.value?.paused.includes(profile.id) ?? !!profile.paused;
+    return is_profile_paused(profile, availability.value?.paused);
 }
 function weekly(profile: ProfileInfo): string {
     if (profile.standing?.state === 'out') return 'Account unavailable';

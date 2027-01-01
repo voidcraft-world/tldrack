@@ -171,7 +171,7 @@ import SectionBand from './SectionBand.vue';
 import { RACK_SWITCHES } from './use-feature-switch.ts';
 import { MAP_BLOCKED, open_project_map, session_run } from './map-open.ts';
 import RackRowScope from './RackRowScope.vue';
-import { profile_codes } from '../engine/terminal/profile-codes.ts';
+import { is_profile_paused, profile_codes } from '../engine/terminal/profile-codes.ts';
 import { held, held_by_key, hold_rows } from './held.ts';
 import { use_rack_layout } from './use-rack-layout.ts';
 const QuickTerminal = defineAsyncComponent(() => import('./QuickTerminal.vue'));
@@ -303,8 +303,9 @@ function manage_profiles(): void {
     settings_open.value = true;
     profiles_open.value = true;
 }
+const paused_ids = computed(() => payload.value?.profile_availability?.state?.paused);
 function profile_paused(profile: ProfileInfo): boolean {
-    return payload.value?.profile_availability?.state?.paused.includes(profile.id) ?? profile.paused === true;
+    return is_profile_paused(profile, paused_ids.value);
 }
 function toggle_profile(profile: ProfileInfo): void {
     send('profile_pause', undefined, JSON.stringify({ profile: profile.id, paused: !profile_paused(profile) }));
@@ -925,7 +926,7 @@ interface LaunchChip {
 const NEW_CHIP_KEY = '+new';
 
 const profiles = computed<ProfileInfo[]>(() => payload.value?.profiles ?? []);
-const codes = held(() => profile_codes(profiles.value));
+const codes = held(() => profile_codes(profiles.value, paused_ids.value));
 
 /** Where AUTO would launch right now, or null on a bridge that cannot pick
  *  (no AUTO chip then — structural gating, like `profiles`). The bridge owns

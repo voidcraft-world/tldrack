@@ -88,8 +88,8 @@ function pct(value: unknown): number | null {
 
 /** The accounts worth a line: every profile that reported usage or is out. A shell, and an
  *  agent CLI whose quota never reaches the bridge, have nothing to say. */
-export function office_accounts(profiles: readonly ProfileInfo[]): OfficeAccount[] {
-    const codes = profile_codes(profiles);
+export function office_accounts(profiles: readonly ProfileInfo[], paused?: readonly string[]): OfficeAccount[] {
+    const codes = profile_codes(profiles, paused);
     return profiles
         .filter((profile) => profile.usage !== null || profile.standing !== null)
         .slice(0, MAX_ROWS)

@@ -158,6 +158,8 @@ test('pause removes only the active account from launch and a refused resume lea
     await flushPromises();
     expect(page.get('.st-picks').text()).toContain('No active profiles');
     expect(toggle.text()).toBe('Resume');
+    expect(active.get('strong').text()).toBe('P2 · Code');
+    expect(missing.get('strong').text()).toContain('P1 · ');
     await toggle.trigger('click');
     await flushPromises();
     expect(page.get('[role=alert]').text()).toContain('Cannot resume');

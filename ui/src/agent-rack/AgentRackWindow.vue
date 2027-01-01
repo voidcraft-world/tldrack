@@ -697,7 +697,9 @@ const step_alert = computed(() => (canvas_agent.value?.live ? step_warning(paylo
 const terminal_profile = computed(() => {
     const profiles = payload.value?.profiles ?? [];
     const profile = profiles.find((p) => p.id === canvas_agent.value?.profile);
-    return profile && { name: profile.label, code: profile_codes(profiles).get(profile.id) ?? profile.label };
+    if (!profile) return undefined;
+    const codes = profile_codes(profiles, payload.value?.profile_availability?.state?.paused);
+    return { name: profile.label, code: codes.get(profile.id) ?? profile.label };
 });
 const alert_height = useDevicePixelRail(32, () => 32).width;
 const canvas_map_stale = computed(() => payload.value?.reachable !== true || payload.value?.attached === false);
