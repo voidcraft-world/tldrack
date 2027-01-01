@@ -103,7 +103,7 @@ Each case is read once, in one of three views:
 - **One reading per case.** Who has read a case knows how it ends, so a second reading measures memory.
 - **The same time for each**: at most 5 minutes, in every view.
 - **Chance decides which case gets which view.** Cases go in blocks of three, the newest first, and each view gets one case of a block. Stop after any whole block and each view has as many.
-- **The recap is always read last in its block**, because it shows how other cases ended. The rest of the block comes in random order. So the first block is three decisions, one in each view, each decided before anything could give it away, and whoever stops there has a whole comparison.
+- **The recap is always read last in its block**, because it shows how other cases ended. The rest of the block comes in random order. So the first block is three decisions, one in each view, each decided before anything could give it away, and whoever stops there has read as many in each view. That is a comparison only if the three are a matched set: all read, and all replay or all fresh.
 - **Quiet cases** are mixed into the first block, before its recap. They are read as a close or a card, never as a recap, so how quiet the recap itself is, is not measured by a reading.
 - **Later blocks may have been given away** by the recap of an earlier one. The panel says so after the first block and marks the cases.
 - **Turns that nobody flagged** are sampled too. Else the trial only sees what the rack already pointed at.
@@ -187,7 +187,9 @@ every case without a saved reading is marked with •: it may have been given aw
 does not mark that case. The marks are a guess, stay in this browser, and are never part of a reading.
 You can also rate the current selection. A useful reason to stop counts as useful. Leave unanswered fields blank.
 The panel separates replay from fresh readings and quiet cases from decisions. It matches only complete blocks of three decisions
-from the same period. Totals show their own denominators. A case over the reading limit contributes no measure.
+from the same period, and always says how many sets matched, replay and fresh apart. At zero it says why the views cannot be compared,
+and it marks every time outside a matched set as a single reading. A batch whose first three decisions mix the two periods says so before
+the first case. Totals show their own denominators. A case over the reading limit contributes no measure.
 
 Worker results follow the draw even when delivery failed. A correction needs a closed change with a verified merge and a known
 outcome after the first ready. The difference is the excerpt correction rate minus the ordinary rate. The approximate 95% interval
