@@ -110,13 +110,13 @@ def test_identity_and_checkout_choose_one_project(world, boats, tmp_path):
 
 def test_real_merge_folded_scope_root_file_and_no_hit(world, boats):
     repo = Repo(world.rows[0]["path"])
-    merged_step(world, "S1", repo.merge("NOTICE", *(f"fleet/keel{i}.py" for i in range(24))))
+    merged_step(world, "S1", repo.merge("NOTICE", *(f"harbour/keel{i}.py" for i in range(24))))
     world.ask("Which paper?", "S1", answer="Thick")
     world.read(boats)
     tried, decided = lookup(world, "NOTICE")["rows"]
     assert tried["why"] == "exact path" and tried["text"].startswith("merge")
     assert decided["kind"] == "decided" and "Thick" in decided["text"]
-    assert lookup(world, "fleet/unrelated.txt")["rows"][0]["why"] == "hint, change under fleet/"
+    assert lookup(world, "harbour/unrelated.txt")["rows"][0]["why"] == "hint, change under harbour/"
     empty = cli.render(lookup(world, "unknown.py"))
     assert "No matching evidence" in empty and "Active work unknown" in empty
 
