@@ -21,7 +21,7 @@ from test_playbook_store import agent, body_of, started
 
 from tldrack.features import PLAYBOOKS
 from tldrack.playbooks.store import PlaybookStore
-from tldrack.project_map import direction, direction_routes, wire
+from tldrack.project_map import direction, direction_routes, merge_scope, wire
 from tldrack.project_map.access import Caller
 from tldrack.project_map.direction import (
     DAY_SECONDS,
@@ -34,6 +34,7 @@ from tldrack.project_map.direction import (
 )
 from tldrack.project_map.features import FeatureRules
 from tldrack.project_map.history_sources import HistoryRecord
+from tldrack.project_map.merge_scope import landing_commits
 from tldrack.project_map.run_sources import COVERED, NONE_RECORDED, record_id
 from tldrack.project_map.store import MapEvent
 
@@ -924,6 +925,35 @@ class Merged(Index):
 
 def said_by_git(path, *asked):
     return subprocess.run(["git", "-C", path, *asked], check=True, capture_output=True, text=True, timeout=30).stdout.strip()
+
+
+def test_a_landing_commit_gives_a_merged_pull_request_paths_and_neither_proof_nor_date(rack, monkeypatch):
+    (hull,) = accept(rack, Hull=["hull/**"])
+    path = rack.rows[0]["path"]
+    repo = Repo(path)
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "1970-04-05T00:00:00Z")
+    index = Merged(path, *(repo.merge(f"hull/{name}.md") for name in ("merged", "undated", "open", "closed")))
+    said_by_git(path, "update-ref", "refs/remotes/origin/main", "main")
+    _merged, undated, still_open, closed = index.rows.values()
+    undated["merged_at"] = None
+    still_open.update(state="open", merged_at=None)
+    closed.update(state="closed", merged_at=None, updated_at="1970-04-05T00:00:00Z")
+    monkeypatch.setattr(merge_scope, "landing_commits", lambda root, pulls: asked.extend(pulls) or landing_commits(root, pulls))
+    asked = []
+    monkeypatch.setattr(rack.rack.handler, "plugins", {"worktree": Worktrees(index)})
+    reply = ask(rack)
+    assert {pull.number for pull in asked} == {41}, "only what the index has as merged, with the time of that"
+    (row,) = reply["features"]
+    assert (merges(row), row["touch"], counts(row["current"])) == ((1, 0), None, (0, 0, 0, 0, 0))
+    told = [*ask(rack, "feature_history", feature=hull)["entries"], *ask(rack, "feature_history", feature=None)["entries"]]
+    pulls = {each["records"][0]["locator"]["number"]: each for each in told if each["records"][0]["kind"] == "pr"}
+    assert {number: (each["exception"], each["at"] is None) for number, each in pulls.items()} == {
+        41: ("unproven", False),
+        42: ("unscoped", True),
+        43: ("unscoped", True),
+        44: ("unproven", False),
+    }
+    assert not any(record["proof"] for each in pulls.values() for record in each["records"])
 
 
 class Worktrees:

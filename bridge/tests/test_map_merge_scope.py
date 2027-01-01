@@ -119,7 +119,7 @@ def test_a_pull_request_is_what_landed_and_not_its_last_commit(boats):
     assert found == {7: commit} and changed_paths(boats.path, found.values())[commit] == ["hull/mine.txt"]
 
 
-def test_a_squash_is_known_by_its_number_at_the_time_of_the_merge_and_only_when_it_is_the_one(boats):
+def test_a_squash_is_known_by_its_number_at_the_time_of_the_merge_and_only_when_it_is_the_one(boats, monkeypatch):
     boats.merge("hull/a.txt", squash=True)
     git("commit", "-q", "--amend", "-m", "Fold a hull (#7)", cwd=boats.path)
     first, at = boats.head(), when(boats, "HEAD")
@@ -127,8 +127,44 @@ def test_a_squash_is_known_by_its_number_at_the_time_of_the_merge_and_only_when_
     assert landings(boats, (7, gone, "main", at)) == {7: first}
     assert landings(boats, (7, gone, "main", at + 3600)) == {}, "something else at another time says that number"
     assert landings(boats, (8, gone, "main", at)) == {}
+    monkeypatch.setenv("GIT_COMMITTER_DATE", f"@{at + 7200} +0000")
     git("commit", "-q", "--allow-empty", "-m", "Again (#7)", cwd=boats.path)
-    assert landings(boats, (7, gone, "main", when(boats, "HEAD"))) == {}
+    assert landings(boats, (7, gone, "main", at)) == {}, "two say that number, and only one of them fits"
+
+
+def test_the_merge_of_a_head_comes_before_a_commit_that_says_its_number(boats):
+    commit = boats.merge("hull/a.txt")
+    boats.merge("sail/a.txt", squash=True)
+    git("commit", "-q", "--amend", "-m", "After that (#7)", cwd=boats.path)
+    assert landings(boats, (7, said(boats, "rev-parse", f"{commit}^2"), "main", when(boats, "HEAD"))) == {7: commit}
+
+
+def test_a_rebase_merge_has_no_commit_that_is_known_to_be_it(boats):
+    """Its commits are new ones on main: none has the head as a parent, and none says the number."""
+    git("checkout", "-q", "-b", "work", cwd=boats.path)
+    for name in ("hull/a.txt", "hull/b.txt"):
+        boats.write(name)
+        git("add", "-A", cwd=boats.path)
+        git("commit", "-q", "-m", name, cwd=boats.path)
+    head = boats.head()
+    git("checkout", "-q", "main", cwd=boats.path)
+    git("commit", "-q", "--allow-empty", "-m", "main went on", cwd=boats.path)
+    git("cherry-pick", "main..work", cwd=boats.path)
+    assert landings(boats, (7, head, "main", when(boats, "HEAD"))) == {}
+
+
+def test_only_the_branch_that_it_was_merged_into_is_asked_and_in_one_read(boats, monkeypatch):
+    commit = boats.merge("hull/a.txt")
+    head, at = said(boats, "rev-parse", f"{commit}^2"), when(boats, commit)
+    for name in ("release", "next/main"):
+        git("update-ref", f"refs/remotes/origin/{name}", "main~1", cwd=boats.path)
+    reads = []
+    monkeypatch.setattr(merge_scope, "read_bounded", lambda argv, **more: reads.append(argv) or read_bounded(argv, **more))
+    assert landings(boats, (7, head, "main", at), (8, head, "release", at), (9, head, "next/main", at)) == {7: commit}
+    git("update-ref", "refs/remotes/origin/main", "main~1", cwd=boats.path)
+    git("update-ref", "refs/remotes/origin/next/main", "main", cwd=boats.path)
+    assert landing_commits(boats.path, [Landing(7, head, "main", at)]) == {}, "a branch whose name ends in main is not main"
+    assert len(reads) == 2 and not {"fetch", "pull", "remote"} & {word for argv in reads for word in argv}
 
 
 def test_a_merge_that_was_not_fetched_or_a_branch_with_another_name_is_not_known(boats, tmp_path):

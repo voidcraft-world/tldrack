@@ -23,9 +23,9 @@ the project's own checkout and nothing else: no network, not even for an object 
 
 WHICH COMMIT LANDED A PULL REQUEST (`landing_commits`) is asked of the same checkout, in one more process. The head of a pull request
 does not say what it changed: that is only its last commit, and when that one caught up with the base branch, what it lists is the work of
-others. So the base branch is asked, as it was last fetched, for the merge that has this head as its second parent, or else for the one
-squash commit whose title ends in the number of the pull request and whose time is that of the merge. What was merged by rebase, was not
-fetched yet, or fits two commits has none.
+others. So its own base branch is asked, as it was last fetched and by first parents only, for the merge that has this head as its second
+parent. Without one, the squash is the only commit whose title ends in the number of the pull request, and it has the time of the merge.
+What was merged by rebase, was not fetched yet, or has its number on two commits has none. This gives paths, and never a proof or a date.
 """
 
 from __future__ import annotations
@@ -47,7 +47,11 @@ GIT_MAX_BYTES = 16 * 1024 * 1024
 
 #: `-z` and a status before each path: no name of a file can pass for the id of the next commit. Without `--root`, a commit with no
 #: parent here prints nothing.
-_LANDED = ("log", "-z", "--first-parent", "--format=%H%x1f%P%x1f%ct%x1f%s")
+#: `%D` names the tip of each branch, so that one read can be told apart by branch.
+_LANDED = (
+    *("log", "-z", "--first-parent", "--decorate=full", "--decorate-refs=refs/remotes/"),
+    "--format=%H%x1f%P%x1f%ct%x1f%D%x1f%s",
+)
 #: GitHub stamps a squash with the time of the merge, give or take the rounding of two clocks.
 SQUASH_SECONDS = 120
 #: How much older than the first merge a commit of the base branch may say that it is before git stops to look.
@@ -105,6 +109,25 @@ class Landing(NamedTuple):
     at: int
 
 
+class _Commit(NamedTuple):
+    parents: list[str]
+    at: int
+    number: int | None
+
+    def is_squash_at(self, at: int) -> bool:
+        return len(self.parents) == 1 and abs(self.at - at) <= SQUASH_SECONDS
+
+
+def _line(read: dict[str, _Commit], tips: Iterable[str]) -> list[str]:
+    """What was read of a branch, from its tips down by first parents."""
+    seen: dict[str, None] = {}
+    for tip in tips:
+        while tip in read and tip not in seen:
+            seen[tip] = None
+            tip = read[tip].parents[0]
+    return list(seen)
+
+
 def landing_commits(root: str, pulls: Collection[Landing]) -> dict[int, str]:
     """The commit that landed each of these, by number (module note). One that nothing names is left out."""
     asked = [pull for pull in pulls if pull.base and not _NO_BRANCH.search(pull.base)]
@@ -112,23 +135,30 @@ def landing_commits(root: str, pulls: Collection[Landing]) -> dict[int, str]:
         return {}
     since = max(0, min(pull.at for pull in asked) - SKEW_SECONDS)
     branches = sorted({f"--glob=refs/remotes/*/{pull.base}" for pull in asked})
-    merges: dict[str, set[str]] = {}
-    squashes: dict[int, list[tuple[str, int]]] = {}
+    read: dict[str, _Commit] = {}
+    tips: dict[str, list[str]] = {}
     for line in filter(None, _git(root, (*_LANDED, f"--max-age={since}", *branches)).split("\0")):
-        commit, parents, at, title = line.split("\x1f", 3)
-        _first, *brought = parents.split(" ")
-        for head in brought:
-            merges.setdefault(head, set()).add(commit)
+        commit, parents, at, names, title = line.split("\x1f", 4)
         number = re.search(r"\(#([1-9][0-9]{0,9})\)$", title)
-        if not brought and number is not None:
-            squashes.setdefault(int(number[1]), []).append((commit, int(at)))
+        read[commit] = _Commit(parents.split(" "), int(at), int(number[1]) if number is not None else None)
+        for name in names.split(", "):
+            # refs/remotes/<remote>/<branch>: the pattern above also finds a branch whose name only ends in this one
+            tips.setdefault(name.removeprefix("refs/remotes/").partition("/")[2], []).append(commit)
     found = {}
-    for pull in asked:
-        landed = merges.get(pull.head) or {
-            commit for commit, at in squashes.get(pull.number, ()) if abs(at - pull.at) <= SQUASH_SECONDS
-        }
-        if len(landed) == 1:
-            (found[pull.number],) = landed
+    for base in {pull.base for pull in asked}:
+        line_of = _line(read, tips.get(base, ()))
+        merges = {head: commit for commit in line_of for head in read[commit].parents[1:]}
+        numbered: dict[int | None, list[str]] = {}
+        for commit in line_of:
+            numbered.setdefault(read[commit].number, []).append(commit)
+        for pull in asked:
+            if pull.base != base:
+                continue
+            named = numbered.get(pull.number, [])
+            if pull.head in merges:
+                found[pull.number] = merges[pull.head]
+            elif len(named) == 1 and read[named[0]].is_squash_at(pull.at):
+                found[pull.number] = named[0]
     return found
 
 
