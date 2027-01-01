@@ -167,11 +167,13 @@ const evidence_id_schema = z.string().regex(LESSON_EVIDENCE_ID_RE);
 export const lesson_id_schema = z.string().regex(LESSON_ID_RE);
 const cited_schema = z.array(evidence_id_schema).min(1).max(LESSON_CITED_MAX).refine(distinct, 'evidence is cited once');
 
+// Only the cue and lesson enter a worker's brief verbatim. Keep format controls and private-use characters out.
+const lesson_line = line_schema(LESSON_DRAFT_MAX).refine((text) => !/[\p{Cf}\p{Co}]/u.test(text), 'no format or private-use characters');
 const words_fields = {
   /** The kind of situation, said so that "When …" can stand before it. No fact of the one run. */
-  cue: line_schema(LESSON_DRAFT_MAX),
+  cue: lesson_line,
   /** What the next worker does about it, and can check. */
-  lesson: line_schema(LESSON_DRAFT_MAX),
+  lesson: lesson_line,
 };
 const fits_a_brief = ({ cue, lesson }: { cue: string; lesson: string }) => [...cue].length + [...lesson].length <= LESSON_DRAFT_MAX;
 const WORDS_MESSAGE = `a cue and its lesson are at most ${LESSON_DRAFT_MAX} characters together`;
