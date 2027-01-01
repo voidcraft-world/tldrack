@@ -24,6 +24,7 @@ import CanvasDetailsRow from './CanvasDetailsRow.vue';
 import { parse_canvas_artifacts, type CanvasArtifacts } from './canvas-artifacts.ts';
 import type { OfficeAction, OfficeRack } from '../engine/terminal/agent-office-link.ts';
 import type { RackSession } from '../engine/terminal/multi-terminal-layout.ts';
+import { work_done_shown } from '../config/terminal-status-flags.ts';
 import { is_service_row } from '../engine/terminal/service-sessions.ts';
 import { set_office_enabled, useRackPrefs } from '../composables/useRackPrefs.ts';
 import { PLANS_PAGE, PLAYBOOKS_PAGE, TRAINING_PAGE } from '../config/pages.ts';
@@ -40,6 +41,7 @@ import {
 } from './agent-canvas.ts';
 import type { GripValue } from './rack-window-geometry.ts';
 
+const ResultDigest = defineAsyncComponent(() => import('./ResultDigest.vue'));
 const AgentActivityMap = defineAsyncComponent(() => import('./AgentActivityMap.vue'));
 /** Its chunk is asked for late (`scene_on`), so it can be gone or refused by then: one more try, then a line that says so. The
  *  switch off and on again asks for it anew. */
@@ -112,6 +114,17 @@ const props = defineProps<{
 
 const { playbooks_on, project_map_on } = inject(RACK_SWITCHES, () => use_rack_switches((path) => props.bridge_origin + path), true);
 const map_blocked = ref(false);
+const result_scope = computed(() => {
+    const row = props.agent;
+    if (!project_map_on.value || props.stale || !row || row.session !== props.session || is_service_row(row)) return null;
+    const run = session_run(row);
+    const ended = row.lead?.last_run && !row.lead.run;
+    if (!ended && (!work_done_shown(row.state, !!row.work_done, !row.live) || row.open_work || row.stop_failure || row.asks_settings))
+        return null;
+    return row.lineage || run ? JSON.stringify([row.session, row.lineage?.id, run, row.repo, row.cwd, props.bridge_origin]) : null;
+});
+const reading = ref(false);
+watch(result_scope, () => (reading.value = false));
 
 const emit = defineEmits<{
     (event: 'focus'): void;
@@ -408,6 +421,12 @@ function nudge(delta: number): void {
                 @dragging="section_dragging"
                 @find="(session, text) => emit('find', session, text)"
             />
+            <div v-if="result_scope && agent" class="canvas__next">
+                <button class="fui-control canvas__view-toggle" type="button" :aria-expanded="reading" @click="reading = !reading">
+                    {{ reading ? '▾' : '▸' }} Result digest
+                </button>
+                <ResultDigest v-if="reading" :key="result_scope" :lineage="agent.lineage?.id" :run="session_run(agent)" />
+            </div>
             <LeadMerges v-if="lead_run" :key="lead_run.id" :run="lead_run" @dragging="section_dragging" />
             <CanvasResizableSection
                 v-show="artifacts_visible || map_visible"

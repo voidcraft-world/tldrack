@@ -294,3 +294,19 @@ test.each([1, 2, 3])('after any change the rack reads as one that was opened jus
     expect(kept, 'most changes leave rows alone').toBeGreaterThan(50);
     view.unmount();
 });
+
+test('project map access leaves questions, completed instructions and requests in their own marks', async () => {
+    const { view, show, project_map_on } = rack();
+    const payload = busy_rack(5, 0);
+    const done = { state: 'done' as const, work_done: { p: 0.05 } };
+    payload.sessions[1] = session(1, { ...done, work_done: { p: 0.05, answer: true } });
+    payload.sessions[2] = session(2, done);
+    payload.sessions[3] = session(3, { ...done, worker: { run: 'R0101-abcd', step: 'S1' } });
+    payload.sessions[4] = session(4, { state: 'attention' });
+    for (const enabled of [false, true, false]) {
+        project_map_on.value = enabled;
+        await show(fresh(payload));
+        const marks = Object.fromEntries(view.findAll('li.row--session').map((row) => [row.get('.row__name').text(), row.get('.mark .glyph').text()]));
+        expect(marks).toMatchObject({ s01: '📖', s02: '✅', s03: '✅', s04: '🙋' });
+    }
+});

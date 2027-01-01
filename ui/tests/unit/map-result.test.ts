@@ -5,7 +5,7 @@ import { MAP_CARD_DOUBTS, MAP_CARD_ENDS, MAP_CARD_WAITS, map_card_reply_schema }
 import { MAP_LINE_MAX, MAP_TEXT_MAX, parse_map_request } from '@tldrack/schemas/project-map.ts';
 import fixture from '../../../schemas/tests/fixtures/map-cards.json' with { type: 'json' };
 import { set_bridge_origin } from '../../src/config/bridge-origin.ts';
-import { card_call, day_edge, DOUBTS, next_as_idea, SETTLED, WAITS } from '../../src/project-map/card-client.ts';
+import { card_call, digest_call, day_edge, DOUBTS, next_as_idea, SETTLED, WAITS } from '../../src/project-map/card-client.ts';
 import { MapFailure } from '../../src/project-map/client.ts';
 
 set_bridge_origin('https://bridge.test');
@@ -92,4 +92,21 @@ test('a day of the filter is whole, and one that is no date asks for nothing', (
     assert.ok(until > since);
     assert.equal(day_edge('', false), null);
     assert.equal(day_edge('soon', true), null);
+});
+
+test('digest calls require the operator secret and check the project, receipt and saved limit', async (t) => {
+    const elsewhere = 'prj-0b0b0b0b0b0b';
+    const today = { project: session_reply.project, rev: 8, day: '2030-03-17', limit: 3, entries: [] };
+    set_bridge_origin('https://digest.test');
+    const calls = serve(t, Response.json({ secret: 'b'.repeat(32) }), Response.json(today), Response.json(today),
+        Response.json({ ok: true, card: 'result-000000000099', seen_at: 123, replayed: false }),
+        Response.json({ ok: true, limit: 2 }), Response.json({ ...today, extra: true }));
+    assert.deepEqual(await digest_call({ op: 'allocate_slots', project }, signal), today);
+    await assert.rejects(digest_call({ op: 'digest', project: elsewhere }, signal), MapFailure);
+    await assert.rejects(digest_call({ op: 'mark_seen', project, card: card.id, rev: 8 }, signal), MapFailure);
+    await assert.rejects(digest_call({ op: 'digest_limit', limit: 0 }, signal), MapFailure);
+    await assert.rejects(digest_call({ op: 'digest', project }, signal), MapFailure);
+    await assert.rejects(digest_call({ op: 'digest_limit', limit: 11 }, signal), MapFailure);
+    assert.equal(calls.length, 6);
+    for (const { headers } of calls.slice(1)) assert.equal(new Headers(headers).get(DECISION_SECRET_HEADER), 'b'.repeat(32));
 });

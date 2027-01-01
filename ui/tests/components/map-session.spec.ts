@@ -1,7 +1,12 @@
 import { flushPromises, mount } from '@vue/test-utils';
+import { ref } from 'vue';
+import ResultDigest from '../../src/agent-rack/ResultDigest.vue';
+import AgentCanvasPane from '../../src/agent-rack/AgentCanvasPane.vue';
+import { RACK_SWITCHES } from '../../src/agent-rack/use-feature-switch.ts';
 import { afterEach, expect, test, vi } from 'vitest';
 import { map_card_reply_schema } from '@tldrack/schemas/map-cards.ts';
 import { map_idea_reply_schema, map_select_reply_schema } from '@tldrack/schemas/project-map.ts';
+import digest from '../../../schemas/tests/fixtures/map-digest.json';
 import cards from '../../../schemas/tests/fixtures/map-cards.json';
 import fixture from '../../../schemas/tests/fixtures/project-map.json';
 import { map_hash } from '../../src/project-map/address.ts';
@@ -195,7 +200,7 @@ test('the cards are filtered by title, date and evidence, and an older page keep
     expect(asked[2]).toEqual({ ...filtered, rev: cards_reply.rev, before: cards_reply.next_before });
     expect(view.find('.more').exists()).toBe(false);
     await view.findAll('.map-run')[1]!.trigger('click');
-    expect(view.emitted('select')).toEqual([[record.id]]);
+    expect(view.emitted('select')).toEqual([[record.id, cards_reply.rev]]);
 });
 
 test('the page lists cards only once they are asked for, and opens one that no run leads to', async () => {
@@ -206,6 +211,7 @@ test('the page lists cards only once they are asked for, and opens one that no r
         runs: { project: session_reply.project, runs: [], next_before: null },
         select: (body: Asked) => ({ ...page, selection: { project, ref: body.ref, known_at: null }, next_before: null }),
         cards: cards_reply,
+        mark_seen: { ok: true, card: record.id, seen_at: 1100, replayed: false },
         session: session_reply,
     });
     const view = mount(ProjectMapPage, { attachTo: document.body });
@@ -220,5 +226,94 @@ test('the page lists cards only once they are asked for, and opens one that no r
     await flushPromises();
     expect(location.hash).toBe(map_hash({ ...here, ref: record.id }));
     expect(view.get('article h2').text()).toBe(record.title);
+    expect(asked).toContainEqual({ op: 'mark_seen', project, card: record.id, rev: cards_reply.rev });
     expect(view.find('#map-cards').exists()).toBe(true);
+});
+
+test('a completed run reads only on demand, keeps its selection through pushes and clears on a new identity', async () => {
+    const agent = { session: 'reader', live: true, state: 'free' as const, lead: { run: null, last_run: 'R0402-0a1b', open_decisions: 0 } };
+    const project_map_on = ref(true);
+    const asked = bridge({
+        projects: { projects: [sample.project] },
+        digest: { project: sample.project, rev: sample.rev, day: '2030-03-17', limit: 3, entries: [] },
+        runs: fixture.exchange.find((step) => step.request.op === 'runs' && step.status === 200)!.reply,
+        select: { ...sample, selection: { project: sample.project.id, ref: 'result-000000000001', known_at: null }, next_before: null },
+    });
+    const pane = mount(AgentCanvasPane, {
+        props: { src: null, rack: null, agent, session: agent.session, layout: 'column', scene_held: true,
+            grip: { now: 400, min: 280, max: 800 }, bridge_origin: location.origin },
+        global: { provide: { [RACK_SWITCHES]: { project_map_on } }, stubs: { AgentActivityMap: true } },
+    });
+    const toggle = () => pane.findAll('button').find((item) => item.text().includes('Result digest'))!;
+    expect(asked).toEqual([]);
+    await toggle().trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(pane.findAll('.summary')).toHaveLength(3);
+    await pane.findAll('.summary')[1]!.trigger('click');
+    for (let i = 0; i < 3; i++) await pane.setProps({ agent: { ...agent, context_left: 55 - i } });
+    expect(pane.get('.detail').text()).toContain('Evidence');
+    expect(asked.map(({ op }) => op)).toEqual(['projects', 'runs', 'select', 'digest']);
+    await pane.setProps({ agent: { ...agent, lead: { ...agent.lead, last_run: 'R0329-0c0d' } } });
+    expect(pane.find('.detail').exists()).toBe(false);
+    expect(toggle().attributes('aria-expanded')).toBe('false');
+    await toggle().trigger('click');
+    await flushPromises();
+    expect(pane.text()).toContain('No match');
+    project_map_on.value = false;
+    await flushPromises();
+    expect(pane.find('.results').exists()).toBe(false);
+});
+
+test('a hidden digest drops every word and restores without taking another slot or marking anything read', async () => {
+    history.replaceState(null, '', map_hash({ project, ref: null, known_at: null }));
+    const today = digest.exchange.find((entry) => entry.request.op === 'allocate_slots')!.reply;
+    const asked = bridge({
+        projects: { projects: [sample.project] },
+        runs: { project: sample.project, runs: [], next_before: null },
+        allocate_slots: today,
+        digest: today,
+    });
+    const view = mount(ProjectMapPage);
+    await flushPromises();
+    await view.get('[aria-controls=map-digest]').trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(view.get('#map-digest').text()).toContain('The criterion changed');
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(view.find('#map-digest').exists()).toBe(false);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(view.get('#map-digest').text()).toContain('The criterion changed');
+    expect(asked.map(({ op }) => op)).toEqual(['projects', 'runs', 'allocate_slots', 'projects', 'runs', 'digest']);
+});
+
+test('a session waits for a project and never reuses another project’s results', async () => {
+    const other = { id: 'prj-0b0b0b0b0b0b', label: 'Kites' };
+    const today = { project: session_reply.project, rev: sample.rev, day: '2030-03-17', limit: 0, entries: [] };
+    const asked = bridge({
+        projects: { projects: [session_reply.project, other] },
+        digest: today,
+        select: { ...page, selection: { project, ref: null, known_at: null }, next_before: null },
+        mark_seen: { ok: true, card: record.id, seen_at: 1100, replayed: false },
+    });
+    if (record.actor.kind !== 'session') throw new Error('the session fixture needs a writer');
+    const view = mount(ResultDigest, { props: { lineage: record.actor.lineage, run: null } });
+    await flushPromises();
+    expect(asked.map(({ op }) => op)).toEqual(['projects']);
+    await view.get('select').setValue(project);
+    await flushPromises();
+    expect(view.get('.summary').text()).toContain(record.title);
+    await view.get('.summary').trigger('click');
+    await flushPromises();
+    expect(asked.at(-1)).toEqual({ op: 'mark_seen', project, card: record.id, rev: sample.rev });
+    expect(view.get('.detail').text()).toContain(record.limits);
+    await view.get('select').setValue(other.id);
+    expect(view.text()).not.toContain(record.title);
+    await flushPromises();
+    expect(view.text()).toContain('Results unavailable');
+    expect(view.text()).not.toContain(record.title);
 });

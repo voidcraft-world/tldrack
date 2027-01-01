@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import type { MapDigestReply } from '@tldrack/schemas/map-digest.ts';
 import type { MapEnrolled, MapEnrolledReply, MapRequestInput, MapRecord, SourceRef } from '@tldrack/schemas/project-map.ts';
 import { is_local_access_blocked, LOCAL_ACCESS_DENIED_HINT, LOCAL_ACCESS_LOCKED_HINT } from '../engine/terminal/local-network-gate.ts';
 import { FINDINGS_PAGE } from '../config/pages.ts';
@@ -23,6 +24,7 @@ import { record_words } from './record-words.ts';
 provide_idea_drafts();
 const ResultCard = defineAsyncComponent(() => import('./ResultCard.vue'));
 const SourceDrawer = defineAsyncComponent(() => import('./SourceDrawer.vue'));
+const ReadingDigest = defineAsyncComponent(() => import('./ReadingDigest.vue'));
 const CardList = defineAsyncComponent(() => import('./CardList.vue'));
 const DecisionTree = defineAsyncComponent(() => import('./DecisionTree.vue'));
 
@@ -56,6 +58,32 @@ const fold = ref<HTMLButtonElement>();
 const focused_record = ref(0);
 const focus_id = ref<string | null>(null);
 const folded = ref(false);
+const digest_open = ref(false);
+const reading = ref<InstanceType<typeof ReadingDigest>>();
+const opening = shallowRef<Promise<MapDigestReply | null>>();
+let allocating: AbortController | undefined;
+
+function stop_opening(): void {
+    allocating?.abort();
+    opening.value = undefined;
+}
+
+function toggle_digest(): void {
+    const project = address.value.project;
+    if (!project) return;
+    digest_open.value = !digest_open.value;
+    if (!digest_open.value) return stop_opening();
+    // Only this press allocates. A remount after a hidden tab has no opening request to replay.
+    allocating = new AbortController();
+    const { signal } = allocating;
+    opening.value = import('./card-client.ts')
+        .then(({ digest_call }) => digest_call({ op: 'allocate_slots', project }, signal))
+        .catch((error) => {
+            if (!signal.aborted) fail(error);
+            return null;
+        });
+}
+
 // What the operator typed outlives a hidden tab. The cards it found do not.
 const cards_open = ref(false);
 const card_filter = ref({ ...NO_FILTER });
@@ -225,6 +253,7 @@ function reset_details(reloading?: MapAddress | null): void {
 }
 
 function clear(reason: keyof typeof messages, reloading?: MapAddress | null): void {
+    stop_opening();
     reset_details(reloading);
     pending?.abort();
     const { project } = address.value;
@@ -268,6 +297,10 @@ async function refresh(): Promise<void> {
     const requested = parse_map_address(hash);
     if (hash !== launch_hash) rack_run = null;
     const keep_index = !!requested?.project && requested.project === address.value.project && !document.hidden;
+    if (requested?.known_at != null) {
+        stop_opening();
+        digest_open.value = false;
+    }
     const picking = picker.value === document.activeElement;
     const initial_focus = focus_id.value;
     const from_card = document.activeElement?.closest('.map-selection');
@@ -281,6 +314,7 @@ async function refresh(): Promise<void> {
         if (place?.project !== requested?.project) {
             place = undefined;
             folded.value = false;
+            digest_open.value = false;
             cards_open.value = false;
             card_filter.value = { ...NO_FILTER };
             scroll = 0;
@@ -333,7 +367,7 @@ async function refresh(): Promise<void> {
     }
 }
 
-function navigate(next: MapAddress): void {
+async function navigate(next: MapAddress): Promise<void> {
     const hash = map_hash(next);
     if (location.hash === hash) return;
     history.pushState(
@@ -341,7 +375,25 @@ function navigate(next: MapAddress): void {
         '',
         location.pathname + location.search + hash
     );
-    void refresh();
+    await refresh();
+}
+
+async function select_card(id: string, rev: number): Promise<void> {
+    const { project } = address.value;
+    if (!project) return;
+    await navigate({ project, ref: id, known_at: null });
+    const record = view.value?.record;
+    if (!pending || record?.kind !== 'result' || record.id !== id || record.project !== project) return;
+    card.value?.focus();
+    if (!record.card) return;
+    const { signal } = pending;
+    try {
+        const { digest_call } = await import('./card-client.ts');
+        const saved = await digest_call({ op: 'mark_seen', project, card: id, rev }, signal);
+        if (!signal.aborted && saved.seen_at !== null) reading.value?.seen_card(id, rev);
+    } catch (error) {
+        if (!signal.aborted) fail(error);
+    }
 }
 
 function choose_project(event: Event): void {
@@ -378,6 +430,7 @@ onMounted(() => {
     void refresh();
 });
 onUnmounted(() => {
+    stop_opening();
     pending?.abort();
     window.removeEventListener('popstate', popped);
     window.removeEventListener('hashchange', refresh);
@@ -494,9 +547,25 @@ onUnmounted(() => {
                         </div>
                         <button v-if="!folded && view.more" :disabled="!!status" @click="more_runs">More runs</button>
                     </section>
+                    <section v-if="address.known_at === null" aria-label="Reading digest">
+                        <button :aria-expanded="digest_open" aria-controls="map-digest" @click="toggle_digest">
+                            {{ digest_open ? '▾' : '▸' }} READING DIGEST · today
+                        </button>
+                        <div v-if="digest_open" id="map-digest">
+                            <ReadingDigest
+                                :key="address.project"
+                                :project="address.project"
+                                :selected="address.ref"
+                                ref="reading"
+                                :opening="opening"
+                                @select="select_card"
+                                @failed="fail"
+                            />
+                        </div>
+                    </section>
                     <section v-if="address.known_at === null" aria-label="Turn cards">
                         <button :aria-expanded="cards_open" aria-controls="map-cards" @click="cards_open = !cards_open">
-                            {{ cards_open ? '▾' : '▸' }} TURN CARDS · sessions and steps
+                            {{ cards_open ? '▾' : '▸' }} TURN CARDS · search all results
                         </button>
                         <div v-if="cards_open" id="map-cards">
                             <CardList
@@ -504,7 +573,7 @@ onUnmounted(() => {
                                 :key="address.project"
                                 :project="address.project"
                                 :selected="address.ref"
-                                @select="select_record"
+                                @select="select_card"
                                 @failed="fail"
                             />
                         </div>
