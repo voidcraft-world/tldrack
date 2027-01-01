@@ -34,6 +34,7 @@ Laya judges, not only by the key that was labelled: owned by `judged_key` — se
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import math
@@ -51,7 +52,7 @@ from typing import Any, NamedTuple, TypeVar
 from collections.abc import Callable, Iterable, Iterator, Mapping
 
 from laya_lab import siblings  # (puts tldrack and laya_bridge on sys.path)
-from laya_lab import clock
+from laya_lab import clock, limit_files
 from laya_lab.data import EVAL_PERCENT, jsonl_line, open_private, read_jsonl, state_bucket, write_jsonl
 from laya_bridge import files, label_budget, lab_files, paths, review_data, review_log, rows, study, turns
 from laya_bridge.review_log import OperatorFold
@@ -1120,8 +1121,12 @@ def label_todo(
 #: At most this many Sonnet labels a week on the subscription, counted in TEXTS asked, never in calls (a call asks a
 #: batch): an unattended run takes the reading that can never spend more than the cap says.
 WEEKLY_SONNET_LABELS = 40
-#: `retrain/label-calls.jsonl`: one row per teacher call (`{at, teacher, calls, asked, labelled}`), whoever ran it.
+#: `retrain/label-calls.jsonl`: one row per teacher call (`{n, at, teacher, calls, asked, labelled}`), whoever ran it. `n` is its
+#: place, and says that the ledger has a count beside it (`limit_files.py`): one from before the count has no `n`, and is read as it is.
 LABEL_CALLS_FILENAME = "label-calls.jsonl"
+LABEL_COUNT_FILENAME = "label-calls-count.json"
+#: The count of a ledger a person has put right: whatever its rows hold, and the next call counts them.
+LABEL_COUNT_AGAIN = '{"rows": 0, "asked": 0}'
 LABEL_CALLS_CAP_BYTES = 1024 * 1024
 #: A week is Monday 00:00 to Sunday 24:00 on the machine's own clock (`clock.local`): the retrain's Sunday night is
 #: its last night.
@@ -1131,17 +1136,29 @@ def label_calls_path(base: Path) -> Path:
     return base / paths.RETRAIN_DIRNAME / LABEL_CALLS_FILENAME
 
 
+def label_count_path(base: Path) -> Path:
+    return label_calls_path(base).with_name(LABEL_COUNT_FILENAME)
+
+
+def _label_calls_damaged(base: Path, how: str) -> SystemExit:
+    week = {"at": rows.utc_stamp(None), "teacher": LABEL_MODEL, "calls": 0, "asked": WEEKLY_SONNET_LABELS, "labelled": 0}
+    return SystemExit(
+        f"[laya-lab] refusing: the ledger of label calls {how}, so the week's label cap cannot be counted and no label is asked.\n"
+        f"Check {label_calls_path(base)}: every line is the JSON of one teacher call, with how many texts it `asked`.\n"
+        "To recover, take out what is not a whole line. If a call of this week may be missing, add this line, which closes the"
+        f" week:\n{json.dumps(week)}\n"
+        f"Then write {LABEL_COUNT_AGAIN} to {label_count_path(base)}."
+    )
+
+
 def read_label_calls(base: Path) -> list[dict[str, Any]]:
-    """Every readable row of the call ledger. A ledger this cannot read stops the command: read as empty, the
-    week's cap would be spent again."""
-    path = label_calls_path(base)
+    """Every row of the call ledger. One that is damaged, or holds less than it did, stops the command: read as it stands,
+    the week's cap would be spent again."""
     try:
-        found, _bad = files.read_jsonl_capped(path, LABEL_CALLS_CAP_BYTES)
-    except files.SourceError as error:
-        raise SystemExit(
-            f"[laya-lab] refusing: {path} is {error} ({UNREADABLE.get(str(error), 'unreadable')}); "
-            "the week's label cap cannot be counted"
-        ) from None
+        found = limit_files.whole_rows(label_calls_path(base), LABEL_CALLS_CAP_BYTES) or []
+        count = limit_files.read_count(label_count_path(base), ("rows", "asked"))
+    except ValueError as error:
+        raise _label_calls_damaged(base, str(error)) from None
     valid = [
         row
         for row in found
@@ -1150,18 +1167,31 @@ def read_label_calls(base: Path) -> list[dict[str, Any]]:
         and type(row.get("asked")) is int
         and row["asked"] >= 0
     ]
-    if _bad or len(valid) != len(found):
-        raise SystemExit("label call ledger is malformed; refusing to reset the weekly cap")
+    if len(valid) != len(found):
+        raise _label_calls_damaged(base, "is malformed")
+    if count is None:
+        if any("n" in row for row in valid):
+            raise _label_calls_damaged(base, "has lost its count")
+    elif len(valid) < count["rows"] or sum(row["asked"] for row in valid) < count["asked"]:
+        raise _label_calls_damaged(base, "holds less than it did")
     return valid
 
 
 def record_label_call(
     base: Path, teacher: str, *, asked: int, labelled: int, calls: int = 1, now: datetime | None = None
 ) -> None:
+    """One more row, then the count: killed in between, the ledger is the higher of the two. SystemExit for a damaged ledger."""
     with open_private(label_calls_path(base), "a") as handle:
-        handle.write(
-            jsonl_line({"at": rows.utc_stamp(now), "teacher": teacher, "calls": calls, "asked": asked, "labelled": labelled})
-        )
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        held, count_path = read_label_calls(base), label_count_path(base)
+        before = sum(row["asked"] for row in held)
+        if not count_path.exists():
+            limit_files.write_count(count_path, rows=len(held), asked=before)
+        row = {"at": rows.utc_stamp(now), "teacher": teacher, "calls": calls, "asked": asked, "labelled": labelled}
+        handle.write(jsonl_line({"n": len(held) + 1, **row}))
+        handle.flush()
+        os.fsync(handle.fileno())
+        limit_files.write_count(count_path, rows=len(held) + 1, asked=before + asked)
 
 
 def week_start(now: datetime) -> datetime:
@@ -1581,7 +1611,7 @@ def supplement_names(base: Path) -> tuple[str, ...]:
 def read_supplements(base: Path, names: Iterable[str] | None = None) -> Supplement:
     """Every curated set under `curation/` (`supplement_names`), or only `names`. A set that is absent or unreadable
     is named in `missing` and adds nothing; a case whose key is not its text's, or whose text the surface never
-    admits, is dropped."""
+    admits, is dropped. So is a whole set whose list of held-out keys does not read: those cases would train."""
     if names is None:
         names = supplement_names(base)
     found: dict[str, str] = {}
@@ -1592,10 +1622,16 @@ def read_supplements(base: Path, names: Iterable[str] | None = None) -> Suppleme
         folder = base / CURATION_DIRNAME / name
         try:
             cases, _bad = files.read_jsonl_capped(folder / "cases.jsonl", SUPPLEMENT_CAP_BYTES)
-            evals, _bad = files.read_jsonl_capped(folder / "split-eval.jsonl", SUPPLEMENT_CAP_BYTES)
-        except files.SourceError:
+            evals = limit_files.whole_rows(folder / "split-eval.jsonl", SUPPLEMENT_CAP_BYTES)
+        except (files.SourceError, ValueError):
             cases, evals = [], []
-        if not cases or not files.is_real_dir(folder):
+        # With no list of what its split held out, its held-out cases would train.
+        if (
+            not cases
+            or evals is None
+            or any(not isinstance(row.get("key"), str) for row in evals)
+            or not files.is_real_dir(folder)
+        ):
             missing.append(name)
             continue
         for case in cases:
@@ -1610,7 +1646,7 @@ def read_supplements(base: Path, names: Iterable[str] | None = None) -> Suppleme
             ):
                 found[key] = text
                 labels.append({"key": key, "open": is_open, "by": CURATED})
-        held.update(row["key"] for row in evals if isinstance(row.get("key"), str))
+        held.update(row["key"] for row in evals)
     return Supplement(found, labels, frozenset(held), tuple(missing))
 
 
@@ -1752,7 +1788,10 @@ def write_set(base: Path) -> Built:
         + f") → {out}"
     )
     for name in stats["supplements_missing"]:
-        print(f"[laya-lab] {SURFACE}: curated set {name} did not read: it adds nothing")
+        print(
+            f"[laya-lab] {SURFACE}: curated set {name} did not read: it adds nothing. It needs `cases.jsonl`, and `split-eval.jsonl`"
+            ' with one whole {"key": …} line for each case that its own split held out'
+        )
     return built
 
 
