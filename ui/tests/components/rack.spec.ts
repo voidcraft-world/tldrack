@@ -370,6 +370,22 @@ test('a search temporarily reveals folded rows and Enter carries the query to hi
     expect(names()).toEqual([]);
 });
 
+test('a folded directory hides a session that asks, and its head says one needs you', async () => {
+    const { view, names } = list();
+    const session = (name: string, state: string) => ({ session: name, live: true, state, repo: 'project' });
+    await update({ sessions: [session('quiet', 'free'), session('asks', 'free')] } as never);
+    await view.get('.row__directory-toggle').trigger('click');
+    expect(view.find('.row__directory-asks').exists()).toBe(false);
+    // An ask that arrives under the fold changes the head, not the list.
+    await update({ sessions: [session('quiet', 'free'), session('asks', 'attention')] } as never);
+    expect(names()).toEqual([]);
+    expect(view.get('.row__directory-hidden').text()).toBe('2 hidden');
+    expect(view.get('.row__directory-asks').text()).toBe('1 needs you');
+    await view.get('.row__directory-toggle').trigger('click');
+    expect(names()).toEqual(['asks', 'quiet']);
+    expect(view.find('.row__directory-asks').exists()).toBe(false);
+});
+
 test('a stage chip shows only the sessions whose branch stands there, and lets go when the last one leaves', async () => {
     const { view, names } = list();
     const tree = (stage: string, more = {}) => ({ path: '~/w/x', label: null, title: 'Worktree', stage, ...more });
