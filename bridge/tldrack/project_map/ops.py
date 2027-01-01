@@ -29,6 +29,7 @@ from tldrack.review_store import ReviewStore
 
 if TYPE_CHECKING:
     from tldrack.project_map.history_sources import HistoryOwners
+    from tldrack.project_map.playbook_handoff import Handoffs
 
 #: Neither says that there is a lesson that the reader does not know of, and neither names one.
 REPEATS = "this repeats a lesson that your step was given: write what you found in your own words, and leave its id out"
@@ -66,6 +67,7 @@ class MapRack:
     ledger: Callable[[], Path | None] = lambda: None
     tried: TriedStores | None = None
     owners: Callable[[], HistoryOwners] | None = None
+    handoffs: Handoffs | None = None
     reading: threading.Lock = field(default_factory=threading.Lock)
 
     @property

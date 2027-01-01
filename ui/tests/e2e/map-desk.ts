@@ -48,3 +48,75 @@ export async function measuring_session(name: string) {
         await agent.say('Measured.');
     };
 }
+
+/** A follow-up with two readings, ready for the operator to review. */
+export async function bell_question(page: Page, project: string, plan?: string, step?: string) {
+    const { goals } = await ask_map(page, {
+        op: 'create_goal',
+        project,
+        press: 'the-goal',
+        state: 'active',
+        reason: null,
+        says: {
+            title: 'Ring in time',
+            owner: null,
+            intent: 'One second or less',
+            revisit: null,
+            features: [],
+            decisions: [],
+            plans: plan ? [{ plan, step }] : [],
+            exclusions: [],
+            cases: [{ id: 'new-1', title: 'Ring once', conditions: 'Phone, three queued' }],
+        },
+    });
+    const goal = goals[0];
+    const [suggests, other] = [await measuring_session('bells-1'), await measuring_session('bells-2')];
+    async function result(measure: typeof suggests, title: string, outcome: string, verdict: string) {
+        await measure(title, outcome, 'Phone, three queued');
+        const ref = (await ask_map(page, { op: 'search', project, text: title, known_at: null })).records[0].id;
+        await ask_map(page, {
+            op: 'read_case',
+            project,
+            press: 'read-' + verdict,
+            goal: goal.id,
+            goal_rev: goal.rev,
+            case: goal.cases[0].id,
+            ref,
+            if_read: 0,
+            verdict,
+            reason: outcome,
+            conditions: 'Phone, three queued',
+        });
+        return ref;
+    }
+    const late = await result(suggests, 'Late bell', 'Six seconds', 'contradicts');
+    await result(other, 'Prompt bell', 'Under a second', 'supports');
+    const [{ idea }] = (await post_from_pane('bells-1', '/map', [
+        {
+            op: 'propose',
+            project,
+            press: 'suggest-1',
+            title: 'Does a shorter queue ring in time?',
+            detail: null,
+            test: 'Ring it with one queued.',
+            owner: null,
+            scope: null,
+            origin: null,
+            revisit: 'Two rings in time',
+            evidence: [late],
+        },
+    ])) as any[];
+    await ask_map(page, {
+        op: 'decide',
+        press: 'take-the-idea',
+        project,
+        idea: idea.id,
+        if_rev: idea.rev,
+        decision: 'accept',
+        reason: null,
+        scope: null,
+        revisit: null,
+        evidence: [],
+    });
+    return { goal, late };
+}

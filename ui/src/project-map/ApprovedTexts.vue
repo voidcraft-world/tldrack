@@ -1,10 +1,11 @@
 <script setup lang="ts">
 /** The texts that the operator approved or declined, the last version of each, with what of it does not hold now. */
-import { nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import type { MapProposal, MapProposalsReply } from '@tldrack/schemas/map-proposals.ts';
 import { is_map_lost } from './case-client.ts';
 import { decision_sender, holds_words, read_proposals, refused_as } from './proposal-client.ts';
 
+const PlaybookHandoff = defineAsyncComponent(() => import('./PlaybookHandoff.vue'));
 const props = defineProps<{ project: string; goals: ReadonlyMap<string, string> }>();
 const emit = defineEmits<{ failed: [error: unknown] }>();
 const reply = shallowRef<MapProposalsReply>();
@@ -65,6 +66,13 @@ onUnmounted(() => controller.abort());
             <template v-if="each.act === 'approve'">
                 <p>{{ holds_words(each) }}</p>
                 <pre v-if="each.says">{{ each.says.text }}</pre>
+                <PlaybookHandoff
+                    v-if="each.says && !each.broken.length"
+                    :key="each.version"
+                    :project="project"
+                    :approval="each"
+                    @failed="emit('failed', $event)"
+                />
                 <button :disabled="busy" @click="take_back(each)">Take back</button>
             </template>
         </article>

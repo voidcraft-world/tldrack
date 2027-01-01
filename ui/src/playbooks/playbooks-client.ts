@@ -29,7 +29,7 @@
  * the playbook has moved on. Nothing can be edited while it is on its way, and the desk never sends a RUN again by itself.
  *
  * A RUN STAYS ON THE BOARD ONCE IT IS OVER, until the operator goes back to editing: that is how they see its end. So does one
- * that the page was sent to (`run-address.ts`), also when its playbook has a newer one open or is archived by now.
+ * that the page was sent to (`board-address.ts`), also when its playbook has a newer one open or is archived by now.
  *
  * DRAFTS are listed beside the playbooks, and one is read whole when it is shown, with the version it was written against: the
  * marks compare the two, and ACCEPT waits until both are here. A draft is never saved. EDIT FIRST changes a copy in this page
@@ -258,7 +258,7 @@ export interface PlaybooksDesk {
     show: (key: string) => void;
     /** Show one run on the board of its playbook, also one that is over. Resolves to why it is not there, or null. */
     show_run: (run: string, past_of?: string) => Promise<string | null>;
-    /** Show the playbook with this id, also before the list was read. Resolves to why it is not there, or null. */
+    /** Show the playbook or draft with this id, also before the list was read. Resolves to why it is not there, or null. */
     show_playbook: (id: string) => Promise<string | null>;
     past_runs: (id: string, before?: number) => Promise<Read<PlaybookRunsReply>>;
     versions: (id: string, before?: number) => Promise<Read<PlaybookDetailReply>>;
@@ -1206,7 +1206,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
     }
 
     async function show_playbook(id: string): Promise<string | null> {
-        const there = () => held.find((one) => one.id === id);
+        const there = () => held.find((one) => one.id === id) ?? drafted.find((one) => one.key === id && !one.draft?.gone);
         if (!there()) {
             sent_to = id;
             const result = await reads.read(PLAYBOOKS_ROUTE, '', playbook_list_reply_schema);
@@ -1218,7 +1218,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         const one = there();
         if (!one) {
             changed();
-            return 'That playbook is not on this bridge any more.';
+            return id.startsWith('DRAFT-') ? 'That draft is no longer waiting.' : 'That playbook is not on this bridge any more.';
         }
         show(one);
         return null;

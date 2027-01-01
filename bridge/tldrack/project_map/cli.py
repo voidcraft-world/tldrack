@@ -44,5 +44,22 @@ def near_command(path: str) -> None:
 
 map_group.add_command(near_command)
 # Note commands register here.
-# Playbook commands register here.
+
+
+@click.command(name="playbook-draft")
+@click.argument("project")
+@click.argument("handle")
+def playbook_draft_command(project: str, handle: str) -> None:
+    """Offer the check released by the operator from this project's rack pane. Starts nothing."""
+    from tldrack.playbook_cli import send_proposal
+    from tldrack.project_map.playbook_handoff import check_request
+
+    try:
+        asked = check_request({"op": "submit_playbook_draft", "project": project, "handle": handle})
+    except wire.MapInvalid as wrong:
+        raise click.ClickException(str(wrong)) from None
+    send_proposal(lambda: call(wire.MAP_ROUTE, asked, missing="this bridge has no playbook handoff yet"))
+
+
+map_group.add_command(playbook_draft_command)
 # Review commands register here.

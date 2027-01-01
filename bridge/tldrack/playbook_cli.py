@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
@@ -335,13 +335,22 @@ def propose_command(file: BinaryIO, replaces: str | None) -> None:
     draft = _checked(file)
     if replaces is not None:
         draft["replaces"] = replaces
+    sent = send_proposal(lambda: call(PLAYBOOK_DRAFT_ROUTE, draft, missing=MISSING_DRAFTS), draft)
+    click.echo(f"to make it over: `tldrack playbook propose FILE --replaces {sent}`")
+
+
+def send_proposal(send: Callable[[], dict[str, Any]], draft: Propose | None = None) -> str:
+    """A file or a map handoff. Only a file is remade on the command line."""
     try:
-        sent = call(PLAYBOOK_DRAFT_ROUTE, draft, missing=MISSING_DRAFTS)["draft"]
+        sent = send().get("draft")
+        if not isinstance(sent, str) or not PLAYBOOK_DRAFT_RE.fullmatch(sent):
+            raise click.ClickException(f"not confirmed. {DRAFT_AGAIN}")
     except BridgeRefused as err:
-        if err.code == "unknown_draft":
+        if draft is not None and err.code == "unknown_draft":
+            replaces = draft.get("replaces")
             said = f"{replaces} does not wait any more, or is not this session's. Nothing was sent: propose without --replaces"
             raise click.ClickException(said) from err
-        if err.code == "stale_rev":
+        if draft is not None and err.code == "stale_rev":
             again = f"tldrack playbook show {draft['id']}"
             raise click.ClickException(f"{err.message}. Nothing was sent: run `{again}` again and redo the change on it") from err
         if err.status != 500:
@@ -349,5 +358,8 @@ def propose_command(file: BinaryIO, replaces: str | None) -> None:
         raise click.ClickException(f"not confirmed: {err.message}. {DRAFT_AGAIN}") from err
     except BridgeUnreachable as err:
         raise click.ClickException(f"not confirmed: {err.message}. {DRAFT_AGAIN}") from err
-    click.echo(f"{sent} waits for the operator on the PLAYBOOKS page. Nothing in it runs before they accept it")
-    click.echo(f"to make it over: `tldrack playbook propose FILE --replaces {sent}`")
+    if draft is None:
+        click.echo(f"Submitted {sent} for review in PLAYBOOKS. Nothing ran.")
+    else:
+        click.echo(f"{sent} waits for the operator on the PLAYBOOKS page. Nothing in it runs before they accept it")
+    return sent

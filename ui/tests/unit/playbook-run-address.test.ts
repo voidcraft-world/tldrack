@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { directory_holding, open_group_board, parse_address, take_address } from '../../src/playbooks/run-address.ts';
+import { directory_holding, parse_address, take_address } from '../../src/playbooks/board-address.ts';
+import { open_group_board } from '../../src/playbooks/run-address.ts';
 
 test('an address names one run, or a playbook and a directory, and any other hash is left alone', () => {
     assert.deepEqual(parse_address('#run=RUN-0a1b2c3d'), { run: 'RUN-0a1b2c3d' });
+    assert.deepEqual(parse_address('#draft=DRAFT-00000002'), { run: null, playbook: 'DRAFT-00000002', directory: null });
+    assert.equal(parse_address('#draft=P-00000002'), null);
     // As the terminal's page writes it: `bridge/tests/test_image_paste.py` holds it to this spelling.
     const sent = '#playbook=P-00000002&directory=%2Fgarden%2Ffern%20%26%20co';
     assert.deepEqual(parse_address(sent), { run: null, playbook: 'P-00000002', directory: '/garden/fern & co' });
