@@ -1559,6 +1559,19 @@ test('a change that breaks a loop says the rule in the panel or on the board, an
     page.unmount();
 });
 
+test('a refused edit leaves no error on a run of the saved playbook', async () => {
+    const { page, button, reread } = await board_page([structuredClone(LOOPED)]);
+    await page.findAll('.step')[1].trigger('click');
+    await page.get('[aria-label=Delete]').trigger('click');
+    expect(page.get('.ground [role=alert]').text()).toContain('Repeat from');
+    await button('RUN').trigger('click');
+    await button('START THE RUN').trigger('click');
+    await vi.waitFor(() => expect(bridge.runs).toHaveLength(1));
+    await reread();
+    expect(page.find('.ground [role=alert]').exists()).toBe(false);
+    page.unmount();
+});
+
 test('RUN says before the press how many rounds it approves', async () => {
     const { page, button } = await board_page([structuredClone(LOOPED)]);
     await button('RUN').trigger('click');

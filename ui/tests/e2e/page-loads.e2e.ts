@@ -241,8 +241,10 @@ describe('the page loads', () => {
             };
         }, LATE_MS);
         const read = await trace_one();
-        assert.ok(read.parts.busy >= LATE_MS && read.parts.script >= LATE_MS - 5, JSON.stringify(read.parts));
-        assert.ok(asked(read, '/plans') < LATE_MS && read.long_tasks.some(({ ms, mostly }) => ms >= LATE_MS && mostly?.startsWith('slow_plans')), JSON.stringify(read));
+        // The trace and the page clock can differ by a few milliseconds for the same task.
+        const traced_delay = LATE_MS - 5;
+        assert.ok(read.parts.busy >= traced_delay && read.parts.script >= traced_delay, JSON.stringify(read.parts));
+        assert.ok(asked(read, '/plans') < LATE_MS && read.long_tasks.some(({ ms, mostly }) => ms >= traced_delay && mostly?.startsWith('slow_plans')), JSON.stringify(read));
         assert.deepEqual(watch(plans).problems(), []);
         await context.close();
     });

@@ -230,6 +230,8 @@ export async function start_rack({ reviewer, lesson_draw, scene = false, bootstr
             // The line carries the page: module docstring § THE RACK owns why.
             spawnSync('python3', [DEV_RACK, 'start', '--root', root, '--tldrack', line], {
                 cwd: bootstrap === undefined ? REPO_DIR : root,
+                // A personal zsh update prompt can swallow the first command typed into a new pane.
+                env: { ...process.env, ZDOTDIR: root },
                 encoding: 'utf8',
                 timeout: 180_000,
             }),

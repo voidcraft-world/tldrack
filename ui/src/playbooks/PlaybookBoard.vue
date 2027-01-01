@@ -381,6 +381,7 @@ watch([() => current.value?.key, () => body.value === null, () => run.value?.id]
     wrapped.value = false;
     heights.value.clear();
     said.value = '';
+    error.value = '';
     const initial =
         props.target?.step ??
         attention(run.value?.steps ?? []).next ??
