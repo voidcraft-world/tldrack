@@ -95,6 +95,9 @@ from tldrack.models import MODEL_TOKEN_RE, SessionModelStore, current_readings, 
 from tldrack.memory_cli import FINDING_CUE, memory as memory_group
 from tldrack.playbook_cli import playbook as playbook_group
 from tldrack.settings_cli import settings as settings_group
+from tldrack.session_tell import FOLDER as TELLS_FOLDER
+from tldrack.session_tell import TELL_BODY_MAX_BYTES, SessionTells, TellRack, TellRefused
+from tldrack.tell_cli import tell as tell_command
 from tldrack.turn_cli import turn as turn_group
 from tldrack.turn_witness import NoTurn, RunningTurn, TurnWitness
 from tldrack.mission_cli import mission as mission_group
@@ -327,6 +330,7 @@ from tldrack.features import (
     SCRIPT_RUNNER,
     SHARED_MEMORY,
     SESSION_INSPECTOR,
+    SESSION_TELL,
     ADVERSARIAL_REVIEW,
     AUTO_REVIEWS,
     LEAD_LESSONS,
@@ -1785,6 +1789,7 @@ def build_status_handler(
 
     playbook_routes: PlaybookRoutes | None = None
     settings_desk: SettingsDesk | None = None
+    session_tells: SessionTells | None = None
     # A session's own synced checklist (checklists.py), in the same rack.sqlite; absent with no `rack_db`, so the
     # checklist routes answer 503 and no row grows a checklist `plan`.
     checklists = ChecklistStore(rack_db) if rack_db is not None else None
@@ -3190,6 +3195,11 @@ def build_status_handler(
             lesson_service.switched()
         if fix_finisher is not None:
             fix_finisher.wake()
+        if session_tells is not None:
+            try:
+                session_tells.switched()
+            except sqlite3.Error as err:  # the switch is saved, and a line that waits still asks it before it is typed
+                click.echo(f"  tell: what waits was not taken back ({type(err).__name__})", err=True)
         click.echo(f"  features: off → {', '.join(switches.off_keys()) or 'nothing'}")
         return view
 
@@ -3694,6 +3704,31 @@ def build_status_handler(
         )
         fix_service = FixService(fix_engine, fix_finisher, fix_worktrees.served, session_directories, run_repository)
 
+        def remembered_stamps() -> list[tuple[str, dict]]:
+            """The lineage stamps of the sessions this bridge still knows, live or gone."""
+            kept = list(records.not_live(()).items()) if records is not None else []
+            left = [(entry["session"], entry) for _id, entry in closed.entries()] if closed is not None else []
+            return [(name, one["lineage"]) for name, one in (*left, *kept) if one.get("lineage")]
+
+        # Messages between sessions (session_tell.py), typed by that same typist and flush.
+        session_tells = SessionTells(
+            typist,
+            TellRack(
+                panes=lambda: read_tmux_sessions(),
+                rows=turn_rows_now,
+                cli_of=lambda profile: launch_profiles.kind_of(profile) if isinstance(profile, str) else None,
+                roles=lead_runs.run_roles,
+                fixes=fix_engine.store.lineages,
+                steps=lambda: playbook_engine.store.lineages() if playbook_engine is not None else (),
+                remembered=remembered_stamps,
+                paused=lambda: pauses.active() if pauses is not None else (),
+                on=lambda: switches.on(SESSION_TELL),
+                flush=lead_service.flush_now,
+                log=click.echo,
+            ),
+            lead_runs.db.path.parent / TELLS_FOLDER,
+        )
+
     def known_uses(kept: SessionRecordStore, lead_runs: LeadRuns) -> Known:
         """What this bridge knows of who works where (tree_use.py). A session that is gone keeps the tree its tools
         last acted in, when the store still holds it."""
@@ -3759,6 +3794,8 @@ def build_status_handler(
             # Every setting, and what agents asked to change (settings_catalogue.py, settings_requests.py).
             "/settings": "_handle_get_settings",
             "/settings/requests": "_handle_get_settings",
+            # What the sessions sent to each other, for the operator's page (session_tell.py).
+            "/tells": "_handle_get_tells",
             "/pane-buttons": "_handle_get_pane_buttons",
             "/update": "_handle_get_update",
             # Shells out (`ps`, `lsof`) on every call, so it also refuses a no-cors browser GET.
@@ -3916,6 +3953,8 @@ def build_status_handler(
             # An agent's word that its turn has nothing for the operator (quiet_turns.py `QUIET_ROUTE`; `tldrack turn
             # quiet`). Written out, like every path here: scripts/covered.py reads these tables as literals.
             "/turn/quiet": "_handle_turn_quiet",
+            # A session's message to another, whom it can reach, and what became of one (session_tell.py; `tldrack tell`).
+            "/tells": "_handle_post_tells",
             # What a turn says came of its work, kept on the project map (project_map/card_routes.py; `tldrack turn result`).
             "/turn/result": "_handle_turn_result",
             # A playbook step's agent, known by its pane (playbooks/step_routes.py; `tldrack playbook`).
@@ -4014,6 +4053,7 @@ def build_status_handler(
                 "/inbox",
                 "/inbox/tasks",
                 "/topic-labels",
+                "/tells",
                 "/plans",
                 "/plan/page",
                 "/session-images",
@@ -4635,9 +4675,14 @@ def build_status_handler(
             stuck.rename(old, new)
             finding_cues.rename(old, new)
             pr_asks.rename(old, new)
+            stamp = clean_lineage((panes.get(old) or {}).get("lineage"))
             if auto_reviews is not None:
-                stamp = clean_lineage((panes.get(old) or {}).get("lineage"))
                 auto_reviews.rename(old, new, stamp["id"] if stamp is not None else None)
+            if session_tells is not None:
+                try:
+                    session_tells.renamed(old, new, stamp["id"] if stamp is not None else None)
+                except sqlite3.Error as err:  # the next flush follows the lineage
+                    click.echo(f"  tell: what waits for {new} was not moved ({type(err).__name__})", err=True)
             if playbook_engine is not None:
                 playbook_engine.questions.renamed(old, new)
             engines_look()  # a look at tmux that began before the rename is taken again
@@ -6595,6 +6640,43 @@ def build_status_handler(
             click.echo(f"  quiet: {session}: declared")
             self._send_json(200, {"ok": True, "session": session, "quiet": quiet_turns.DECLARED})
 
+        # ── Messages between sessions ───────────────────────────────────────────────────────────────────────────
+        # What each answers: session_tell.py. Here are the guards that read the request: who sends is the pane and nothing else,
+        # so a page sends nothing, and the log is the page's, so a pane does not read it.
+
+        def _answer_tells(self, answer: Callable[[SessionTells], dict]) -> None:
+            if self._unavailable(session_tells, "session messages") or session_tells is None:
+                return
+            try:
+                self._send_json(200, answer(session_tells))
+            except TellRefused as refused:
+                self._send_json(refused.status, refused.reply())
+            except sqlite3.Error:
+                failed = TellRefused("failed", "the rack's database did not answer, so whether it was sent is not known")
+                self._send_json(failed.status, failed.reply())
+
+        def _handle_get_tells(self) -> None:
+            """GET /tells: the newest messages, for the operator's page."""
+            if not self._expensive_route_guard():
+                return
+            if (self.headers.get(PANE_HEADER) or "").strip():
+                refused = TellRefused(
+                    "not_operator", "the messages of the rack are the operator's to read: `tldrack tell --receipt`"
+                )
+                self._send_json(refused.status, refused.reply())
+                return
+            self._answer_tells(lambda tells: tells.log())
+
+        def _handle_post_tells(self) -> None:
+            """POST /tells {op: send, to, text, press} · {op: list} · {op: receipt, id}: a session's, by its pane (X-VC-Pane)."""
+            if not self._origin_allowed():
+                return
+            body = self._read_json_object(TELL_BODY_MAX_BYTES)
+            if body is None:
+                return
+            resolved = self._pane_caller() if not self.headers.get("Origin") else None
+            self._answer_tells(lambda tells: tells.post(resolved[1] if resolved is not None else None, body))
+
         def _handle_playbook_step(self) -> None:
             """POST /playbook/step {verb}: what a step's agent asks or says. Which step is its pane's to tell
             (X-VC-Pane). Every answer: playbooks/step_routes.py."""
@@ -7325,6 +7407,7 @@ def build_status_handler(
     StatusHandler.playbooks = playbook_engine
     StatusHandler.project_map = map_routes
     StatusHandler.fixes = fix_engine
+    StatusHandler.tells = session_tells
     StatusHandler.finisher = fix_finisher
     StatusHandler.reflections = reflection_closer
     StatusHandler.decision_secret = secret
@@ -7435,6 +7518,8 @@ def start_status_server(
     handler.arbiter.start()
     handler.public_status.start()
     if handler.lead is not None:
+        if handler.tells is not None:
+            handler.tells.start()  # before the watcher's first flush: what waits may have been switched off meanwhile
         handler.lead.start()
         click.echo(f"  LEAD + inbox:      {rack_path}")
     for engine in (handler.playbooks, handler.fixes, handler.finisher, handler.reflections, handler.auto_reviews):
@@ -8835,6 +8920,7 @@ main.add_command(replay_command)
 main.add_command(mission_group)
 main.add_command(memory_group)
 main.add_command(turn_group)
+main.add_command(tell_command)
 main.add_command(map_group)
 main.add_command(settings_group)
 main.add_command(playbook_group)
