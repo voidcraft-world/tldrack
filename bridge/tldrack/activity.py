@@ -19,16 +19,25 @@ zone's platform while the tool runs. Zones:
 bridge zone: it's exactly the absence of an activity while busy.)
 
 Pure functions only (no I/O) — everything here is pytest-covered
-(tests/test_activity.py).
+(tests/test_activity.py, tests/test_activity_words.py).
+
+── A COMMAND THAT CARRIES WORDS ──
+The detail is the start of a shell line, and every session and page may read it: it is in `/snapshot`, `/activity` and `/events`. A
+session hands the rack its own words as arguments or stdin of a few commands (`WORDED_COMMANDS`: what they take is read on the project
+map, which has rules on who may see it). Of a line that runs one, the detail is the command's name and nothing else: what stands around
+it may hold the same words (`echo '…' |`, `CARD='…';`, a file written first).
+
+Whether a line runs one is not for this module to prove, so a doubt hides the line. `worded_names` finds a name however it is written,
+in a quote, a heredoc or a script too. Only a short line that parses whole, and in which every command just reads (`READERS`), is shown
+as it is: a search for the name, or a commit that mentions it. What this cannot see is a line that names no such command, such as one
+that only writes a card's file.
 """
 
 from __future__ import annotations
 
 import re
+import shlex
 from urllib.parse import urlsplit
-
-#: Also the turn witness's command marker. Look before clipping: the input may precede the command in a pipe.
-NAMES_COMMAND = re.compile(r"\btldrack(?:\s+-\S+)*\s+turn\s+result\b")
 
 ZONES = ("computer", "codebase", "aws", "web", "tests")
 
@@ -76,6 +85,40 @@ ENV_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # naively is fine — a separator inside a quoted string just yields a segment
 # whose first word isn't a known command, which classifies as "computer".
 SEGMENT_SPLIT_RE = re.compile(r"[|;&\n]+")
+
+#: The commands of `tldrack` whose words can come to be read on the project map (module note). One that takes such words joins here.
+WORDED_COMMANDS = (
+    ("turn", "result"),
+    ("lead", "ask"),
+    ("lead", "escalate"),
+    ("lead", "scope"),
+    ("lead", "start"),
+    ("lead", "step"),
+    ("lead", "abandon"),
+    ("lead", "report"),
+    ("lead", "lesson"),
+    ("lesson", "answer"),
+    ("memory", "finding"),
+)
+#: The bridge's routes that take the same words, for a line that posts them itself. An idea has no command, only its `op` on `/map`.
+WORDED_ROUTE_RE = re.compile(
+    r"(?:127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0|\$[\w{}]{1,60})(?::[^\s/]{1,60})?(/turn/result|/map)(?![\w./-])"
+)
+MAP_OP_RE = re.compile(r"\bop\s*:")
+#: Commands that run nothing they are given. `echo` is none: what it writes may be the card.
+READERS = {"git", "gh", "grep", "rg", "ag", "cat", "sed", "head", "tail", "wc", "ls", "diff", "cd"}
+#: The longest line that is parsed to be shown as it is: a hook is waited for.
+MAX_PARSED_LEN = 4000
+
+#: A quoted part, to the end of the line when it is left open: an optional last quote never makes the match start over, so a hook's
+#: whole body is read once.
+QUOTED_RE = re.compile(r"'[^']*'?|\"(?:\\.|[^\"])*\"?", re.DOTALL)
+QUOTING = str.maketrans("", "", "'\"\\")
+#: A line without its quotes: an end of a command, a redirection, or a word.
+WORD_RE = re.compile(r"&?\d*[<>]+&?|[;|&\n]|[^\s,()\[\]`;|&<>]+")
+#: The word that runs the CLI: by any path, as a module, or held in a variable.
+RACK_WORD_RE = re.compile(r"(?:^|[^\w.-])tldrack(?:\.main)?(?:@[\w.]+)?$|^\$", re.IGNORECASE)
+VERB_RE = re.compile(r"[\w-]+")
 
 
 def first_command_word(segment: str) -> str | None:
@@ -126,11 +169,70 @@ def clip(text: str) -> str:
     return text if len(text) <= MAX_DETAIL_LEN else text[: MAX_DETAIL_LEN - 1] + "…"
 
 
+def worded_names(command: str) -> list[str]:
+    """The `WORDED_COMMANDS` and routes that `command` names anywhere, quoted or not, each once (module note)."""
+    # An end of a command that stands in a quote ends none: it may be in the value of an option.
+    line = QUOTED_RE.sub(lambda quoted: SEGMENT_SPLIT_RE.sub(" ", quoted.group()), command.replace("\\\n", ""))
+    bare = line.translate(QUOTING)
+    names = []
+    if "tldrack" in bare.lower():
+        # `near`: the CLI was just named, so a verb may follow. `options`: one of its options was met, whose value can be any words.
+        near = options = False
+        before = ""
+        for word in WORD_RE.findall(bare):
+            verb = VERB_RE.match(word)
+            pair = (before, verb.group() if verb else "")
+            before = ""
+            if word in ";|&\n":
+                near = options = False
+            elif RACK_WORD_RE.search(word):
+                near, options = True, False
+            elif near and pair in WORDED_COMMANDS:
+                names.append(" ".join(("tldrack", *pair)))
+                near = False
+            elif near:
+                options = options or word.startswith("-") or "<" in word or ">" in word
+                near = options or (not pair[0] and any(pair[1] == group for group, _ in WORDED_COMMANDS))
+                before = pair[1]
+    names += [f"POST {route}" for route in _worded_routes(bare)]
+    return list(dict.fromkeys(names))
+
+
+def _worded_routes(bare: str) -> list[str]:
+    return [route for route in WORDED_ROUTE_RE.findall(bare) if route != "/map" or MAP_OP_RE.search(bare)]
+
+
+def _only_reads(command: str) -> bool:
+    """Whether `command` parses whole and each command in it is one of `READERS`. Any doubt is a no."""
+    if len(command) > MAX_PARSED_LEN or any(mark in command for mark in ("$(", "`", "<<")):
+        return False
+    lexer = shlex.shlex(command.replace("\\\n", ""), posix=True, punctuation_chars=";|&()<>\n")
+    lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
+    try:
+        words = list(lexer)
+    except ValueError:  # a quote is left open
+        return False
+    starts = True
+    for word in words:
+        if not word.strip(";|&()<>\n"):  # operators: a new command, unless it is a redirection (`2>&1`)
+            starts = starts or bool(word.strip("<>&")) or not word.strip("&")
+        elif starts and not (ENV_ASSIGNMENT_RE.match(word) and "tldrack" not in word):
+            if word.rsplit("/", 1)[-1] not in READERS:
+                return False
+            starts = False
+    return True
+
+
+def _shown_command(command: str) -> str:
+    names = worded_names(command)
+    return "; ".join(names) if names and not _only_reads(command) else squash(command)
+
+
 def _detail(tool_name: str, tool_input: dict) -> str:
     """Short human string for tooltips/logs — never load-bearing, best-effort."""
     if tool_name == "Bash":
         command = str(tool_input.get("command") or "")
-        return clip(f"bash: {squash(command)}".strip().rstrip(":"))
+        return clip(f"bash: {_shown_command(command)}".strip().rstrip(":"))
     file_path = tool_input.get("file_path") or tool_input.get("notebook_path") or tool_input.get("path")
     if isinstance(file_path, str) and file_path:
         return clip(f"{tool_name.lower()}: {file_path.rsplit('/', 1)[-1]}")
@@ -152,11 +254,7 @@ def classify_activity(tool_name: str | None, tool_input: dict) -> dict | None:
     if not isinstance(tool_name, str) or not tool_name:
         return None
     if tool_name == "Bash":
-        command = str(tool_input.get("command") or "")
-        if NAMES_COMMAND.search(command):
-            # The card can contain private text even if it is later refused. The activity reaches every rack reader.
-            return {"zone": "computer", "tool": tool_name, "detail": "bash: tldrack turn result"}
-        zone = classify_bash_zone(command)
+        zone = classify_bash_zone(str(tool_input.get("command") or ""))
     else:
         zone = TOOL_ZONES.get(tool_name, "computer")
     return {"zone": zone, "tool": tool_name, "detail": _detail(tool_name, tool_input)}
