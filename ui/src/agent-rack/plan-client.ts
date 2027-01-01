@@ -96,10 +96,13 @@ export async function post_plan_ask(
                 cwd: body.cwd ?? null,
             };
         }
-        return { ok: false, error: body?.error ?? `bridge responded ${response.status}`, text: body?.text ?? null };
+        if (press_fate(response.status, !!body?.error) === 'refused') {
+            return { ok: false, error: body?.error ?? `bridge responded ${response.status}`, text: body?.text ?? null };
+        }
     } catch {
-        return { ok: false, error: 'the bridge did not answer', text: null };
+        // No answer is an unknown fate too.
     }
+    return { ok: false, error: `${MAY_HAVE_LANDED}. Look for the session on the rack, or in its input, before you press again`, text: null };
 }
 
 /** `unknown`: nobody knows whether it landed (`press-fate.ts`). */
