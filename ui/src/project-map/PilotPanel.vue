@@ -428,19 +428,17 @@ onUnmounted(() => controller.abort());
                         <div class="grid">
                             <div v-for="(label, arm) in arms" :key="arm">
                                 <strong>{{ label }} · {{ summary[arm].assigned }} assigned</strong>
-                                <template v-if="summary.delivery_known">
-                                    <p>
-                                        {{ summary[arm].delivery }} excerpts delivered · {{ summary[arm].lookup }} steps with a map lookup{{
-                                            arm === 'brief' ? ' (crossover)' : ''
-                                        }}
-                                    </p>
-                                    <p v-if="summary[arm].sized">
-                                        {{ summary[arm].bytes }} UTF-8 bytes across {{ summary[arm].sized }} first deliveries
-                                    </p>
-                                    <p v-if="summary[arm].delivery > summary[arm].sized">
-                                        {{ summary[arm].delivery - summary[arm].sized }} excerpt sizes unknown
-                                    </p>
-                                </template>
+                                <p>
+                                    {{ summary[arm].delivery }} excerpts delivered · {{ summary[arm].lookup }} steps with a map lookup{{
+                                        arm === 'brief' ? ' (crossover)' : ''
+                                    }}
+                                </p>
+                                <p v-if="summary[arm].sized">
+                                    {{ summary[arm].bytes }} UTF-8 bytes across {{ summary[arm].sized }} first deliveries
+                                </p>
+                                <p v-if="summary[arm].delivery > summary[arm].sized">
+                                    {{ summary[arm].delivery - summary[arm].sized }} excerpt sizes unknown
+                                </p>
                                 <p>{{ summary[arm].questions }} questions in {{ summary[arm].observed }} observed steps</p>
                                 <p>{{ summary[arm].missing }} missing outcomes</p>
                                 <p v-if="summary[arm].known">
@@ -469,9 +467,6 @@ onUnmounted(() => controller.abort());
                         </div>
                         <p v-if="!summary.findings_on">Repeat reports unavailable while shared memory is off.</p>
                         <p v-if="!summary.reviews_on">Review costs unavailable while reviews are off.</p>
-                        <p v-if="!summary.delivery_known">
-                            Delivery, excerpt size and lookup counts unavailable. Assignment alone cannot prove delivery.
-                        </p>
                         <p>Worker session costs are unknown. Unequal check coverage can hide problems.</p>
                         <p v-if="!summary.difference">Inconclusive. A correction rate needs known outcomes on both sides.</p>
                         <template v-else>

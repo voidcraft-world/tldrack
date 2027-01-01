@@ -235,7 +235,7 @@ export const map_view_totals_schema = z.strictObject({
   matched: count_schema,
   matched_seconds: count_schema,
   matched_choices: count_schema,
-});
+}).refine(row => row.matched_choices <= row.matched && row.matched <= row.read && row.read <= row.assigned && row.chosen <= row.read, { path: ['read'] });
 export const map_rating_totals_schema = z.strictObject({
   useful: count_schema,
   already_answered: count_schema,
@@ -272,7 +272,8 @@ export const map_arm_totals_schema = z.strictObject({
   sized: count_schema,
   bytes: count_schema,
   missing: count_schema,
-});
+}).refine(arm => arm.missing + arm.known === arm.assigned && arm.corrected <= arm.known && arm.known <= arm.observed && arm.observed <= arm.assigned, { path: ['known'] })
+  .refine(arm => arm.sized <= arm.delivery && arm.delivery <= arm.assigned && arm.lookup <= arm.assigned, { path: ['delivery'] });
 export const map_difference_schema = z.strictObject({
   points: points_schema,
   low: points_schema,
@@ -281,7 +282,7 @@ export const map_difference_schema = z.strictObject({
   usable: count_schema,
   least: points_schema.nullable(),
   most: points_schema.nullable(),
-});
+}).refine(diff => diff.low <= diff.points && diff.points <= diff.high && diff.usable <= diff.runs);
 export const map_summary_reply_schema = z.strictObject({
   project: map_project_schema,
   begun: least_one_schema,
@@ -292,7 +293,6 @@ export const map_summary_reply_schema = z.strictObject({
   views: z.array(map_view_totals_schema).max(MAP_TRIAL_VIEWS.length * 4),
   ratings: map_rating_totals_schema,
   replies: map_reply_totals_schema,
-  delivery_known: z.boolean(),
   findings_on: z.boolean(),
   reviews_on: z.boolean(),
   no_match: count_schema,
@@ -300,7 +300,7 @@ export const map_summary_reply_schema = z.strictObject({
   brief: map_arm_totals_schema,
   excerpt: map_arm_totals_schema,
   difference: map_difference_schema.nullable(),
-});
+}).refine(row => (row.difference !== null) === Boolean(row.brief.known && row.excerpt.known), { path: ['difference'] });
 export type MapPilotSummary = z.infer<typeof map_summary_reply_schema>;
 
 export const map_trial_reply_schemas = {

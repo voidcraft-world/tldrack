@@ -2,7 +2,7 @@
 
 Does the map help the operator decide what to do next? This page says which finished work can answer that, how it is read, and what the answer is worth. The rules are fixed before anybody compares anything. The mechanism, and why it is as it is: owned by `bridge/tldrack/project_map/trial.py` — see the note there.
 
-The ops of a trial are on `/map`, for the operator alone (`schemas/src/map-trial.ts`). No page sends them yet. Nothing is collected until the operator starts a trial, in one project at a time.
+The ops of a trial are on `/map`, for the operator alone (`schemas/src/map-trial.ts`). Open **Local pilot** on a project’s map to start or withdraw. Nothing is collected before you start. **Check evidence** reads every run and refreshes the comparison. Opening the panel alone reads the saved settings.
 
 ## What counts
 
@@ -165,10 +165,26 @@ Nothing else reads any of this: not Laya's scoring or training, no export, not `
 
 A second question of the same trial: does a short excerpt of the map in a worker's brief help the worker? Only steps are compared here, never the operator's reading. The mechanism: owned by `bridge/tldrack/project_map/assignment.py` — see the note there.
 
-- **It has a switch of its own**, off until the operator turns it on for one project whose trial is on. No page has that switch yet.
+- **It has a switch of its own**, off until the operator turns it on for one project whose trial is on.
 - **Who is in it**: a change step, at its first spawn, when the map has something on the files that its brief names. Of every two such steps one gets the ordinary brief and one the excerpt, by chance.
 - **Beside the two sides** the record counts the steps with no match, and those for which the map could not be asked in time. Report both with every result: a comparison in which most steps had no match says little of the project.
 - **Count delivery separately from the draw.** A selected worker may get the ordinary brief if the evidence changes or there is too little room. Count the first brief that carries the excerpt and the first successful `tldrack map near` lookup separately for each step. A lookup on the ordinary side is a crossover. See [brief.py](../bridge/tldrack/project_map/brief.py).
 - **Nobody who works on a step is told its side**, and the lead is not either.
 - **A lesson is drawn apart.** A step can have a lesson, an excerpt, both or neither, and neither draw looks at the other.
 - **Withdrawing the trial removes the switch and every side.** Turning only the switch off ends the draws and keeps what was drawn.
+
+## Reading the panel
+
+Record readings manually in batch order. Use the assigned view, then check the case. Opening a link alone records no reading.
+You can also rate the current selection. A useful reason to stop counts as useful. Leave unanswered fields blank.
+The panel separates replay from fresh readings and quiet cases from decisions. It matches only complete blocks of three decisions
+from the same period. Totals show their own denominators. A case over the reading limit contributes no measure.
+
+Worker results follow the draw even when delivery failed. A correction needs a closed change with a verified merge and a known
+outcome after the first ready. The difference is the excerpt correction rate minus the ordinary rate. The approximate 95% interval
+treats steps as independent. The range from leaving out one run at a time shows how much that assumption can matter.
+If removing a run leaves either side empty, that omission has no estimate. An interval containing zero is inconclusive.
+
+CI coverage counts steps with a passing or failing check. Repeat reports count each explicitly repeated finding once per step,
+where both reports belong to the project. Costs cover only visible step reviews with a recorded list price. Missing prices and
+unrecorded delivery sizes stay unknown. The calculations are in `bridge/tldrack/project_map/comparison.py`.

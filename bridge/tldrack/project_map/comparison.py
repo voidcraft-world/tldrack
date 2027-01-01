@@ -151,7 +151,7 @@ def _workers(call: MapCall, conn: sqlite3.Connection) -> Row:
             observed[run, name] = side
             if reviews and _on(call, "review"):
                 _cost(conn, run, name, arm)
-    delivered = _exposures(conn, project, arms)
+    _exposures(conn, project, arms)
     if observed and findings and _on(call, "finding"):
         # A repeat must name an assigned step and an original finding from this same project.
         repeats = conn.execute(
@@ -166,7 +166,6 @@ def _workers(call: MapCall, conn: sqlite3.Connection) -> Row:
             if (run, name) in observed and project_of_record_in(conn, repo, int(at)) == project:
                 arms[observed[run, name]]["problems"] += 1
     return {
-        "delivery_known": delivered,
         "findings_on": findings,
         "reviews_on": reviews,
         "no_match": counts["no_match"],
@@ -176,11 +175,9 @@ def _workers(call: MapCall, conn: sqlite3.Connection) -> Row:
     }
 
 
-def _exposures(conn: sqlite3.Connection, project: str, arms: dict[str, Counter[str]]) -> bool:
+def _exposures(conn: sqlite3.Connection, project: str, arms: dict[str, Counter[str]]) -> None:
     """Only the first delivery and lookup per assignment. Never estimate the bytes from today's map."""
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(map_brief_exposures)")}
-    if not columns:
-        return False
     size = "e.bytes" if "bytes" in columns else "NULL"
     rows = conn.execute(
         f"SELECT a.arm, e.kind, {size} FROM map_brief_exposures e JOIN map_brief_assignments a ON a.seq = e.assignment"
@@ -193,7 +190,6 @@ def _exposures(conn: sqlite3.Connection, project: str, arms: dict[str, Counter[s
         if kind == "delivery" and length is not None:
             arm["sized"] += 1
             arm["bytes"] += length
-    return True
 
 
 def _measure(record: outcome.RunRecord, step: Row, arm: Counter[str]) -> str:

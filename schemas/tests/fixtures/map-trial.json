@@ -912,8 +912,7 @@
         },
         "difference": null,
         "findings_on": false,
-        "reviews_on": false,
-        "delivery_known": false
+        "reviews_on": false
       }
     }
   ],
@@ -1355,6 +1354,46 @@
       ],
       "value": -1,
       "refused_at": "reply.excerpt.missing"
+    },
+    {
+      "why": "outcomes cannot outnumber assignments",
+      "step": "No measured outcomes",
+      "of": "reply",
+      "at": [
+        "brief",
+        "known"
+      ],
+      "value": 1,
+      "refused_at": "reply.brief.known"
+    },
+    {
+      "why": "delivery requires an assignment",
+      "step": "No measured outcomes",
+      "of": "reply",
+      "at": [
+        "excerpt",
+        "delivery"
+      ],
+      "value": 1,
+      "refused_at": "reply.excerpt.delivery"
+    },
+    {
+      "why": "no difference without denominators",
+      "step": "No measured outcomes",
+      "of": "reply",
+      "at": [
+        "difference"
+      ],
+      "value": {
+        "points": 0,
+        "low": 0,
+        "high": 0,
+        "runs": 0,
+        "usable": 0,
+        "least": null,
+        "most": null
+      },
+      "refused_at": "reply.difference"
     }
   ]
 }

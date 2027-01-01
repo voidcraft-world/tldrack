@@ -240,7 +240,6 @@ class SummaryReply(TypedDict):
     views: list[ViewTotals]
     ratings: RatingTotals
     replies: ReplyTotals
-    delivery_known: bool
     findings_on: bool
     reviews_on: bool
     no_match: int
@@ -367,7 +366,7 @@ def check_summary_reply(value: object) -> SummaryReply:
     reply = _fields("reply", value, SummaryReply)
     wire.check_project(reply["project"], "reply.project")
     _whole("reply.begun", reply["begun"], 1, wire.MAP_REV_MAX)
-    for name in ("reviews_on", "findings_on", "delivery_known"):
+    for name in ("reviews_on", "findings_on"):
         _bool(f"reply.{name}", reply[name])
     for name in ("reviewed", "repeats", "other", "over", "no_match", "failed"):
         _count(f"reply.{name}", reply[name])
@@ -375,6 +374,15 @@ def check_summary_reply(value: object) -> SummaryReply:
         group = _fields(f"reply.{name}", reply[name], shape)
         for key, count in group.items():
             _count(f"reply.{name}.{key}", count)
+    for side in assignment.SIDES:
+        arm = reply[side]
+        if (
+            arm["missing"] + arm["known"] != arm["assigned"]
+            or not arm["corrected"] <= arm["known"] <= arm["observed"] <= arm["assigned"]
+        ):
+            raise wire.MapInvalid(f"reply.{side}.known", "counts only observed outcomes")
+        if not arm["sized"] <= arm["delivery"] <= arm["assigned"] or arm["lookup"] > arm["assigned"]:
+            raise wire.MapInvalid(f"reply.{side}.delivery", "counts steps once")
     for at, item in _items("reply.views", reply["views"], most=len(trial.VIEWS) * 4):
         row = _fields(at, item, ViewTotals)
         _one_of(f"{at}.view", row["view"], trial.VIEWS)
@@ -382,6 +390,10 @@ def check_summary_reply(value: object) -> SummaryReply:
             _bool(f"{at}.{key}", row[key])
         for key in row.keys() - {"view", "replay", "quiet"}:
             _count(f"{at}.{key}", row[key])
+        if not row["matched_choices"] <= row["matched"] <= row["read"] <= row["assigned"] or row["chosen"] > row["read"]:
+            raise wire.MapInvalid(f"{at}.read", "counts only assigned readings")
+    if (reply["difference"] is not None) != bool(reply["brief"]["known"] and reply["excerpt"]["known"]):
+        raise wire.MapInvalid("reply.difference", "needs two denominators")
     if reply["difference"] is not None:
         diff = _fields("reply.difference", reply["difference"], Difference)
         for key in ("runs", "usable"):
@@ -390,6 +402,8 @@ def check_summary_reply(value: object) -> SummaryReply:
             if key in ("least", "most") and diff[key] is None:
                 continue
             _whole(f"reply.difference.{key}", diff[key], -10000, 10000)
+        if not diff["low"] <= diff["points"] <= diff["high"] or diff["usable"] > diff["runs"]:
+            raise wire.MapInvalid("reply.difference", "has ordered bounds and at most one omission per run")
     return cast(SummaryReply, reply)
 
 

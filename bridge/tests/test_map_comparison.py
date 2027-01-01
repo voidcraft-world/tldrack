@@ -190,7 +190,8 @@ def test_delivery_is_measured_separately_from_assignment_and_lookup(rack):
     assign(rack, "S2", "excerpt")
     assign(rack, "S3", "excerpt")
     with rack.map.store.db.write() as conn:
-        conn.execute("CREATE TABLE IF NOT EXISTS map_brief_exposures (assignment INTEGER, kind TEXT, at INTEGER, bytes INTEGER)")
+        if not any(row["name"] == "bytes" for row in conn.execute("PRAGMA table_info(map_brief_exposures)")):
+            conn.execute("ALTER TABLE map_brief_exposures ADD COLUMN bytes INTEGER")
         conn.execute(
             "INSERT INTO map_brief_exposures (assignment, kind, at, bytes) SELECT seq, 'lookup', 1, NULL FROM map_brief_assignments WHERE step_id='S1'"
         )
@@ -198,7 +199,6 @@ def test_delivery_is_measured_separately_from_assignment_and_lookup(rack):
             "INSERT INTO map_brief_exposures (assignment, kind, at, bytes) SELECT seq, 'delivery', 1, 327 FROM map_brief_assignments WHERE step_id='S2'"
         )
     result = summary(rack)
-    assert result["delivery_known"]
     assert result["brief"]["lookup"] == 1 and result["brief"]["delivery"] == 0
     assert result["excerpt"]["assigned"] == 2 and result["excerpt"]["delivery"] == 1
     assert result["excerpt"]["bytes"] == 327 and result["excerpt"]["sized"] == 1
