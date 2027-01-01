@@ -34,10 +34,10 @@ import { PLAN_ASK_ABOUT_MAX } from '@tldrack/schemas/plan.ts';
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 
 import PlanCard from '../agent-rack/PlanCard.vue';
-import { post_lead_launch } from '../agent-rack/lead-client.ts';
+import { launch_failure_text, post_lead_launch } from '../agent-rack/lead-client.ts';
 import type { ReviewOwner } from '../agent-rack/review-client.ts';
 import {
-    plan_complete_refusal,
+    plan_press_failure,
     post_plan_ask,
     post_plan_complete,
     post_plan_forget,
@@ -364,7 +364,7 @@ async function lead_plan(tile: PlanTile, choice: RunAs, reviews: AskedReviews | 
               bad: !!result.unconfirmed,
               copy: null,
           }
-        : { text: `Coordinator not started: ${result.error}`, bad: true, copy: null };
+        : { text: launch_failure_text(result), bad: true, copy: null };
     feed.refresh();
 }
 
@@ -385,7 +385,7 @@ async function complete_plan(tile: PlanTile, request: PlanCompleteRequest): Prom
         : `Reopened ${tile.file}.${row_done(tile.plan) ? ' Every step is done, so it stays under DONE.' : ''}`;
     notice.value = result.ok
         ? { text: done, bad: false, copy: null }
-        : { text: plan_complete_refusal(request, result.error), bad: true, copy: null };
+        : { text: plan_press_failure(request, result), bad: true, copy: null };
     feed.refresh();
 }
 
@@ -399,7 +399,7 @@ function forget_plan(tile: PlanTile): void {
                       bad: false,
                       copy: null,
                   }
-                : { text: `Not forgotten: ${result.error ?? 'the bridge refused'}`, bad: true, copy: null };
+                : { text: plan_press_failure('forget', result), bad: true, copy: null };
             feed.refresh();
         });
     });

@@ -83,6 +83,7 @@ import { post_with_secret } from './lead-client.ts';
 import { watch_page_return } from './page-return.ts';
 import { NO_PAGES, fold_head, fold_tail, parse_command, read_checked, type Pages } from './paged-reads.ts';
 import { poller_io, type PollerIoDeps } from './plugin-poller.ts';
+import { press_fate } from './press-fate.ts';
 import type { BaseUrl } from './worktree-client.ts';
 
 export const REVIEWS_REST_POLL_MS = 15_000;
@@ -245,8 +246,7 @@ function read_outcome(action: ReviewAction, about: ReviewTarget | null, status: 
         return { outcome: { ...head, status: 'conflict', code, error: error.slice(0, ERROR_CHARS) }, offer };
     }
     const { code, reason, error } = refusal(status, body);
-    // A refusal stores nothing. A server error that is not one of the route's own says nothing either way.
-    if (status === 0 || (status >= 500 && code === undefined)) return { outcome: { ...head, status: 'unknown', error: UNKNOWN_ERROR } };
+    if (press_fate(status, code !== undefined) === 'unknown') return { outcome: { ...head, status: 'unknown', error: UNKNOWN_ERROR } };
     return { outcome: { ...head, status: 'refused', ...(code ? { code } : {}), ...(reason ? { reason } : {}), error } };
 }
 

@@ -5,22 +5,18 @@
  * Its words and its ticks: owned by `settings-requests-view.ts`. What a press sends, and what comes back:
  * `settings-requests-client.ts`. This file owns no transport: it emits a `SettingsPress` as JSON.
  *
- * A PRESS NEVER LANDS ON WHAT CHANGED UNDER THE FINGER. All cards are one component because of that. When anything drawn here
- * changes by itself (a request arrives, goes, is replaced, or a line of it moves), no button and no tick here takes a press for
- * `SETTLE_MS`. A tick is the operator's own change and starts no such hold. The bridge is the second guard: it refuses an id that is
- * not open any more, and leaves alone a line whose value is not the one the card showed.
- *
- * `aria-disabled`, never `disabled`, on what is only held for a moment: a disabled button drops the keyboard's focus.
+ * All cards are one component, so that one hold covers them (`use-settled.ts`): it starts when anything drawn here changes by itself
+ * (a request arrives, goes, is replaced, or a line of it moves). A tick is the operator's own change and starts none. The bridge is
+ * the second guard: it refuses an id that is not open any more, and leaves alone a line whose value is not the one the card showed.
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 
 import './rack-card.css';
 import BridgeSentence from '../settings/BridgeSentence.vue';
 import SettingRow from '../settings/SettingRow.vue';
 import { settings_press, type SettingsPress, type SettingsRequestsView } from './settings-requests-client.ts';
 import { card_words, first_ticks, request_card, type CardRow, type RequestCard, type SessionName } from './settings-requests-view.ts';
-
-const SETTLE_MS = 700;
+import { use_settled } from './use-settled.ts';
 
 const props = defineProps<{
     view: SettingsRequestsView;
@@ -51,17 +47,7 @@ const drawn = computed(() =>
 );
 const words = computed(() => cards.value.map(card_words).join(' '));
 
-const settled = ref(false);
-let timer: ReturnType<typeof setTimeout> | undefined;
-function settle(): void {
-    settled.value = false;
-    clearTimeout(timer);
-    timer = setTimeout(() => (settled.value = true), SETTLE_MS);
-}
-// `sync`: held before the change is drawn, so no press falls between the two.
-watch(drawn, settle, { flush: 'sync' });
-onMounted(settle);
-onBeforeUnmount(() => clearTimeout(timer));
+const settled = use_settled(() => drawn.value, { appears: true });
 
 // The button that was pressed is gone once the request is over. Its keyboard focus goes to CLOSE, not to the top of the page, also
 // when it was lost before that: a change of the canvas placement moves this card, and what moves in the page loses the focus.

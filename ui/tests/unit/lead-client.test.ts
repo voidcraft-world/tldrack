@@ -339,7 +339,7 @@ describe('post_decision', () => {
         assert.deepEqual(decision_outcome(404, null), { ok: false, error: 'Restart the bridge to use coordinators', reopened: [] });
         assert.deepEqual(decision_outcome(409, { ok: false, error: 'already answered' }), { ok: false, error: 'already answered', reopened: [] });
         assert.deepEqual(decision_outcome(200, { ok: false, error: 'stale' }), { ok: false, error: 'stale', reopened: [] });
-        assert.equal(decision_notice(decision_outcome(0, null)), 'decision not recorded — Bridge not reachable');
+        assert.equal(decision_notice(decision_outcome(409, { ok: false, error: 'already answered' })), 'decision not recorded — already answered');
     });
 });
 
@@ -377,7 +377,7 @@ describe('LAUNCH › COORDINATOR', () => {
         await launch_lead('{"profile":"auto"}', hooks(fake_fetch([() => json(200, { secret: SECRET }), () => json(404, {})]).impl));
         const idle = fake_fetch([]);
         await launch_lead('nope', hooks(idle.impl));
-        assert.deepEqual(failures, ['Coordinator not started — not a subscription login', 'Coordinator not started — Restart the bridge to use coordinators']);
+        assert.deepEqual(failures, ['Coordinator not started: not a subscription login', 'Coordinator not started: Restart the bridge to use coordinators']);
         assert.equal(idle.calls.length, 0);
     });
 
