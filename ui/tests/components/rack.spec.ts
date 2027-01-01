@@ -1086,6 +1086,8 @@ test('MARK COMPLETE on the opened plan sends the state asked for, and nothing on
     await show(1_764_300_000);
     expect(in_dialog().text()).toBe('REOPEN');
     expect(slot.text()).toContain('3 steps not done');
+    // The button has just changed what it does: it takes no press for a moment.
+    await vi.waitFor(() => expect(slot.get('.plan__mark-btn').attributes('aria-disabled')).toBe('false'));
     await slot.get('.plan__mark-btn').trigger('click');
     expect(send).toHaveBeenLastCalledWith('plan_complete', undefined, JSON.stringify({ key: plan.key, completed: false }));
     await show(null, false);

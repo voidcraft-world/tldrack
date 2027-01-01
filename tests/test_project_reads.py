@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import project_reads
 from project_reads import UNREAD_NS, Tree
-from projects import ROOT, find_projects
+from projects import ROOT, Project, find_projects
 
 FILES = {
     "app/pyproject.toml": "[project]\nname = 'app'\n",
@@ -130,6 +131,68 @@ def test_a_check_with_no_mark_before_it_is_an_error_never_a_pass(checkout):
         os.utime(checkout.root / name)
     with pytest.raises(RuntimeError, match="was `--mark` run"):
         project_reads.opened(checkout)
+
+
+@pytest.fixture
+def branch(checkout, monkeypatch):
+    """Adds `app/tests/test_new.py` to the checkout with the text it is given, and says what `--changed` finds."""
+    monkeypatch.setattr(Project, "prepare_command", lambda _: ["true"])
+    monkeypatch.setattr(Project, "test_command", lambda _: [sys.executable])
+    git = ["git", "-C", str(checkout.root), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"]
+    subprocess.run([*git, "commit", "-qm", "base"], check=True)
+    subprocess.run([*git, "branch", "base"], check=True)
+
+    def found(text: str, name: str = "test_new.py", seconds: float = 30) -> dict[str, list[str]]:
+        (checkout.root / "app/tests").mkdir(exist_ok=True)
+        (checkout.root / "app/tests" / name).write_text(text)
+        subprocess.run([*git, "add", "."], check=True)
+        subprocess.run([*git, "commit", "-qm", "work"], check=True)
+        return project_reads.check_changed(checkout.root, "base", seconds)
+
+    return found
+
+
+#: A path no reader of the source can follow: it is made when the test runs.
+HIDDEN = "import pathlib, time\npathlib.Path('..', 'li' + 'b', 'kit', 'deep.py').read_bytes()\n"
+
+
+def test_a_changed_test_that_opens_another_projects_file_is_named_before_ci(branch):
+    assert branch(HIDDEN) == {"app": ["lib/kit/deep.py"]}
+    assert branch(f"{HIDDEN}# reads\nP = '../lib/kit/deep.py'\n") == {}, "the path is named now"
+
+
+def test_only_a_changed_test_file_is_run(branch):
+    assert branch(HIDDEN, name="helper.py") == {}
+
+
+def test_a_changed_test_past_its_limit_is_stopped_and_what_it_opened_still_counts(branch):
+    began = time.monotonic()
+    assert branch(f"{HIDDEN}time.sleep(60)\n", seconds=2) == {"app": ["lib/kit/deep.py"]}
+    assert time.monotonic() - began < 30
+
+
+def test_stopping_the_run_stops_its_tests_and_removes_the_clone(tmp_path):
+    began, temporary = tmp_path / "began", tmp_path / "temporary"
+    temporary.mkdir()
+    slow = f"import os, pathlib, time; pathlib.Path({str(began)!r}).write_text(str(os.getpid())); time.sleep(60)"
+    driver = (
+        "import sys, project_reads as p\n"
+        "def slow(root, base):\n"
+        "    with p.tempfile.TemporaryDirectory() as made:\n"
+        f"        p.run_until(p.time.monotonic() + 60, [sys.executable, '-c', {slow!r}], p.Path(made), [{{}}])\n"
+        "p.check_changed = slow\n"
+        "sys.exit(p.main(['--changed', 'base']))\n"
+    )
+    env = {**os.environ, "PYTHONPATH": str(ROOT / "scripts"), "TMPDIR": str(temporary)}
+    ran = subprocess.Popen([sys.executable, "-c", driver], env=env)
+    until = time.monotonic() + 30
+    while not (began.exists() and began.read_text()) and time.monotonic() < until:
+        time.sleep(0.05)
+    ran.terminate()
+    assert ran.wait(30) == 2
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(began.read_text()), 0)
+    assert list(temporary.iterdir()) == []
 
 
 def test_the_dependencies_everyone_knows_are_read_from_this_tree():

@@ -3401,6 +3401,7 @@ def build_status_handler(
             on=lambda: switches.on(LEAD_LESSONS),
             problems_on=lambda: switches.on(SHARED_MEMORY),
             serves=lambda repository: lead_service is not None and lead_service.repository_root(repository) is not None,
+            unproven=landed_fixes.unproven,
         )
 
     def lesson_answer(answer: Callable[[], dict]) -> tuple[int, dict]:
@@ -6532,8 +6533,8 @@ def build_status_handler(
                 self._answer_lesson(partial(lessons.act, body))
 
         def _handle_lesson_session(self) -> None:
-            """POST /lessons/session {verb: runs|reflect|brief|answer|leave, …}: the session that REFLECT started, or one that
-            reads a run itself. Who it is, is its pane's to tell (X-VC-Pane). Every answer: lessons/session.py."""
+            """POST /lessons/session {verb: runs|reflect|brief|answer|leave|retire, …}: the session that REFLECT started, or one that
+            reads a run or retires a lesson itself. Who it is, is its pane's to tell (X-VC-Pane). Every answer: lessons/session.py."""
             lessons = self._lessons_ready() if self._origin_allowed() else None
             body = self._read_json_object(LESSON_ANSWER_MAX_BYTES + 1024) if lessons is not None else None
             if lessons is None or body is None:
@@ -6541,7 +6542,9 @@ def build_status_handler(
             caller = self._pane_caller()
             pane = list_tmux_sessions().get(caller[1]) if caller is not None else None
             lineage = (pane or {}).get("lineage") or {}
-            self._answer_lesson(partial(lessons.said, [lineage["id"]] if lineage else [], body))
+            self._answer_lesson(
+                partial(lessons.said, [lineage["id"]] if lineage else [], body, caller[1] if caller is not None else "")
+            )
 
         # ── Playbooks ───────────────────────────────────────────────────────────────────────────────────────────
         # What each answers: playbooks/routes.py. The guards are a lesson's (§ Lessons), in the same order.

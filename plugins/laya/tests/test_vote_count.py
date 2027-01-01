@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import json
 import random
+import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -44,6 +46,40 @@ def test_the_status_builds_no_deck_also_right_after_a_ledger_write(tree, plugin,
     assert get(plugin, "/kev")[1]["ungraded"] == 2
     status, body = get(plugin, "/votes")
     assert status == 200 and body["ungraded"] == 3
+
+
+#: Each route of this plugin that every open rack page asks by itself, without its mount: `ui/tests/unit/rack-polled-routes.test.ts`.
+POLLED = [
+    route.removeprefix("/plugin/laya")
+    for kind in json.loads(
+        (Path(__file__).resolve().parents[3] / "schemas/tests/fixtures/rack-polled-routes.json").read_text(encoding="utf-8")
+    ).values()
+    for route in kind
+    if route.startswith("/plugin/laya/")
+]
+
+
+@pytest.mark.parametrize("route", POLLED)
+def test_a_route_that_every_rack_polls_reads_no_turn_again_after_a_ledger_write(tree, plugin, route):  # noqa: F811
+    """Function calls and no clock. The deck is built whole after such a write, some hundreds for each turn it holds."""
+
+    def calls_after_a_write(held: int) -> int:
+        for i in range(written[0], held):
+            pair(tree, f"invented turn {i}, long enough to read", i, laya=True, kev=False)
+        assert get(plugin, route)[0] == 200
+        pair(tree, f"invented turn {held}, long enough to read", held, laya=True, kev=False)
+        written[0] = held + 1
+        made = []
+        sys.setprofile(lambda _frame, event, _arg: made.append(event) if event in ("call", "c_call") else None)
+        try:
+            assert get(plugin, route)[0] == 200
+        finally:
+            sys.setprofile(None)
+        return len(made)
+
+    written = [0]
+    few, many = calls_after_a_write(5), calls_after_a_write(45)
+    assert (many - few) / 40 < 40, "calls for each turn: count from the stored rows, and build no deck"
 
 
 def test_only_what_was_appended_is_looked_at_again(tree, monkeypatch):

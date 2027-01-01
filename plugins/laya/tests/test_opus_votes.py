@@ -271,6 +271,22 @@ def test_a_count_that_does_not_read_is_a_full_day(on):
     assert not on.door.asked and on.said["calls_today"] == CALLS_A_DAY
 
 
+def test_a_count_that_was_deleted_beside_a_vote_of_today_is_a_full_day(on):
+    on.turns(BATCH)
+    on.look()
+    path = on.tree.path("shadow/opus-votes-status.json")
+    path.unlink()
+    on.restart()
+    on.turns(BATCH, start=100)
+    on.look(2)
+    assert len(on.door.asked) == 1 and on.said["calls_today"] == CALLS_A_DAY
+    path.unlink()
+    on.now += 24 * HOUR
+    on.restart()
+    on.look()
+    assert len(on.door.asked) == 2 and on.said["calls_today"] == 1
+
+
 def test_a_call_is_counted_before_it_is_sent_or_not_sent(on, monkeypatch):
     on.turns(BATCH)
     counted = []

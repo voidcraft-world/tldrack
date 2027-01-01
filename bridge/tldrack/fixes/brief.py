@@ -189,7 +189,8 @@ def _entry(entry: Mapping[str, Any], now: Mapping[str, Any]) -> list[str]:
     if kind == "reported":
         return _labelled(f"{day}, a worker that was given it said that it is wrong:", entry["reason"])
     words = entry["words"]
-    decided = f"the operator: {entry['decision']}{' again' if entry.get('again') else ''}" if kind == "decided" else kind
+    who = "a session" if entry.get("by") else "the operator"
+    decided = f"{who}: {entry['decision']}{' again' if entry.get('again') else ''}" if kind == "decided" else kind
     said = [f"{day}, {decided}"]
     if words is not None and any(words[name] != now[name] for name in ("cue", "lesson", "scope")):
         said += ["It said then:", *_said_in(words)]

@@ -40,7 +40,7 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
-from laya_lab import data, floor, golden, infer, kev_server, registry
+from laya_lab import data, floor, golden, infer, kev_server, limit_files, registry
 from laya_bridge import files, paths, rows
 from tldrack import open_work, transcript
 
@@ -177,25 +177,21 @@ class Spend:
                 raise self._damaged("ends in bytes that no request wrote")
             total += nanos(MOST_ONE_USD)
         held = Held(end // WIDTH + bool(torn), total, end, bool(torn))
-        text = files.read_capped(self.count_path, 1024)
-        if text is None:
+        try:
+            count = limit_files.read_count(self.count_path, ("lines", "nanos"))
+        except ValueError as error:
+            raise self._damaged(str(error)) from None
+        if count is None:
             if held.lines:
                 raise self._damaged("has lost its count")
-        else:
-            try:
-                count = files.loads(text)
-            except ValueError:
-                count = None
-            if not isinstance(count, dict) or not all(files.is_count(count.get(key)) for key in ("lines", "nanos")):
-                raise self._damaged("has a count that cannot be read")
-            if held.lines < count["lines"] or held.nanos < count["nanos"]:
-                raise self._damaged("holds less than it did")
+        elif held.lines < count["lines"] or held.nanos < count["nanos"]:
+            raise self._damaged("holds less than it did")
         if not held.lines and self._answered():
             raise self._damaged("is missing, and there are hosted answers")
         return held
 
     def _count(self, lines: int, total: int) -> None:
-        data.atomic_write_text(self.count_path, data.jsonl_line({"lines": lines, "nanos": total}))
+        limit_files.write_count(self.count_path, lines=lines, nanos=total)
 
     @staticmethod
     def _write(fd: int, lines: bytes, place: int) -> None:

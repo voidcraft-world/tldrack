@@ -29,6 +29,7 @@ import {
 } from '@tldrack/schemas/plan.ts';
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 import { run_progress } from './lead-client.ts';
+import { MAY_HAVE_LANDED, press_fate } from './press-fate.ts';
 import { in_part, type PlanListRow, type RackPlans } from './plan-reads.ts';
 import type { BaseUrl, FetchImpl } from './worktree-client.ts';
 
@@ -95,13 +96,17 @@ export async function post_plan_ask(
                 cwd: body.cwd ?? null,
             };
         }
-        return { ok: false, error: body?.error ?? `bridge responded ${response.status}`, text: body?.text ?? null };
+        if (press_fate(response.status, !!body?.error) === 'refused') {
+            return { ok: false, error: body?.error ?? `bridge responded ${response.status}`, text: body?.text ?? null };
+        }
     } catch {
-        return { ok: false, error: 'the bridge did not answer', text: null };
+        // No answer is an unknown fate too.
     }
+    return { ok: false, error: `${MAY_HAVE_LANDED}. Look for the session on the rack, or in its input, before you press again`, text: null };
 }
 
-export type PlanVerbResult = { ok: boolean; error?: string };
+/** `unknown`: nobody knows whether it landed (`press-fate.ts`). */
+export type PlanVerbResult = { ok: boolean; error?: string; unknown?: true };
 
 /** One press on a mirrored plan, named by its key. */
 async function post_plan_verb(
@@ -117,12 +122,15 @@ async function post_plan_verb(
             body: JSON.stringify(request),
             signal: AbortSignal.timeout(VERB_TIMEOUT_MS),
         });
-        if (response.ok) return { ok: true };
-        const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
-        return { ok: false, error: typeof body?.error === 'string' ? body.error.slice(0, 200) : `bridge responded ${response.status}` };
+        const error = ((await response.json().catch(() => null)) as { error?: unknown } | null)?.error;
+        const words = typeof error === 'string' ? error.slice(0, 200) : null;
+        const fate = press_fate(response.status, words !== null);
+        if (fate === 'landed') return { ok: true };
+        if (fate === 'refused') return { ok: false, error: words ?? `bridge responded ${response.status}` };
     } catch {
-        return { ok: false, error: 'the bridge did not answer' };
+        // No answer is an unknown fate too.
     }
+    return { ok: false, unknown: true, error: MAY_HAVE_LANDED };
 }
 
 /** FORGET: drop a plan from the rack's list. Its file is not touched, and the next `tldrack plan` verb brings it back. */
@@ -156,9 +164,17 @@ export function post_plan_complete(
     return post_plan_verb(base_url, '/plan/complete', { key, completed }, fetch_impl);
 }
 
-/** Why a press did not land, for the page that sent it. */
-export function plan_complete_refusal({ completed }: PlanCompleteRequest, error: string | undefined): string {
-    return `Plan not ${completed ? 'marked complete' : 'reopened'}: ${error ?? 'the bridge refused'}`;
+/** Why a press did not land, or that nobody knows, for the page that sent it. */
+export function plan_press_failure(press: 'forget' | PlanCompleteRequest, { error, unknown }: PlanVerbResult): string {
+    const [button, undone] =
+        press === 'forget'
+            ? ['FORGET', 'Not forgotten']
+            : press.completed
+              ? ['MARK COMPLETE', 'Plan not marked complete']
+              : ['REOPEN', 'Plan not reopened'];
+    return unknown
+        ? `${button}: ${MAY_HAVE_LANDED}. The list shows it once it is read again`
+        : `${undone}: ${error ?? 'the bridge refused'}`;
 }
 
 /** What a rack payload owner hands `handle_plan_action`. */
@@ -177,7 +193,7 @@ export function handle_plan_action(action: string, value: unknown, deps: PlanAct
     const request = parse_plan_complete(value);
     if (request) {
         void post_plan_complete(deps.base_url, request, deps.fetch_impl).then((result) => {
-            if (!result.ok) deps.launch_notice.show(plan_complete_refusal(request, result.error));
+            if (!result.ok) deps.launch_notice.show(plan_press_failure(request, result));
             deps.refresh_plans();
         });
     }

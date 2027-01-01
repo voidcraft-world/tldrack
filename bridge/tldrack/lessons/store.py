@@ -681,18 +681,23 @@ class LessonStore:
 
     # ── The operator's decisions, and a worker's report ──
 
-    def decide(self, action: KeepAction | DecideAction | AppliedAction) -> Stored:
-        """Record the operator's decision, if the lesson is still at the rev it was read at."""
+    def decide(self, action: KeepAction | DecideAction | AppliedAction, by: Mapping[str, str] | None = None) -> Stored:
+        """Record a decision, if the lesson is still at the rev it was read at. It is the operator's, or an `applied` of the session `by`."""
         with self.db.write() as conn:
-            return self.decide_in(conn, action)
+            return self.decide_in(conn, action, by)
 
-    def decide_in(self, conn: sqlite3.Connection, action: KeepAction | DecideAction | AppliedAction) -> Stored:
+    def decide_in(
+        self,
+        conn: sqlite3.Connection,
+        action: KeepAction | DecideAction | AppliedAction,
+        by: Mapping[str, str] | None = None,
+    ) -> Stored:
         """A decision in the same transaction as the fix job check (fixes/finishes.py)."""
         found = _lesson(conn, action["id"])
         if found["rev"] != action["if_rev"]:
             (now,) = _whole(conn, [found])
             raise LessonRefused("stale_rev", "the lesson has changed since that rev", {"lesson": now})
-        (decided,) = _whole(conn, [self._decide(conn, found, action)])
+        (decided,) = _whole(conn, [self._decide(conn, found, action, by)])
         return decided
 
     def wrong(self, said: Wrong, run_id: str, step_id: str) -> Reported:
@@ -1124,7 +1129,13 @@ class LessonStore:
         self._enter(conn, seq, 1, at, {"kind": "drafted", "words": words})
         return _lesson(conn, lesson_id)
 
-    def _decide(self, conn: sqlite3.Connection, found: Stored, action: KeepAction | DecideAction | AppliedAction) -> Stored:
+    def _decide(
+        self,
+        conn: sqlite3.Connection,
+        found: Stored,
+        action: KeepAction | DecideAction | AppliedAction,
+        by: Mapping[str, str] | None = None,
+    ) -> Stored:
         decision, state = action["action"], found["state"]
         again = state == "retired" and applied_again(_whole(conn, [found])[0], decision)
         if again:
@@ -1139,7 +1150,7 @@ class LessonStore:
             except LessonInvalid as invalid:
                 raise LessonRefused("invalid", str(invalid)) from None
         at = self._now()
-        expires_at = date_after(state, found["expires_at"], decision, at)
+        expires_at = date_after(found["state"], found["expires_at"], decision, at)
         entry = {
             "kind": "decided",
             "decision": decision,
@@ -1150,6 +1161,7 @@ class LessonStore:
             "expires_at": expires_at,
             **({"link": cast(AppliedAction, action)["link"]} if decision == "applied" else {}),
             **({"again": True} if again else {}),
+            **({"by": dict(by)} if by is not None else {}),
         }
         head = {"state": to, "expires_at": expires_at, "words": compact_json(words or _words(found))}
         stored = self._append(conn, found, entry, at, head)

@@ -24,6 +24,7 @@ import { z } from 'zod';
 import { decision_secret_cache, with_decision_secret } from './decision-secret.ts';
 import { post_with_secret } from './lead-client.ts';
 import { fold_head, fold_tail, posting, read_checked, type Pages } from './paged-reads.ts';
+import { press_fate } from './press-fate.ts';
 import type { SectionBrowser, SectionBrowserDeps } from './switched-section.ts';
 import { poller_io } from './worktree-client.ts';
 
@@ -111,7 +112,7 @@ function refusal<Code extends string>(refusals: Refusals<Code>, status: number, 
 
 /**
  * What an answer to a press means when it is neither a success nor a conflict that can be read. Status 0 is no answer at
- * all. A refusal stores nothing. A server error that is not one of the route's own says nothing either way.
+ * all. A refusal stores nothing. What says nothing either way: owned by `press-fate.ts` — see the note there.
  */
 export function read_failure<Code extends string>(
     refusals: Refusals<Code>,
@@ -120,7 +121,7 @@ export function read_failure<Code extends string>(
     unknown_error: string
 ): { status: 'unknown'; error: string } | ({ status: 'refused' } & Refusal<Code>) {
     const refused = refusal(refusals, status, body);
-    return status === 0 || (status >= 500 && refused.code === undefined)
+    return press_fate(status, refused.code !== undefined) === 'unknown'
         ? { status: 'unknown', error: unknown_error }
         : { status: 'refused', ...refused };
 }

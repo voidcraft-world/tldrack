@@ -34,6 +34,7 @@ import { history_signature, parse_devices_history, type DevicesHistory } from '.
 import { decision_secret_cache, with_decision_secret } from './decision-secret.ts';
 import { post_with_secret } from './lead-client.ts';
 import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from './plugin-poller.ts';
+import { press_fate } from './press-fate.ts';
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 import type { BaseUrl, FetchImpl, PollerIoDeps } from './worktree-client.ts';
 
@@ -127,10 +128,12 @@ export async function press_cloud(
     const word = verb.toUpperCase();
     if (!sent.ok) return `${word} was not sent: ${sent.error}`;
     const { status, body } = sent.result;
-    if (status >= 200 && status < 300) return null;
-    if (status === 0) return `${word}: the bridge did not answer, so it may be running. DEVICES shows it once it is read again`;
     const error = (body as { error?: unknown } | null)?.error;
-    return `${word} refused: ${typeof error === 'string' && error ? error.slice(0, 240) : `bridge responded ${status}`}`;
+    const words = typeof error === 'string' && error ? error.slice(0, 240) : null;
+    const fate = press_fate(status, words !== null);
+    if (fate === 'landed') return null;
+    if (fate === 'unknown') return `${word}: the bridge did not answer, so it may be running. DEVICES shows it once it is read again`;
+    return `${word} refused: ${words ?? `bridge responded ${status}`}`;
 }
 
 /** What a rack payload owner hands `handle_cloud_action`. */

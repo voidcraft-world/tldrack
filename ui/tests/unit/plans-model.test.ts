@@ -285,7 +285,7 @@ describe('the PLANS page\'s verbs', () => {
         const older = await post_plan_ask(base_url, { kind: 'new', session: 'vc-3', about: 'x y z' }, fake_fetch(404, { error: 'not found' }, []));
         assert.deepEqual(older, { ok: false, error: 'Restart the bridge to use this', text: null });
         const down = await post_plan_ask(base_url, { kind: 'new', session: 'vc-3', about: 'x y z' }, (async () => { throw new Error('refused'); }) as typeof fetch);
-        assert.deepEqual(down, { ok: false, error: 'the bridge did not answer', text: null });
+        assert.ok(!down.ok && down.error.includes('it may have landed'));
     });
 
     test('FORGET names the plan by key', async () => {

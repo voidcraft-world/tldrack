@@ -78,17 +78,8 @@ class FindingRoutes:
         if claim.proof is None:
             return self.store.claim(claim, producer).wire()
         read = self.store.problem_revs(claim.id)
-        receipt, resolution = self.store.claim_landed(claim, producer, read, self._unproven(claim.ref))
+        receipt, resolution = self.store.claim_landed(claim, producer, read, self.landed.unproven(claim.ref))
         return {**receipt.wire(), "resolution": resolution}
-
-    def _unproven(self, ref: str) -> str | None:
-        """Why GitHub does not show that this fix has landed here, or None when it does."""
-        if not self.landed.serves(ref):
-            return "not_served"
-        state = self.landed.state(ref)
-        if state == "landed":
-            return None
-        return "unproven" if state == "unknown" else "not_landed"
 
     def match(self, author: MemoryAuthor | None, body: object) -> dict[str, Any]:
         """`POST /findings/match`: the known problems that a description looks like. It stores nothing. `author` is the session

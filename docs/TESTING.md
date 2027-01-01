@@ -282,8 +282,8 @@ workflow `full` on a commit, because a green `ci` run there says only that the l
   rebuilt per test. Only a suite that is long because it is large takes a higher `test-shards` (the project's
   `pyproject.toml`), which splits its tests over more processes of the same job, up to a runner's four cores, and past that a `test-jobs`, which adds a runner.
   Raising the number is neither.
-- **A job's journeys: 4 minutes too.** `journeys.yml` runs them in six jobs, each a share by the hash of a file's
-  path, and the step `The journeys' budget` fails a share past 240 seconds with what each of its journeys took. It is red
+- **A job's journeys: 4 minutes too.** `journeys.yml` runs them in six jobs, each a share of about the same
+  measured time (`scripts/ci_journeys.py` owns how), and the step `The journeys' budget` fails a share past 240 seconds with what each of its journeys took. It is red
   while the kind is still a report. One job ran all 14 in 233 to 353 seconds of a 360-second limit on 2026-12-23, and
   a pull request that changed no journey was then stopped there. The longest single waits are the pages' own polls (up to
   15 seconds), which the journeys are there to see, so the shares run side by side instead. 240 leaves a share 2 minutes
@@ -294,12 +294,9 @@ workflow `full` on a commit, because a green `ci` run there says only that the l
   every test passing. A journey's pages now open without it unless the journey asks: owned by `ui/tests/e2e/harness.ts` — see the
   note there. A journey can also end long before its process does: on 2026-12-30 a test in `session-switch.e2e.ts` gave up on a
   socket held for a minute, and the timer kept the process 52 seconds after the last test. Compare the last test's time in the
-  log with the journey's. Next, a new journey can be named into a short share, since the hash is of its path:
-  `playbooks-rounds.e2e.ts` is in share 1 for that. Only then add a share to the `shard` list of `journeys.yml`. Raising the number is neither. The hash deals
-  every journey out again for each count, so add up the seconds of the new shares first: on 2026-12-27 three held 248 at
-  most, four would have held 247, five 240, and six 152. On 2026-12-29 six are still the best count: they hold about 165 at
-  most, where five would hold 249, seven 230 and eight 198. On 2026-12-30 they hold about 193 at most, in share 3.
-  Keep a share at 160 or so: the same tests can take half as long again.
+  log with the journey's. When one share is long and the others are not, the times they are dealt by are old: `weigh`
+  writes newer ones. When all six are near 200, add a share to the `shard` list of `journeys.yml`: on 2027-01-01 six hold about
+  175 each, and eight would hold 130. Raising the number is neither. The same tests can take half as long again on a slow runner.
 - **Property tests may add 5 seconds** to a suite the edit hook runs, at the fixed seed. A property that
   needs more examples to mean something runs them in the weekly random run.
 
@@ -396,7 +393,8 @@ Run `python3 scripts/verify.py --list` to inspect the commands without running t
 | `python3 scripts/verify.py --tests` | Unit tests. Add `--project ui`, `--project bridge` or `--project .` for one project or the root |
 | `python3 scripts/verify.py --fix` | Write safe Ruff fixes and format Python and UI source, then run lint. Review the diff |
 
-A worker's `tldrack lead ready` runs `--source` first and is refused once for a commit that fails it
+A worker's `tldrack lead ready` runs `--source` first, and the Python test files the branch changed
+(`python3 scripts/project_reads.py --changed origin/main`), and is refused once for a commit that fails either
 (`.claude/hooks/ready_gate.py` owns when and why).
 
 Independent checks run two at a time. Use `--jobs 1` to serialize them and `--verbose` for successful output.

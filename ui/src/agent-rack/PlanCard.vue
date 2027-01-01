@@ -25,6 +25,7 @@ import './rack-preview-dialog.css';
  */
 import './rack-card.css';
 import { RACK_SWITCHES } from './use-feature-switch.ts';
+import { use_settled } from './use-settled.ts';
 import { MAP_BLOCKED, open_project_map } from './map-open.ts';
 import { computed, defineAsyncComponent, inject, nextTick, ref, watch } from 'vue';
 import {
@@ -96,8 +97,10 @@ const mark = computed(() => {
         ? { completed, label: 'MARK COMPLETE', title: 'Mark the whole plan complete. No step is ticked and the file is not touched' }
         : { completed, label: 'REOPEN', title: 'Clear the complete mark. The steps stand as they are' };
 });
+/** The row can follow another plan while the finger comes down. */
+const settled = use_settled(() => `${plan.value?.plan.key} ${mark.value?.completed}`, { appears: false });
 function press_mark(): void {
-    if (plan.value && mark.value) emit('complete', { key: plan.value.plan.key, completed: mark.value.completed });
+    if (settled.value && plan.value && mark.value) emit('complete', { key: plan.value.plan.key, completed: mark.value.completed });
 }
 /** The mark in words: when, and how much of the plan it left undone. */
 const marked_words = computed(() => {
@@ -145,7 +148,15 @@ function now_words(step: CardStep): string {
                     title="Open in a new tab"
                     >↗</a
                 >
-                <button v-if="mark" type="button" class="plan__mark-btn" :disabled="frozen" :title="mark.title" @click.stop="press_mark">
+                <button
+                    v-if="mark"
+                    type="button"
+                    class="plan__mark-btn"
+                    :disabled="frozen"
+                    :aria-disabled="!settled"
+                    :title="mark.title"
+                    @click.stop="press_mark"
+                >
                     {{ mark.label }}
                 </button>
             </template>
@@ -310,7 +321,15 @@ function now_words(step: CardStep): string {
         <dialog ref="dialog" class="plan__dialog rack-preview-dialog fui-panel" aria-label="The plan" @close="open_at = null">
             <header>
                 <strong>{{ plan?.title }}</strong>
-                <button v-if="mark" type="button" class="fui-btn" :disabled="frozen" :title="mark.title" @click="press_mark">
+                <button
+                    v-if="mark"
+                    type="button"
+                    class="fui-btn"
+                    :disabled="frozen"
+                    :aria-disabled="!settled"
+                    :title="mark.title"
+                    @click="press_mark"
+                >
                     {{ mark.label }}
                 </button>
                 <button type="button" class="fui-btn" @click="close">Close ✕</button>

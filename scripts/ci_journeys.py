@@ -4,6 +4,7 @@
     python3 scripts/ci_journeys.py verdict --shard 1/6    # the journeys failed: into the run summary, exit 1 on any
     python3 scripts/ci_journeys.py ran --shard 1/6        # every journey of the share ran, and the sanitize half: exit 1 otherwise
     python3 scripts/ci_journeys.py budget --shard 1/6 --seconds 240   # what each journey took: exit 1 past the budget
+    python3 scripts/ci_journeys.py weigh --run <id>       # the times the shares are dealt by, read with `gh` from a green run
 
 Run from the root, where `ui/tests/e2e/*.e2e.ts` is the inventory of journeys the tree holds. It reads two
 environment variables the workflow sets: `RESULTS`, the directory the runs wrote (`journeys.xml` and
@@ -11,8 +12,11 @@ environment variables the workflow sets: `RESULTS`, the directory the runs wrote
 `timeout` call), and `GITHUB_STEP_SUMMARY`, the run summary it appends to.
 
 THE SHARDS. CI runs the journeys as jobs side by side, each on its own runner: every journey starts a rack on the same two
-ports, so two on one machine would collide. A journey's shard is `projects.Shard`'s hash of its path from the root, so each is
-in exactly one, and each job's `ran` holds its own share: together they hold the tree. Without `--shard` a mode reads it whole.
+ports, so two on one machine would collide. `deal` gives each journey, the longest first, to the share with the least to do, by
+the seconds in `journey-seconds.json`, so the shares end together and a longer journey or a new one finds the room there is. A
+hash of the path left one share at twice another's time. Every job deals the same tree by the same file, so each journey is in
+exactly one share, and each job's `ran` holds its own: together they hold the tree. A journey with no time yet counts as the
+middle one. Times that are old only make the shares less even. Without `--shard` a mode reads the tree whole.
 
 `run` gives each journey a `node --test` of its own, with the flags of `ui`'s `test:e2e` script, and rewrites `journeys.xml` and
 `journeys.times.json` as each one ends. Node writes its junit report only at the very end, so one run of them all, stopped at
@@ -45,14 +49,16 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shlex
 import signal
+import statistics
 import subprocess
 import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from projects import Shard, over_budget
@@ -64,12 +70,51 @@ JOURNEY_GLOB = "*.e2e.ts"
 PAGE_ENV = "TLDRACK_E2E_PAGE"
 #: What `run` keeps of its times, in RESULTS: `took`, seconds per journey, and `cut`, the one it was stopped in.
 TIMES = "journeys.times.json"
+#: The seconds each journey took in CI: what `deal` weighs it by, and `weigh` writes.
+SECONDS = Path(__file__).resolve().with_name("journey-seconds.json")
+#: A journey's line of `budget`'s table, in the log of its job.
+TIMED = re.compile(r"\| `([\w.-]+\.e2e\.ts)` \| (\d+) \|")
+
+
+def deal(names: Sequence[str], count: int, seconds: Mapping[str, float]) -> list[list[str]]:
+    """The journeys as `count` shares that take about as long as each other (module docstring, THE SHARDS)."""
+    middle = statistics.median(seconds.values()) if seconds else 1
+    shares: list[list[str]] = [[] for _ in range(count)]
+    load = [0.0] * count
+    for name in sorted(names, key=lambda name: (-seconds.get(name, middle), name)):
+        least = load.index(min(load))
+        shares[least].append(name)
+        load[least] += seconds.get(name, middle)
+    return [sorted(share) for share in shares]
 
 
 def share(shard: Shard | None) -> list[str]:
     """The journeys of `shard`, or all the tree holds, by file name."""
     names = sorted(path.name for path in E2E.glob(JOURNEY_GLOB))
-    return [name for name in names if shard is None or shard.holds((E2E / name).as_posix())]
+    return deal(names, shard.count, json.loads(SECONDS.read_text()))[shard.index - 1] if shard else names
+
+
+def logs_of(run: str) -> str:
+    """What the journeys' jobs of a run printed. Job by job: `gh` refuses the log of a run with as many jobs as the gate's."""
+
+    def gh(*args: str) -> str:
+        return subprocess.run(["gh", "run", "view", *args], capture_output=True, text=True, check=True).stdout
+
+    jobs = json.loads(gh(run, "--json", "jobs"))["jobs"]
+    return "".join(gh("--job", str(job["databaseId"]), "--log") for job in jobs if "journeys (" in job["name"])
+
+
+def weigh(log: str) -> int:
+    """Write the times a run's log holds, and keep the last one of a journey it does not name."""
+    timed = {name: int(seconds) for name, seconds in TIMED.findall(log)}
+    if not timed:
+        print("no journey's time in that log: give it a run of ci.yml whose journeys ran", file=sys.stderr)
+        return 1
+    known = json.loads(SECONDS.read_text()) | timed
+    kept = {name: known[name] for name in share(None) if name in known}
+    SECONDS.write_text(json.dumps(kept, indent=2) + "\n")
+    print(f"{SECONDS.name}: {len(kept)} journeys, {len(timed)} of them timed in this run")
+    return 0
 
 
 def journey_command(name: str, report: Path) -> list[str]:
@@ -132,7 +177,10 @@ def budget(results: Path, shard: Shard | None, seconds: float) -> tuple[list[str
         lines.append(f"| `{name}` | {one:.0f}{' (stopped here)' if name == cut else ''} |")
     if cut:
         lines += ["", f"- {label} was stopped in `{cut}`: a journey that hangs, or a share too long for its limit"]
-    return lines, over_budget(label, sum(took.values()), seconds) or cut is not None
+    over = over_budget(label, sum(took.values()), seconds)
+    if over:
+        lines += ["", "- deal the shares again by newer times: `python3 scripts/ci_journeys.py weigh --run <a green run's id>`"]
+    return lines, over or cut is not None
 
 
 def read_run(results: Path, name: str) -> tuple[list[ET.Element], dict[str, str], int | None]:
@@ -207,13 +255,20 @@ def judge(mode: str, results: Path, in_tree: Sequence[str]) -> tuple[list[str], 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
     parser.add_argument(
-        "mode", choices=("run", "verdict", "ran", "budget"), help="run them, or judge what failed, did not run or took too long"
+        "mode",
+        choices=("run", "verdict", "ran", "budget", "weigh"),
+        help="run them, judge what failed, did not run or took too long, or read their times from a run's log",
     )
     parser.add_argument("--shard", type=Shard.parse, metavar="K/N", help="that share of the journeys (default: all)")
     parser.add_argument("--seconds", type=float, help="with budget: the most the share may take")
+    parser.add_argument("--run", metavar="ID", help="with weigh: the CI run whose times to take")
     given = parser.parse_args(argv)
     if (given.mode == "budget") != (given.seconds is not None):
         parser.error("--seconds goes with budget, and budget needs it")
+    if (given.mode == "weigh") != (given.run is not None):
+        parser.error("--run goes with weigh, and weigh needs it")
+    if given.run:
+        return weigh(logs_of(given.run))
     results = Path(os.environ["RESULTS"])
     in_tree = share(given.shard)
     if given.shard and not in_tree:
