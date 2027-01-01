@@ -24,6 +24,7 @@ import { PLAN_ASK_ABOUT_MAX, PLAN_ID, PLAN_KEY } from '../src/plan.ts';
 import { ENV_PREFIX, LEASE_SCHEDULED_ENV, LEGACY_ENV_PREFIX } from '../src/resource-lease.ts';
 import * as playbooks from '../src/playbooks.ts';
 import * as map_digest from '../src/map-digest.ts';
+import * as map_questions from '../src/map-questions.ts';
 import * as map_return from '../src/map-return.ts';
 import * as map_tried from '../src/map-tried.ts';
 import * as project_map from '../src/project-map.ts';
@@ -532,6 +533,31 @@ describe('the Python twins', () => {
       ChangesRequest: catch_up.map_changes_request_schema,
       Change: catch_up.map_change_schema,
       ChangesReply: catch_up.map_changes_reply_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+  });
+
+  it('the next question of a project: bridge/tldrack/project_map/questions.py words, question_routes.py op and fields', () => {
+    const rules = python('bridge/tldrack/project_map/questions.py');
+    for (const name of ['MAP_QUESTION_KINDS', 'MAP_CHECK_KINDS', 'MAP_LEADS_TO', 'MAP_LEFT_OUT'] as const) {
+      assert.deepEqual(tuple(rules, name), [...map_questions[name]], name);
+    }
+    assert.equal(integer(rules, 'MAP_QUESTIONS_MAX'), map_questions.MAP_QUESTIONS_MAX);
+    assert.deepEqual(table(rules, 'MAP_QUESTION_ORDER'), map_questions.MAP_QUESTION_ORDER);
+    const wire = python('bridge/tldrack/project_map/question_routes.py');
+    assert.deepEqual(table(wire, 'MAP_QUESTION_OPS'), map_questions.MAP_QUESTION_OPS);
+    assert.deepEqual(tuple(wire, 'MAP_AHEAD_BY'), [...map_questions.MAP_AHEAD_BY]);
+    const shapes = {
+      QuestionsRequest: map_questions.map_questions_request_schema,
+      AtStake: map_questions.map_at_stake_schema,
+      WhyNow: map_questions.map_why_now_schema,
+      Check: map_questions.map_question_check_schema,
+      Outcome: map_questions.map_question_outcome_schema,
+      Order: map_questions.map_question_order_schema,
+      Question: map_questions.map_question_schema,
+      LeftOut: map_questions.map_left_out_schema,
+      Answered: map_questions.map_answered_schema,
+      QuestionsReply: map_questions.map_questions_reply_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
   });

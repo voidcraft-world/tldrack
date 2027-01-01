@@ -1,0 +1,1047 @@
+{
+ "about": "One exchange of next_questions (src/map-questions.ts), replayed by tests/map-questions.test.ts and bridge/tests/test_map_questions.py. Each step is a request, its status and its reply. In refused, value is put at the path at of that step's request or reply, or absent removes it, and refused_at is the place that both languages name. Every name is invented.",
+ "exchange": [
+  {
+   "note": "No run was opened yet",
+   "request": {
+    "op": "next_questions",
+    "project": "prj-0a0a0a0a0a0a"
+   },
+   "status": 200,
+   "reply": {
+    "project": {
+     "id": "prj-0a0a0a0a0a0a",
+     "label": "Paper boats"
+    },
+    "rev": 0,
+    "read_at": 1900000000,
+    "questions": [],
+    "answered": [],
+    "left_out": [],
+    "unread": 1,
+    "gap": false,
+    "sources": [],
+    "records": []
+   }
+  },
+  {
+   "note": "Three questions after a busy night",
+   "request": {
+    "op": "next_questions",
+    "project": "prj-0a0a0a0a0a0a"
+   },
+   "status": 200,
+   "reply": {
+    "project": {
+     "id": "prj-0a0a0a0a0a0a",
+     "label": "Paper boats"
+    },
+    "rev": 15,
+    "read_at": 1900000300,
+    "questions": [
+     {
+      "id": "result-000000000007",
+      "kind": "contrary",
+      "question": "Waxed boats leaked in the cold",
+      "at_stake": {
+       "text": "Would wax help?",
+       "ref": "idea-8709bb83653c"
+      },
+      "why_now": {
+       "text": "Wax cracks below zero",
+       "ref": "result-000000000007",
+       "since": 1900000300
+      },
+      "check": {
+       "kind": "repeat",
+       "text": "Below zero",
+       "ref": "result-000000000007"
+      },
+      "outcomes": [
+       {
+        "leads_to": "replace",
+        "text": "It folds in two."
+       },
+       {
+        "leads_to": "keep",
+        "text": "It was dry"
+       }
+      ],
+      "stop": null,
+      "evidence": [
+       "result-000000000007",
+       "idea-8709bb83653c",
+       "src-953ecf8eb12e025b"
+      ],
+      "also": [],
+      "order": {
+       "near": "same",
+       "consequence": "decided",
+       "cost": "stated",
+       "ahead_by": "near"
+      }
+     },
+     {
+      "id": "result-000000000003",
+      "kind": "next_decision",
+      "question": "Does a guide make the cut straight?",
+      "at_stake": {
+       "text": "Which knife is bought",
+       "ref": null
+      },
+      "why_now": {
+       "text": "Seven of ten were straight.",
+       "ref": "result-000000000003",
+       "since": 1900000180
+      },
+      "check": {
+       "kind": "weakest",
+       "text": "All ten were thin paper.",
+       "ref": "result-000000000003"
+      },
+      "outcomes": [
+       {
+        "leads_to": "change",
+        "text": "Which knife is bought"
+       },
+       {
+        "leads_to": "keep",
+        "text": "No boat is cut by hand any more"
+       }
+      ],
+      "stop": "No boat is cut by hand any more",
+      "evidence": [
+       "result-000000000003",
+       "src-c2156c1aabe0eb80",
+       "src-4c8c29a2d97b6a4a"
+      ],
+      "also": [
+       "result-000000000002"
+      ],
+      "order": {
+       "near": "elsewhere",
+       "consequence": "named",
+       "cost": "unknown",
+       "ahead_by": "consequence"
+      }
+     },
+     {
+      "id": "idea-4608002c0fb5",
+      "kind": "idea",
+      "question": "Would glue help?",
+      "at_stake": {
+       "text": "Would glue help?",
+       "ref": "idea-4608002c0fb5"
+      },
+      "why_now": {
+       "text": null,
+       "ref": null,
+       "since": 1900000240
+      },
+      "check": {
+       "kind": "test",
+       "text": "Glue one of two boats",
+       "ref": "idea-4608002c0fb5"
+      },
+      "outcomes": [
+       {
+        "leads_to": "settle",
+        "text": null
+       },
+       {
+        "leads_to": "decline",
+        "text": null
+       }
+      ],
+      "stop": null,
+      "evidence": [
+       "idea-4608002c0fb5"
+      ],
+      "also": [],
+      "order": {
+       "near": "elsewhere",
+       "consequence": "undecided",
+       "cost": "stated",
+       "ahead_by": null
+      }
+     }
+    ],
+    "answered": [],
+    "left_out": [
+     {
+      "why": "routine",
+      "count": 1
+     },
+     {
+      "why": "parked",
+      "count": 1
+     }
+    ],
+    "unread": 0,
+    "gap": false,
+    "sources": [
+     {
+      "id": "src-953ecf8eb12e025b",
+      "locator": {
+       "kind": "turn",
+       "conversation": "a0a0a0a0-0000-4000-8000-00000000000a",
+       "turn": "turn-7"
+      },
+      "title": "A turn",
+      "revision": null,
+      "latest": null,
+      "effective_at": null,
+      "coverage": {
+       "state": "covered",
+       "reason": null
+      },
+      "project": "prj-0a0a0a0a0a0a",
+      "observed_at": 1900000300
+     },
+     {
+      "id": "src-c2156c1aabe0eb80",
+      "locator": {
+       "kind": "turn",
+       "conversation": "b0b0b0b0-0000-4000-8000-00000000000b",
+       "turn": "turn-3"
+      },
+      "title": "A turn",
+      "revision": null,
+      "latest": null,
+      "effective_at": null,
+      "coverage": {
+       "state": "covered",
+       "reason": null
+      },
+      "project": "prj-0a0a0a0a0a0a",
+      "observed_at": 1900000180
+     },
+     {
+      "id": "src-4c8c29a2d97b6a4a",
+      "project": "prj-0a0a0a0a0a0a",
+      "locator": {
+       "kind": "step",
+       "run": "R0317-5221",
+       "step": "S1"
+      },
+      "title": "Wax the hulls",
+      "revision": null,
+      "latest": null,
+      "effective_at": null,
+      "coverage": {
+       "state": "covered",
+       "reason": null
+      },
+      "observed_at": 1900000060
+     }
+    ],
+    "records": [
+     {
+      "title": "Wax cracks below zero",
+      "effective_at": 1900000300,
+      "scope": {
+       "paths": [
+        "src/fold.py"
+       ],
+       "revision": null,
+       "conditions": "Below zero"
+      },
+      "reason": null,
+      "revisit": null,
+      "evidence": [
+       "src-953ecf8eb12e025b"
+      ],
+      "kind": "result",
+      "actor": {
+       "kind": "session",
+       "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+       "name": "rs-dev-a"
+      },
+      "proof": {
+       "kind": "claim",
+       "pr": null
+      },
+      "outcome": "It folds in two.",
+      "limits": null,
+      "card": {
+       "standing": "provisional",
+       "how": "By hand.",
+       "next": null
+      },
+      "id": "result-000000000007",
+      "project": "prj-0a0a0a0a0a0a",
+      "observed_at": 1900000300,
+      "rev": 14
+     },
+     {
+      "title": "Would wax help?",
+      "effective_at": null,
+      "scope": {
+       "paths": [
+        "src/fold.py"
+       ],
+       "revision": null,
+       "conditions": null
+      },
+      "reason": "It was dry",
+      "revisit": null,
+      "evidence": [],
+      "kind": "idea",
+      "actor": {
+       "kind": "operator"
+      },
+      "state": "settled",
+      "detail": null,
+      "test": null,
+      "owner": null,
+      "origin": null,
+      "id": "idea-8709bb83653c",
+      "project": "prj-0a0a0a0a0a0a",
+      "observed_at": 1900000060,
+      "rev": 4
+     },
+     {
+      "title": "Cut by hand",
+      "effective_at": 1900000180,
+      "scope": null,
+      "reason": null,
+      "revisit": null,
+      "evidence": [
+       "src-c2156c1aabe0eb80",
+       "src-4c8c29a2d97b6a4a"
+      ],
+      "kind": "result",
+      "actor": {
+       "kind": "session",
+       "lineage": "b0b0b0b0-0000-4000-8000-00000000000b",
+       "name": "rs-dev-b"
+      },
+      "proof": {
+       "kind": "claim",
+       "pr": null
+      },
+      "outcome": "Seven of ten were straight.",
+      "limits": "All ten were thin paper.",
+      "card": {
+       "standing": "provisional",
+       "how": "Ten cuts by hand.",
+       "next": {
+        "decision": "Does a guide make the cut straight?",
+        "changes": "Which knife is bought",
+        "unless": "No boat is cut by hand any more"
+       }
+      },
+      "id": "result-000000000003",
+      "project": "prj-0a0a0a0a0a0a",
+      "observed_at": 1900000180,
+      "rev": 8
+     },
+     {
+      "title": "Cut by hand",
+      "effective_at": 1900000120,
+      "scope": null,
+      "reason": null,
+      "revisit": null,
+      "evidence": [
+       "src-c93fade873922b48",
+       "src-4c8c29a2d97b6a4a"
+      ],
+      "kind": "result",
+      "actor": {
+       "kind": "session",
+       "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+       "name": "rs-dev-a"
+      },
+      "proof": {
+       "kind": "claim",
+       "pr": null
+      },
+      "outcome": "Seven of ten were straight.",
+      "limits": "All ten were thin paper.",
+      "card": {
+       "standing": "provisional",
+       "how": "Ten cuts by hand.",
+       "next": {
+        "decision": "Does a guide make the cut straight?",
+        "changes": "Which knife is bought",
+        "unless": "No boat is cut by hand any more"
+       }
+      },
+      "id": "result-000000000002",
+      "project": "prj-0a0a0a0a0a0a",
+      "observed_at": 1900000120,
+      "rev": 6
+     },
+     {
+      "title": "Would glue help?",
+      "effective_at": null,
+      "scope": null,
+      "reason": null,
+      "revisit": null,
+      "evidence": [],
+      "kind": "idea",
+      "actor": {
+       "kind": "operator"
+      },
+      "state": "open",
+      "detail": null,
+      "test": "Glue one of two boats",
+      "owner": null,
+      "origin": null,
+      "id": "idea-4608002c0fb5",
+      "project": "prj-0a0a0a0a0a0a",
+      "observed_at": 1900000240,
+      "rev": 9
+     }
+    ]
+   }
+  },
+  {
+   "note": "One was answered while the page was open",
+   "request": {
+    "op": "next_questions",
+    "project": "prj-0a0a0a0a0a0a",
+    "since": 15
+   },
+   "status": 200,
+   "reply": {
+    "project": {
+     "id": "prj-0a0a0a0a0a0a",
+     "label": "Paper boats"
+    },
+    "rev": 16,
+    "read_at": 1900000360,
+    "questions": [
+     {
+      "id": "result-000000000007",
+      "kind": "contrary",
+      "question": "Waxed boats leaked in the cold",
+      "at_stake": {
+       "text": "Would wax help?",
+       "ref": "idea-8709bb83653c"
+      },
+      "why_now": {
+       "text": "Wax cracks below zero",
+       "ref": "result-000000000007",
+       "since": 1900000300
+      },
+      "check": {
+       "kind": "repeat",
+       "text": "Below zero",
+       "ref": "result-000000000007"
+      },
+      "outcomes": [
+       {
+        "leads_to": "replace",
+        "text": "It folds in two."
+       },
+       {
+        "leads_to": "keep",
+        "text": "It was dry"
+       }
+      ],
+      "stop": null,
+      "evidence": [
+       "result-000000000007",
+       "idea-8709bb83653c",
+       "src-953ecf8eb12e025b"
+      ],
+      "also": [],
+      "order": {
+       "near": "same",
+       "consequence": "decided",
+       "cost": "stated",
+       "ahead_by": "near"
+      }
+     },
+     {
+      "id": "result-000000000003",
+      "kind": "next_decision",
+      "question": "Does a guide make the cut straight?",
+      "at_stake": {
+       "text": "Which knife is bought",
+       "ref": null
+      },
+      "why_now": {
+       "text": "Seven of ten were straight.",
+       "ref": "result-000000000003",
+       "since": 1900000180
+      },
+      "check": {
+       "kind": "weakest",
+       "text": "All ten were thin paper.",
+       "ref": "result-000000000003"
+      },
+      "outcomes": [
+       {
+        "leads_to": "change",
+        "text": "Which knife is bought"
+       },
+       {
+        "leads_to": "keep",
+        "text": "No boat is cut by hand any more"
+       }
+      ],
+      "stop": "No boat is cut by hand any more",
+      "evidence": [
+       "result-000000000003",
+       "src-c2156c1aabe0eb80",
+       "src-4c8c29a2d97b6a4a"
+      ],
+      "also": [
+       "result-000000000002"
+      ],
+      "order": {
+       "near": "elsewhere",
+       "consequence": "named",
+       "cost": "unknown",
+       "ahead_by": null
+      }
+     }
+    ],
+    "answered": [
+     {
+      "question": "idea-4608002c0fb5",
+      "by": "idea-4608002c0fb5"
+     }
+    ],
+    "left_out": [
+     {
+      "why": "routine",
+      "count": 1
+     },
+     {
+      "why": "parked",
+      "count": 1
+     }
+    ],
+    "unread": 0,
+    "gap": false,
+    "sources": [
+     {
+      "id": "src-953ecf8eb12e025b",
+      "locator": {
+       "kind": "turn",
+       "conversation": "a0a0a0a0-0000-4000-8000-00000000000a",
+       "turn": "turn-7"
+      },
+      "title": "A turn",
+      "revision": null,
+      "latest": null,
+      "effective_at": null,
+      "coverage": {
+       "state": "covered",
+       "reason": null
+      },
+      "project": "prj-0a0a0a0a0a0a",
+      "observed_at": 1900000300
+     },
+     {
+      "id": "src-c2156c1aabe0eb80",
+      "locator": {
+       "kind": "turn",
+       "conversation": "b0b0b0b0-0000-4000-8000-00000000000b",
+       "turn": "turn-3"
+      },
+      "title": "A turn",
+      "revision": null,
+      "latest": null,
+      "effective_at": null,
+      "coverage": {
+       "state": "covered",
+       "reason": null
+      },
+      "project": "prj-0a0a0a0a0a0a",
+      "observed_at": 1900000180
+     },
+     {
+      "id": "src-4c8c29a2d97b6a4a",
+      "project": "prj-0a0a0a0a0a0a",
+      "locator": {
+       "kind": "step",
+       "run": "R0317-5221",
+       "step": "S1"
+      },
+      "title": "Wax the hulls",
+      "revision": null,
+      "latest": null,
+      "effective_at": null,
+      "coverage": {
+       "state": "covered",
+       "reason": null
+      },
+      "observed_at": 1900000060
+     }
+    ],
+    "records": [
+     {
+      "title": "Wax cracks below zero",
+      "effective_at": 1900000300,
+      "scope": {
+       "paths": [
+        "src/fold.py"
+       ],
+       "revision": null,
+       "conditions": "Below zero"
+      },
+      "reason": null,
+      "revisit": null,
+      "evidence": [
+       "src-953ecf8eb12e025b"
+      ],
+      "kind": "result",
+      "actor": {
+       "kind": "session",
+       "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+       "name": "rs-dev-a"
+      },
+      "proof": {
+       "kind": "claim",
+       "pr": null
+      },
+      "outcome": "It folds in two.",
+      "limits": null,
+      "card": {
+       "standing": "provisional",
+       "how": "By hand.",
+       "next": null
+      },
+      "id": "result-000000000007",
+      "project": "prj-0a0a0a0a0a0a",
+      "observed_at": 1900000300,
+      "rev": 14
+     },
+     {
+      "title": "Would wax help?",
+      "effective_at": null,
+      "scope": {
+       "paths": [
+        "src/fold.py"
+       ],
+       "revision": null,
+       "conditions": null
+      },
+      "reason": "It was dry",
+      "revisit": null,
+      "evidence": [],
+      "kind": "idea",
+      "actor": {
+       "kind": "operator"
+      },
+      "state": "settled",
+      "detail": null,
+      "test": null,
+      "owner": null,
+      "origin": null,
+      "id": "idea-8709bb83653c",
+      "project": "prj-0a0a0a0a0a0a",
+      "observed_at": 1900000060,
+      "rev": 4
+     },
+     {
+      "title": "Cut by hand",
+      "effective_at": 1900000180,
+      "scope": null,
+      "reason": null,
+      "revisit": null,
+      "evidence": [
+       "src-c2156c1aabe0eb80",
+       "src-4c8c29a2d97b6a4a"
+      ],
+      "kind": "result",
+      "actor": {
+       "kind": "session",
+       "lineage": "b0b0b0b0-0000-4000-8000-00000000000b",
+       "name": "rs-dev-b"
+      },
+      "proof": {
+       "kind": "claim",
+       "pr": null
+      },
+      "outcome": "Seven of ten were straight.",
+      "limits": "All ten were thin paper.",
+      "card": {
+       "standing": "provisional",
+       "how": "Ten cuts by hand.",
+       "next": {
+        "decision": "Does a guide make the cut straight?",
+        "changes": "Which knife is bought",
+        "unless": "No boat is cut by hand any more"
+       }
+      },
+      "id": "result-000000000003",
+      "project": "prj-0a0a0a0a0a0a",
+      "observed_at": 1900000180,
+      "rev": 8
+     },
+     {
+      "title": "Cut by hand",
+      "effective_at": 1900000120,
+      "scope": null,
+      "reason": null,
+      "revisit": null,
+      "evidence": [
+       "src-c93fade873922b48",
+       "src-4c8c29a2d97b6a4a"
+      ],
+      "kind": "result",
+      "actor": {
+       "kind": "session",
+       "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+       "name": "rs-dev-a"
+      },
+      "proof": {
+       "kind": "claim",
+       "pr": null
+      },
+      "outcome": "Seven of ten were straight.",
+      "limits": "All ten were thin paper.",
+      "card": {
+       "standing": "provisional",
+       "how": "Ten cuts by hand.",
+       "next": {
+        "decision": "Does a guide make the cut straight?",
+        "changes": "Which knife is bought",
+        "unless": "No boat is cut by hand any more"
+       }
+      },
+      "id": "result-000000000002",
+      "project": "prj-0a0a0a0a0a0a",
+      "observed_at": 1900000120,
+      "rev": 6
+     },
+     {
+      "title": "Would glue help?",
+      "effective_at": null,
+      "scope": {
+       "paths": [
+        "src/fold.py"
+       ],
+       "revision": null,
+       "conditions": null
+      },
+      "reason": "Glue held",
+      "revisit": null,
+      "evidence": [],
+      "kind": "idea",
+      "actor": {
+       "kind": "operator"
+      },
+      "state": "settled",
+      "detail": null,
+      "test": "Glue one of two boats",
+      "owner": null,
+      "origin": null,
+      "id": "idea-4608002c0fb5",
+      "project": "prj-0a0a0a0a0a0a",
+      "observed_at": 1900000360,
+      "rev": 16
+     }
+    ]
+   }
+  },
+  {
+   "note": "A revision that is not there yet",
+   "request": {
+    "op": "next_questions",
+    "project": "prj-0a0a0a0a0a0a",
+    "since": 900
+   },
+   "status": 409,
+   "reply": {
+    "ok": false,
+    "code": "ahead",
+    "error": "that is still to come"
+   }
+  }
+ ],
+ "refused": [
+  {
+   "why": "a session or an author is never in a request",
+   "step": "Three questions after a busy night",
+   "of": "request",
+   "at": [
+    "session"
+   ],
+   "value": "rs-1",
+   "refused_at": "request"
+  },
+  {
+   "why": "no project",
+   "step": "Three questions after a busy night",
+   "of": "request",
+   "at": [
+    "project"
+   ],
+   "absent": true,
+   "refused_at": "request.project"
+  },
+  {
+   "why": "a revision before the first",
+   "step": "Three questions after a busy night",
+   "of": "request",
+   "at": [
+    "since"
+   ],
+   "value": -1,
+   "refused_at": "request.since"
+  },
+  {
+   "why": "what the operator opened last is not said",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "focus"
+   ],
+   "value": "idea-4608002c0fb5",
+   "refused_at": "reply"
+  },
+  {
+   "why": "a kind that nobody knows",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    0,
+    "kind"
+   ],
+   "value": "routine",
+   "refused_at": "reply.questions.0.kind"
+  },
+  {
+   "why": "a question that says nothing",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    0,
+    "question"
+   ],
+   "value": "",
+   "refused_at": "reply.questions.0.question"
+  },
+  {
+   "why": "no record at stake, and no card that names a decision",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    0,
+    "at_stake",
+    "ref"
+   ],
+   "value": null,
+   "refused_at": "reply.questions.0.at_stake.ref"
+  },
+  {
+   "why": "two outcomes that lead to the same",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    0,
+    "outcomes",
+    0,
+    "leads_to"
+   ],
+   "value": "keep",
+   "refused_at": "reply.questions.0.outcomes"
+  },
+  {
+   "why": "one outcome",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    0,
+    "outcomes"
+   ],
+   "value": [
+    {
+     "leads_to": "keep",
+     "text": null
+    }
+   ],
+   "refused_at": "reply.questions.0.outcomes"
+  },
+  {
+   "why": "evidence that does not start with what asks",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    0,
+    "evidence"
+   ],
+   "value": [
+    "idea-8709bb83653c"
+   ],
+   "refused_at": "reply.questions.0.evidence"
+  },
+  {
+   "why": "no evidence",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    0,
+    "evidence"
+   ],
+   "value": [],
+   "refused_at": "reply.questions.0.evidence"
+  },
+  {
+   "why": "evidence that is there twice",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    1,
+    "also"
+   ],
+   "value": [
+    "result-000000000002",
+    "result-000000000002"
+   ],
+   "refused_at": "reply.questions.1.also"
+  },
+  {
+   "why": "a cost that nobody stated",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    1,
+    "order",
+    "cost"
+   ],
+   "value": "stated",
+   "refused_at": "reply.questions.1.order.cost"
+  },
+  {
+   "why": "a name of something that is not in the reply",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    0,
+    "also"
+   ],
+   "value": [
+    "result-ffffffffffff"
+   ],
+   "refused_at": "reply.questions.0"
+  },
+  {
+   "why": "an order with no reason",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    0,
+    "order",
+    "ahead_by"
+   ],
+   "value": null,
+   "refused_at": "reply.questions.0.order.ahead_by"
+  },
+  {
+   "why": "a reason of the last one",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    2,
+    "order",
+    "ahead_by"
+   ],
+   "value": "newest",
+   "refused_at": "reply.questions.2.order.ahead_by"
+  },
+  {
+   "why": "a question that is not before the next",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    0,
+    "order",
+    "near"
+   ],
+   "value": "unknown",
+   "refused_at": "reply.questions"
+  },
+  {
+   "why": "a reason from after the view",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    0,
+    "why_now",
+    "since"
+   ],
+   "value": 1900000301,
+   "refused_at": "reply.questions.0.why_now.since"
+  },
+  {
+   "why": "nothing that was left out",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "left_out",
+    0,
+    "count"
+   ],
+   "value": 0,
+   "refused_at": "reply.left_out.0.count"
+  },
+  {
+   "why": "one reason twice",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "left_out",
+    1,
+    "why"
+   ],
+   "value": "routine",
+   "refused_at": "reply.left_out"
+  },
+  {
+   "why": "an answer that is not in the reply",
+   "step": "One was answered while the page was open",
+   "of": "reply",
+   "at": [
+    "answered",
+    0,
+    "by"
+   ],
+   "value": "idea-ffffffffffff",
+   "refused_at": "reply.answered.0.by"
+  },
+  {
+   "why": "a record that is newer than the view",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "records",
+    0,
+    "rev"
+   ],
+   "value": 900,
+   "refused_at": "reply.records.0.rev"
+  },
+  {
+   "why": "a source of another project",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "project",
+    "id"
+   ],
+   "value": "prj-0b0b0b0b0b0b",
+   "refused_at": "reply.sources.0.project"
+  }
+ ]
+}

@@ -1,0 +1,513 @@
+"""Which question is worth answering next: one whose answer could change what the operator does, and at most two others.
+
+EVERY WORD IS SOMEBODY'S. Nothing here writes a question, guesses one or calls a model. Five things that the map holds ask one (`kind`):
+
+- `contrary`: a known link says that a result contradicts something that still holds, and the result says where it was seen;
+- `criterion`: what a card was held to is not what it was (`digest.py` `worth_of`);
+- `next_decision`: a card names the decision that a further check would change (the same);
+- `missing_check`: the operator decided something, and nothing that it rests on can be looked at any more;
+- `idea`: an idea that the operator keeps open, with the check that would answer it.
+
+WHAT IS LEFT OUT IS COUNTED, by why (`MAP_LEFT_OUT`), so that an empty list can be told from a project where nothing was ready. A reminder
+that names no decision is `routine`. What is `answered` says by what. A parked idea stays parked, and only a contrary result that came
+after that asks about it again. A draft of a session is no question until the operator takes it for one. One whose evidence cannot be
+opened is `unavailable`: nobody could check why it was asked. An answer never settles an idea here; it only ends the recommendation.
+
+ONE QUESTION, ONCE. Two that share the decision at stake, by its record or its words, or the step that both were asked from, are one, and
+so is a card that asks an open idea in the same words: whichever ranks first stands, and the others are in `also`. Two cards that only
+ask in the same words are not: a "Merge it?" can be about anything. How many ask it moves nothing. So each alternative is about another
+decision.
+
+THE ORDER IS THREE FACTS, and each is shown: how near it is to what the operator opened last, what would turn out otherwise, and what the
+check costs as far as anybody said. Then the newest. `ahead_of` says which of them put one before the next. A caller with no focus gives
+none, and then nothing in the answer says that there is one.
+
+`visible_records` and `audience_projection` come before anything is counted or ranked: owned by `visibility.py`, see the note there.
+This is a question of a project, never a control of a rack row: those are `tldrack/next_step.py`'s, and neither reads the other.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Collection, Iterable, Iterator, Mapping
+from dataclasses import dataclass, replace
+from types import MappingProxyType
+from typing import Any, cast
+
+from tldrack.project_map import digest, wire
+from tldrack.project_map.access import visible_records
+from tldrack.project_map.return_point import OF_A_RUN
+from tldrack.project_map.store import MapView
+from tldrack.project_map.visibility import PROJECT, audience_projection, traced
+
+MAP_QUESTIONS_MAX = 3
+MAP_QUESTION_KINDS = ("contrary", "criterion", "next_decision", "missing_check", "idea")
+MAP_CHECK_KINDS = ("test", "repeat", "compare", "weakest", "proof")
+MAP_LEADS_TO = ("change", "replace", "reopen", "settle", "decline", "keep")
+MAP_LEFT_OUT = ("routine", "no_check", "no_scope", "answered", "parked", "proposed", "unavailable")
+#: The facts that order questions, and the values of each, the one that comes first first.
+MAP_QUESTION_ORDER: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "near": ("same", "linked", "elsewhere", "unknown"),
+        "consequence": ("decided", "named", "undecided"),
+        "cost": ("read", "stated", "unknown"),
+    }
+)
+
+Row = dict[str, Any]
+
+
+@dataclass(frozen=True)
+class Focus:
+    """What the operator opened last, and all that a selection of it shows."""
+
+    ref: str
+    around: Collection[str]
+
+
+@dataclass(frozen=True)
+class Question:
+    """`said` is the question as the wire has it, without `order` and `also`. `keys`: what makes another one the same."""
+
+    said: Row
+    order: Mapping[str, str]
+    keys: frozenset[tuple[str, str]]
+
+    @property
+    def name(self) -> tuple[str, str, str | None]:
+        return self.said["id"], self.said["kind"], self.said["at_stake"]["ref"]
+
+    @property
+    def place(self) -> tuple[Any, ...]:
+        ranks = tuple(values.index(self.order[fact]) for fact, values in MAP_QUESTION_ORDER.items())
+        return *ranks, -self.said["why_now"]["since"], *(part or "" for part in self.name)
+
+
+@dataclass
+class Found:
+    """`shown` are the questions as the wire has them, and `items` every source and record that this audience may see. `standing` and
+    `answered` are of all questions, by `Question.name`. `gap`: not all that the project holds was looked at."""
+
+    shown: list[Row]
+    items: Mapping[str, Row]
+    left_out: Mapping[str, int]
+    standing: Collection[tuple[str, str, str | None]]
+    answered: Mapping[tuple[str, str, str | None], str]
+    gap: bool
+
+
+def next_questions(view: MapView, of_runs: Collection[str], focus: Focus | None) -> Found:
+    """Rank what one view asks. `of_runs` is every source that the project's runs can have now (`RunIndex.sources_of`)."""
+    held = _Held(view, of_runs)
+    asked = [replace(each, order={**each.order, "near": _near(each, focus)}) for each in held.questions()]
+    groups = sorted(((_as_one(group), group) for group in _one_each(sorted(asked, key=_place))), key=lambda pair: pair[0].place)
+    top = [first for first, _group in groups[:MAP_QUESTIONS_MAX]]
+    shown = []
+    for place, (first, group) in enumerate(groups[:MAP_QUESTIONS_MAX]):
+        others = [*(each.said["id"] for each in group), *held.drafts_of(group)]
+        also = [ref for ref in dict.fromkeys(others) if ref != first.said["id"]]
+        held.gap |= len(also) > wire.MAP_PAGE_MAX
+        ahead_by = ahead_of(first, top[place + 1]) if place + 1 < len(top) else None
+        shown.append({**first.said, "also": also[: wire.MAP_PAGE_MAX], "order": {**first.order, "ahead_by": ahead_by}})
+    counts = {**{why: len(refs) for why, refs in held.left_out.items()}, "proposed": held.waiting_drafts(asked)}
+    left_out = {why: counts[why] for why in MAP_LEFT_OUT if counts.get(why)}
+    return Found(shown, held.items, left_out, {each.name for each in asked}, held.answered, held.gap)
+
+
+def named_by(said: Mapping[str, Any]) -> list[str]:
+    """Every id that a question names."""
+    refs = (said["id"], said["at_stake"]["ref"], said["why_now"]["ref"], said["check"]["ref"], *said["evidence"], *said["also"])
+    return list(dict.fromkeys(ref for ref in refs if ref is not None))
+
+
+def ahead_of(first: Question, after: Question) -> str | None:
+    """The first fact that puts a question before the one after it, or None when none does."""
+    fact = next((fact for fact in MAP_QUESTION_ORDER if first.order[fact] != after.order[fact]), None)
+    newer = first.said["why_now"]["since"] != after.said["why_now"]["since"]
+    return fact or ("newest" if newer else None)
+
+
+def _place(each: Question) -> tuple[Any, ...]:
+    return each.place
+
+
+def _near(each: Question, focus: Focus | None) -> str:
+    if focus is None:
+        return "unknown"
+    named = {each.said["id"], each.said["at_stake"]["ref"], each.said["why_now"]["ref"], *each.said["evidence"]}
+    if focus.ref in named:
+        return "same"
+    return "linked" if named.intersection(focus.around) else "elsewhere"
+
+
+def _one_each(asked: Iterable[Question]) -> list[list[Question]]:
+    """The same question once (module note), each group with the one that stands first."""
+    groups: list[tuple[set[tuple[str, str]], list[Question]]] = []
+    for each in asked:
+        same = [group for group in groups if group[0] & each.keys]
+        if not same:
+            groups.append((set(each.keys), [each]))
+            continue
+        first = same[0]
+        for other in same[1:]:  # this one joins what looked like two
+            first[0].update(other[0])
+            first[1].extend(other[1])
+            groups.remove(other)
+        first[0].update(each.keys)
+        first[1].append(each)
+    return [group for _keys, group in groups]
+
+
+def _as_one(group: list[Question]) -> Question:
+    """The one that stands first. When nobody wrote down a check for it, a test that somebody wrote for the same question is its check."""
+    first = group[0]
+    test = next((each.said["check"] for each in group if each.said["check"]["kind"] == "test"), None)
+    if first.order["cost"] != "unknown" or test is None:
+        return first
+    return replace(first, said={**first.said, "check": test}, order={**first.order, "cost": "stated"})
+
+
+def _all_words(asked: Iterable[Question]) -> set[tuple[str, str]]:
+    """What is asked and what is at stake, in words."""
+    return {_words(text) for each in asked for text in (each.said["question"], each.said["at_stake"]["text"])}
+
+
+def _words(text: str) -> tuple[str, str]:
+    return "words", digest._plain(text)
+
+
+class _Held:
+    """What a view holds that this audience may see, and what each part of it asks."""
+
+    def __init__(self, view: MapView, of_runs: Collection[str]) -> None:
+        self.view = view
+        self.gap = False
+        self.left_out: dict[str, set[str]] = defaultdict(set)
+        self.answered: dict[tuple[str, str, str | None], str] = {}
+        self.items: dict[str, Row] = {}
+        edges: dict[str, Row] = {}
+        self._read(of_runs, edges)
+        records = [item for item in self.items.values() if "locator" not in item]
+        self.cards = [item for item in records if item["kind"] == "result" and item.get("card") is not None]
+        self.ideas = [item for item in records if item["kind"] == "idea"]
+        self.decided = [
+            item
+            for item in records
+            if (item["kind"] == "decision" and item["state"] == "answered")
+            or (item["kind"] == "idea" and item["state"] == "settled")
+        ]
+        self.known = sorted((edge for edge in edges.values() if edge["standing"] != "suggested"), key=lambda edge: -edge["rev"])
+        self.replaced = {edge["to_id"]: edge["from_id"] for edge in self.known if edge["relation"] == "replaces"}
+        self.settled = {edge["to_id"]: edge["from_id"] for edge in self.known if self._settles(edge)}
+        self.said: dict[str, Row] = {}
+        for item in sorted(records, key=lambda item: item["rev"]):
+            if item.get("state") in ("answered", "dismissed", "settled", "declined", "parked"):
+                self.said[digest._plain(item["title"])] = item
+        #: The newest card of a conversation on a step that says that nothing is left to decide.
+        self.last_words: dict[tuple[str | None, tuple[str, ...]], Row] = {}
+        for card in sorted(self.cards, key=lambda card: card["rev"]):
+            if card["card"]["next"] is None and self._steps(card):
+                self.last_words[self._work(card)] = card
+        self.contested: set[str] = set()
+
+    def _read(self, of_runs: Collection[str], edges: dict[str, Row]) -> None:
+        before: int | None = None
+        absent: set[str] = set()
+        records = 0
+        while True:
+            page = visible_records(self.view, None, limit=wire.MAP_PAGE_DEFAULT, before=before)
+            self.items.update({item["id"]: cast(Row, item) for item in (*page.records, *page.sources)})
+            edges.update({edge["id"]: cast(Row, edge) for edge in page.edges})
+            absent.update(item["id"] for item in page.absent)
+            self.gap |= page.cut
+            records += len(page.records)
+            before = page.next_before
+            if before is None:
+                break
+            if records >= wire.MAP_SEARCH_LOOK_MAX:
+                self.gap = True
+                break
+        self.items.update(cast("dict[str, Row]", digest._items(self.view, absent - self.items.keys())))
+        held = [*self.items.values(), *edges.values()]
+        here = [item for item in held if not _of_a_run(item) or item["id"] in of_runs]
+        kept = audience_projection((traced(item, item.get("kind", "source")) for item in here), PROJECT)
+        self.gap |= len(kept) != len(held)
+        ids = {entry.id for entry in kept}
+        for part in (self.items, edges):
+            for ref in part.keys() - ids:
+                del part[ref]
+
+    def _settles(self, edge: Row) -> bool:
+        return edge["relation"] == "settles" and wire.can_settle(cast(wire.Record, self.items[edge["from_id"]]))
+
+    def questions(self) -> Iterator[Question]:
+        yield from self._contrary()
+        yield from self._of_cards()
+        yield from self._missing()
+        yield from self._of_ideas()
+
+    # ── What each kind asks ───────────────────────────────────────────────────────────────────────────────────────
+
+    def _contrary(self) -> Iterator[Question]:
+        for edge in self.known:
+            new, old = self.items[edge["from_id"]], self.items[edge["to_id"]]
+            if edge["relation"] != "contradicts" or new["kind"] != "result" or old.get("state") in ("asked", "proposed"):
+                continue
+            if not digest._in_force(cast(wire.Record, old)):
+                continue
+            by = self.replaced.get(old["id"]) or self.replaced.get(new["id"])
+            if by is None and old.get("state") in ("answered", "settled", "parked") and old["rev"] > edge["rev"]:
+                by = old["id"]  # the operator decided it anew with this result there
+            if by is not None:
+                self._ended((new["id"], "contrary", old["id"]), by)
+            elif new["scope"] is None:
+                self.left_out["no_scope"].add(new["id"])
+            elif self._shut([*new["evidence"], *edge["evidence"]]):
+                self.left_out["unavailable"].add(new["id"])
+            else:
+                self.contested.add(old["id"])
+                turn = {"parked": "reopen", "open": "decline"}.get(old.get("state", ""), "replace")
+                conditions = new["scope"]["conditions"]
+                yield self._question(
+                    "contrary",
+                    new,
+                    question=edge["reason"] or new["title"],
+                    at_stake=(old["title"], old["id"]),
+                    why_now=(new["title"], new["id"], edge["observed_at"]),
+                    check=("repeat", conditions, new["id"]),
+                    outcomes=((turn, new["outcome"]), ("keep", old.get("answer") or old.get("outcome") or old["reason"])),
+                    evidence=edge["evidence"],
+                    order={"consequence": self._weight(old), "cost": "stated" if conditions else "unknown"},
+                )
+
+    def _of_cards(self) -> Iterator[Question]:
+        worth = {each.card["id"]: each for each in digest.worth_of(self.view, [card["id"] for card in self.cards])}
+        for card in self.cards:
+            after = card["card"]["next"]
+            grounds = [each for each in worth[card["id"]].grounds if each.kind != "assumption"] if card["id"] in worth else []
+            changed = [each for each in grounds if each.kind == "criterion" and each.ref in self.items]
+            if after is None and not changed:
+                continue
+            if self._shut(card["evidence"]):
+                self.left_out["unavailable"].add(card["id"])
+                continue
+            about = self._about(card)
+            by = self.replaced.get(card["id"])
+            for ground in changed:
+                ref = cast(str, ground.ref)
+                if by is not None:
+                    self._ended((card["id"], "criterion", ref), by)
+                    continue
+                yield self._question(
+                    "criterion",
+                    card,
+                    question=card["title"],
+                    at_stake=(self.items[ref]["title"], ref),
+                    why_now=(ground.text, ref, ground.since),
+                    check=("compare", ground.text, ref),
+                    outcomes=(("replace", None), ("keep", card["outcome"])),
+                    order={"consequence": self._weight(self.items[ref]), "cost": "read"},
+                )
+            if after is None:
+                continue
+            by = by or self._answer(card, about)
+            if by is not None and self.items[by].get("state") == "parked":
+                self.left_out["parked"].add(card["id"])
+            elif by is not None:
+                self._ended((card["id"], "next_decision", None), by)
+            elif after["changes"] is None:
+                self.left_out["routine"].add(card["id"])
+            else:
+                yield self._question(
+                    "next_decision",
+                    card,
+                    question=after["decision"],
+                    at_stake=(after["changes"], None),
+                    why_now=(card["outcome"], card["id"], _happened(card)),
+                    check=("weakest", card["limits"], card["id"]),
+                    outcomes=(("change", after["changes"]), ("keep", after["unless"])),
+                    stop=after["unless"],
+                    evidence=about,
+                    order={"consequence": "named", "cost": "unknown"},
+                    keys=[("ref", ref) for ref in (*about, *self._steps(card), *self._open_with(after["decision"]))],
+                )
+
+    def _missing(self) -> Iterator[Question]:
+        for record in self.decided:
+            starts = [edge["from_id"] for edge in self.known if edge["relation"] == "settles" and edge["to_id"] == record["id"]]
+            proofs = [ref for ref in dict.fromkeys([*record["evidence"], *starts]) if self._is_proof(self.items[ref])]
+            lost = [self.items[ref] for ref in proofs if self._is_lost(self.items[ref])]
+            if not proofs or len(lost) < len(proofs) or record["rev"] > max(self._version(item) for item in lost):
+                continue  # one that is there is enough, and so is the operator, who decided it again without them
+            if record["id"] in self.replaced:
+                self._ended((record["id"], "missing_check", record["id"]), self.replaced[record["id"]])
+            elif any(item.get("coverage", {}).get("state") == "unavailable" for item in lost):
+                self.left_out["unavailable"].add(record["id"])
+            else:
+                newest = max(lost, key=lambda item: item["observed_at"])
+                yield self._question(
+                    "missing_check",
+                    record,
+                    question=record["title"],
+                    at_stake=(record["title"], record["id"]),
+                    why_now=(newest["title"], newest["id"], newest["observed_at"]),
+                    check=("proof", newest["title"], newest["id"]),
+                    outcomes=(("reopen", None), ("keep", record.get("answer") or record["reason"])),
+                    evidence=[item["id"] for item in lost],
+                    order={"consequence": "decided", "cost": "unknown"},
+                )
+
+    def _of_ideas(self) -> Iterator[Question]:
+        for idea in self.ideas:
+            if idea["state"] == "parked" and idea["id"] not in self.contested:
+                self.left_out["parked"].add(idea["id"])
+            if idea["state"] in (
+                "settled",
+                "declined",
+            ):  # of an open one that was shown before. They are no question, so none is counted
+                self.answered[idea["id"], "idea", idea["id"]] = idea["id"]
+            if idea["state"] != "open":
+                continue
+            by = self.replaced.get(idea["id"]) or self.settled.get(idea["id"]) or self._same_words(idea["title"])
+            found_in = [ref for ref in (idea["origin"], *idea["evidence"]) if ref is not None]
+            if by is not None and self.items[by].get("state") == "parked":
+                self.left_out["parked"].add(idea["id"])
+            elif by is not None:
+                self._ended((idea["id"], "idea", idea["id"]), by)
+            elif self._shut(found_in):
+                self.left_out["unavailable"].add(idea["id"])
+            elif idea["test"] is None:
+                self.left_out["no_check"].add(idea["id"])
+            else:
+                yield self._question(
+                    "idea",
+                    idea,
+                    question=idea["title"],
+                    at_stake=(idea["title"], idea["id"]),
+                    why_now=(idea["detail"], idea["origin"], idea["observed_at"]),
+                    check=("test", idea["test"], idea["id"]),
+                    outcomes=(("settle", None), ("decline", None)),
+                    evidence=found_in,
+                    order={"consequence": "undecided", "cost": "stated"},
+                )
+
+    def _question(
+        self,
+        kind: str,
+        record: Row,
+        *,
+        question: str,
+        at_stake: tuple[str, str | None],
+        why_now: tuple[str | None, str | None, int],
+        check: tuple[str, str | None, str],
+        outcomes: tuple[tuple[str, str | None], tuple[str, str | None]],
+        order: Mapping[str, str],
+        stop: str | None = None,
+        evidence: Iterable[str] = (),
+        keys: Iterable[tuple[str, str]] = (),
+    ) -> Question:
+        text, ref = at_stake
+        shown = [record["id"], *([ref] if ref is not None else []), *evidence, *record["evidence"]]
+        said = {
+            "id": record["id"],
+            "kind": kind,
+            "question": question,
+            "at_stake": {"text": text, "ref": ref},
+            "why_now": dict(zip(("text", "ref", "since"), why_now, strict=True)),
+            "check": dict(zip(("kind", "text", "ref"), check, strict=True)),
+            "outcomes": [{"leads_to": leads_to, "text": words} for leads_to, words in outcomes],
+            "stop": stop,
+            "evidence": list(dict.fromkeys(shown))[: wire.MAP_EVIDENCE_MAX],
+        }
+        same = {_words(text), *keys, *([("ref", ref)] if ref is not None else [])}
+        return Question(said, order, frozenset(same))
+
+    # ── What is known of a thing ──────────────────────────────────────────────────────────────────────────────────
+
+    def _ended(self, name: tuple[str, str, str | None], by: str) -> None:
+        self.answered[name] = by
+        self.left_out["answered"].add(name[0])
+
+    def _answer(self, card: Row, about: list[str]) -> str | None:
+        """What answered the question of a card: the record it was kept as, one with the same words, or the last word of its own
+        conversation on the same step, that nothing is left to decide."""
+        for ref in about:
+            by = self.settled.get(ref) or (
+                ref if self.items[ref]["state"] not in ("asked", "open", "proposed", "withdrawn") else None
+            )
+            if by is not None:
+                return by
+        after = card["card"]["next"]
+        by = self._same_words(after["decision"]) or self._same_words(after["changes"] or "")
+        if by is not None:
+            return by
+        last = self.last_words.get(self._work(card))
+        return last["id"] if last is not None and last["rev"] > card["rev"] else None
+
+    def _same_words(self, text: str) -> str | None:
+        """A record that the operator decided about, whose question has the same words. Never one that is only like it."""
+        held = self.said.get(digest._plain(text))
+        return held["id"] if held is not None else None
+
+    def _open_with(self, text: str) -> list[str]:
+        return [idea["id"] for idea in self.ideas if idea["state"] == "open" and _words(idea["title"]) == _words(text)]
+
+    def _about(self, card: Row) -> list[str]:
+        """The questions that a card was kept as, and the open ideas that it worked on."""
+        raised = [edge["to_id"] for edge in self.known if edge["relation"] == "raises" and edge["from_id"] == card["id"]]
+        ideas = [ref for ref in card["evidence"] if wire.node_kind(ref) == "idea" and self.items[ref]["state"] == "open"]
+        return list(dict.fromkeys([*raised, *ideas]))
+
+    def _steps(self, card: Row) -> list[str]:
+        return [ref for ref in card["evidence"] if self.items[ref].get("locator", {}).get("kind") == "step"]
+
+    def _work(self, card: Row) -> tuple[str | None, tuple[str, ...]]:
+        places = (self.items[ref].get("locator", {}) for ref in card["evidence"])
+        conversation = next((place["conversation"] for place in places if place.get("kind") == "turn"), None)
+        return conversation, tuple(self._steps(card))
+
+    def _shut(self, refs: Iterable[str]) -> bool:
+        """Whether a source among these cannot be opened."""
+        states = (self.items[ref].get("coverage", {}).get("state") for ref in refs)
+        return any(state in ("missing", "unavailable") for state in states)
+
+    @staticmethod
+    def _is_proof(item: Row) -> bool:
+        return item.get("kind") == "result" or item.get("locator", {}).get("kind") in ("report", "merge", "file")
+
+    def _is_lost(self, item: Row) -> bool:
+        """Whether a proof is not there to be looked at: a source that is gone, or a step's result that no longer has one. What a card
+        claims was never more than that, so it lost nothing."""
+        if "locator" in item:
+            return self._shut([item["id"]])
+        return item.get("card") is None and item["proof"]["kind"] == "claim"
+
+    def _version(self, item: Row) -> int:
+        return cast(int, item.get("rev") or self.view.version(item["id"]))
+
+    @staticmethod
+    def _weight(item: Row) -> str:
+        """What it would be to lose this: something the operator decided, something that was found, or an idea that is still open."""
+        if item["kind"] == "idea" and item["state"] != "settled":
+            return "undecided"
+        return "decided" if item["kind"] in ("decision", "idea") else "named"
+
+    # ── Drafts ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    def drafts_of(self, group: list[Question]) -> list[str]:
+        """What sessions proposed in the words of a question that is there without them."""
+        keys = _all_words(group)
+        return [idea["id"] for idea in self.ideas if idea["state"] == "proposed" and _words(idea["title"]) in keys]
+
+    def waiting_drafts(self, asked: Iterable[Question]) -> int:
+        """How many questions only sessions propose, each once however many of them do."""
+        drafts = {_words(idea["title"]) for idea in self.ideas if idea["state"] == "proposed"}
+        return len(drafts - _all_words(asked))
+
+
+def _of_a_run(item: Row) -> bool:
+    return item.get("locator", {}).get("kind") in OF_A_RUN
+
+
+def _happened(card: Row) -> int:
+    return cast(int, card["observed_at"] if card["effective_at"] is None else card["effective_at"])

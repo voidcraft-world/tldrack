@@ -32,6 +32,7 @@ from tldrack.project_map import (
     digest_routes,
     enrollment,
     idea_routes,
+    question_routes,
     reads,
     return_routes,
     tree_routes,
@@ -69,8 +70,8 @@ MODULES: Mapping[str, Mapping[str, Op]] = MappingProxyType(
         "return_point": return_routes.OPS,
         # What was done in one batch, and before it.
         "batch_history": _NONE,
-        # The open questions.
-        "questions": _NONE,
+        # Which question is worth answering next (questions.py).
+        "questions": question_routes.OPS,
         # What is near a selection.
         "near": _NONE,
         # Trials.

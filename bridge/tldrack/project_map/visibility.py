@@ -24,13 +24,13 @@ One thing can be reached in two ways, and is there twice then. One way that is o
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from tldrack.project_map.access import Caller
 from tldrack.project_map.tried_wire import MAP_TRIED_KINDS
-from tldrack.project_map.wire import MAP_SOURCE_KINDS
+from tldrack.project_map.wire import MAP_NODE_KINDS, MAP_SOURCE_KINDS
 
 
 @dataclass(frozen=True)
@@ -60,6 +60,18 @@ class Traced:
     origins: frozenset[str]
     names: frozenset[str] = frozenset()
     item: Any = None
+
+
+#: Of what the map itself holds: its kinds of source, and a record that cites nothing, which is its own origin.
+PROJECT = Audience(operator=True, kinds=WORKER.kinds | frozenset(MAP_NODE_KINDS))
+
+
+def traced(item: Mapping[str, Any], kind: str, carried: Any = None) -> Traced:
+    """A source, a record or a link of the map with where it comes from. `carried` goes with it, or the item itself."""
+    locator = item.get("locator")
+    names = frozenset([*(item[key] for key in ("from_id", "to_id", "origin") if item.get(key)), *item.get("evidence", [])])
+    origins = frozenset([locator["kind"]]) if locator else frozenset() if names else frozenset([kind])
+    return Traced(item["id"], origins, names, item if carried is None else carried)
 
 
 def audience_projection(traced: Iterable[Traced], audience: Audience) -> list[Traced]:

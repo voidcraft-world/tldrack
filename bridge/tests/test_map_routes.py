@@ -515,6 +515,7 @@ def test_while_it_is_off_nothing_is_opened_for_any_op(world, boats, monkeypatch)
         *({"op": name, "project": boats} for name in ("digest", "allocate_slots")),
         {"op": "mark_seen", "project": boats, "card": "result-" + "0" * 12, "rev": 1},
         {"op": "digest_limit", "limit": 3},
+        {"op": "next_questions", "project": boats},
         *(step["request"] for step in EXCHANGE if step["request"]["op"] in ("pin", "propose", "decide", "edit")),
     ]
     assert {asked["op"] for asked in every} == set(routes.OPS)
@@ -664,7 +665,7 @@ def test_the_rack_asks_the_map_nothing(world, boats, monkeypatch):
 def test_every_part_of_the_map_has_its_line_and_two_of_them_cannot_have_one_op():
     waiting = {part for part, ops in routes.MODULES.items() if not ops}
     assert waiting == {
-        *("batch_history", "questions", "near", "trial", "features"),
+        *("batch_history", "near", "trial", "features"),
         *("history", "timeline", "goals", "proposals"),
     }
     with pytest.raises(ValueError, match="two ops"):
