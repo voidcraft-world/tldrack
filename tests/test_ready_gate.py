@@ -89,6 +89,23 @@ def test_a_passing_commit_goes_and_the_bridge_brings_the_route_test(gate):
     assert "routes" in said and "verify.py" not in said, "only what failed is shown"
 
 
+@pytest.mark.parametrize(
+    ("script", "refused"),
+    [
+        ("import sys; '--changed'; print('opened', *sys.argv[1:]); sys.exit(1)", True),
+        ("import sys; '--changed'; print('no network'); sys.exit(2)", False),
+        ("import sys; print('unknown option'); sys.exit(1)", False),
+    ],
+    ids=["a-finding", "it-could-not-look", "an-older-branch"],
+)
+def test_what_the_changed_tests_open_is_asked_where_the_branch_can_say(gate, script, refused):
+    (gate.repo / "scripts" / "verify.py").write_text("")
+    (gate.repo / "scripts" / "project_reads.py").write_text(script)
+    commit(gate.repo)
+    said = ask(gate)
+    assert (said is not None and "opened --changed origin/main" in said) if refused else said is None
+
+
 def test_a_long_output_keeps_the_end_that_names_the_failure(gate, monkeypatch):
     (gate.repo / "scripts" / "verify.py").write_text("import sys; print('FIRST' + 'x' * 9000 + 'LAST'); sys.exit(1)\n")
     (gate.repo / "bridge" / "tldrack").mkdir(parents=True)
