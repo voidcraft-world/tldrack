@@ -3005,12 +3005,13 @@ class LeadService:
     def _withdraw_from_group(self, run: Mapping, step: Mapping) -> None:
         """Tell the run's task group that a step is given up, before the step says so. Otherwise a base move or a RETRY
         there publishes what failed once, and a resumed group what it held (worktree plugin, task_groups.py `withdraw`).
-        A group or a branch that the plugin does not have (400), or no plugin, leaves nothing to publish."""
+        A group or a branch that the plugin does not have (400), a repository that it no longer serves (404), or no
+        plugin, leaves nobody to publish it: a refusal there would keep the step, and so the run, open for good."""
         if self.bridge.worktree() is None or not run.get("group_id") or not step.get("branch"):
             return
         given_up = {"id": run["group_id"], "action": "withdraw", "branch": step["branch"]}
         status, body = self._wt("POST", "/group-control", given_up, repo=run.get("repo"))
-        if status > 400:
+        if status not in (200, 400, 404):
             why = body.get("error") or f"the task group answered {status}"
             raise LeadError(f"{step['step_id']} is not abandoned, its work could still be published: {why}. Try again", 503)
 
