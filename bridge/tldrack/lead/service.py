@@ -2494,7 +2494,7 @@ class LeadService:
         lineage = (row or {}).get("lineage") or {}
         children = running_descendants(live.values()).get(step.get("worker_session") or "", 0) if row else 0
         questions = [q["id"] for q in self.runs.questions(run["id"]) if q["step_id"] == step["step_id"]]
-        questions += self.inbox.open_for_step(run["id"], step["step_id"])
+        questions += self.inbox.open_for_step(run["id"], step["step_id"], blocking_only=True)
         tree = self._trees(run.get("repo")).get(step.get("branch") or "") or {}
         path = Path(tree["path"]) if tree.get("path") else None
         facts = CloseFacts(
