@@ -4,6 +4,8 @@ import { PAUSED_COHORT_LABEL, is_paused_family } from '../engine/terminal/paused
 
 interface SidebarFolds {
     directories?: ReadonlyMap<string, boolean>;
+    /** Which asks a folded directory must not hide, `asks` when left out: owned by `family-fold.ts` (`fold_asks`) — see the note there. */
+    asks?: (row: RackRow) => boolean;
     services?: boolean;
     completed?: boolean;
     paused?: boolean;
@@ -20,7 +22,9 @@ export function is_directory_heading(row: RackRow): boolean {
     return row.kind === 'cohort' && row.cohort?.startsWith(DIRECTORY_PREFIX) === true;
 }
 
-/** An ask moves a family to the front of its directory, even when folded. Keep the parent's
+/** An ask moves a family to the front of its directory, and one that `folds.asks` counts also keeps it out of the
+ * directory's fold. The two differ under a live coordinator: it answers its workers' ended turns itself, and one of
+ * those nearly always stands, so holding the family out for it meant the toggle never hid a coordinator. Keep the parent's
  * directory across worktrees, falling back to the first known worker for a missing parent.
  * Search, stars and rename order use the full list by omitting folds. */
 export function attention_rows(
@@ -39,7 +43,7 @@ export function attention_rows(
         else other.push(row);
     }
 
-    const projects = new Map<string, { first: RackRow[]; rest: RackRow[]; count: number }>();
+    const projects = new Map<string, { first: RackRow[]; rest: RackRow[]; through: RackRow[]; count: number }>();
     const services: RackRow[] = [];
     const completed: RackRow[] = [];
     const paused: RackRow[] = [];
@@ -56,8 +60,9 @@ export function attention_rows(
             // Those under a playbook are in the order of who asks, which must not move the family.
             if (members[0]?.playbook_group) known.sort();
             const label = known[0] ?? 'No directory';
-            const group = projects.get(label) ?? { first: [], rest: [], count: 0 };
+            const group = projects.get(label) ?? { first: [], rest: [], through: [], count: 0 };
             (asking ? group.first : group.rest).push(...family);
+            if (asking && members.some(folds.asks ?? asks)) group.through.push(...family);
             group.count += members.filter(is_session).length;
             projects.set(label, group);
         }
@@ -68,7 +73,8 @@ export function attention_rows(
         const cohort = DIRECTORY_PREFIX + label;
         const folded = folds.directories?.get(cohort) === true;
         // An ask stays out of the fold, so a folded directory can look open: its head says how many it holds back.
-        const hidden = folded ? group.rest.filter(is_session).length : 0;
+        const drawn = folded ? group.through : [...group.first, ...group.rest];
+        const hidden = group.count - drawn.filter(is_session).length;
         result.push(
             {
                 kind: 'cohort',
@@ -80,9 +86,8 @@ export function attention_rows(
                 focused: false,
                 actions: [],
             },
-            ...group.first
+            ...drawn
         );
-        if (!folded) result.push(...group.rest);
     }
     function append_band(label: string, members: RackRow[], folded?: boolean): void {
         if (!members.length) return;

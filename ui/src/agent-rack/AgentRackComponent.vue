@@ -1943,6 +1943,7 @@ const shown_rows = computed<RackRow[]>((before) => {
             ? {}
             : {
                   directories: directory_folds.value,
+                  asks: asks_through_fold.value,
                   services: !services_open.value,
                   completed: !complete_open.value,
                   paused: !paused_open.value,

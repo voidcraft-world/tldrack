@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build_rack_rows, cohort_label_for, hold_row_order, rack_row_key, type RackSession } from '../../src/engine/terminal/multi-terminal-layout.ts';
 import { attention_rows, is_directory_heading } from '../../src/agent-rack/attention-rows.ts';
-import { row_asks, fold_rows } from '../../src/agent-rack/family-fold.ts';
+import { row_asks, fold_asks, fold_rows } from '../../src/agent-rack/family-fold.ts';
 import { search_rack_rows, starred_rack_rows } from '../../src/agent-rack/rack-search.ts';
 
 const asks = (row: Parameters<typeof row_asks>[0]) => row_asks(row, []);
@@ -94,6 +94,28 @@ test('a folded directory says how many sessions it holds back, and an open one s
     assert.equal(rest[0].session, 'asks');
     assert.ok(!('cohort_hidden' in grouped_rows(sessions)[0]));
     assert.ok(!('cohort_hidden' in grouped_rows(sessions.slice(0, 1), closed)[0]), 'a fold that holds nothing back');
+});
+
+test('a folded directory hides a live coordinator whose worker only ended its turn, and keeps one whose worker asks', () => {
+    const family = (worker: Partial<RackSession>): RackSession[] => [
+        { session: 'quiet', live: true, state: 'free', repo: 'project' },
+        { session: 'lead', live: true, state: 'background', repo: 'project', lead: { run: 'R0101-abcd', open_decisions: 0 }, lineage: { id: id(1) } },
+        { session: 'worker', live: true, state: 'free', repo: 'project', lineage: { id: id(2), parent_id: id(1) }, ...worker },
+    ];
+    const names = (sessions: RackSession[], closed: boolean) => {
+        const rows = rows_for(sessions);
+        return attention_rows(rows, asks, new Map(sessions.map((s) => [s.session, 'project'])),
+            { directories: new Map([['directory:project', closed]]), asks: fold_asks(rows, []) });
+    };
+    const ended = family({ open_work: { p: 0.9 } });
+    const folded = names(ended, true);
+    assert.deepEqual(folded.map((row) => row.cohort ?? row.session), ['directory:project']);
+    assert.equal(folded[0].cohort_hidden, 3);
+    assert.deepEqual(names(ended, false).map((row) => row.cohort ?? row.session), ['directory:project', 'lead', 'worker', 'quiet'],
+        'open, the family still leads its directory');
+    const asked = names(family({ state: 'attention' }), true);
+    assert.deepEqual(asked.map((row) => row.cohort ?? row.session), ['directory:project', 'lead', 'worker']);
+    assert.equal(asked[0].cohort_hidden, 1);
 });
 
 test('active sessions group by canonical directory and keep a worker with its parent', () => {
