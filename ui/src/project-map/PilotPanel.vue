@@ -16,10 +16,13 @@ import { is_valid_session_name } from '../engine/terminal/session-name.ts';
 import { new_press } from '../utils/new-press.ts';
 import { MapFailure } from './client.ts';
 import { map_hash } from './address.ts';
+import { use_visit } from './pilot-visit.ts';
 import { pilot_call } from './pilot-client.ts';
 
-const props = defineProps<{ project: string; selected?: MapRecord | null }>();
+const props = defineProps<{ project: string; standalone?: boolean; selected?: MapRecord | null }>();
+const emit = defineEmits<{ recap: [ids: string[], button: HTMLElement] }>();
 const { project } = props;
+const visit = use_visit(project);
 const controller = new AbortController();
 const { signal } = controller;
 const state = shallowRef<MapTrialReply>();
@@ -33,6 +36,25 @@ const confirm = ref(false);
 const heading = ref<HTMLElement>();
 const position = ref(0);
 const turn = computed(() => inventory.value?.reading[position.value]);
+function case_ids(id: string) {
+    const decision = inventory.value?.decisions.find((item) => item.id === id);
+    return decision ? [id, ...decision.investigations.map(([ref]) => ref), ...decision.outcomes.map(([ref]) => ref)] : [id];
+}
+const exposed = computed(
+    () => new Set(inventory.value?.reading.filter((item) => case_ids(item.case).some((id) => visit.shown.has(id))).map((item) => item.case))
+);
+
+function choose_case(event: Event) {
+    position.value = (event.target as HTMLSelectElement).selectedIndex;
+    if (turn.value) visit.choose(turn.value.case);
+    reset_inputs();
+}
+
+function toggle_evidence() {
+    evidence.value = !evidence.value;
+    if (evidence.value && turn.value) visit.remember([turn.value.case]);
+}
+
 const result_links = computed(() => {
     const id = turn.value?.case;
     const decision = inventory.value?.decisions.find((item) => item.id === id);
@@ -140,10 +162,12 @@ async function run(wait: string, action: () => Promise<void>, focus = false) {
 let previous_start: number | undefined;
 async function load() {
     const current = await pilot_call({ op: 'trial', project }, signal);
+    if (signal.aborted) return;
+    const saved = visit.restore(current);
     if (current.begun !== previous_start || !current.rules) {
         reset_inputs();
         pending = undefined;
-        position.value = 0;
+        position.value = saved;
     }
     previous_start = current.begun;
     if (current.begun !== batch.value?.begun || !current.rules) batch.value = undefined;
@@ -342,15 +366,20 @@ onUnmounted(() => controller.abort());
                                 Read cases in order in the assigned view. Decide whether to pursue, defer or stop and why. Log only readings
                                 made for this comparison. Leave a skipped case blank.
                             </p>
+                            <p v-if="exposed.size">• marks a case this browser has shown before.</p>
                             <label
                                 >Case and view
-                                <select v-model="position" class="cases" @change="reset_inputs">
+                                <select :value="position" class="cases" @change="choose_case">
                                     <option v-for="(item, i) in inventory.reading" :key="item.case" :value="i">
-                                        {{ i + 1 }} · {{ views[item.view] }} · {{ short_place(places[item.case]) }}
+                                        {{ exposed.has(item.case) ? '• ' : '' }}{{ i + 1 }} · {{ views[item.view] }} ·
+                                        {{ short_place(places[item.case]) }}
                                     </option>
                                 </select>
                             </label>
                             <p class="identity">{{ turn.case }}</p>
+                            <p v-if="exposed.has(turn.case)" role="note" class="warning">
+                                Already shown in this browser. Skip this case if you saw it before deciding.
+                            </p>
                             <div v-if="place" class="place">
                                 <div v-if="place.run">
                                     <strong>{{ place.run }}</strong>
@@ -374,7 +403,15 @@ onUnmounted(() => controller.abort());
                                 </template>
                                 <template v-else>Skip this reading if you cannot locate the ordinary close in the rack.</template>
                             </p>
-                            <p v-else-if="turn.view === 'return'">Use the project recap above.</p>
+                            <p v-else-if="turn.view === 'return'">
+                                <template v-if="standalone">
+                                    <span class="recap-note">The recap may reveal other cases.</span>
+                                    <button type="button" @click="emit('recap', case_ids(turn.case), $event.currentTarget as HTMLElement)">
+                                        Open project recap
+                                    </button>
+                                </template>
+                                <template v-else>Use the project recap above.</template>
+                            </p>
                             <p v-else-if="result_links.length">
                                 Read the result card for this case before checking the decision.
                                 <a v-for="{ id, href } in result_links" :key="id" target="_blank" rel="noopener" :href="href"
@@ -396,10 +433,11 @@ onUnmounted(() => controller.abort());
                                 /></label>
                                 <button>Save reading</button>
                             </form>
-                            <button :aria-expanded="evidence" @click="evidence = !evidence">
+                            <button :aria-expanded="evidence" @click="toggle_evidence">
                                 {{ evidence ? 'Hide evidence' : 'Open the evidence after deciding' }}
                             </button>
                             <p v-if="evidence">
+                                These links open the full map and may reveal other cases.
                                 <template v-if="turn.view !== 'card'">
                                     <a v-for="{ id, href } in result_links" :key="id" target="_blank" rel="noopener" :href="href"
                                         >Result · {{ id }}</a
@@ -444,7 +482,7 @@ onUnmounted(() => controller.abort());
                     <p v-if="!batch.later.length">No later changes recorded.</p>
                     <details v-else :key="turn?.case">
                         <summary>Later changes across all cases · {{ batch.later.length }}</summary>
-                        <p v-for="(change, index) in batch.later" :key="index">
+                        <p v-for="(change, index) in batch.later" :key="index" :data-shown="change.id">
                             {{ change.id }} · {{ later[change.what] }} {{ change.rev === null ? '' : '· revision ' + change.rev }}
                         </p>
                     </details>
@@ -592,6 +630,14 @@ onUnmounted(() => controller.abort());
     font:
         600 15px/1.4 system-ui,
         sans-serif;
+}
+.recap-note {
+    display: block;
+}
+.warning {
+    border-left: 3px solid var(--fui-accent);
+    padding: 10px;
+    background: var(--lit);
 }
 .identity {
     margin-top: 0;

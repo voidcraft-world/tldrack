@@ -22,7 +22,7 @@ import NextQuestions from './NextQuestions.vue';
 import { record_words } from './record-words.ts';
 import { same_selection } from './selection.ts';
 
-const { project } = defineProps<{ project: string }>();
+const { project } = defineProps<{ project: string; reading?: boolean }>();
 const emit = defineEmits<{
     select: [id: string, event: MouseEvent, rev?: number, known_at?: number];
     inspect: [id: string, event: MouseEvent, cited?: SourceRef];
@@ -227,7 +227,14 @@ onUnmounted(() => controller.abort());
 <template>
     <section ref="section" class="recap" aria-label="Project recap">
         <div class="columns">
-            <NextQuestions v-if="questions" :reply="questions" @open="open" @refresh="update_questions" @failed="emit('failed', $event)" />
+            <NextQuestions
+                v-if="questions"
+                :reading="reading"
+                :reply="questions"
+                @open="open"
+                @refresh="update_questions"
+                @failed="emit('failed', $event)"
+            />
             <p v-else role="status">{{ busy ? 'Checking the project…' : 'Questions unavailable.' }}</p>
             <div v-if="batch" class="facts">
                 <h3>Last inspected by you</h3>
@@ -236,7 +243,7 @@ onUnmounted(() => controller.abort());
                         {{ when(focus.at) }} ·
                         {{ { same: 'Unchanged', changed: 'Updated since then', unknown: 'Current revision unknown' }[focus.changed] }}
                     </p>
-                    <button @click="open(focus.ref, $event, focus.rev, focus.known_at ?? focus.seen.observed_at)">
+                    <button :data-shown="focus.ref" @click="open(focus.ref, $event, focus.rev, focus.known_at ?? focus.seen.observed_at)">
                         As inspected · r{{ focus.rev }} · {{ focus.seen.title }}
                     </button>
                     <p v-if="'card' in focus.seen && focus.seen.card?.next">{{ focus.seen.card.next.decision }}</p>
@@ -253,19 +260,19 @@ onUnmounted(() => controller.abort());
                             : 'No inspection saved. Open a check or a result to keep your place.'
                     }}
                 </p>
-                <button v-if="points?.focus.can_undo" :disabled="busy" @click="undo('focus')">Undo inspection</button>
+                <button v-if="!reading && points?.focus.can_undo" :disabled="busy" @click="undo('focus')">Undo inspection</button>
 
                 <h3>Latest worker investigation</h3>
                 <template v-if="latest">
                     <p>{{ when(latest.effective_at) }}</p>
-                    <button :aria-current="selected?.id === latest.id" @click="choose(latest)">
+                    <button :data-shown="latest.item.id" :aria-current="selected?.id === latest.id" @click="choose(latest)">
                         {{ title(latest) }} · r{{ latest.rev }}
                     </button>
                     <p v-if="!('relation' in latest.item)">{{ summary(latest.item) }}</p>
                     <p v-if="'limits' in latest.item && latest.item.limits">Limits · {{ latest.item.limits }}</p>
                 </template>
                 <p v-else>No dated investigation recorded.</p>
-                <p v-if="batch.latest_recorded && batch.latest_recorded.id !== latest?.id">
+                <p v-if="batch.latest_recorded && batch.latest_recorded.id !== latest?.id" :data-shown="batch.latest_recorded.item.id">
                     Latest recorded · {{ title(batch.latest_recorded) }}
                 </p>
 
@@ -275,6 +282,7 @@ onUnmounted(() => controller.abort());
                 <button
                     v-for="change in batch.digest.filter((row) => row.id !== latest?.id)"
                     :key="change.id"
+                    :data-shown="change.item.id"
                     :aria-current="selected?.id === change.id"
                     @click="choose(change)"
                 >
@@ -283,8 +291,14 @@ onUnmounted(() => controller.abort());
                 <details v-if="batch.total">
                     <summary>All changes · {{ batch.changes.length }} of {{ batch.total }}</summary>
                     <details v-for="[group, rows] in groups" :key="group ?? ''">
-                        <summary>{{ group_label(group, rows) }} · {{ rows.length }}</summary>
-                        <button v-for="change in rows" :key="change.id" :aria-current="selected?.id === change.id" @click="choose(change)">
+                        <summary :data-shown="group">{{ group_label(group, rows) }} · {{ rows.length }}</summary>
+                        <button
+                            v-for="change in rows"
+                            :key="change.id"
+                            :data-shown="change.item.id"
+                            :aria-current="selected?.id === change.id"
+                            @click="choose(change)"
+                        >
                             {{ title(change) }}<span v-if="change.state"> · {{ change.state }}</span> · r{{ change.rev }}
                         </button>
                     </details>
@@ -296,8 +310,8 @@ onUnmounted(() => controller.abort());
         </div>
         <div class="bar">
             <button :disabled="busy" @click="refresh">Refresh recap</button>
-            <button @click="emit('digest')">Go to reading digest ↓</button>
-            <template v-if="batch && points">
+            <button v-if="!reading" @click="emit('digest')">Go to reading digest · reveals results ↓</button>
+            <template v-if="!reading && batch && points">
                 <template v-if="questions && batch.since < batch.rev && points.reviewed.point?.through !== batch.rev">
                     <button
                         :disabled="busy || points.reviewed.rev !== batch.reviewed_rev"
@@ -319,7 +333,7 @@ onUnmounted(() => controller.abort());
             </template>
         </div>
         <p v-if="message" role="status">{{ message }}</p>
-        <div v-if="selected" ref="detail" tabindex="-1" class="detail">
+        <div v-if="selected" ref="detail" :data-shown="selected.item.id" tabindex="-1" class="detail">
             <h3>{{ title(selected) }}</h3>
             <p>r{{ selected.rev }} · Occurred {{ when(selected.effective_at) }} · Observed {{ when(selected.observed_at) }}</p>
             <p v-if="selected.line">

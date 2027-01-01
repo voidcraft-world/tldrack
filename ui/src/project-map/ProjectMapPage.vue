@@ -4,6 +4,7 @@ import type { MapDigestReply } from '@tldrack/schemas/map-digest.ts';
 import type { MapEnrolled, MapEnrolledReply, MapRequestInput, MapRecord, SourceRef } from '@tldrack/schemas/project-map.ts';
 import { is_local_access_blocked, LOCAL_ACCESS_DENIED_HINT, LOCAL_ACCESS_LOCKED_HINT } from '../engine/terminal/local-network-gate.ts';
 import { FINDINGS_PAGE } from '../config/pages.ts';
+import { track_visits } from './pilot-visit.ts';
 import { provide_idea_drafts } from './idea-drafts.ts';
 import { idea_hash, map_hash, parse_map_address, PICK_PROJECT, type MapAddress } from './address.ts';
 import { take_map_run } from '../agent-rack/map-open.ts';
@@ -11,6 +12,7 @@ import { map_call, MapFailure } from './client.ts';
 import {
     keep_shown_project,
     load_map,
+    read_record,
     load_rack_run,
     NO_FILTER,
     same_selection,
@@ -24,6 +26,40 @@ import { record_words } from './record-words.ts';
 provide_idea_drafts();
 const PilotPanel = defineAsyncComponent(() => import('./PilotPanel.vue'));
 const pilot_open = ref(false);
+const track = track_visits();
+const main = ref<HTMLElement>();
+const assigned = shallowRef<Set<string>>();
+let case_button: HTMLElement | undefined;
+const inspection = shallowRef<Awaited<ReturnType<typeof read_record>>>();
+function pilot_link(project: string) {
+    return map_hash({ project, ref: null, known_at: null, pilot: true });
+}
+
+function open_assigned(ids: string[], button: HTMLElement) {
+    case_button = button;
+    history.pushState({ pilot_recap: true }, '');
+    assigned.value = new Set(ids);
+}
+
+async function inspect_assigned(id: string, event: MouseEvent, rev?: number, at?: number) {
+    const { project } = address.value;
+    if (!pending || !project || !assigned.value) return;
+    const { signal } = pending;
+    const active = assigned.value;
+    const opener = event.currentTarget as HTMLElement;
+    try {
+        const data = await read_record({ project, ref: id, known_at: at ?? null }, signal, rev);
+        if (signal.aborted || assigned.value !== active || inspection.value || drawer.value) return;
+        recap_opener = opener;
+        history.pushState({ pilot_recap: true, pilot_detail: true }, '');
+        inspection.value = data;
+        await nextTick();
+        card.value?.focus();
+    } catch (error) {
+        if (!signal.aborted && assigned.value === active) fail(error);
+    }
+}
+
 const ProjectReturn = defineAsyncComponent(() => import('./ProjectReturn.vue'));
 const recap = ref<InstanceType<typeof ProjectReturn>>();
 const recap_project = ref<string>();
@@ -64,6 +100,14 @@ const status = ref<keyof typeof messages | null>('loading');
 const view = shallowRef<MapView | null>(null);
 const others = computed(() => view.value?.records?.filter((item) => item.id !== view.value?.record?.id) ?? []);
 const address = computed<MapAddress>(() => view.value?.selection ?? PICK_PROJECT);
+watch(
+    () => address.value.project,
+    (project, _, cleanup) => {
+        if (project && main.value) cleanup(track(main.value, project, () => assigned.value));
+    },
+    { flush: 'post' }
+);
+
 const picker = ref<HTMLSelectElement>();
 const rows = ref<HTMLElement>();
 const card = ref<HTMLElement>();
@@ -203,6 +247,14 @@ function trace_result(): void {
 }
 
 function popped(): void {
+    if (assigned.value && !history.state?.pilot_recap) {
+        assigned.value = undefined;
+        inspection.value = undefined;
+        void nextTick(() => case_button?.focus());
+    } else if (inspection.value && !history.state?.pilot_detail) {
+        inspection.value = undefined;
+        void nextTick(() => recap_opener?.focus());
+    }
     if (trace.value && !history.state?.trace) {
         trace.value = undefined;
         void nextTick(() => {
@@ -242,7 +294,7 @@ function more_runs(): void {
 }
 
 function back(): void {
-    if (trace.value || can_go_back.value) history.back();
+    if (assigned.value || trace.value || can_go_back.value) history.back();
 }
 
 function reset_details(reloading?: MapAddress | null): void {
@@ -273,6 +325,10 @@ function reset_details(reloading?: MapAddress | null): void {
 
 function clear(reason: keyof typeof messages, reloading?: MapAddress | null): void {
     stop_opening();
+    assigned.value = undefined;
+    inspection.value = undefined;
+    case_button = undefined;
+    if (address.value.pilot) recap_opener = undefined;
     reset_details(reloading);
     pending?.abort();
     const { project } = address.value;
@@ -294,6 +350,8 @@ function matches(data: MapView, requested: MapAddress): boolean {
     const { project, ref } = requested;
     return (
         same_selection(data.selection, requested) &&
+        !!data.selection.pilot === !!requested.pilot &&
+        !!data.selection.reading === !!requested.reading &&
         (project === null || data.projects.some((item) => item.id === project)) &&
         data.runs.every(({ record }) => !record || record.project === project) &&
         (data.record === null ? ref === null : data.record.project === project && data.record.id === ref)
@@ -321,6 +379,8 @@ async function refresh(): Promise<void> {
     if (hash !== launch_hash) rack_run = null;
     const keep_index =
         !requested?.reading &&
+        !requested?.pilot &&
+        !address.value.pilot &&
         !address.value.reading &&
         !!requested?.project &&
         requested.project === address.value.project &&
@@ -500,11 +560,16 @@ onUnmounted(() => {
 </script>
 
 <template>
-    <main class="project-map" @keydown.esc="back">
+    <main ref="main" class="project-map" @keydown.esc="back">
         <header>
             <h1>PROJECT MAP</h1>
-            <button v-if="can_go_back || trace" @click="back">← Back{{ trace ? ' to result' : '' }}</button>
-            <template v-if="address.reading">Comparison reading</template>
+            <button v-if="assigned" @click="back">← Back to {{ inspection ? 'recap' : 'case' }}</button>
+            <button v-else-if="can_go_back || trace" @click="back">← Back{{ trace ? ' to result' : '' }}</button>
+            <template v-if="address.pilot">
+                <span>Local pilot</span>
+                <button v-if="!assigned" @click="navigate(PICK_PROJECT)">Choose a project</button>
+            </template>
+            <template v-else-if="address.reading">Comparison reading</template>
             <template v-else-if="view">
                 <select ref="picker" aria-label="Project" @keydown.esc.stop :value="address.project ?? ''" @change="choose_project">
                     <option value="">Choose a project</option>
@@ -515,7 +580,7 @@ onUnmounted(() => {
                 <a
                     v-if="address.project"
                     :href="FINDINGS_PAGE + idea_hash(address.project, view.record?.kind === 'idea' ? view.record.id : undefined)"
-                    >IDEAS →</a
+                    >IDEAS · reveals decisions →</a
                 >
                 <button v-if="address.known_at !== null" @click="navigate({ ...address, known_at: null })">
                     As of {{ new Date(address.known_at * 1000).toLocaleString() }} · Show latest
@@ -545,6 +610,7 @@ onUnmounted(() => {
                 <p v-else role="status">
                     {{ view.projects.length ? 'Choose a project to see its indexed runs.' : 'No projects are enabled.' }}
                 </p>
+                <p v-if="!settings && view.projects.length">To avoid seeing answers first, open the local pilot from the settings below.</p>
                 <button v-if="!settings" :disabled="managing" @click="manage({ op: 'enrolled' })">Manage projects</button>
                 <template v-else>
                     <h2>Manage projects</h2>
@@ -561,6 +627,7 @@ onUnmounted(() => {
                     <div v-for="item in settings.projects" :key="item.id" class="setting">
                         <p>{{ item.label }} · {{ item.repository ?? item.id }} · {{ item.enabled ? 'Enabled' : 'Off' }}</p>
                         <p v-if="item.standing">Repository · {{ item.standing.replaceAll('_', ' ') }}</p>
+                        <a v-if="item.enabled" :href="pilot_link(item.id)">Open local pilot</a>
                         <button :disabled="managing" @click="configure(item)">{{ item.enabled ? 'Turn off' : 'Enable' }}</button>
                         <button
                             v-if="item.standing"
@@ -571,6 +638,31 @@ onUnmounted(() => {
                         </button>
                     </div>
                 </template>
+            </section>
+            <section v-else-if="address.pilot" aria-label="Local pilot" class="pilot-view">
+                <div v-show="!assigned" class="pilot-only">
+                    <PilotPanel :key="address.project" standalone :project="address.project" @recap="open_assigned" />
+                </div>
+                <ProjectReturn
+                    v-if="assigned"
+                    v-show="!inspection"
+                    reading
+                    :project="address.project"
+                    @select="inspect_assigned"
+                    @inspect="inspect"
+                    @failed="fail"
+                />
+                <div v-if="inspection" class="map-selection comparison">
+                    <section ref="card" aria-label="Selection" tabindex="-1" :data-shown="inspection.record.id">
+                        <ResultCard
+                            reading
+                            :record="inspection.record"
+                            :page="inspection.page"
+                            :checked="checked"
+                            @inspect="(source, event) => inspect_citation(source, event, inspection?.record)"
+                        />
+                    </section>
+                </div>
             </section>
             <div v-else-if="address.reading" class="map-selection comparison">
                 <section ref="card" aria-label="Selection" tabindex="-1">
@@ -584,7 +676,7 @@ onUnmounted(() => {
                     />
                 </section>
                 <aside>
-                    <p>Other records and links are hidden for this comparison.</p>
+                    <p>The full map reveals other cases and their answers.</p>
                     <button @click="navigate({ project: address.project, ref: address.ref, known_at: null })">Show full map</button>
                 </aside>
             </div>
@@ -620,6 +712,7 @@ onUnmounted(() => {
                                 v-for="(row, index) in view.runs"
                                 :key="row_id(row)"
                                 class="map-run"
+                                :data-shown="row.record?.id"
                                 :tabindex="row_id(row) === focus_id ? 0 : -1"
                                 :aria-current="row_id(row) === address.ref"
                                 @focus="focus_id = row_id(row)"
@@ -640,13 +733,14 @@ onUnmounted(() => {
                         <button :aria-expanded="pilot_open" aria-controls="map-pilot" @click="pilot_open = !pilot_open">
                             {{ pilot_open ? '▾' : '▸' }} LOCAL PILOT · settings and evidence
                         </button>
+                        <a :href="pilot_link(address.project)">Open pilot alone</a>
                         <div id="map-pilot">
                             <PilotPanel v-if="pilot_open" :key="address.project" :project="address.project" :selected="view.record" />
                         </div>
                     </section>
                     <section v-if="address.known_at === null" aria-label="Reading digest">
                         <button ref="digest_button" :aria-expanded="digest_open" aria-controls="map-digest" @click="toggle_digest">
-                            {{ digest_open ? '▾' : '▸' }} READING DIGEST · today
+                            {{ digest_open ? '▾' : '▸' }} READING DIGEST · reveals today’s results
                         </button>
                         <div v-if="digest_open" id="map-digest">
                             <ReadingDigest
@@ -662,7 +756,7 @@ onUnmounted(() => {
                     </section>
                     <section v-if="address.known_at === null" aria-label="Turn cards">
                         <button :aria-expanded="cards_open" aria-controls="map-cards" @click="cards_open = !cards_open">
-                            {{ cards_open ? '▾' : '▸' }} TURN CARDS · search all results
+                            {{ cards_open ? '▾' : '▸' }} TURN CARDS · reveals results
                         </button>
                         <div v-if="cards_open" id="map-cards">
                             <CardList
@@ -687,7 +781,7 @@ onUnmounted(() => {
                         @inspect="inspect_citation"
                     />
                     <div v-else class="map-selection" aria-live="polite">
-                        <section ref="card" aria-label="Selection" tabindex="-1">
+                        <section ref="card" aria-label="Selection" tabindex="-1" :data-shown="view.record?.id">
                             <p v-if="status === 'loading'">Loading selection…</p>
                             <slot v-else name="main" :view="view" :select="select_record">
                                 <button v-if="view.record?.kind === 'result' && view.page" ref="trace_button" @click="trace_result">
@@ -735,6 +829,7 @@ onUnmounted(() => {
                                                 v-for="(item, index) in others"
                                                 :key="item.id"
                                                 class="related"
+                                                :data-shown="item.id"
                                                 :tabindex="focused_record === index ? 0 : -1"
                                                 @focus="focused_record = index"
                                                 @keydown="move($event, index)"
@@ -756,7 +851,7 @@ onUnmounted(() => {
             <SourceDrawer
                 v-if="drawer && address.project"
                 :id="drawer.id"
-                :reading="address.reading"
+                :reading="address.reading || address.pilot"
                 :project="address.project"
                 :cited="drawer.cited"
                 :result="view.record?.kind === 'result' ? view.record.id : undefined"
@@ -778,7 +873,16 @@ onUnmounted(() => {
     max-width: 44rem;
     margin: 1rem auto;
 }
-header a {
+.pilot-view {
+    container-type: inline-size;
+}
+.pilot-only {
+    max-width: 54rem;
+    margin: 1rem auto;
+}
+.project-map a {
+    display: inline-block;
+    padding: 10px 6px;
     color: var(--fui-accent);
 }
 .setting {
