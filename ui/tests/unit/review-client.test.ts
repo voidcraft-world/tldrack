@@ -656,6 +656,18 @@ describe('a report', () => {
         assert.deepEqual([list()[1], r.waiting.length], [false, 0], 'there is none left to owe');
     });
 
+    test('MORE that was pressed before the list was ever read is over when the list turns out to be whole', async () => {
+        const r = await folded();
+        await r.act({ do: 'open' });
+        await r.answer('/reviews/capability', CAN);
+        await r.act({ do: 'more' });
+        assert.equal(r.panel().list.more_loading, true);
+        await r.answer('/reviews', page([clean.review]));
+        const { status, more, more_loading } = r.panel().list;
+        assert.deepEqual({ status, more, more_loading }, { status: 'ready', more: false, more_loading: false });
+        assert.equal(r.waiting.length, 0, 'no page is asked for that is not there');
+    });
+
     test('an older page whose answer comes too late is asked for again', async () => {
         const older: ReviewStatus = { ...clean.review, seq: 1 };
         const newer: ReviewStatus = { ...unsaved.review, seq: 6 };

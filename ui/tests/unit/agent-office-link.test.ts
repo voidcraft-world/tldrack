@@ -592,3 +592,14 @@ test('the office uses the project being displayed even when the only agent edite
     assert.deepEqual(signs('/code/app/src'), [['app', 'app-image']]);
     assert.equal(signs('/elsewhere/app'), undefined);
 });
+
+test('a session with no directory of its own takes the sign of the one saved directory with its project’s name', () => {
+    const app = { label: 'App', path: '/code/app', icon: 'app-image' };
+    const signs = (directories: (typeof app)[]) => office_rack({
+        sessions: [row('one', { repo: 'app' })],
+        launch_directories: { state: { directories, default_path: app.path, bridge_path: app.path } },
+        reachable: true, focused: 'one',
+    }).icons;
+    assert.deepEqual(signs([app]), [['app', 'app-image']]);
+    assert.equal(signs([app, { label: 'Fork', path: '/forks/app', icon: 'fork-image' }]), undefined, 'two have the name, so neither is it');
+});

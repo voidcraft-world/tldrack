@@ -3,7 +3,8 @@ import test from 'node:test';
 import { DECISION_SECRET_HEADER } from '@tldrack/schemas/decision-secret.ts';
 import { MAP_CASE_GROUPS, map_case_evidence_reply_schema, map_cases_reply_schema, map_read_case_request_schema } from '@tldrack/schemas/map-cases.ts';
 import { set_bridge_origin } from '../../src/config/bridge-origin.ts';
-import { cell_label, grid_move, owner_page, read_case_evidence, read_cases, reading_sender, tally_words } from '../../src/project-map/case-client.ts';
+import { LocalAccessBlocked } from '../../src/engine/terminal/local-network-gate.ts';
+import { cell_label, coverage_words, grid_move, is_map_lost, owner_page, read_case_evidence, read_cases, reading_sender, tally_words } from '../../src/project-map/case-client.ts';
 import { MapFailure } from '../../src/project-map/client.ts';
 
 import fixture from '../../../schemas/tests/fixtures/map-cases.json' with { type: 'json' };
@@ -41,6 +42,18 @@ test('a processor result that is near is no evidence, and a source that is off i
     const row = off.cases[3]!;
     assert.equal(cell_label(row, 'supports'), 'Supports: 0 records. The end of a turn is confirmed within a second · busy, 3D on. Unmeasured.');
     assert.match(cell_label(row, 'elsewhere'), /^Does not cover: 1 record\./);
+});
+
+test('what a source covers is said with its reason in words, and alone when it has none', () => {
+    assert.equal(coverage_words({ state: 'covered', reason: null }), 'covered');
+    assert.equal(coverage_words({ state: 'partial', reason: 'older_unread' }), 'partial · older unread');
+});
+
+test('only a failure of the map itself takes the whole map away', () => {
+    for (const lost of ['off', 'unknown_project', 'not_operator'] as const) assert.equal(is_map_lost(new MapFailure(lost)), true, lost);
+    assert.equal(is_map_lost(new LocalAccessBlocked('denied')), true);
+    for (const kept of ['stale_rev', 'invalid', 'fault'] as const) assert.equal(is_map_lost(new MapFailure(kept)), false, kept);
+    assert.equal(is_map_lost(new TypeError('Failed to fetch')), false);
 });
 
 test('the keys stay inside the table and leave every other key alone', () => {
