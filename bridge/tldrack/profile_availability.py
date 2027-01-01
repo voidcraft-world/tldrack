@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Container
 from pathlib import Path
 from threading import RLock
 
@@ -26,6 +27,15 @@ SETTING_COST = "Resumed, new sessions and AUTO use this account's plan again."
 
 
 POSITION_DOES = "Places this profile in the saved display order. Paused profiles are numbered after active ones. Auto and the default stay the same."
+
+
+def chosen_profile(body: object, known: Container[str], refusal: str) -> tuple[dict, str]:
+    """A saved setting's request and the profile it names, which is one of `known`."""
+    data = typed(body, dict, {})
+    profile_id = data.get("profile")
+    if not isinstance(profile_id, str) or profile_id not in known:
+        raise ValueError(refusal)
+    return data, profile_id
 
 
 class ProfileAvailability:
@@ -62,10 +72,7 @@ class ProfileAvailability:
             return {"paused": sorted(self._paused), "order": self._order.copy(), "error": self.error}
 
     def save(self, body: object) -> dict:
-        data = typed(body, dict, {})
-        profile_id = data.get("profile")
-        if not isinstance(profile_id, str) or profile_id not in self.ids:
-            raise ValueError("Choose a known profile")
+        data, profile_id = chosen_profile(body, self.ids, "Choose a known profile")
         with self._lock:
             updated, order = self._paused.copy(), self._order.copy()
             if "position" in data:
