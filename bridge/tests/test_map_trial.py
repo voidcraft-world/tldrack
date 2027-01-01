@@ -17,10 +17,12 @@ from test_map_store import OPERATOR, SESSION, edge, idea, pin, read, refusal, re
 from tldrack.lead.runs import LeadRuns
 from tldrack.project_map import trial, wire
 from tldrack.project_map.access import Caller
+from tldrack.project_map.cards import Work, save_card
 from tldrack.project_map.ops import MapCall
 from tldrack.project_map.run_sources import record_id
 from tldrack.project_map.store import MapStore
 from tldrack.rack_db import RackDb
+from tldrack.turn_witness import RunningTurn
 
 OTHER = WORKER.replace("2", "3")
 YEAR = 86400 * 365
@@ -148,6 +150,58 @@ def test_an_idea_of_the_operator_is_a_choice_and_an_ordinary_turn_can_be_the_qui
     (row,) = counted(answer)
     assert row["choice"] == "deferred" and lacks(answer) == {"decisions": (1, 3)}
     assert [ref for ref, _ in answer["inventory"]["quiet"]] == [tidy["id"]]
+
+
+def test_a_worker_s_card_on_its_step_is_the_look_before_the_question(world):
+    """A question is opened while its step is at work, before any result of the step is there. The card of an earlier turn is."""
+    world.step("S1", "Build it")
+    actor = {"kind": "session", "lineage": WORKER, "name": "wt-demo"}
+    asked = {
+        "press": "card-0000000001",
+        "title": "Two folds hold",
+        "outcome": "It held.",
+        "how": "Folded ten.",
+        "weakest": "Paper only.",
+    }
+    blank = {"next": None, "scope": None, "evidence": [], "pr": None}
+    work = Work(world.runs.run(world.run_id), world.runs.step(world.run_id, "S1"))
+    turn = RunningTurn(WORKER, "msg_1")
+    card = save_card(world.map.store, world.project, actor=actor, turn=turn, work=work, asked={**asked, **blank}).item
+    world.ask("Which way?", "S1", answer="Left")
+    assert world.begin()["inventory"]["decisions"][0]["missing"] == ["outcome"]
+    world.close("S1", MERGED)
+    (row,) = counted(world.look())
+    assert [ref for ref, _ in row["investigations"]] == [card["id"]]
+    assert [ref for ref, _ in row["outcomes"]] == [record_id("result", world.project, world.run_id, "S1")]
+
+
+def test_the_report_of_a_step_that_came_before_is_a_look_and_its_merge_is_none(world):
+    def reported(step):
+        return record_id("result", world.project, world.run_id, step)
+
+    world.report("S1", "Found 1.")
+    world.merged("S2", 2, after=["S1"])
+    world.step("S3", after=["S2"])
+    world.ask("After two steps?", "S3", answer="Left")
+    world.close("S3", {**MERGED, "head": "3" * 40}, claim="3" * 40)
+    world.merged("S4", 4)
+    world.merged("S5", 5, after=["S4"])
+    world.ask("After a change?", "S5", answer="Left")
+    world.step("S6", "Look", "report")
+    world.step("S7", after=["S6"])
+    world.ask("Answered before the report?", "S7", answer="Left")
+    world.clock.now += 60
+    world.runs.save_report(world.run_id, "S6", "Found 6.", world.folder)
+    world.close("S6", claim=None, delivered="report")
+    world.close("S7", {**MERGED, "url": PR.replace("/7", "/70"), "head": "7" * 40}, claim="7" * 40)
+    answer = world.begin()
+    (row,) = counted(answer)
+    assert [ref for ref, _ in row["investigations"]] == [reported("S1")]
+    assert [ref for ref, _ in row["outcomes"]] == [reported("S3")], "what an earlier step proved is no outcome of this one"
+    assert [each["missing"] for each in answer["inventory"]["decisions"] if not each["counts"]] == [["investigation"]] * 2
+    assert {ref for ref, _ in answer["inventory"]["quiet"]} == {reported("S2"), reported("S4")}, (
+        "a question came after each report"
+    )
 
 
 # ── What is no batch ──────────────────────────────────────────────────────────────────────────────────────────────

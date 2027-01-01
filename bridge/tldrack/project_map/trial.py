@@ -8,14 +8,20 @@ A DECISION COUNTS with three things on record, all of them reached from the deci
 
 - a choice that was the operator's to make: a question of the inbox, or an idea. One still waiting counts, for it is what the operator
   comes back to. One that was withdrawn or dismissed was never chosen. Nobody reads an answer to tell where it leads;
-- an investigation before it: a report, or the card of a turn. Of a choice still waiting, each one that is there came before;
+- an investigation before it: a report, or the card of a turn. Of a choice still waiting, each one that is there came before. The report of
+  a step that the decision's own step came `after` is one too, over any number of steps: a question is opened while its step is at work, so
+  the report of that same step never comes before it. A merge of such a step is none, for a change is no investigation;
 - an outcome that can be checked: a saved report whose bytes are the recorded ones, or a verified merge.
 
 ONE OUTCOME SPEAKS FOR ONE DECISION. The newest decision that is whole takes every outcome it reaches, so nine reports on one question are one
 case. The same bytes, the same pull request, and a result that replaces another are one outcome, whoever said it. A question in the
 same words as another, or that replaces it, is the same decision. That can only count too few. An investigation may serve several.
 
-A QUIET CASE is finished work that asks nothing: no question, no idea and no card's next step is on its line. A view that recommends
+WORK FROM BEFORE THE MAP WAS ON has no cards, so most of its decisions lack an investigation. A batch comes from work that was done with
+the map on, where a worker's card is on its step before the question is.
+
+A QUIET CASE is finished work that asks nothing: no question, no idea and no card's next step is on its line, and no question came after
+its report. A view that recommends
 something there shows no restraint.
 
 NO CLOCK. Nothing here asks the time or counts days. Two stamps of the record are compared, to tell what came before what, and that is
@@ -50,6 +56,7 @@ from tldrack.findings import compact_json
 from tldrack.project_map.catch_up import Batch, refresh
 from tldrack.project_map.ops import MapCall
 from tldrack.project_map.store import MapRefused, MapStore, writing
+from tldrack.project_map.wire import source_id
 
 Row = dict[str, Any]
 
@@ -220,6 +227,7 @@ class _Record:
         self.names = {ref: {each for each in named if not self._is_shared(each)} for ref, named in self.names.items()}
         self.same = _Same()
         self._find_the_same()
+        self.after = _steps_after(batch)
 
     def _cited(self, record: Row) -> set[str]:
         return {record["id"], *record["evidence"], *([record["origin"]] if record.get("origin") else [])}
@@ -260,6 +268,22 @@ class _Record:
         named = self.names[question["id"]]
         return [result for result in self.results if named & self.names[result["id"]]]
 
+    def _earlier_reports(self, question: Row) -> list[Row]:
+        """The reports of the steps that the question's own steps came after, over any number of steps."""
+        own = self.names[question["id"]] & self.after.keys()
+        earlier, todo = set[str](), [step for each in own for step in self.after[each]]
+        while todo:
+            step = todo.pop()
+            if step not in earlier:
+                earlier.add(step)
+                todo.extend(self.after.get(step, ()))
+        # What a step proved is the first thing that its result rests on (`run_sources.py`).
+        return [
+            result
+            for result in self.results
+            if [self._source_kind(ref) for ref in result["evidence"][:1]] == ["report"] and self.names[result["id"]] & earlier
+        ]
+
     def _is_investigation(self, result: Row) -> bool:
         return result.get("card") is not None or any(self._source_kind(ref) == "report" for ref in result["evidence"])
 
@@ -289,7 +313,9 @@ class _Record:
         for question in self.questions:
             choice = _CHOICES.get(question["state"])
             reached = self._reached(question)
-            before = [each for each in reached if self._is_investigation(each) and _came_before(each, question, choice)]
+            looks = {each["id"]: each for each in reached if self._is_investigation(each)}
+            looks.update({each["id"]: each for each in self._earlier_reports(question)})
+            before = [each for each in looks.values() if _came_before(each, question, choice)]
             checked = [each for each in reached if each["proof"]["kind"] != "claim"]
             own = [each for each in checked if self.same.of(each["id"]) not in taken]
             same_as = counted.get(self.same.of(question["id"]))
@@ -317,9 +343,10 @@ class _Record:
         return rows, taken
 
     def _asking(self) -> set[str]:
-        """All that a question names, or a card that says what to decide next."""
+        """All that a question names or came after, or that a card names which says what to decide next."""
         cards = (each for each in self.results if (each.get("card") or {}).get("next") is not None)
-        return {ref for each in (*self.questions, *cards) for ref in self.names[each["id"]]}
+        named = {ref for each in (*self.questions, *cards) for ref in self.names[each["id"]]}
+        return named | {report["id"] for each in self.questions for report in self._earlier_reports(each)}
 
     def _quiet(self, taken: set[str]) -> list[list[Any]]:
         asking, seen, quiet = self._asking(), set(taken), []
@@ -364,6 +391,22 @@ class _Record:
                 what = "contradicted" if edge["relation"] == "contradicts" else "replaced"
                 found.append({"id": edge["to_id"], "what": what, "rev": edge["rev"]})
         return found
+
+
+def _steps_after(batch: Batch) -> dict[str, list[str]]:
+    """Each step of the project's runs with those that its lead said it comes after, by the ids that the map gives them."""
+    runs = {run: {"kind": "step", "run": run} for run in batch.runs.values()}
+    with batch.call.rack.runs.db.read() as conn:
+        rows = conn.execute(
+            "SELECT run_id, step_id, after FROM lead_steps WHERE run_id IN (SELECT value FROM json_each(?))",
+            (compact_json(list(runs)),),
+        ).fetchall()
+    return {
+        source_id(batch.project, {**runs[row["run_id"]], "step": row["step_id"]}): [
+            source_id(batch.project, {**runs[row["run_id"]], "step": step}) for step in json.loads(row["after"] or "[]")
+        ]
+        for row in rows
+    }
 
 
 def _when(record: Row) -> tuple[int, int, str]:

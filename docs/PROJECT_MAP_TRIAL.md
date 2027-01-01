@@ -11,12 +11,14 @@ A **decision** counts when the record has all three of these, each reached from 
 | It needs | What is accepted | What is not |
 |---|---|---|
 | A real choice | A question in the operator's inbox, answered or still waiting. An idea that waits, or that the operator parked, declined or settled | A question that was withdrawn or dismissed. A next step that only a card mentions |
-| An investigation before it | A report, or the card of a turn. It was there before the choice, or the choice still waits | A change. A report that came after the answer |
+| An investigation before it | A report, or the card of a turn. The report of an earlier step that the decision's step was set to come after, directly or over other steps. It was there before the choice, or the choice still waits | A change, also one of an earlier step. A report that came after the answer |
 | An outcome that can be checked | A saved report whose bytes are the recorded ones, or a verified merge | A close with no verified merge. What a session says of its own work |
 
 One report can be both the investigation and the outcome.
 
-A **quiet case** is finished work that asks nothing: no question, no idea and no card's next step is on it. It is a verified result, or the settled card of an ordinary turn that nobody flagged. A view that urges something there fails the case.
+**Work from before the map was switched on** has no cards. A question is opened while its step is still at work, so the step's own report comes too late to be the investigation, and most of those decisions will lack one. Expect a batch from work done with the map on, where a worker's card is on its step before the question is.
+
+A **quiet case** is finished work that asks nothing: no question, no idea and no card's next step is on it, and no question came after its report. It is a verified result, or the settled card of an ordinary turn that nobody flagged. A view that urges something there fails the case.
 
 A **batch** is the first inventory with at least:
 
@@ -69,7 +71,7 @@ An inventory holds ids, revisions and numbers. It has no title, answer or name. 
 | A decision lacks | That means |
 |---|---|
 | `choice` | It was withdrawn or dismissed |
-| `investigation` | No report or card was there before the answer |
+| `investigation` | No report or card was there before the answer, on its step or on one that it came after |
 | `outcome` | Nothing it led to can be checked |
 | `own_outcome` | What can be checked already speaks for a newer decision |
 
