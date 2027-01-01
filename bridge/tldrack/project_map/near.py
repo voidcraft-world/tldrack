@@ -24,7 +24,7 @@ from types import MappingProxyType
 from typing import Any, NamedTuple, TypedDict
 
 from tldrack.findings import compact_json
-from tldrack.lessons.evidence import kept_bytes
+from tldrack.lessons.evidence import kept_bytes, spaced
 from tldrack.project_map import questions, wire
 from tldrack.project_map.ops import MapCall
 from tldrack.project_map.return_point import OF_A_RUN
@@ -65,7 +65,7 @@ class NearRow(TypedDict):
 
 
 def _clip(text: str, size: int) -> str:
-    line = " ".join("".join(c if c.isprintable() else " " for c in cleaned(text)).split())
+    line = " ".join(spaced(cleaned(text)).split())
     raw = line.encode()
     return line if len(raw) <= size else raw[: size - 3].decode(errors="ignore").rstrip() + "…"
 

@@ -9,7 +9,7 @@ of a project, that project open. `wire_ops` makes the table of ops that `wire.py
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -30,6 +30,11 @@ from tldrack.review_store import ReviewStore
 #: Neither says that there is a lesson that the reader does not know of, and neither names one.
 REPEATS = "this repeats a lesson that your step was given: write what you found in your own words, and leave its id out"
 UNCHECKED = "what this says could not be checked right now, so nothing was kept: trying again is fine"
+#: The fields of a card and of an idea in the order that a reader comes to them (`ResultCard.vue`, `near.py`). Any other comes after.
+_READING_ORDER = (
+    *("title", "outcome", "how", "weakest", "next", "decision", "changes", "unless"),
+    *("detail", "test", "owner", "revisit", "scope", "paths", "conditions", "revision", "pr"),
+)
 OFF = "the project map is off: the operator switches on Project map on the rack's Settings page"
 
 
@@ -70,8 +75,21 @@ class MapRack:
 def check_own_words(rack: MapRack, actor: Mapping[str, str], said: Mapping[str, Any]) -> None:
     """Refuse what a session wants kept when it repeats a lesson of its own step: owned by `lessons/own_words.py`, see the note there.
     It comes before anything is read or kept for the write. The operator's own writes are not asked about."""
-    if repeats_a_lesson(rack.runs.db.read, actor["name"], actor["lineage"], said):
+    if repeats_a_lesson(rack.runs.db.read, actor["name"], actor["lineage"], _texts(said)):
         raise MapRefused("invalid", REPEATS)
+
+
+def _texts(said: object) -> Iterator[str]:
+    """Every text in a request, as it is read and not as it was sent."""
+    if isinstance(said, str):
+        yield said
+    elif isinstance(said, list):
+        for each in said:
+            yield from _texts(each)
+    elif isinstance(said, Mapping):
+        last = len(_READING_ORDER)
+        for name in sorted(said, key=lambda name: _READING_ORDER.index(name) if name in _READING_ORDER else last):
+            yield from _texts(said[name])
 
 
 @dataclass(frozen=True)

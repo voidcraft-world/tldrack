@@ -18,6 +18,7 @@ from tldrack.lessons.store import LessonStore
 from tldrack.project_map import assignment, trial, wire
 from tldrack.project_map.access import Caller
 from tldrack.project_map.assignment import MapAssignment
+from tldrack.project_map.cards import MAP_CARD_ROUTE
 from tldrack.project_map.ops import REPEATS, UNCHECKED, MapCall
 
 CUE, LESSON = "a step folds gull-feather hulls", "Gull-feather hulls need wax along the grain before the second fold."
@@ -105,7 +106,6 @@ REPEATED = {
     "word for word": {"outcome": f"When {CUE}: {LESSON}"},
     "the lesson alone": {"outcome": LESSON},
     "six words of it": {"weakest": "We saw that hulls need wax along the grain."},
-    "six words of its cue and it": {"weakest": "It was a step that folds gull-feather hulls. Gull-feather hulls do it."},
     "in the title": {"title": LESSON},
     "only under how": {"how": LESSON},
     "over lines": {"outcome": LESSON.replace(" ", "\n")},
@@ -114,6 +114,11 @@ REPEATED = {
     "what is to be decided": {"next": {"decision": LESSON, "changes": None, "unless": None}},
     "what it would change": {"next": {"decision": "Wax?", "changes": LESSON, "unless": None}},
     "what makes it unnecessary": {"next": {"decision": "Wax?", "changes": None, "unless": LESSON}},
+    "with a zero-width space for each space": {"outcome": LESSON.replace(" ", "\u200b")},
+    "with soft hyphens in its words": {"outcome": LESSON.replace("a", "\u00ada")},
+    "over two parts of what is next, sent in another order": {
+        "next": {"unless": "along the grain", "changes": "hulls need wax", "decision": "Gull-feather"}
+    },
     "a condition": {"scope": {**COLD, "conditions": LESSON}},
     "a path": {"scope": {**COLD, "paths": ["src/fold.py", "docs/gull-feather-hulls-need-wax-along.md"]}},
     "a link": {"pr": "https://example.com/gull-feather-hulls-need-wax-along"},
@@ -140,6 +145,29 @@ def test_a_card_that_names_the_lesson_is_refused_and_the_answer_does_not(told, c
 def test_an_ordinary_card_on_the_same_file_is_kept(told):
     told.send(HONEST)
     assert told.kept() == 1
+
+
+def test_a_lesson_cut_over_fields_is_found_in_whatever_order_they_are_sent(told):
+    pieces = ("Gull-feather hulls need", "wax along the grain", "before the second fold.")  # none is a quote by itself
+    card = {**HONEST, **dict(zip(("title", "outcome", "how"), pieces, strict=True)), "press": "card-0000000000000001"}
+    parts = dict(zip(("title", "detail", "test"), pieces, strict=True))
+    for route, sent in ((MAP_CARD_ROUTE, card), ("/map", idea(told, **parts))):
+        for names in (list(sent), list(reversed(sent)), sorted(sent)):
+            told.runs_command(**told.prompt)
+            reply, raw = told.rack.call("POST", route, {name: sent[name] for name in names}, pane=PANE_OF[ONE])
+            assert (reply.status, json.loads(raw)["error"]) == (400, REPEATS), names
+    assert told.kept() == 0
+
+
+def test_a_card_that_says_what_the_cue_says_is_kept(rack):  # noqa: F811
+    """A cue often describes the task itself, and only a worker that was given the lesson would be refused for it."""
+    lesson_of(rack, cue="a step adds a new route to the bridge", lesson="Name the guard in the test.")
+    spawn(rack, "S1", ONE)
+    assert "adds a new route to the bridge" in brief_of(rack, ONE)
+    rack.turn()
+    rack.send({**HONEST, "title": "This step adds a new route to the bridge", "outcome": "Name and path are in the table."})
+    rack.ask_map(idea(rack, title="When a step adds a new route to the bridge, who tests it?"), session=ONE)
+    assert rack.kept() == 1
 
 
 def test_a_later_correction_of_a_card_is_checked_too(told, capsys):
@@ -255,9 +283,13 @@ def test_nothing_of_a_refused_card_reaches_the_next_worker_or_anyone_else(told, 
 
 
 def repeats(lesson, said, cue="a hull is folded"):
-    runs = own_words._telling({"id": "L-0a1b2c3d", "cue": cue, "lesson": lesson})
-    text = own_words._line(own_words._words(said))
-    return any(own_words._line(run) in text for run in runs)
+    return own_words._repeats({"id": "L-0a1b2c3d", "cue": cue, "lesson": lesson}, said)
+
+
+def test_the_cue_does_not_count_alone_or_with_the_lesson():
+    lesson = "one two three four five six seven"
+    assert not repeats(lesson, "a new boat is folded in a yard", cue="a new boat is folded in a yard")
+    assert not repeats(lesson, "in a yard: one two three", cue="a new boat is folded in a yard")
 
 
 def test_five_words_are_no_quote_and_six_are():
@@ -281,6 +313,7 @@ def test_a_path_or_a_name_in_a_lesson_is_one_word():
 
 def test_what_no_page_draws_hides_nothing():
     assert repeats("Wax the hull along its whole grain.", "Wa\u00adx the hu\u200bll along its whole grain.")
+    assert repeats("Wax the hull along its whole grain.", "Wax\u200bthe\u200bhu\ufe0fll\u2060along its whole grain.")
     assert repeats("Wax the hull along its whole grain.", "Ｗａｘ the hull along its whole grain")
 
 

@@ -4,9 +4,14 @@ A card or an idea of the project map goes to other workers, and to the lead. One
 back from it, and the comparison of `assign.py` is worth less. A brief asks its worker not to quote one. This is the check of that, asked
 before such a write is kept.
 
-WHAT COUNTS. The lesson's id, or RUN words in a row of it as the brief shows it: its cue, then the lesson. A lesson that is shorter counts
-as a whole. Its cue alone never does then: a cue of two words is in many honest cards. Case, punctuation and line breaks say nothing, and
-everything that the write says is read as one text, so a lesson that is cut over two fields is found too.
+WHAT COUNTS. The lesson's id, or RUN words in a row of the lesson. One that is shorter counts as a whole. Case, punctuation and line breaks
+say nothing. All fields are read as one text, in the order that the caller gives them, so a lesson that is cut over two is found too.
+
+THE CUE NEVER COUNTS, alone or together with the lesson. It says when the lesson holds, so it often describes the task itself, and an
+honest card does too. Only a worker that was given a lesson would be refused for it, and that would tilt the comparison.
+
+A CHARACTER THAT IS NOT PRINTED is read in two ways: as nothing, as the brief shows a lesson (`seen_text`), and as a space, as the map
+draws a line in the next brief (`spaced`). Read in one way only, it could stand where the other puts the words back together.
 
 A NAME IN A LESSON IS ONE WORD: a path, a link, `a_name_like_this`. A card about the same file names that file, and repeats nothing.
 
@@ -25,11 +30,11 @@ from __future__ import annotations
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager
-from typing import Any
 
 from tldrack.lead.brief import seen_text
+from tldrack.lessons.evidence import spaced
 from tldrack.lessons.store import LessonStore
 from tldrack.lessons.wire import Known
 
@@ -46,28 +51,28 @@ class CannotTell(Exception):
 
 
 def repeats_a_lesson(
-    read: Callable[[], AbstractContextManager[sqlite3.Connection]], session: str, lineage: str, said: Mapping[str, Any]
+    read: Callable[[], AbstractContextManager[sqlite3.Connection]], session: str, lineage: str, said: Iterable[str]
 ) -> bool:
-    """Whether `said`, a request of this session, repeats a lesson that its step was given. `read` opens rack.sqlite."""
+    """Whether `said`, the texts of this session in the order they are read, repeats a lesson that its step was given. `read` opens
+    rack.sqlite."""
     try:
         with read() as conn:
             given = LessonStore.given_to(conn, session, lineage)
         if not given:
             return False
-        text = _line(_words(" ".join(_texts(said))))
-        return any(_line(run) in text for lesson in given for run in _telling(lesson))
+        text = " ".join(said)
+        return any(_repeats(lesson, text) for lesson in given)
     except Exception:  # noqa: BLE001 — whatever went wrong, the text was not checked (module note)
         raise CannotTell from None
 
 
-def _telling(lesson: Known) -> Iterator[list[str]]:
-    """Every row of words that gives `lesson` away."""
-    yield _words(lesson["id"])[-1:]  # without the L: whatever stands between the two
-    yield from _runs(f"{lesson['cue']} {lesson['lesson']}")
-    yield from _runs(lesson["lesson"])  # the whole of a short one
+def _repeats(lesson: Known, text: str) -> bool:
+    told = [_words(lesson["id"])[-1:], *_runs(lesson["lesson"])]  # the id without its L: whatever stands between the two
+    return any(_line(run) in way for way in (_line(_words(text)), _line(_words(spaced(text)))) for run in told)
 
 
 def _runs(text: str) -> Iterator[list[str]]:
+    """Every row of words that counts, or the whole of a short text."""
     units = [unit for part in seen_text(text).split() for unit in _units(part)]
     for start in range(max(1, len(units) - RUN + 1)):
         if run := [word for unit in units[start : start + RUN] for word in unit]:
@@ -88,15 +93,3 @@ def _words(text: str) -> list[str]:
 def _line(words: Iterable[str]) -> str:
     """Words as one text in which only whole ones are found."""
     return f" {' '.join(words)} "
-
-
-def _texts(value: object) -> Iterator[str]:
-    """Every text in a request, in its order."""
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, Mapping):
-        for each in value.values():
-            yield from _texts(each)
-    elif isinstance(value, list):
-        for each in value:
-            yield from _texts(each)
