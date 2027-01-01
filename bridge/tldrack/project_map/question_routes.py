@@ -28,12 +28,14 @@ from tldrack.project_map.questions import (
     MAP_LEADS_TO,
     MAP_LEFT_OUT,
     MAP_NEWER_BY,
+    MAP_NEWER_MAX,
     MAP_QUESTION_KINDS,
     MAP_QUESTION_ORDER,
     MAP_QUESTIONS_MAX,
     Focus,
     Found,
     named_by,
+    newer_of,
     next_questions,
     rests_on,
 )
@@ -83,10 +85,14 @@ class Order(TypedDict):
     ahead_by: str | None
 
 
-class Newer(TypedDict):
+class NewerResult(TypedDict):
     ref: str
     by: str
+
+
+class Newer(TypedDict):
     count: int
+    results: list[NewerResult]
 
 
 class Question(TypedDict):
@@ -231,11 +237,17 @@ def _question(at: str, value: object) -> Question:
         raise wire.MapInvalid(f"{at}.order.cost", "is stated when somebody wrote the check down")
     if "newer" in said:
         newer = wire._fields(f"{at}.newer", said["newer"], Newer)
-        wire._record_id(f"{at}.newer.ref", newer["ref"], "result")
-        wire._one_of(f"{at}.newer.by", newer["by"], MAP_NEWER_BY)
         wire._rev(f"{at}.newer.count", newer["count"])
-        if newer["ref"] in rests_on(said):
-            raise wire.MapInvalid(f"{at}.newer.ref", "is a result that the question does not rest on")
+        results = wire._items(f"{at}.newer.results", newer["results"], most=MAP_NEWER_MAX)
+        for place, item in results:
+            result = wire._fields(place, item, NewerResult)
+            wire._record_id(f"{place}.ref", result["ref"], "result")
+            wire._one_of(f"{place}.by", result["by"], MAP_NEWER_BY)
+        wire._distinct(f"{at}.newer.results", newer_of(said))
+        if min(newer["count"], MAP_NEWER_MAX) != len(results):
+            raise wire.MapInvalid(f"{at}.newer.count", "is of all of them, and only past the bound are some not named")
+        if set(newer_of(said)) & set(rests_on(said)):
+            raise wire.MapInvalid(f"{at}.newer.results", "are results that the question does not rest on")
     return cast(Question, said)
 
 
@@ -302,11 +314,11 @@ def _focus(call: MapCall, view: MapView) -> Focus | None:
 
 
 def _runs_behind(call: MapCall, found: Found, runs: Mapping[str, IndexedRun]) -> Iterable[IndexedRun]:
-    """The runs that hold a source which a chosen question names, or which the newer result of one cites."""
+    """The runs that hold a source which a chosen question names, or which a newer result that one names cites."""
     by_id = {run.id: run for run in runs.values()}
     behind: dict[str, IndexedRun] = {}
     named = [ref for question in found.shown for ref in named_by(question)]
-    named += [ref for question in found.shown if "newer" in question for ref in found.items[question["newer"]["ref"]]["evidence"]]
+    named += [ref for question in found.shown for newer in newer_of(question) for ref in found.items[newer]["evidence"]]
     for ref in dict.fromkeys(named):
         locator = found.items[ref].get("locator", {})
         if locator.get("kind") not in OF_A_RUN:

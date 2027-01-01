@@ -85,6 +85,7 @@ test('return to the evidence without moving the review cutoff or starting work',
     const refresh = recap.getByText('Refresh recap');
     await refresh.press('Enter');
     const checks = recap.locator('.check');
+    const first_control = recap.locator('.newer button, .check').first();
     await checks.first().waitFor();
     const review = recap.getByRole('button', { name: /Start from here · r/ });
     const cutoff = Number((await review.innerText()).split('· r')[1]);
@@ -98,7 +99,7 @@ test('return to the evidence without moving the review cutoff or starting work',
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         }
     }
-    assert.equal(await checks.first().evaluate((node) => node === document.activeElement), true);
+    assert.equal(await first_control.evaluate((node) => node === document.activeElement), true);
     await page.keyboard.press('Enter');
     const card = page.getByRole('region', { name: 'Selection', exact: true });
     await card.getByText('Fresh water only.').waitFor();
@@ -106,7 +107,7 @@ test('return to the evidence without moving the review cutoff or starting work',
     await page.keyboard.press('Escape');
     const inspected = recap.getByRole('button', { name: /As inspected/ });
     await inspected.waitFor();
-    assert.equal(await checks.first().evaluate((node) => node === document.activeElement), true);
+    assert.equal(await first_control.evaluate((node) => node === document.activeElement), true);
     const rev = Number((await inspected.innerText()).match(/r(\d+)/)![1]);
     await inspected.tap();
     await card.getByText(/at that time/).waitFor();
@@ -140,7 +141,7 @@ test('return to the evidence without moving the review cutoff or starting work',
     await recap.getByText(/Wax/).first().waitFor();
     await inspected.waitFor();
     const newer = recap.locator('article').first().locator('.newer');
-    assert.match(await newer.innerText(), /same session\s+Wax floated\.\s+Inspect newer · claim · Wax/);
+    assert.match(await newer.innerText(), /same session[^]*Wax\s+Wax floated\./);
     const in_sight = (node: Element) =>
         [...node.children].every((child) => {
             const { left, top, height } = child.getBoundingClientRect();
