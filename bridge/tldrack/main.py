@@ -3592,6 +3592,7 @@ def build_status_handler(
                 tell=lambda session, lineage: typist.queue(session, lineage, FIRST_BRIEF_KIND, FIX_FIRST_LINE),
                 untell=lambda session: typist.drop_pending(session, "superseded", typed_too=True),
                 close=lambda session, still: kill_session_now(session, "CLOSE SESSIONS of fix jobs", still),
+                pulls=landed_fixes.answers,
                 on=lambda: switches.on(SHARED_MEMORY),
                 changed=notify_snapshot,
                 log=lambda message: click.echo(message, err=True),

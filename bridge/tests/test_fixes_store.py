@@ -19,7 +19,7 @@ from test_findings import agent, report
 from test_shared_memory import Clock, HeldDb
 
 from tldrack import findings, rack_db
-from tldrack.findings import FINDING_CLAIMS_MAX, FindingFixClaim, FindingRefused, FindingStore
+from tldrack.findings import FINDING_CLAIMS_MAX, FindingDecision, FindingFixClaim, FindingRefused, FindingStore
 from tldrack.fixes import wire
 from tldrack.fixes.engine import FixEngine, Rack, wire_job
 from tldrack.fixes.finishes import FixFinishes
@@ -153,6 +153,7 @@ class Replay:
             tell=lambda *_line: None,
             untell=lambda _session: None,
             close=close,
+            pulls=lambda _links: {},
         )
         return FixEngine(self.store, rack).close_sessions(ids)
 
@@ -299,6 +300,52 @@ def test_a_pull_request_is_written_the_one_way(link):
 
 
 # ── One press, one job ───────────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_why_a_job_is_held_is_one_word_wherever_the_file_keeps_it(path):
+    store = store_at(path)
+    (job,) = queued(store, path)
+    for why in (*wire.FIX_HELD, None, *reversed(wire.FIX_HELD), None):
+        assert store.hold({job: why}) and not store.hold({job: why})  # written only when it is another
+        assert store.jobs([job])[job]["held"] == why and "held_for" not in store.jobs([job])[job]
+
+
+@pytest.mark.parametrize("why", ["no_account", "pull_open"])
+def test_a_job_that_is_held_can_be_claimed_given_back_and_stopped(path, why):
+    store = store_at(path)
+    (job,) = queued(store, path)
+    store.hold({job: why})
+    claimed = store.claim(job)
+    assert claimed is not None and store.jobs([job])[job]["held"] is None
+    store.lost(claimed.lineage, why)
+    assert (store.jobs([job])[job]["state"], store.jobs([job])[job]["held"]) == ("queued", why)
+    assert store.stop(job)["held"] is None
+
+
+@pytest.mark.parametrize("decision, starts", [("dismiss", False), ("resolve", False), ("defer", True)])
+def test_a_claim_gives_no_session_to_a_problem_that_was_decided_meanwhile(path, decision, starts):
+    store = store_at(path)
+    first, second = queued(store, path, 2)
+    subject = store.jobs([first])[first]["subject"]
+    FindingStore(RackDb(path)).decide_problem(FindingDecision(decision, subject, 1, reason="It is on purpose"))
+    assert store.outlook(store.queue().queued).over == ([] if starts else [first])
+    claimed = store.claim()
+    assert claimed is not None and claimed.job == (first if starts else second)
+    assert store.jobs([first])[first]["state"] == ("starting" if starts else "stopped")
+    assert [move[0] for move in moves(path, first)] == ["start", "claim" if starts else "stop"]
+    assert store.claim(first) is None
+
+
+def test_only_what_is_queued_and_over_is_let_go(path):
+    store = store_at(path)
+    jobs = queued(store, path, 3)
+    store.claim(jobs[0])
+    for job in jobs[:2]:
+        subject = store.jobs([job])[job]["subject"]
+        FindingStore(RackDb(path)).decide_problem(FindingDecision("dismiss", subject, 1, reason="It is on purpose"))
+    assert store.let_go(jobs) == 1 and store.let_go(jobs) == 0
+    assert [store.jobs([job])[job]["state"] for job in jobs] == ["starting", "stopped", "queued"]
+    assert store.outlook([]) == ([], {})
 
 
 def test_an_id_that_is_taken_is_not_given_again(path):

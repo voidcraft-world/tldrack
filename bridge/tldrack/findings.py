@@ -308,6 +308,7 @@ class FindingProducer:
     run_step: str | None = None
     turn: str | None = None
     revision: str | None = None
+    pull: str | None = None
 
     def __post_init__(self) -> None:
         def stamped(holds: bool, message: str) -> None:
@@ -321,17 +322,21 @@ class FindingProducer:
         stamped(self.run_id is not None or self.run_step is None, "a step belongs to a run")
         stamped(self.turn is None or _matches(FINDING_STAMP_RE, self.turn), "a turn is a plain id")
         stamped(self.revision is None or _matches(FINDING_REVISION_RE, self.revision), "a revision is a commit or a digest")
+        stamped(self.pull is None or is_link(self.pull), "a pull request is an https link")
         if self.observer.kind == "agent":
             stamped(self.observer.id == self.source_lineage, "an agent reports from its own session")
+            stamped(self.pull is None, "only an audit reads a pull request")
         else:
             stamped(self.revision is not None, "an audit names the revision it read")
 
     def place(self) -> dict[str, Any]:
+        """The wire's `place_fields`. `pull` is there only when an audit read one, as on every row from before it was kept."""
         return {
             "source": {"lineage": self.source_lineage, "label": self.source_label},
             "run": {"id": self.run_id, "step": self.run_step} if self.run_id is not None else None,
             "turn": self.turn,
             "revision": self.revision,
+            **({"pull": self.pull} if self.pull is not None else {}),
         }
 
 
@@ -959,6 +964,20 @@ class FindingProblems:
             (head, ids, ids, len(_CLAIM), _CLAIM),
         )
         return (FindingSighting(row["id"], row["at"], json.loads(row["said"])) for row in rows)
+
+    def pulls(self, finding_id: str) -> tuple[str, ...]:
+        """The pull requests that the problem of a known finding was ONLY ever seen in. None when any report of it came from
+        somewhere else: then it may be on the default branch already. Only an audit's report names one (`FindingProducer`)."""
+        ids = compact_json(self.ids(finding_id))
+        rows = self._conn.execute(
+            "SELECT json_extract(made, '$.pull') AS pull FROM findings WHERE id IN (SELECT value FROM json_each(?))"
+            " UNION SELECT json_extract(e.entry, '$.pull') FROM finding_entries e JOIN findings f ON f.seq = e.finding"
+            " WHERE f.id IN (SELECT value FROM json_each(?)) AND e.rev > 1 AND e.producer_kind IS NOT NULL"
+            " AND substr(e.digest, 1, ?) <> ?",
+            (ids, ids, len(_CLAIM), _CLAIM),
+        )
+        found = [row["pull"] for row in rows]
+        return () if None in found else tuple(sorted(found))
 
     def seen(self, finding_id: str) -> list[float]:
         """When each report of the problem of a known finding came, the oldest first. No report is read."""

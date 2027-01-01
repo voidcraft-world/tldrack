@@ -4,8 +4,8 @@ LANDED MEANS ON THE DEFAULT BRANCH, for a pull request and for a commit alike, s
 an ancestor of `HEAD`, which on GitHub is the default branch? A pull request that merged into another branch is `open` until
 its merge commit is there. The words are `schemas/src/fixes.ts`'s.
 
-NOTHING IS ASKED UNLESS A PAGE ASKS, the finisher checks a problem or lesson PR (`finish.py`), or a session asks to resolve
-what it says has landed (`finding_routes.py`). There is no timer here. What was answered is kept in memory: `landed` for good, anything
+NOTHING IS ASKED UNLESS A PAGE ASKS, the finisher checks a problem or lesson PR (`finish.py`), a queued job waits for one
+(`pull_waits.py`), or a session asks to resolve what it says has landed (`finding_routes.py`). There is no timer here. What was answered is kept in memory: `landed` for good, anything
 else for `PAUSE_SECONDS`, after which the next read asks again. A restart forgets it, which costs one more read.
 
 A READ IS BOUNDED THREE WAYS: `ASKED_MAX` links, `CALLS_AT_ONCE` calls, and `READ_SECONDS` in all, past which no call can run
@@ -39,6 +39,8 @@ CALLS_AT_ONCE = 6
 CALL_SECONDS = 10.0
 READ_SECONDS = 30.0
 PAUSE_SECONDS = 60.0
+#: Before something that is waited for is asked about again: see `next_pause`.
+FIRST_PAUSE, LAST_PAUSE = 15.0, 15 * 60.0
 #: Answers held in memory. Past it the oldest goes, and is asked again if a page still shows it.
 KEPT_MAX = 5000
 
@@ -78,6 +80,11 @@ LANDED, OPEN, CLOSED = Answer("landed"), Answer("open"), Answer("closed")
 
 def unknown(reason: str) -> Answer:
     return Answer("unknown", reason)
+
+
+def next_pause(same_for: float) -> float:
+    """How long what GitHub has answered the same for so long is left alone: a quarter of that time, inside the two bounds."""
+    return min(max(same_for / 4, FIRST_PAUSE), LAST_PAUSE)
 
 
 class _Unanswered(Exception):
@@ -173,6 +180,13 @@ class LandedFixes:
     def state(self, link: str) -> str:
         """What became of one pull request or commit, in the wire's words (`finish.py`)."""
         return str(self.read({"fixes": [{"ref": link}]})["fixes"][0]["state"])
+
+    def answers(self, links: Iterable[str]) -> dict[str, Answer]:
+        """What became of each of these, in one read and as far as that goes (`pull_waits.py`)."""
+        end = self._clock() + READ_SECONDS
+        about = {link: _placed(fix_change(link), None) for link in links}
+        said = self._answer(dict.fromkeys(each for each in about.values() if isinstance(each, Change)), end)
+        return {link: each if isinstance(each, Answer) else said.get(each, unknown("later")) for link, each in about.items()}
 
     def _slug(self, repository: str | None) -> str | Answer:
         """`owner/name` of a served repository's origin on GitHub. The key alone never reaches git."""

@@ -11,7 +11,8 @@ woken with it (`finish.py`). Only the operator can ask for a merge.
 
 THE BRIEF IS READ, NEVER STORED. It holds the reports of the problem as it stands when it is asked for. The head's own comes
 first, because it is what the operator pressed FIX on, then the newest. The oldest are left out past the bounds, and counted. A
-report says nothing of who wrote it or in which run: what an agent does not know it cannot put in a public pull request.
+report says nothing of who wrote it or in which run: what an agent does not know it cannot put in a public pull request. One that an
+audit made of a pull request names that, and the commit that was read: it is where the problem came in, and so no fix of it.
 A lesson's comes with its history, its evidence and where it was given (`lessons/store.py` `for_a_job`). One that came back has the
 reports since it was applied too, inside the same bounds: they are what shows why the change did not hold.
 
@@ -32,6 +33,7 @@ from tldrack.fixes.repository import Served, suggested
 from tldrack.fixes.requests import fix_action, fix_read, fix_verb, invalid
 from tldrack.fixes.store import Asked, FixRefused, StoredJob
 from tldrack.fixes.wire import FIX_REPORTS_MAX, FIX_REPORTS_MAX_BYTES, fix_is_lesson
+from tldrack.lead.merge import repo_of
 from tldrack.lessons.store import LessonSubjects
 
 NO_TMUX = "tmux did not answer, so the rack cannot tell which fix job is yours: run the same command again"
@@ -168,7 +170,7 @@ class FixService:
         return {job["id"]: wire_job(job, live) for job in jobs}
 
     def _suggest(self, subjects: Iterable[str], served: Served) -> list[dict[str, str | None]]:
-        directories = self.directories()
+        directories, in_pull = self.directories(), self._pulls_of(served)
 
         def about(subject: str, problems: FindingProblems, lessons: LessonSubjects) -> str | None:
             if fix_is_lesson(subject):
@@ -176,12 +178,28 @@ class FixService:
                 return own if own in served else None
             if problems.rev(subject) is None:
                 return None
-            return suggested(problems.reports(subject), served, directories, self.run_repository)
+            return suggested(problems.reports(subject), served, directories, self.run_repository, in_pull)
 
         with self.engine.store.db.read() as conn:
             conn.execute("BEGIN")  # one view of the file
             known = FindingProblems(conn), LessonSubjects(conn)
             return [{"subject": subject, "repository": about(subject, *known)} for subject in subjects]
+
+    def _pulls_of(self, served: Served) -> Callable[[str], str | None]:
+        """Which served repository a pull request is in. None: it is in none of them, or in two clones of one. Each is asked for its
+        origin once, and only when a report names a pull request."""
+        origins: dict[str, str] = {}
+
+        def holding(link: str) -> str | None:
+            named = repo_of(link)
+            if named is None:
+                return None
+            if not origins:
+                origins.update({key: (self.finisher.rack.slug(key) or "").lower() for key in served})
+            keys = [key for key, origin in origins.items() if origin == named[0].lower()]
+            return keys[0] if len(keys) == 1 else None
+
+        return holding
 
     def _lesson(self, subject: str) -> dict[str, Any]:
         """The lesson that a job is about, as its brief has it."""
@@ -207,7 +225,9 @@ class _NoTmux(Exception):
 
 def _report(sighting: FindingSighting) -> dict[str, Any]:
     said = {name: sighting.said[name] for name in ("description", "impact", "evidence", "next_check")}
-    return {"finding": sighting.finding, "at": sighting.at, **said}
+    link = sighting.said.get("pull")
+    pull = {"pull": {"url": link, "revision": sighting.said["revision"]}} if link is not None else {}
+    return {"finding": sighting.finding, "at": sighting.at, **said, **pull}
 
 
 def _that_fit(sightings: Iterable[FindingSighting]) -> tuple[list[dict[str, Any]], int]:
