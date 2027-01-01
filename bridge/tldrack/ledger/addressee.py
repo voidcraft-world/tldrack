@@ -14,8 +14,8 @@ A turn's addressee is decided by the nearest turn at or before it that a PROMPT 
 - `human` / `command`: the operator typed it, so the answer is the operator's (`operator`).
 - `peer`: another session sent it (SendMessage and its kin, `claude_fold.PEER_TAGS`): `agent`.
 - `relay` (relay.py: typed into this pane by another agent or by the rack): `agent`. A lead's
-  `<lead-message` to its worker, a coordinator's `send-keys`, and the rack's `<rack-wake` to a LEAD
-  alike: a LEAD woken by "S2 ready" is working its run's loop with its workers, and what it needs from the
+  `<lead-message` to its worker, one session's `<session-message` to another, a coordinator's `send-keys`,
+  and the rack's `<rack-wake` to a LEAD alike: a LEAD woken by "S2 ready" is working its run's loop with its workers, and what it needs from the
   operator reaches them as a decision in the inbox, not as a turn end.
 
 A fix job is the exception. The rack types its `<rack-fix/>` prompt on the operator's behalf, and the

@@ -772,6 +772,27 @@ def test_the_routes_switch_the_mode_and_report_a_press_without_running_anything(
     assert handler.recorded.status == 200 and handler.recorded.body["recorded"] == "clicked"
 
 
+@pytest.mark.parametrize(
+    ("prompt", "outcome"),
+    [
+        ('<session-message from="rs-dev-b" id="5f2c"/> Is it merged?', None),
+        ('<rack-wake run="R1" n="1"/> S1 is ready.', None),
+        ("merge it", "taken"),
+    ],
+    ids=["a message", "a wake", "the operator"],
+)
+def test_only_the_operators_prompt_answers_a_suggestion(handler, monkeypatch, prompt, outcome):
+    """Until 2027-01-01 a line the rack typed was counted as the operator taking the suggestion."""
+    steps = handler.suggester
+    steps.set_mode("shadow")
+    steps.observe([_row(state="attention", activity={"tool": "AskUserQuestion"})])
+    monkeypatch.setattr(steps, "observe", lambda _rows: None)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", ""))
+    handler.path = "/hook?session=vc-1&event=UserPromptSubmit"
+    _with_body(handler, {"prompt": prompt})._handle_hook()
+    assert steps.entry("vc-1").outcome == outcome
+
+
 def test_the_settings_route_refuses_an_unknown_mode(handler):
     _with_body(handler, {"mode": "auto-execute"})._handle_next_step_settings()
     assert handler.recorded.status == 400 and handler.suggester.mode == ns.DEFAULT_MODE

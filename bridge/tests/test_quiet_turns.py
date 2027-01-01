@@ -243,6 +243,11 @@ def test_a_woken_turn_hears_of_the_command_declares_and_its_row_ends_quiet(rack)
     assert rack.row("rs-loop")["state"] == "free"
 
 
+def test_a_turn_that_another_session_opened_may_be_declared_quiet(rack):
+    opened = rack.hook("rs-loop", "UserPromptSubmit", prompt='<session-message from="rs-dev-b" id="5f2c"/> The port moved.')
+    assert HINT in context_of(opened) and rack.quiet("rs-loop")[0] == 200
+
+
 def test_the_next_turn_takes_quiet_off_the_row(rack):
     rack.hook("rs-loop", "UserPromptSubmit", prompt=WAKE)
     rack.quiet("rs-loop")

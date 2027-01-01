@@ -157,7 +157,7 @@ class Tells:
                 superseded = 0
                 if supersede:
                     # The lead says this tell replaces what it said before: the older ones are never typed.
-                    superseded = self.typist.drop_pending(session, SUPERSEDED, kind=TELL_KIND, conn=conn)
+                    superseded = self.typist.drop_pending(session, SUPERSEDED, kinds=(TELL_KIND,), conn=conn)
                     self._reopen(conn)
                 if question:
                     self._check_question(conn, run["id"], question)

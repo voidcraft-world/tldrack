@@ -14,7 +14,8 @@ on a timer: a stranger's rack makes no network request they did not ask for) and
 `pr_ask.py`), and `auto_cleanup` (worktrees whose work landed are removed on a timer; the rules that keep one are owned by
 `plugins/worktree/worktree/auto_cleanup.py`). An EXPERIMENTAL part starts off the same way, so a stranger's rack runs
 only what has proved itself: `shared_memory` (the `/memory` and `/findings` routes; `shared_memory.py` owns what
-it is), `incident_capture` (owned by `diagnostics.py`), `quiet_turns` (owned by `quiet_turns.py`), `adversarial_review`
+it is), `incident_capture` (owned by `diagnostics.py`), `quiet_turns` (owned by `quiet_turns.py`), `session_tell`
+(`/tells`; owned by `session_tell.py`), `adversarial_review`
 (`/reviews`; owned by `review_service.py`), `auto_reviews` (a review of each new pull request, with no press; owned by
 `auto_reviews.py`) and `lead_lessons` (`/lessons`; owned by `lessons/service.py`), the three parts that
 can use the operator's Claude plan, each with its own yes, `playbooks` (the PLAYBOOKS page and the buttons that open it, above the canvas and in a terminal;
@@ -147,6 +148,7 @@ UPDATE_CHECK, AUTO_UPDATE = "update_check", "auto_update"
 SHARED_MEMORY = "shared_memory"
 SCRIPT_RUNNER = "script_runner"
 QUIET_TURNS = "quiet_turns"
+SESSION_TELL = "session_tell"
 AUTO_PR = "auto_pr"
 SESSION_INSPECTOR = "session_inspector"
 INCIDENT_CAPTURE = "incident_capture"
@@ -314,6 +316,20 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "No session hears of the command and it refuses; every turn end is marked as it is today.",
         lite=True,
         default=False,
+    ),
+    Feature(
+        SESSION_TELL,
+        BRIDGE,
+        "Session messages",
+        "Experimental. One session can send another a message (`tldrack tell`). The rack types it once the other is free, "
+        "marked as that session's and never as yours. Workers of a LEAD, fix jobs and sessions you paused take none.",
+        "Each message starts a turn in the session that gets it, on that session's plan. At most 12 an hour between two sessions, "
+        "30 an hour from one and 200 a day on the whole rack.",
+        "The command refuses and nothing is typed. A message that still waits is taken back. What was sent stays in the rack's "
+        "database for when it is back on.",
+        lite=True,
+        default=False,
+        marks=(SPENDS, ACTS),
     ),
     Feature(
         ADVERSARIAL_REVIEW,

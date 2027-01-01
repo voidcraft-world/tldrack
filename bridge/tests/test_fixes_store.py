@@ -726,6 +726,17 @@ def test_the_file_refuses_what_the_store_never_does(path, statement):
     assert everything(path) == before
 
 
+def test_every_session_a_job_ever_had_is_known(path):
+    """session_tell.py asks: the one that was lost is no job's now, and still takes no message."""
+    store = store_at(path)
+    (job,) = queued(store, path)
+    assert store.lineages() == set()
+    first = store.claim(job)
+    store.lost(first.lineage)
+    second = store.claim(job)
+    assert first.lineage != second.lineage and store.lineages() == {first.lineage, second.lineage}
+
+
 def test_the_file_knows_the_moves_of_the_wire():
     """The trigger's list is written out in SQL, where the wire's cannot be read."""
     (rung,) = [rung for rung in rack_db.MIGRATIONS if "CREATE TABLE fix_jobs " in rung]
