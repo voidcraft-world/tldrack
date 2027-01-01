@@ -1759,7 +1759,7 @@ BEGIN SELECT RAISE(ABORT, 'a version of the features is never edited'); END;
 """
 
 #: Operator corrections live apart from the map index: owned by project_map/hints.py — see the note there.
-_SCHEMA_V51 = """
+_SCHEMA_V50 = """
 CREATE TABLE map_link_events (
     project TEXT NOT NULL REFERENCES map_projects(id),
     event INTEGER NOT NULL,
@@ -1833,7 +1833,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V47,
     _SCHEMA_V48,
     _SCHEMA_V49,
-    _SCHEMA_V51,
+    _SCHEMA_V50,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

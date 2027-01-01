@@ -151,7 +151,8 @@ def select_page(call: MapCall, asked: wire.SelectRequest) -> wire.SelectReply:
     opened = open_run(call, cast(str, ref)) if first else None
     view = call.rack.store.read_as_of(project.id, known_at=known_at, rev=asked.get("rev"))
     try:
-        seen = visible_records(view, ref, limit=asked["limit"], before=asked.get("before"))
+        # Sessions never follow guesses, even before one is dismissed. Looking up corrections here would reveal a dismissal.
+        seen = visible_records(view, ref, limit=asked["limit"], before=asked.get("before"), known_only=call.caller.pane)
     except MapRefused as refused:
         if refused.code == "unknown_ref" and opened is not None and opened.full is not None:
             raise opened.full from None  # it is there, and there was no room for it

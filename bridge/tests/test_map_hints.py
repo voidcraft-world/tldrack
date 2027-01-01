@@ -165,14 +165,18 @@ def test_an_obsolete_head_disappears_even_before_reindexing(world):
     world.refused("unknown_ref", request(world, b), headers=OPERATOR)
 
 
-def test_stored_ids_are_exact_and_title_rules_can_be_hidden_and_restored(world):
+def title_guess(world):
     world.fill()
     page = world.read(world.project)
     record = next(row["id"] for row in page["records"] if row["title"] == "1.2 Demo")
+    return record, next(row for row in links(world, record) if row["basis"] == "title_id")
+
+
+def test_stored_ids_are_exact_and_title_rules_can_be_hidden_and_restored(world):
+    record, row = title_guess(world)
     exact = links(world, record, "exact")
     assert "verified_merge" in {row["basis"] for row in exact}
     world.refused("bad_transition", press(world, record, exact[0]), headers=OPERATOR)
-    row = next(row for row in links(world, record) if row["basis"] == "title_id")
     post(world, press(world, record, row, "hide"))
     assert row not in links(world, record)
     (hidden,) = links(world, record, "hidden")
@@ -243,3 +247,25 @@ def test_recheck_project_settings_after_matching(world, monkeypatch):
     monkeypatch.setattr(hints, "_load", changed)
     world.refused("unknown_project", press(world, a, row), headers=OPERATOR)
     assert not world.table("map_link_events")
+
+
+@pytest.mark.parametrize("action", ["reject", "hide"])
+def test_a_session_never_sees_the_guess_or_learns_of_the_correction(world, action):
+    record, guess = title_guess(world)
+    asked = press(world, record, guess, action)
+    pane = {"session": "rs-dev-a", "headers": OPERATOR}
+    world.refused("not_operator", asked, **pane)
+    world.refused("not_operator", request(world, record, dismissed=True), **pane)
+    assert not world.table("map_link_events")
+
+    def session_reads():
+        selection = {"project": world.project, "ref": record, "known_at": None}
+        return [world.ask_map({"op": op, **selection}, **pane) for op in ("select", "tree")]
+
+    before = session_reads()
+    for shown in (before[0], before[1]["page"]):
+        assert shown["edges"] and all(edge["standing"] == "exact" for edge in shown["edges"])
+        assert guess["to_id"] not in json.dumps(shown)
+    post(world, asked)
+    assert session_reads() == before
+    assert len(world.table("map_link_events")) == 1
