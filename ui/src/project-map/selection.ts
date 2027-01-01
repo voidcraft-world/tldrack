@@ -33,6 +33,7 @@ export const SHOW_GOAL: InjectionKey<(event: MouseEvent) => void> = Symbol('show
 
 interface Panels {
     goal?: string | null;
+    comparing?: boolean;
     scene?: SceneSelection;
     cell?: MapCell;
     links?: boolean;
@@ -47,6 +48,7 @@ export function map_navigation(address: () => MapAddress, stack: Pick<History, '
     const timeline = computed(() => panels.value.point);
     const scene = computed(() => panels.value.scene);
     const goal = computed(() => panels.value.goal);
+    const comparing = computed(() => panels.value.comparing === true);
     const inspecting = computed(() => !!panels.value.links);
 
     function reset() {
@@ -62,6 +64,7 @@ export function map_navigation(address: () => MapAddress, stack: Pick<History, '
         const old = cell.value;
         panels.value = {
             goal: saved.goal,
+            comparing: saved.comparing,
             scene: saved.scene,
             cell: next && old && next.id === old.id && next.column === old.column && next.days === old.days ? old : next,
             links: !!ref && known_at === null && saved.links === true,
@@ -130,6 +133,9 @@ export function map_navigation(address: () => MapAddress, stack: Pick<History, '
     function show_goal(id: string | null = null) {
         write({ ...panels.value, goal: id }, goal.value !== undefined);
     }
+    function compare_checks(on: boolean) {
+        if (goal.value !== undefined) write({ ...panels.value, comparing: on }, true);
+    }
     function inspect_link() {
         if (inspecting.value) stack.back();
         else write({ links: true });
@@ -139,6 +145,8 @@ export function map_navigation(address: () => MapAddress, stack: Pick<History, '
         timeline,
         goal,
         show_goal,
+        comparing,
+        compare_checks,
         inspecting,
         scene,
         pick_scene,

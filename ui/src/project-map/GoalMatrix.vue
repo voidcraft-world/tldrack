@@ -9,6 +9,7 @@ import { cell_label, coverage_words, grid_move, GROUP_WORDS, is_map_lost, read_c
 const props = defineProps<{ project: string; known_at: number | null; fixed?: { id: string; rev: number } }>();
 const emit = defineEmits<{
     stale: [];
+    loaded: [rev: number | undefined];
     changed: [];
     select: [id: string];
     inspect: [source: string, event: MouseEvent];
@@ -20,7 +21,7 @@ const page = shallowRef<MapCasesReply>();
 const state = ref<'reading' | 'ready' | 'failed'>('reading');
 const goal_id = ref<string | null>(props.fixed?.id ?? null);
 const focused = ref<[number, number]>([0, 0]);
-const opened = ref<{ case: string; group: MapCaseGroup }>();
+const opened = ref<{ case: string; group: MapCaseGroup; citation?: { ref: string } }>();
 const table = ref<HTMLElement>();
 let pending: AbortController | undefined;
 
@@ -39,6 +40,7 @@ async function read() {
     pending = new AbortController();
     const { signal } = pending;
     state.value = 'reading';
+    emit('loaded', undefined);
     try {
         const reply = await read_cases(props.project, goal_id.value, props.known_at, signal);
         if (signal.aborted) return;
@@ -51,6 +53,7 @@ async function read() {
         goal_id.value = reply.goal;
         focused.value = [Math.min(focused.value[0], Math.max(reply.cases.length - 1, 0)), focused.value[1]];
         state.value = 'ready';
+        emit('loaded', reply.rev);
     } catch (error) {
         if (signal.aborted) return;
         page.value = undefined;
@@ -76,6 +79,14 @@ function choose(event: Event) {
 function cell([row, column]: [number, number]) {
     return table.value?.querySelector<HTMLButtonElement>(`[data-cell="${row}-${column}"]`);
 }
+
+function inspect_reading(id: string, group: MapCaseGroup, record: string) {
+    const row = page.value?.cases.findIndex((item) => item.id === id) ?? -1;
+    if (row < 0) return;
+    focused.value = [row, MAP_CASE_GROUPS.indexOf(group)];
+    opened.value = { case: id, group, citation: { ref: record } };
+}
+defineExpose({ inspect_reading });
 
 function move(event: KeyboardEvent, from: [number, number]) {
     if (event.altKey || event.metaKey || !page.value) return;
@@ -189,6 +200,7 @@ onUnmounted(() => pending?.abort());
                         :place="place"
                         :known_at="known_at"
                         :group="opened.group"
+                        :citation="opened.citation"
                         @close="close"
                         @changed="
                             read();

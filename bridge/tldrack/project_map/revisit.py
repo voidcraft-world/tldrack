@@ -556,18 +556,17 @@ def dismissed_of(changes: Iterable[Own]) -> set[tuple[str, str]]:
     return held
 
 
-def revisit_candidates(call: MapCall) -> Candidates:
+def revisit_candidates(call: MapCall, against: Against | None = None) -> Candidates:
     """Each branch to reconsider now, in order. It starts nothing and keeps nothing. A project where no active goal names a closed branch
     has none, and nothing else of it is opened for that."""
     store, project = call.rack.store, call.project.id
-    view = store.read_as_of(project)
-    branches = branches_of(call, view, roadmap_of(view.own("goals")))
+    view = against.view if against else store.read_as_of(project)
+    branches = branches_of(call, view, against.board.roadmap if against else roadmap_of(view.own("goals")))
     if not any(branch.now.closed for branch in branches):
         return Candidates([], [], 0)
-    board = board_of(call)
-    against = Against(board)
+    against = against or Against(board_of(call))
     premises, lost = changed_premise(against, branches)
-    held = dismissed_of(board.view.own(KIND))
+    held = dismissed_of(against.view.own(KIND))
     shown = DigestSlots(store).days_of(project)
     found = [_candidate(against, premise, held, shown) for premise in premises]
     found.sort(key=_place)

@@ -46,15 +46,17 @@ from collections import defaultdict
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import Any, cast
+from typing import Any, TypedDict, cast
 
-from tldrack.project_map import digest, wire
+from tldrack.project_map import coverage, digest, revisit, wire
 from tldrack.project_map.access import visible_records
+from tldrack.project_map.goals import Goal
 from tldrack.project_map.return_point import OF_A_RUN
 from tldrack.project_map.store import MapView
 from tldrack.project_map.visibility import PROJECT, audience_projection, traced
 
 MAP_QUESTIONS_MAX = 3
+MAP_GOAL_CHECKS = ("conflict", "stale", "deepen", "widen")
 MAP_QUESTION_KINDS = ("contrary", "criterion", "next_decision", "missing_check", "idea", "revisit")
 MAP_CHECK_KINDS = ("test", "repeat", "compare", "weakest", "proof")
 MAP_LEADS_TO = ("change", "replace", "reopen", "settle", "decline", "keep")
@@ -107,6 +109,28 @@ class Invited:
     told: Collection[tuple[str, str]] = ()
 
 
+class Citation(TypedDict):
+    case: str
+    ref: str
+    reading: coverage.Reading
+
+
+class GoalCheck(TypedDict):
+    case: str
+    kind: str
+    basis: Citation | None
+    against: Citation | None
+    question: int | None
+
+
+class Comparison(TypedDict):
+    goal: str
+    goal_rev: int
+    as_of: int | None
+    stop: bool
+    checks: list[GoalCheck]
+
+
 @dataclass
 class Found:
     """`shown` are the questions as the wire has them, and `items` every source and record that this audience may see. `standing` and
@@ -118,6 +142,7 @@ class Found:
     standing: Collection[tuple[str, str, str | None]]
     answered: Mapping[tuple[str, str, str | None], str]
     gap: bool
+    comparison: Comparison | None = None
 
 
 @dataclass(frozen=True)
@@ -131,7 +156,12 @@ class Projected:
 
 
 def next_questions(
-    view: MapView | Projected, of_runs: Collection[str], focus: Focus | None, invited: Invited | None = None
+    view: MapView | Projected,
+    of_runs: Collection[str],
+    focus: Focus | None,
+    invited: Invited | None = None,
+    *,
+    goal: tuple[revisit.Against, Goal] | None = None,
 ) -> Found:
     """Rank what one view asks. `of_runs` is every source that the project's runs can have now (`RunIndex.sources_of`)."""
     held = _Held(view, of_runs, invited or Invited())
@@ -141,6 +171,9 @@ def next_questions(
         if not isinstance(view, Projected) or each.said["id"] in view.near
     ]
     groups = sorted(((_as_one(group), group) for group in _one_each(sorted(asked, key=_place))), key=lambda pair: pair[0].place)
+    comparison = None
+    if goal is not None and isinstance(view, MapView):
+        comparison, groups = _compare(*goal, groups, held.invited)
     top = [first for first, _group in groups[:MAP_QUESTIONS_MAX]]
     shown = []
     for place, (first, group) in enumerate(groups[:MAP_QUESTIONS_MAX]):
@@ -152,7 +185,69 @@ def next_questions(
         shown.append({**first.said, "also": also[: wire.MAP_PAGE_MAX], "order": order, **held.newer_than(first)})
     counts = {**{why: len(refs) for why, refs in held.left_out.items()}, "proposed": held.waiting_drafts(asked)}
     left_out = {why: counts[why] for why in MAP_LEFT_OUT if counts.get(why)}
-    return Found(shown, held.items, left_out, {each.name for each in asked}, held.answered, held.gap)
+    return Found(shown, held.items, left_out, {each.name for each in asked}, held.answered, held.gap, comparison)
+
+
+def _cite(case: str, found: list[coverage.Found], group: str) -> Citation | None:
+    """One reading to inspect in the matrix. Prefer current support over stale, then the last reading first."""
+    examples = [
+        Citation(case=case, ref=item.item.ref, reading=item.reading)
+        for item in found
+        if item.group == group and item.reading is not None
+    ]
+    return min(examples, key=lambda item: bool(item["reading"]["stale"]), default=None)
+
+
+Group = tuple[Question, list[Question]]
+
+
+def _compare(evidence: revisit.Against, goal: Goal, groups: list[Group], invited: Invited) -> tuple[Comparison, list[Group]]:
+    """A contradiction can overturn the choice. Next restore lost support, then test the same claim under another
+    condition before widening to a different claim. Ties keep the operator's case order. No support to extend, no
+    extension. Only a question that actually cites a reading of the target case supplies a related check. Choose
+    it from the same ranked groups as the return screen, before the cut, once even when it bears on two cases.
+    """
+    result = Comparison(goal=goal["id"], goal_rev=goal["rev"], as_of=evidence.view.known_at, stop=False, checks=[])
+    if goal["state"] != "active":
+        return result, []
+    scoped = [(row, found) for _, row, found in evidence.cases_of(goal) if row["state"] != "excluded"]
+    proven = [(row, _cite(row["id"], found, "supports")) for row, found in scoped if row["state"] == "supported"]
+    result["stop"] = bool(scoped) and len(proven) == len(scoped)
+    ranked: list[tuple[GoalCheck, set[str]]] = []
+    for row, found in scoped:
+        if row["state"] in ("supported", "unavailable"):
+            continue
+        target = row["id"]
+        basis = _cite(target, found, "supports")
+        against = _cite(target, found, "contradicts")
+        if against:
+            kind = "conflict"
+        elif basis:
+            kind = "stale"
+        elif proven:
+            same = [cite for other, cite in proven if other["title"] == row["title"]]
+            if same and not row["conditions"]:
+                continue
+            kind, basis = ("deepen", same[0]) if same else ("widen", proven[0][1])
+        else:
+            continue
+        check = GoalCheck(case=target, kind=kind, basis=basis, against=against, question=None)
+        refs = {item.item.ref for item in found if item.group in ("supports", "contradicts")}
+        ranked.append((check, refs))
+    chosen = sorted(ranked, key=lambda pair: MAP_GOAL_CHECKS.index(pair[0]["kind"]))[:MAP_QUESTIONS_MAX]
+    # A finding or review is visible only in the notice, never among the ordinary project records.
+    noticed = {notice["branch"]["id"]: {fact["ref"] for fact in notice["facts"]} for notice in invited.notices}
+    selected: list[Group] = []
+    for group in groups:
+        said = group[0].said
+        refs = noticed[said["id"]] if said["kind"] == "revisit" else set(rests_on(said))
+        linked = [check for check, readings in chosen if check["question"] is None and readings & refs]
+        if linked:
+            for check in linked:
+                check["question"] = len(selected)
+            selected.append(group)
+    result["checks"] = [check for check, _ in chosen]
+    return result, selected
 
 
 def named_by(said: Mapping[str, Any]) -> list[str]:

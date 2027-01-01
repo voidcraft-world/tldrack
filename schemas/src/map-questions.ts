@@ -17,6 +17,8 @@
  */
 import { z } from 'zod';
 
+import { map_case_reading_schema, map_case_ref_schema } from './map-cases.ts';
+import { map_case_id_schema, map_goal_id_schema } from './map-goals.ts';
 import { map_revisit_notice_schema } from './map-revisit.ts';
 import {
   MAP_EVIDENCE_MAX,
@@ -81,13 +83,18 @@ const TWICE = { message: 'names something twice' };
  * `since`: the revision of the reply that the page shows. What stood then and has an answer now comes back in `answered`. `revisits`: may
  * invite to reconsider a closed branch. Each invitation that comes back took a slot of the day (`map-digest.ts`), so it is for a press that
  * opens or refreshes the questions, and never for a poll.
+ * `goal`: compare its cases instead of asking what changed since a previous read. Only related questions come back.
+ * `known_at`: compare as of that second, without current notices or the last inspection.
  */
 export const map_questions_request_schema = z.strictObject({
   op: z.literal('next_questions'),
   project: map_project_id_schema,
   since: count_schema.optional(),
   revisits: z.boolean().optional(),
-});
+  goal: map_goal_id_schema.optional(),
+  known_at: count_schema.optional(),
+}).refine(({ goal, since }) => goal === undefined || since === undefined, { path: ['since'], message: 'one goal at one time' })
+  .refine(({ goal, known_at, revisits }) => known_at === undefined || (goal !== undefined && !revisits), { path: ['known_at'], message: 'a goal without current notices' });
 export type MapQuestionsRequest = z.infer<typeof map_questions_request_schema>;
 /** Who may ask it: see `MAP_OPS`. */
 export const MAP_QUESTION_OPS = { next_questions: 'operator' } as const;
@@ -179,6 +186,32 @@ function ahead_by(first: MapQuestion, after: MapQuestion): MapAheadBy | 'wrong' 
 /** The notices of the questions that are a `revisit`, in their order. `more`: the others that stand, with a slot or without. */
 export const map_revisits_schema = z.strictObject({ notices: z.array(map_revisit_notice_schema).max(MAP_QUESTIONS_MAX), more: count_schema, dismissed: count_schema, unavailable: count_schema });
 
+/** One reading per side to inspect. A basis on another case explains why to extend a test, never proof for the new case. */
+export const MAP_GOAL_CHECKS = ['conflict', 'stale', 'deepen', 'widen'] as const;
+export const map_question_citation_schema = z.strictObject({ case: map_case_id_schema, ref: map_case_ref_schema, reading: map_case_reading_schema });
+export const map_goal_check_schema = z.strictObject({
+  case: map_case_id_schema,
+  kind: z.enum(MAP_GOAL_CHECKS),
+  basis: map_question_citation_schema.nullable(),
+  against: map_question_citation_schema.nullable(),
+  /** Index into the same shortlist when a question cites a reading of this case. */
+  question: count_schema.nullable(),
+}).refine(({ case: id, kind, basis, against }) => {
+  if (against && (against.case !== id || against.reading.verdict !== 'contradicts')) return false;
+  if (basis && basis.reading.verdict !== 'supports') return false;
+  if (kind === 'conflict') return !!against && (!basis || basis.case === id);
+  if (!basis || against) return false;
+  if (kind === 'stale') return basis.case === id && basis.reading.stale.length > 0;
+  return basis.case !== id && !basis.reading.stale.length;
+}, 'only current support of another case can be extended');
+export const map_question_comparison_schema = z.strictObject({
+  goal: map_goal_id_schema,
+  goal_rev: count_schema.min(1),
+  as_of: count_schema.nullable(),
+  stop: z.boolean(),
+  checks: z.array(map_goal_check_schema).max(MAP_QUESTIONS_MAX),
+}).refine(({ stop, checks }) => (!stop || !checks.length) && distinct(checks.map((item) => item.case)), 'one check per case or stop');
+
 /**
  * `sources` and `records` are all that the questions and the answers name. What those cite in turn is a selection of its own. `unread` is how
  * many runs of the project were never opened, and `gap` says that not all of what was read could be looked at. `revisits` is there when it was asked for, and what its notices name is
@@ -197,8 +230,9 @@ export const map_questions_reply_schema = z
     sources: z.array(map_source_schema).max(MAP_REPLY_MAX),
     records: z.array(map_record_schema).max(MAP_REPLY_MAX),
     revisits: map_revisits_schema.optional(),
+    comparison: map_question_comparison_schema.optional(),
   })
-  .superRefine(({ project, rev, read_at, questions, answered, left_out, sources, records, revisits }, ctx) => {
+  .superRefine(({ project, rev, read_at, questions, answered, left_out, sources, records, revisits, comparison }, ctx) => {
     const issue = (path: Array<string | number>, message: string) => ctx.addIssue({ code: 'custom', path, message });
     for (const [name, items] of [['sources', sources], ['records', records]] as const) {
       for (const [i, item] of items.entries()) {
@@ -222,6 +256,16 @@ export const map_questions_reply_schema = z
     }
     if (!distinct(answered.map(({ question }) => question))) return issue(['answered'], 'each is there once');
     if (!distinct(left_out.map(({ why }) => why))) return issue(['left_out'], 'each is there once');
+    if (comparison) {
+      const { as_of, goal_rev, checks } = comparison;
+      if (goal_rev > rev || (as_of !== null && (as_of > read_at || revisits))) return issue(['comparison'], 'one goal at the requested time');
+      for (const { question, basis, against } of checks) {
+        if (question !== null && question >= questions.length) return issue(['comparison'], 'unknown question');
+        for (const cite of [basis, against]) {
+          if (cite && (cite.reading.rev > rev || (as_of !== null && cite.reading.at > as_of))) return issue(['comparison'], 'reading after this view');
+        }
+      }
+    }
     const invited = questions.filter(({ kind }) => kind === 'revisit').map(({ at_stake }) => at_stake.ref);
     if (invited.join() !== (revisits?.notices ?? []).map(({ branch }) => branch.id).join()) issue(['revisits'], 'has the notice of each question that is one');
   });

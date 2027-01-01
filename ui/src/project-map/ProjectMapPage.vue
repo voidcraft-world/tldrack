@@ -153,6 +153,8 @@ const roadmap = computed(() => {
         grid,
         known_at: at,
         selected: goal.value,
+        comparing: navigation.comparing.value,
+        onCompare: navigation.compare_checks,
         idea: !point && view.value?.record?.kind === 'idea' ? view.value.record : undefined,
         onChoose: navigation.show_goal,
         onClose: back,
