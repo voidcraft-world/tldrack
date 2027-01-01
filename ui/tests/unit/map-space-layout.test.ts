@@ -57,8 +57,8 @@ test('a dated crossing names only the records that cite the same run at each end
     assert.equal(plot.paths.length, 1);
     assert.equal(plot.paths[0].run, report.records[0].locator.run);
     assert.deepEqual(legend.paths[0].stops, [
-        { feature: hull.id, entry: left.id, at: left.at, refs: left.records.map((row) => row.ref) },
-        { feature: sail.id, entry: right.id, at: right.at, refs: right.records.slice(0, 2).map((row) => row.ref) },
+        { feature: hull.id, entry: left.id, at: left.at, title: left.title, state: left.state, refs: left.records.map((row) => row.ref) },
+        { feature: sail.id, entry: right.id, at: right.at, title: right.title, state: right.state, refs: right.records.slice(0, 2).map((row) => row.ref) },
     ]);
     assert.equal(plot.paths[0].stops[1].mark, plot.places[1].marks[0]);
     const reroute = (run: string) => ({
@@ -75,13 +75,13 @@ test('a dated crossing names only the records that cite the same run at each end
 test('the flat key counts each entry once and preserves every date, state and citation for inspection', () => {
     const plot = plotted_history(direction);
     const flat = space_legend(plot);
-    assert.deepEqual(flat.counts, { change: 2, decision: 1, experiment: 2, verification: 1, issue: 0 });
+    assert.deepEqual(flat.counts, { change: 2, decision: 1, experiment: 2, verification: 1, refuted: 0, issue: 0 });
     for (const [index, place] of plot.places.entries()) {
         const row = flat.rows[index];
         assert.equal(row.name, place.name);
         assert.deepEqual(
-            row.entries.map(({ glyph, label, ...item }) => {
-                assert.ok(glyph && label);
+            row.entries.map(({ glyph, label, caption, ...item }) => {
+                assert.ok(glyph && label && caption.includes(item.state));
                 return item;
             }),
             place.marks.map(({ entry, at, kind, title, state, sources }) => ({ entry, at, kind, title, state, sources }))
@@ -186,4 +186,24 @@ test('a later citation cannot supply a run or a source before it appears', () =>
         full.paths[0].stops.map(({ refs }) => refs),
         [[later.ref], [later.ref]]
     );
+});
+
+test('a refuted check has its own key, count and glyph', () => {
+    const refuted = { ...verification, id: 'other', state: 'refuted' };
+    const flat = space_legend(plotted_history({ ...direction, entries: [verification, refuted] }));
+    const checks = flat.rows[1].entries;
+    assert.notEqual(checks[0].glyph, checks[1].glyph);
+    assert.equal(flat.counts.verification, 1);
+    assert.match(checks.find((e) => e.state === 'refuted')!.label, /refuted/i);
+});
+
+test('an empty preview distinguishes older work outside the windows from unknown work', () => {
+    const through = hull.first_at!;
+    const read = { ...direction, features: [{ ...hull, exceptions: 0 }, sail] };
+    const [known, unknown] = space_legend(plotted_history(read, { through })).rows;
+    assert.match(known.unknown?.gaps.join(' ') ?? '', /older work.*not loaded/i);
+    assert.match(unknown.unknown?.gaps.join(' ') ?? '', /no known.*by this date/i);
+    const loaded = space_legend(plotted_history(read, { through, history: [older] }));
+    assert.ok(loaded.rows[0].entries.length);
+    assert.doesNotMatch(loaded.rows[0].unknown?.gaps.join(' ') ?? '', /older work/i);
 });

@@ -94,6 +94,15 @@ const canvas = ref<HTMLCanvasElement>();
 const labels = shallowRef<SceneLabels>([]);
 const state = ref<SceneState>();
 const legend = computed(() => plot.value && space_legend(plot.value));
+const open_run = ref<string>();
+watch(selection, (next) => {
+    const path = plot.value?.paths.find(({ run }) => run === open_run.value);
+    if (!path?.stops.some(({ mark }) => mark.feature === next?.feature && mark.entry === next.entry)) open_run.value = undefined;
+});
+function toggle_run(run: string) {
+    open_run.value = open_run.value === run ? undefined : run;
+    if (open_run.value) scene?.fit(null);
+}
 const names = computed(() =>
     labels.value.flatMap((box) => {
         const place = places.value.get(box.session);
@@ -119,7 +128,7 @@ watch(canvas, (element, _, cleanup) => {
     });
     input = scene_input(element, current, pick);
     scene = current;
-    update_scene(current, plot.value, selection.value);
+    update_scene(current, plot.value, selection.value, open_run.value);
     cleanup(() => {
         input?.dispose();
         input = undefined;
@@ -128,8 +137,8 @@ watch(canvas, (element, _, cleanup) => {
     });
 });
 watch([plot, flat], () => input?.cancel());
-watch([plot, selection], ([next, selected]) => {
-    if (scene && next) update_scene(scene, next, selected);
+watch([plot, selection, open_run], ([next, selected, run]) => {
+    if (scene && next) update_scene(scene, next, selected, run);
 });
 
 function day(seconds: number) {
@@ -173,27 +182,39 @@ function day(seconds: number) {
             <p v-if="state === 'unavailable'" role="status">3D unavailable. Evidence is listed below.</p>
             <p>{{ legend.note }} Counts cover loaded history only.</p>
             <p v-if="legend.unknown">{{ legend.unknown.glyph }} {{ legend.unknown.label }}</p>
-            <div class="key">
+            <div v-if="legend.rows.some((row) => row.entries.length)" class="key">
                 <span v-for="(count, kind) in legend.counts" :key="kind">
                     <b :style="{ borderColor: INK[kind] }">{{ SPACE_KEY[kind].glyph }}</b> {{ SPACE_KEY[kind].label }} {{ count }}
                 </span>
             </div>
-            <details v-for="path in legend.paths" :key="path.run">
-                <summary>
-                    <b class="route">{{ path.glyph }}</b> {{ path.label }} · {{ path.run }}
+            <p v-if="legend.paths.length && state === 'ready' && !flat">
+                Open a shared run or pick a stop to show its line. The line connects listed stops and may pass other stacks.
+            </p>
+            <details v-for="path in legend.paths" :key="path.run" :open="open_run === path.run">
+                <summary @click.prevent="toggle_run(path.run)">
+                    <b class="route">{{ path.glyph }}</b> {{ path.label }} · {{ path.run }} · {{ path.features.join(', ') }}
                 </summary>
                 <ol>
-                    <li v-for="(stop, i) in path.stops" :key="i">{{ day(stop.at) }} · {{ places.get(stop.feature)?.name }}</li>
+                    <li v-for="stop in path.stops" :key="stop.feature + stop.entry">
+                        <button
+                            type="button"
+                            :aria-current="selection?.feature === stop.feature && selection.entry === stop.entry"
+                            @click="pick({ feature: stop.feature, entry: stop.entry })"
+                        >
+                            {{ day(stop.at) }} · {{ places.get(stop.feature)?.name }} · {{ stop.title }} · {{ stop.state }}
+                        </button>
+                    </li>
                 </ol>
             </details>
             <div v-for="row in legend.rows" :key="row.id" class="feature">
                 <button type="button" :aria-pressed="selection?.feature === row.id" @click="pick({ feature: row.id })">
                     {{ row.name }}
                 </button>
-                <span>{{ row.entries.length }} plotted · {{ row.undated_label }}</span>
+                <span v-if="row.entries.length">{{ row.entries.length }} plotted · {{ row.undated_label }}</span>
+                <span v-else-if="row.undated">{{ row.undated_label }}</span>
                 <span v-if="row.unknown">{{ row.unknown.glyph }} {{ row.unknown.gaps.join(' · ') }}</span>
                 <details v-if="row.entries.length" :open="selection?.feature === row.id && !!selection.entry">
-                    <summary>Latest · {{ day(row.entries.at(-1)!.at) }} · {{ row.entries.at(-1)!.label }}</summary>
+                    <summary>Latest · {{ day(row.entries.at(-1)!.at) }} · {{ row.entries.at(-1)!.caption }}</summary>
                     <button
                         v-for="entry in row.entries"
                         :key="entry.entry"
@@ -201,7 +222,7 @@ function day(seconds: number) {
                         :aria-pressed="selection?.feature === row.id && selection.entry === entry.entry"
                         @click="pick({ feature: row.id, entry: entry.entry })"
                     >
-                        {{ entry.glyph }} {{ entry.label }} · {{ day(entry.at) }} · {{ entry.title }}
+                        {{ entry.glyph }} {{ entry.caption }} · {{ day(entry.at) }} · {{ entry.title }}
                     </button>
                     <div v-if="selection?.feature === row.id && selected_mark" class="sources">
                         <b>{{ selected_mark.title }}</b>
@@ -241,7 +262,7 @@ function day(seconds: number) {
     overflow: hidden;
 }
 canvas {
-    touch-action: none;
+    touch-action: pan-y;
     cursor: grab;
     width: 100%;
     height: 100%;
@@ -271,7 +292,8 @@ canvas:active {
     margin-top: 6px;
 }
 .stage .selected,
-.feature button[aria-pressed='true'] {
+.feature button[aria-pressed='true'],
+details button[aria-current='true'] {
     border-color: var(--fui-accent);
     color: var(--fui-accent);
 }
@@ -288,17 +310,16 @@ canvas:active {
     padding-block: 10px;
     border-bottom: 1px solid var(--line);
 }
-.feature button {
+.feature button,
+details button {
     white-space: normal;
     overflow-wrap: anywhere;
     text-align: left;
+    display: block;
+    margin-block: 4px;
 }
 details {
     min-width: 0;
-}
-details button {
-    display: block;
-    margin-block: 4px;
 }
 summary {
     cursor: pointer;

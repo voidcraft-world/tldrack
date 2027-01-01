@@ -45,7 +45,8 @@ test('only eligible undated marks count once per feature, independent of the pre
         assert.deepEqual(flat.rows.map((row) => row.undated), [3, 3, 0, 0]);
         assert.equal(flat.rows[0].undated_label, '3 with no known date');
         assert.equal(flat.rows[1].undated_label, 'at least 3 with no known date');
-        assert.deepEqual(flat.rows[1].unknown?.gaps, ['History not fully loaded']);
+        assert.deepEqual(flat.rows[1].unknown?.gaps, through ? ['History not fully loaded'] :
+            ['History not fully loaded', 'No known dated work by this date']);
         assert.equal(flat.rows[2].undated_label, '0 with no known date');
         const before = plotted_history(direction, { through });
         assert.deepEqual(shown.places.map((p) => p.marks), before.places.map((p) => p.marks));
@@ -366,4 +367,42 @@ test('pinching, changing the read, canceling or losing capture cannot generate a
     send('pointerdown');
     send('pointerup');
     assert.deepEqual(taps, [[78, 80]]);
+});
+
+test('only a picked shared run or its exact stop draws a line', (t) => {
+    const d = display(t);
+    d.show(true);
+    d.resize(390, 400);
+    update_scene(d.scene, plot);
+    d.pass();
+    const path = d.world().children.find((child) => child instanceof LineSegments && !(child instanceof Box3Helper)) as LineSegments;
+    assert.equal(path.visible, false);
+    update_scene(d.scene, plot, undefined, plot.paths[0].run);
+    d.pass();
+    assert.equal(path.visible, true);
+    assert.equal(path.geometry.drawRange.count, 2 * (plot.paths[0].stops.length - 1));
+    update_scene(d.scene, plot, selected);
+    d.pass();
+    assert.equal(path.visible, true);
+    update_scene(d.scene, plot, { feature: first.id, entry: first.marks.at(-1)!.entry });
+    d.pass();
+    assert.equal(path.visible, false);
+    d.close();
+});
+
+test('a refuted layer has two crossed bars instead of the solid held block', (t) => {
+    const d = display(t);
+    d.show(true);
+    d.resize(390, 400);
+    const check = direction.entries.find((row) => row.kind === 'verification')!;
+    const read = plotted_history({ ...direction, features: [direction.features[1]], entries: [{ ...check, state: 'refuted' }] });
+    update_scene(d.scene, read);
+    d.pass();
+    const blocks = d.world().children.find((item) => item instanceof InstancedMesh)!;
+    assert.equal(blocks.count, 3);
+    const a = new Matrix4(), b = new Matrix4();
+    blocks.getMatrixAt(1, a);
+    blocks.getMatrixAt(2, b);
+    assert.ok(a.elements[2] * b.elements[2] < 0);
+    d.close();
 });

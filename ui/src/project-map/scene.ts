@@ -25,7 +25,14 @@ import { STILL } from '../engine/terminal/scene-motion.ts';
 import { PITCH, scene_camera, scene_labels, stack_pitch, stack_top } from './scene-camera.ts';
 import type { SpaceMark, SpacePlot } from './space-layout.ts';
 
-export const INK = { change: '#4289dc', decision: '#ad77de', experiment: '#14a59b', verification: '#68af49', issue: '#e36840' };
+export const INK = {
+    change: '#4289dc',
+    decision: '#ad77de',
+    experiment: '#14a59b',
+    verification: '#68af49',
+    refuted: '#e34155',
+    issue: '#e36840',
+};
 export interface SceneSelection {
     feature: string;
     entry?: string;
@@ -36,13 +43,18 @@ export type SceneState = 'ready' | 'lost' | 'unavailable';
 function evidence(plot: SpacePlot) {
     const world = new Scene();
     const pitch = stack_pitch(plot.places);
-    const count = plot.places.reduce((n, place) => n + 1 + place.marks.length, 0);
+    const count = plot.places.reduce(
+        (n, place) => n + 1 + place.marks.length + place.marks.filter((mark) => mark.kind === 'refuted').length,
+        0
+    );
     const blocks = new InstancedMesh(new BoxGeometry(), new MeshLambertMaterial(), count);
     const matrix = new Matrix4();
     const color = new Color();
     const targets: SceneSelection[] = [];
-    function layer(x: number, y: number, z: number, side: number, height: number, ink: string) {
-        blocks.setMatrixAt(targets.length, matrix.makeScale(side, height, side).setPosition(x, y, z));
+    function layer(x: number, y: number, z: number, side: number, height: number, ink: string, angle = 0) {
+        if (angle) matrix.makeRotationY(angle).scale(new Vector3(side, height, 0.13));
+        else matrix.makeScale(side, height, side);
+        blocks.setMatrixAt(targets.length, matrix.setPosition(x, y, z));
         blocks.setColorAt(targets.length, color.set(ink));
     }
     const heights = new Map(plot.places.map((place) => [place.id, place.marks.length]));
@@ -56,20 +68,34 @@ function evidence(plot: SpacePlot) {
         layer(x, -0.04, z, 0.78, 0.08, '#788699');
         targets.push({ feature: id });
         for (const mark of marks) {
-            layer(x, center(mark), z, 0.53, thickness(mark) * 0.9, INK[mark.kind]);
-            targets.push({ feature: id, entry: mark.entry });
+            const target = { feature: id, entry: mark.entry };
+            const height = thickness(mark) * 0.9;
+            if (mark.kind === 'refuted') {
+                for (const angle of [-Math.PI / 4, Math.PI / 4]) {
+                    layer(x, center(mark), z, 0.74, height, INK.refuted, angle);
+                    targets.push(target);
+                }
+            } else {
+                layer(x, center(mark), z, 0.53, height, INK[mark.kind]);
+                targets.push(target);
+            }
         }
     }
 
     // The layout already orders stops and proves the shared run. Link only adjacent stops of that run.
     const segments: Vector3[] = [];
-    for (const { stops } of plot.paths) {
+    const ranges = new Map<string, { start: number; count: number }>();
+    const runs = new Map<SpaceMark, string>();
+    for (const { run, stops } of plot.paths) {
+        const start = segments.length;
         let previous: Vector3 | undefined;
         for (const { mark } of stops) {
+            if (!runs.has(mark)) runs.set(mark, run);
             const point = new Vector3(mark.x, center(mark), mark.z);
             if (previous) segments.push(previous, point);
             previous = point;
         }
+        ranges.set(run, { start, count: segments.length - start });
     }
     const paths = new LineSegments(new BufferGeometry().setFromPoints(segments), new LineBasicMaterial({ color: '#cf8728' }));
     const outline = new Box3Helper(new Box3(), 0xe05883);
@@ -78,9 +104,12 @@ function evidence(plot: SpacePlot) {
     const sun = new DirectionalLight(0xffffff, 2);
     sun.position.set(4, 8, 3);
     world.add(new HemisphereLight(0xffffff, 0xbac9e2, 1.6), sun, blocks, paths, outline);
-    function highlight(selection?: SceneSelection) {
+    function highlight(selection?: SceneSelection, run?: string) {
         const place = plot.places.find((row) => row.id === selection?.feature);
         const mark = place?.marks.find((row) => row.entry === selection?.entry);
+        const range = ranges.get(run ?? (mark && runs.get(mark)) ?? '');
+        paths.visible = !!range;
+        if (range) paths.geometry.setDrawRange(range.start, range.count);
         outline.visible = !!place && (!selection?.entry || !!mark);
         if (!place || !outline.visible) return;
         const bottom = mark ? center(mark) - thickness(mark) / 2 : -0.08;
@@ -117,6 +146,7 @@ export function create_scene(
 ) {
     let plot: SpacePlot | undefined;
     let selection: SceneSelection | undefined;
+    let run: string | undefined;
     let renderer: Renderer | undefined;
     let stage: ReturnType<typeof evidence> | undefined;
     let width = 0,
@@ -174,7 +204,7 @@ export function create_scene(
         }
         camera = scene_camera(plot.places, stage.pitch, width / height, bearing, focus, zoom);
         if (!camera) return;
-        stage.highlight(selection);
+        stage.highlight(selection, run);
         renderer.render(stage.world, camera);
         labels = scene_labels(camera, plot.places, stage.pitch, width, height, selection?.feature);
         host.labels(labels);
@@ -229,7 +259,7 @@ export function create_scene(
         focus = null;
         frames.wake();
     }
-    function update(next: SpacePlot, selected?: SceneSelection) {
+    function update(next: SpacePlot, selected?: SceneSelection, route?: string) {
         if (disposed) return;
         if (next.project !== plot?.project) reset();
         if (selected?.feature !== selection?.feature) {
@@ -237,9 +267,10 @@ export function create_scene(
             zoom = 1;
         }
         if (next !== plot) frames.wake('stage');
-        else if (selected?.feature !== selection?.feature || selected?.entry !== selection?.entry) frames.wake();
+        else if (route !== run || selected?.feature !== selection?.feature || selected?.entry !== selection?.entry) frames.wake();
         plot = next;
         selection = selected;
+        run = route;
     }
     function dispose() {
         if (disposed) return;
@@ -278,8 +309,8 @@ export function create_scene(
 
 export type MapScene = ReturnType<typeof create_scene>;
 
-export function update_scene(scene: MapScene, plot: SpacePlot, selection?: SceneSelection) {
-    scene.update(plot, selection);
+export function update_scene(scene: MapScene, plot: SpacePlot, selection?: SceneSelection, run?: string) {
+    scene.update(plot, selection, run);
 }
 
 export function dispose_scene(scene: MapScene) {

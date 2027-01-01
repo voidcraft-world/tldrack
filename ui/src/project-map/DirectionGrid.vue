@@ -166,6 +166,15 @@ function select_cell(row: DirectionRow, column: Column, toggle = true) {
     if (!toggle) void nextTick(() => table.value?.querySelector<HTMLButtonElement>('button[aria-current="true"]')?.focus());
 }
 
+function toggle_entry(event: MouseEvent, feature: string | null, entry: string) {
+    const details = (event.currentTarget as HTMLElement).closest('details');
+    if (!feature || !link?.scene.value || !details || details.open) return;
+    // The linked pick can set open before the browser toggles it. Open once, even for an unplotted entry.
+    event.preventDefault();
+    details.open = true;
+    link.scene.value.pick({ feature, entry }, true);
+}
+
 function move(event: KeyboardEvent, position: number) {
     const button = event.target as HTMLButtonElement;
     const column = button.dataset.column as Column;
@@ -445,7 +454,7 @@ const strips = computed(() => {
                                         :aria-current="highlighted === item.id"
                                         :open="highlighted === item.id"
                                     >
-                                        <summary @click="row.id && link?.scene.value?.pick({ feature: row.id, entry: item.id }, true)">
+                                        <summary @click="toggle_entry($event, row.id, item.id)">
                                             <span>{{ when(item.at) }} · {{ item.window ?? 'Undated' }}</span>
                                             <b>{{ item.kind }} · {{ item.title }}</b>
                                             <span>{{ item.state }} · {{ count(item.record_count, 'record') }}</span>

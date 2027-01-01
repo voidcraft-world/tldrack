@@ -23,7 +23,7 @@ export interface SpaceMark {
     x: number;
     y: number;
     z: number;
-    kind: Exclude<MapEntry['kind'], 'activity'> | 'issue';
+    kind: Exclude<MapEntry['kind'], 'activity'> | 'issue' | 'refuted';
     at: number;
     entry: string;
     title: string;
@@ -45,7 +45,9 @@ interface HistoryOptions {
 
 function marker_kind(entry: MapEntry, sources: MapCited[]): SpaceMark['kind'] | null {
     const missing_date = entry.at === null && entry.exception === 'undated';
-    if ((entry.exception === null || missing_date) && entry.kind !== 'activity') return entry.kind;
+    if ((entry.exception === null || missing_date) && entry.kind !== 'activity') {
+        return entry.kind === 'verification' && entry.state === 'refuted' ? 'refuted' : entry.kind;
+    }
     if (entry.exception === 'unsettled' && (entry.state === 'asked' || entry.state === 'open')) return 'issue';
     if (entry.exception === 'observation' && sources.some((row) => row.kind === 'finding' && row.state === 'open')) return 'issue';
     return null;
@@ -161,6 +163,15 @@ export function plotted_history(direction: MapDirectionReply, { history = [], th
                 stops.push({ mark, refs });
                 runs.set(run, stops);
             }
+        }
+    }
+    if (cutoff < direction.cutoff) {
+        for (const { id, first_at } of direction.features) {
+            const place = by_id.get(id);
+            if (!place || place.marks.length) continue;
+            place.gaps.push(
+                first_at !== null && first_at <= cutoff ? 'Older work is known but not loaded' : 'No known dated work by this date'
+            );
         }
     }
     const paths = [...runs]

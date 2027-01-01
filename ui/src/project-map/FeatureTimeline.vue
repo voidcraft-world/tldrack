@@ -27,10 +27,14 @@ function show_timeline() {
     const node = dialog.value;
     if (!node) return;
     if (node.open) node.close();
-    if (linked.value) node.show();
-    else node.showModal();
+    if (linked.value) {
+        node.show();
+        const header = node.closest('main')?.querySelector('header');
+        node.style.setProperty('--above', (header?.offsetHeight ?? 0) + 8 + 'px');
+        node.scrollIntoView({ block: 'start' });
+    } else node.showModal();
 }
-watch(linked, show_timeline);
+watch(linked, show_timeline, { flush: 'post' });
 const back = ref<HTMLButtonElement>();
 const selection = computed(() => timeline_selection(props.project, props.known_at, props.point));
 const reply = shallowRef<TimelineReply>();
@@ -88,9 +92,16 @@ async function load(request: TimelineRequest) {
     try {
         const result = await cut.load(request);
         if (!result || document.hidden || selection.value !== request) return;
+        if (request.cutoff === null) dates.value = stops(result.events);
+        else if (!dates.value.length) {
+            // Forward and a linked feature change can start at a cutoff. Recover only stop times,
+            // keeping the same observation limit and showing events from the dated reply alone.
+            const full = await cut.load({ ...request, cutoff: null, ref: null, file: null });
+            if (!full || document.hidden || selection.value !== request) return;
+            dates.value = stops(full.version === result.version ? full.events : result.events);
+        }
         reply.value = result;
         now.value = result.read_at;
-        if (request.cutoff === null || !dates.value.length) dates.value = stops(result.events);
     } catch (error) {
         if (selection.value !== request) return;
         reply.value = undefined;
@@ -309,7 +320,8 @@ dialog.linked {
     inset: auto;
     width: 100%;
     height: auto;
-    max-height: 76dvh;
+    scroll-margin-top: var(--above);
+    max-height: min(76dvh, 100dvh - var(--above) - 8px);
     overflow: auto;
 }
 li[aria-current='true'] {
