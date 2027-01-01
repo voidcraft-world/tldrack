@@ -142,7 +142,13 @@ LEAD = "lead-claude-c-0101-1200"
 @pytest.mark.parametrize("session", ["vc-4", LEAD])
 @pytest.mark.parametrize(
     "line",
-    ['<rack-wake launch="lead"/> You are a LEAD', '  <lead-message from="x"/> do S2', '<rack-wake run="R1" n="3"/> 2 events'],
+    [
+        '<rack-wake launch="lead"/> You are a LEAD',
+        '  <lead-message from="x"/> do S2',
+        '<rack-wake run="R1" n="3"/> 2 events',
+        '<session-message from="rs-dev-b" id="5f2c"/> Rename the flag',
+        '<pasted_content id="7">\n<session-message from="rs-dev-b" id="5f2c"/> Rename the flag\n</pasted_content>',
+    ],
 )
 def test_a_line_the_rack_typed_names_nothing_and_spends_no_attempt(tmp_path, session, line):
     names = SessionNameStore(tmp_path / "names.json")

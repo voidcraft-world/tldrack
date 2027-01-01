@@ -550,6 +550,26 @@ def test_relay_marks_prompts_another_agent_typed(tmp_path: Path, monkeypatch, in
     conn.close()
 
 
+@pytest.mark.parametrize("recorded", [{"turnOrigin": "human"}, {}], ids=["claude says a person", "claude says nothing"])
+@pytest.mark.parametrize(
+    "text", ["Did it land?", "Run <command-name>/ship</command-name> now"], ids=["words", "a quoted command"]
+)
+def test_a_message_from_another_session_is_no_decision_of_the_operator(tmp_path: Path, recorded, text):
+    root = tmp_path / ".claude"
+    proj = root / "projects" / "-repo"
+    proj.mkdir(parents=True)
+    line_typed = f'<session-message from="rs-dev-b" id="5f2c"/> {text}'
+    (proj / "b.jsonl").write_bytes(line({**user(5, line_typed), **recorded}) + line(user(300, "an operator prompt")))
+    ledger = tmp_path / "agent-ledger"
+    ingest(ledger, roots=[Root("claude", "claude", root, ("projects",))], side=[])
+    conn = connect(ledger, readonly=True)
+    origins = [row[0] for row in conn.execute("SELECT origin FROM turns ORDER BY idx")]
+    assert origins == ["relay" if recorded else "peer", "human"]
+    assert conn.execute("SELECT human_turns, human_events FROM sessions").fetchone()[:] == (1, 1)
+    assert [d["text"] for d in export_decisions(conn)] == ["an operator prompt"]
+    conn.close()
+
+
 HANDOFF = "The base moved while you were working: rebase onto main, then push the branch again."
 #: Longer than a plain command's summary, as a scratch directory's path is.
 SCRATCH = "/scratch/" + "nested-directory/" * 9

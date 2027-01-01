@@ -196,6 +196,7 @@ from tldrack.lead.watcher import (
 from tldrack.origin_tip import fetched_tip
 from tldrack.pane_typist import (
     FIRST_BRIEF_KIND,
+    MESSAGE_KIND,
     STALE,
     UNSUBMITTED,
     WORKING_MARKER,
@@ -295,6 +296,9 @@ WORKER_PERMISSION_MODE = "auto"
 WAITING_SHOWN_SECONDS = 60.0
 #: The typist's queue kind of a lead's wake line (§ THE WAKE).
 WAKE_KIND = "wake"
+#: The kinds of line a LEAD run puts in the typist's queue, which it shares (pane_typist.py). A verb that lists or drops by a
+#: session's name takes these alone: another session's message is no run's to read or take back.
+LEAD_KINDS = (FIRST_BRIEF_KIND, TELL_KIND, WAKE_KIND)
 #: Why an untyped wake line is taken back from a held run (§ THE WAKE, 0).
 HELD_WAKE = "the run is held"
 QUEUED_ID_RE = re.compile(r"T-(\d{1,12})")
@@ -389,6 +393,9 @@ class Bridge:
     #: The name a phone push may print for a session, or None for its tmux name: owned by `main.py` `push_labels`.
     push_name: Callable[[str], str | None] = lambda session: None
     on_change: Callable[[], None] = lambda: None
+    #: `(old, new)`: a live session stays who it is under another lineage (`verb_adopt`). Called under `_typing`, so it starts no
+    #: flush. session_tell.py § WHEN A SESSION TAKES ANOTHER LINEAGE.
+    relineaged: Callable[[str, str], None] = lambda old, new: None
     #: `/lead/state` answers something new that no write of rack.sqlite says: owned by lead/shown.py — see the note there.
     on_shown: Callable[[], None] = lambda: None
     log: Callable[[str], None] = print
@@ -1237,7 +1244,7 @@ class LeadService:
         return out
 
     def _queued(self, steps: list[dict]) -> list[dict]:
-        """Every line waiting for one of these steps' workers, oldest first: `{id, step_id, kind, age, hold,
+        """Every line of the run waiting for one of these steps' workers, oldest first: `{id, step_id, kind, age, hold,
         text}`, and `keep` / `after` on a kept or bound tell (pane_typist.py § BOUND AND KEPT). What `lead status`
         lists, so a lead sees a held tell and can take it back (`lead drop`)."""
         by_session = {s["worker_session"]: s["step_id"] for s in steps if s.get("worker_session") and s["state"] not in FINAL}
@@ -1253,7 +1260,7 @@ class LeadService:
                 **({"keep": True} if item["keep"] else {}),
                 **({"after": item["after"]} if item["after"] is not None else {}),
             }
-            for item in self.typist.pending()
+            for item in self.typist.pending(kinds=LEAD_KINDS)
             if item["session"] in by_session
         ]
 
@@ -1262,7 +1269,7 @@ class LeadService:
         brief shows on its step's `lead status` line instead of as silence."""
         now = self._clock()
         out: dict[str, dict] = {}
-        for item in self.typist.pending():
+        for item in self.typist.pending(kinds=LEAD_KINDS):
             age = now - item["queued_at"]
             if age >= WAITING_SHOWN_SECONDS and item["session"] not in out:
                 out[item["session"]] = {**item, "age": age}
@@ -1999,7 +2006,7 @@ class LeadService:
         # Tells still waiting for this session were meant for the worker this spawn replaces: they never arrive, and
         # their receipts say so. Typed ones too: a spawn starts only with no live worker there (§ A TELL WHILE ITS
         # WORKER SPAWNS).
-        replaced = self.typist.drop_pending(session, REPLACED, kind=TELL_KIND, typed_too=True)
+        replaced = self.typist.drop_pending(session, REPLACED, kinds=(TELL_KIND,), typed_too=True)
         if replaced:
             self.tells.reopen()
         if step["kind"] == "change" and branch not in workers:
@@ -2024,7 +2031,7 @@ class LeadService:
         prompt = self._worker_prompt(run, step)
         # A respawn's new brief replaces any the last attempt never delivered, or both would go. Typed ones
         # too: a spawn starts only with no live worker in that session, so the pane they were typed into is gone.
-        self.typist.drop_pending(session, "superseded", kind="brief", typed_too=True)
+        self.typist.drop_pending(session, "superseded", kinds=(FIRST_BRIEF_KIND,), typed_too=True)
         status, body = self._wt("POST", "/create", request, repo=run.get("repo"))
         if status >= 400:
             return self._spawn_failed(run, step, body.get("error") or f"worktree create answered {status}")
@@ -2181,7 +2188,10 @@ class LeadService:
             self._flush_held(live)
             waiting = self.typist.pending(step["worker_session"])
             mine = next((item for item in waiting if item["id"] == queued_id), None)
-            ahead = sum(1 for item in waiting if item["id"] < queued_id)
+            # A message from another session goes after a tell, unless its keys are in the input (pane_typist.py `_in_turn`).
+            ahead = sum(
+                1 for item in waiting if item["id"] < queued_id and (item["kind"] != MESSAGE_KIND or self.typist.typed(item))
+            )
             receipt = self.tells.answer(queued_id, hold=(mine or {}).get("hold"), ahead=ahead)
         if receipt["outcome"] != REFUSED:  # a tell dropped before it answered was never told, and moves no step
             if step["state"] == "reopened":
@@ -2277,7 +2287,7 @@ class LeadService:
         if match is None:
             raise LeadError("name the queued line: T-… (`lead status` lists them)")
         sessions = {s["worker_session"] for s in self.runs.steps(run["id"]) if s.get("worker_session")}
-        dropped = self.typist.drop(int(match.group(1)), "dropped by the lead", sessions=sessions)
+        dropped = self.typist.drop(int(match.group(1)), "dropped by the lead", sessions=sessions, kinds=LEAD_KINDS)
         if dropped is None:
             raise LeadError(
                 f"{match.group(0)} is not waiting for a worker of {run['id']} (typed already, being typed, or in its input)", 409
@@ -3188,7 +3198,7 @@ class LeadService:
         # ITS WORKER SPAWNS). A line typed into a live box stays, as `drop` leaves one: the worker can see it.
         with self._typing:
             for session in {s["worker_session"] for s in self.runs.steps(run["id"]) if s.get("worker_session")}:
-                self.typist.drop_pending(session, RUN_ENDED)
+                self.typist.drop_pending(session, RUN_ENDED, kinds=LEAD_KINDS)
         self.tells.reopen()
         with self._lock:  # no step of an ended run spawns again, nor takes a tell (§ A TELL WHILE ITS WORKER SPAWNS)
             self._group_locks.pop(run["id"], None)
@@ -3231,7 +3241,11 @@ class LeadService:
             self._issue(run["lead_identity"], str(conversation), ADOPTED, take_over=True)
         except KeyWriteError as err:
             raise LeadError(f"{err}: the run was not adopted", 503) from err
-        if not self.bridge.restamp(session, {**own, "id": run["lead_identity"]}):
+        with self._typing:  # no flush meets the pane's new identity and a message that is still for the old one
+            stamped = self.bridge.restamp(session, {**own, "id": run["lead_identity"]})
+            if stamped:
+                self.bridge.relineaged(identity, run["lead_identity"])
+        if not stamped:
             try:
                 self._issue(identity, str(conversation), "adoption undone", take_over=True)
             except KeyWriteError:
@@ -4055,7 +4069,9 @@ class LeadService:
             if kept_only:  # only a tell is ever kept
                 told = [i["id"] for i in waiting if i["keep"] and self.typist.drop(i["id"], why, typed_too=typed_too)]
             else:
-                told = self.typist.drop_waiting(session, why, kind=TELL_KIND, unpinned_only=unpinned_only, typed_too=typed_too)
+                told = self.typist.drop_waiting(
+                    session, why, kinds=(TELL_KIND,), unpinned_only=unpinned_only, typed_too=typed_too
+                )
                 self.typist.drop_waiting(session, why, unpinned_only=unpinned_only, typed_too=typed_too)
         if step is not None:
             by_id = {item["id"]: item for item in waiting}
@@ -4073,9 +4089,28 @@ class LeadService:
         with self._typing:
             return self._flush_held(live)
 
-    def _flush_held(self, live: Mapping[str, dict]) -> list[dict]:
+    def flush_now(self, timeout: float, *, session: str | None = None) -> bool:
+        """One flush for an owner outside this service that has just queued a line (session_tell.py), so that it need not
+        wait for a tick behind slow reads of the runs. Every flush of the one typist holds `_typing`, or two would type
+        one line twice; the caller holds none of the typist's locks. `session`: that session's lines alone, which
+        bounds the wait to one line's. False when the lock stayed busy for `timeout` seconds or the flush failed: the line
+        waits in its row, and the watcher's next tick types it."""
+        if not self._typing.acquire(timeout=timeout):
+            return False
+        try:
+            typed = self._flush_held(self._live(), only=session)
+        except Exception as err:  # the line is queued already: its owner answers that, never a fault of the flush
+            self.bridge.log(f"lead watcher: a flush asked for failed ({type(err).__name__})")
+            return False
+        finally:
+            self._typing.release()
+        if typed:
+            self.bridge.on_change()
+        return True
+
+    def _flush_held(self, live: Mapping[str, dict], *, only: str | None = None) -> list[dict]:
         """`_flush`, by a caller already holding `_typing`."""
-        typed = self.typist.flush(live, self._cli_of)
+        typed = self.typist.flush(live, self._cli_of, only=only)
         for item in self.typist.take_dropped():
             # A tell held past its age was dropped, never typed late (pane_typist.py § QUEUED), or went with the brief it
             # followed (§ BOUND AND KEPT): its lead hears.

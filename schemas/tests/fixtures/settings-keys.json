@@ -22,6 +22,7 @@
     "profile.*.effort",
     "profile.*.model",
     "profile.*.paused",
+    "profile.*.position",
     "project_map",
     "public_status",
     "quiet_turns",
@@ -29,6 +30,7 @@
     "rack_stats",
     "script_runner",
     "session_inspector",
+    "session_tell",
     "shared_memory",
     "test_gate",
     "update_check"

@@ -23,7 +23,7 @@ const text = computed(() => review_counts_text(props.counts));
             <button
                 type="button"
                 class="review-counts__open rack-panel-action"
-                title="Open findings, lessons, reviews, memory and script runs on their own page"
+                title="Open findings, lessons, reviews, memory, script runs and messages on their own page"
                 @click="open_findings()"
             >
                 OPEN

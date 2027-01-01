@@ -1,7 +1,7 @@
 {
   "name": "@tldrack/ui",
   "version": "0.14.0",
-  "description": "tldrack's pages: the agent rack, Laya review, the architecture diagram, the agent office, the evals, the settings, Laya training, the plans, findings and lessons, a lead's decisions, and what the rack itself uses. The bridge serves the build; a host application imports the modules.",
+  "description": "tldrack's pages: the agent rack, Laya review, the architecture diagram, the agent office, the evals, the settings, Laya training, the plans, findings and lessons, a lead's decisions, what the rack itself uses, and a repository by its lines of code. The bridge serves the build; a host application imports the modules.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -93,7 +93,8 @@
     "playbooks.html",
     "findings.html",
     "decisions.html",
-    "stats.html"
+    "stats.html",
+    "code-map.html"
   ],
   "engines": {
     "node": ">=22.18"

@@ -87,6 +87,7 @@ const NO_SETTING: readonly (readonly [file: string, action: string, count: numbe
 const FILLED: Readonly<Record<string, readonly string[]>> = {
     '`browser.terminal_fx_${key}`': Object.keys(FX_EFFECT_WORDS).map((key) => `browser.terminal_fx_${key}`),
     '`profile.${profile.id}.paused`': ['profile.*.paused'],
+    '`profile.${profile.id}.position`': ['profile.*.position'],
     '`profile.${row.profile.id}.model`': ['profile.*.model'],
     '`profile.${row.profile.id}.effort`': ['profile.*.effort'],
     '`laya.votes.${row.voter}`': VOTERS.map((voter) => `laya.votes.${voter}`),

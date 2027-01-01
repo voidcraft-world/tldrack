@@ -1,0 +1,1928 @@
+{
+  "about": [
+    "The one exchange of what shows the cases of a goal. schemas/tests/map-cases.test.ts and bridge/tests/test_map_coverage.py both replay all of it, and the second holds it to what a store answers. Every name, id and number is invented.",
+    "exchange: a request, its status and the reply. A 200 is read as the reply to its op, anything else as a refusal.",
+    "accepted and refused: the request or the reply of a step (`of`) with the value at `at` changed: set to `value`, or removed (`absent`). `refused_at` is the place that both sides name."
+  ],
+  "exchange": [
+    {
+      "note": "Nothing was measured yet",
+      "request": {
+        "op": "cases_at",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 1,
+        "read_at": 8640000,
+        "as_of": null,
+        "goals": [
+          {
+            "id": "goal-000000000002",
+            "rev": 1,
+            "title": "Turns that end on time",
+            "state": "active",
+            "of": 5,
+            "tally": {
+              "supported": 0,
+              "contradicted": 0,
+              "unmeasured": 5,
+              "unavailable": 0,
+              "excluded": 1
+            }
+          }
+        ],
+        "goal": "goal-000000000002",
+        "cases": [
+          {
+            "id": "case-000000000003",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "quiet, 3D off",
+            "state": "unmeasured",
+            "excluded": null,
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 0
+            },
+            "stale": 0,
+            "conflicting": false
+          },
+          {
+            "id": "case-000000000004",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "quiet, 3D on",
+            "state": "unmeasured",
+            "excluded": null,
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 0
+            },
+            "stale": 0,
+            "conflicting": false
+          },
+          {
+            "id": "case-000000000005",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "busy, 3D off",
+            "state": "unmeasured",
+            "excluded": null,
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 0
+            },
+            "stale": 0,
+            "conflicting": false
+          },
+          {
+            "id": "case-000000000006",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "busy, 3D on",
+            "state": "unmeasured",
+            "excluded": null,
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 0
+            },
+            "stale": 0,
+            "conflicting": false
+          },
+          {
+            "id": "case-000000000007",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "queued input, 3D off",
+            "state": "unmeasured",
+            "excluded": null,
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 0
+            },
+            "stale": 0,
+            "conflicting": false
+          },
+          {
+            "id": "case-000000000008",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "queued input, 3D on",
+            "state": "excluded",
+            "excluded": "Nobody queues with 3D on",
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 0
+            },
+            "stale": 0,
+            "conflicting": false
+          }
+        ],
+        "coverage": [
+          {
+            "kind": "result",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "finding",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "review",
+            "state": "covered",
+            "reason": null
+          }
+        ]
+      }
+    },
+    {
+      "note": "What was measured is near every case, and shows none",
+      "request": {
+        "op": "cases_at",
+        "project": "prj-0a0a0a0a0a0a",
+        "goal": "goal-000000000002"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 7,
+        "read_at": 8640000,
+        "as_of": null,
+        "goals": [
+          {
+            "id": "goal-000000000002",
+            "rev": 1,
+            "title": "Turns that end on time",
+            "state": "active",
+            "of": 5,
+            "tally": {
+              "supported": 0,
+              "contradicted": 0,
+              "unmeasured": 5,
+              "unavailable": 0,
+              "excluded": 1
+            }
+          }
+        ],
+        "goal": "goal-000000000002",
+        "cases": [
+          {
+            "id": "case-000000000003",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "quiet, 3D off",
+            "state": "unmeasured",
+            "excluded": null,
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 4
+            },
+            "stale": 0,
+            "conflicting": false
+          },
+          {
+            "id": "case-000000000004",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "quiet, 3D on",
+            "state": "unmeasured",
+            "excluded": null,
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 4
+            },
+            "stale": 0,
+            "conflicting": false
+          },
+          {
+            "id": "case-000000000005",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "busy, 3D off",
+            "state": "unmeasured",
+            "excluded": null,
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 4
+            },
+            "stale": 0,
+            "conflicting": false
+          },
+          {
+            "id": "case-000000000006",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "busy, 3D on",
+            "state": "unmeasured",
+            "excluded": null,
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 4
+            },
+            "stale": 0,
+            "conflicting": false
+          },
+          {
+            "id": "case-000000000007",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "queued input, 3D off",
+            "state": "unmeasured",
+            "excluded": null,
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 4
+            },
+            "stale": 0,
+            "conflicting": false
+          },
+          {
+            "id": "case-000000000008",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "queued input, 3D on",
+            "state": "excluded",
+            "excluded": "Nobody queues with 3D on",
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 4
+            },
+            "stale": 0,
+            "conflicting": false
+          }
+        ],
+        "coverage": [
+          {
+            "kind": "result",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "finding",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "review",
+            "state": "covered",
+            "reason": null
+          }
+        ]
+      }
+    },
+    {
+      "note": "What is near one",
+      "request": {
+        "op": "case_evidence",
+        "project": "prj-0a0a0a0a0a0a",
+        "goal": "goal-000000000002",
+        "goal_rev": 1,
+        "case": "case-000000000006"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 7,
+        "read_at": 8640000,
+        "as_of": null,
+        "goal": "goal-000000000002",
+        "goal_rev": 1,
+        "case": {
+          "id": "case-000000000006",
+          "title": "The end of a turn is confirmed within a second",
+          "conditions": "busy, 3D on",
+          "state": "unmeasured",
+          "excluded": null,
+          "counts": {
+            "supports": 0,
+            "contradicts": 0,
+            "elsewhere": 0,
+            "unavailable": 0,
+            "unread": 4
+          },
+          "stale": 0,
+          "conflicting": false
+        },
+        "evidence": [
+          {
+            "ref": "f-000000000007",
+            "kind": "finding",
+            "group": "unread",
+            "near": [
+              "feature"
+            ],
+            "title": "An ending was late while input was queued",
+            "state": "open",
+            "said": null,
+            "limits": null,
+            "scope": null,
+            "actor": null,
+            "effective_at": 7905600,
+            "observed_at": 8640000,
+            "standing": "unknown",
+            "coverage": {
+              "state": "covered",
+              "reason": null
+            },
+            "source": "src-1adde4ee1080ad07",
+            "owner": "f-000000000007",
+            "link": null,
+            "reading": null
+          },
+          {
+            "ref": "result-72fb5ab40fce",
+            "kind": "result",
+            "group": "unread",
+            "near": [
+              "feature"
+            ],
+            "title": "A trace of a busy session",
+            "state": "report",
+            "said": "One ending was confirmed after 6 seconds.",
+            "limits": null,
+            "scope": null,
+            "actor": {
+              "kind": "bridge"
+            },
+            "effective_at": 7819200,
+            "observed_at": 8640000,
+            "standing": "unknown",
+            "coverage": {
+              "state": "covered",
+              "reason": null
+            },
+            "source": "src-444625eb753a7d7b",
+            "owner": null,
+            "link": null,
+            "reading": null
+          },
+          {
+            "ref": "result-1b572b1c9f69",
+            "kind": "result",
+            "group": "unread",
+            "near": [
+              "feature"
+            ],
+            "title": "Ten endings in a quiet session",
+            "state": "report",
+            "said": "Each was confirmed in 0.3 seconds.",
+            "limits": null,
+            "scope": null,
+            "actor": {
+              "kind": "bridge"
+            },
+            "effective_at": 7041600,
+            "observed_at": 8640000,
+            "standing": "unknown",
+            "coverage": {
+              "state": "covered",
+              "reason": null
+            },
+            "source": "src-f27e96e57f1d4775",
+            "owner": null,
+            "link": null,
+            "reading": null
+          },
+          {
+            "ref": "result-7f977c4e6f39",
+            "kind": "result",
+            "group": "unread",
+            "near": [
+              "feature"
+            ],
+            "title": "Processor time of a busy session with 3D on",
+            "state": "report",
+            "said": "It took 4% of one core.",
+            "limits": null,
+            "scope": {
+              "paths": [],
+              "revision": "cccccccccccccccccccccccccccccccccccccccc",
+              "conditions": "busy, 3D on, nobody scrolled"
+            },
+            "actor": {
+              "kind": "bridge"
+            },
+            "effective_at": 6955200,
+            "observed_at": 8640000,
+            "standing": "unknown",
+            "coverage": {
+              "state": "covered",
+              "reason": null
+            },
+            "source": "src-f89d8c5c196deb81",
+            "owner": null,
+            "link": null,
+            "reading": null
+          }
+        ],
+        "more": 0,
+        "coverage": [
+          {
+            "kind": "result",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "finding",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "review",
+            "state": "covered",
+            "reason": null
+          }
+        ]
+      }
+    },
+    {
+      "note": "The processor result is read as one of something else",
+      "request": {
+        "op": "read_case",
+        "press": "press-0101",
+        "project": "prj-0a0a0a0a0a0a",
+        "goal": "goal-000000000002",
+        "goal_rev": 1,
+        "case": "case-000000000006",
+        "ref": "result-7f977c4e6f39",
+        "if_read": 0,
+        "verdict": "elsewhere",
+        "reason": "It has processor time, and no ending.",
+        "conditions": "busy, 3D on"
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "rev": 8,
+        "case": "case-000000000006",
+        "ref": "result-7f977c4e6f39",
+        "replayed": false
+      }
+    },
+    {
+      "note": "The same press again",
+      "request": {
+        "op": "read_case",
+        "press": "press-0101",
+        "project": "prj-0a0a0a0a0a0a",
+        "goal": "goal-000000000002",
+        "goal_rev": 1,
+        "case": "case-000000000006",
+        "ref": "result-7f977c4e6f39",
+        "if_read": 0,
+        "verdict": "elsewhere",
+        "reason": "It has processor time, and no ending.",
+        "conditions": "busy, 3D on"
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "rev": 8,
+        "case": "case-000000000006",
+        "ref": "result-7f977c4e6f39",
+        "replayed": true
+      }
+    },
+    {
+      "note": "It is for a quiet session",
+      "request": {
+        "op": "read_case",
+        "press": "press-0102",
+        "project": "prj-0a0a0a0a0a0a",
+        "goal": "goal-000000000002",
+        "goal_rev": 1,
+        "case": "case-000000000003",
+        "ref": "result-1b572b1c9f69",
+        "if_read": 0,
+        "verdict": "supports",
+        "reason": "Ten endings were timed.",
+        "conditions": "quiet, 3D off"
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "rev": 9,
+        "case": "case-000000000003",
+        "ref": "result-1b572b1c9f69",
+        "replayed": false
+      }
+    },
+    {
+      "note": "It is for a busy one",
+      "request": {
+        "op": "read_case",
+        "press": "press-0103",
+        "project": "prj-0a0a0a0a0a0a",
+        "goal": "goal-000000000002",
+        "goal_rev": 1,
+        "case": "case-000000000005",
+        "ref": "result-1b572b1c9f69",
+        "if_read": 0,
+        "verdict": "supports",
+        "reason": "I took it for a busy one.",
+        "conditions": null
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "rev": 10,
+        "case": "case-000000000005",
+        "ref": "result-1b572b1c9f69",
+        "replayed": false
+      }
+    },
+    {
+      "note": "The trace is against a busy one",
+      "request": {
+        "op": "read_case",
+        "press": "press-0104",
+        "project": "prj-0a0a0a0a0a0a",
+        "goal": "goal-000000000002",
+        "goal_rev": 1,
+        "case": "case-000000000005",
+        "ref": "result-72fb5ab40fce",
+        "if_read": 0,
+        "verdict": "contradicts",
+        "reason": "One took 6 seconds.",
+        "conditions": "busy, 3D off"
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "rev": 11,
+        "case": "case-000000000005",
+        "ref": "result-72fb5ab40fce",
+        "replayed": false
+      }
+    },
+    {
+      "note": "A bug is against queued input",
+      "request": {
+        "op": "read_case",
+        "press": "press-0105",
+        "project": "prj-0a0a0a0a0a0a",
+        "goal": "goal-000000000002",
+        "goal_rev": 1,
+        "case": "case-000000000007",
+        "ref": "f-000000000007",
+        "if_read": 0,
+        "verdict": "contradicts",
+        "reason": "It was late.",
+        "conditions": "queued input"
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "rev": 12,
+        "case": "case-000000000007",
+        "ref": "f-000000000007",
+        "replayed": false
+      }
+    },
+    {
+      "note": "A page that is late",
+      "request": {
+        "op": "read_case",
+        "press": "press-0106",
+        "project": "prj-0a0a0a0a0a0a",
+        "goal": "goal-000000000002",
+        "goal_rev": 1,
+        "case": "case-000000000005",
+        "ref": "result-1b572b1c9f69",
+        "if_read": 0,
+        "verdict": "elsewhere",
+        "reason": "It was quiet.",
+        "conditions": null
+      },
+      "status": 409,
+      "reply": {
+        "ok": false,
+        "code": "stale_rev",
+        "error": "this record was read against the case since",
+        "current": {
+          "kind": "cases",
+          "goal": "goal-000000000002",
+          "goal_rev": 1,
+          "read": 10
+        }
+      }
+    },
+    {
+      "note": "Bugs are switched off",
+      "request": {
+        "op": "cases_at",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 12,
+        "read_at": 8640120,
+        "as_of": null,
+        "goals": [
+          {
+            "id": "goal-000000000002",
+            "rev": 1,
+            "title": "Turns that end on time",
+            "state": "active",
+            "of": 5,
+            "tally": {
+              "supported": 1,
+              "contradicted": 1,
+              "unmeasured": 2,
+              "unavailable": 1,
+              "excluded": 1
+            }
+          }
+        ],
+        "goal": "goal-000000000002",
+        "cases": [
+          {
+            "id": "case-000000000003",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "quiet, 3D off",
+            "state": "supported",
+            "excluded": null,
+            "counts": {
+              "supports": 1,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 2
+            },
+            "stale": 0,
+            "conflicting": false
+          },
+          {
+            "id": "case-000000000004",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "quiet, 3D on",
+            "state": "unmeasured",
+            "excluded": null,
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 3
+            },
+            "stale": 0,
+            "conflicting": false
+          },
+          {
+            "id": "case-000000000005",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "busy, 3D off",
+            "state": "contradicted",
+            "excluded": null,
+            "counts": {
+              "supports": 1,
+              "contradicts": 1,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 1
+            },
+            "stale": 0,
+            "conflicting": true
+          },
+          {
+            "id": "case-000000000006",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "busy, 3D on",
+            "state": "unmeasured",
+            "excluded": null,
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 1,
+              "unavailable": 0,
+              "unread": 2
+            },
+            "stale": 0,
+            "conflicting": false
+          },
+          {
+            "id": "case-000000000007",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "queued input, 3D off",
+            "state": "unavailable",
+            "excluded": null,
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 1,
+              "unread": 3
+            },
+            "stale": 0,
+            "conflicting": false
+          },
+          {
+            "id": "case-000000000008",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "queued input, 3D on",
+            "state": "excluded",
+            "excluded": "Nobody queues with 3D on",
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 3
+            },
+            "stale": 0,
+            "conflicting": false
+          }
+        ],
+        "coverage": [
+          {
+            "kind": "result",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "finding",
+            "state": "unavailable",
+            "reason": "off"
+          },
+          {
+            "kind": "review",
+            "state": "covered",
+            "reason": null
+          }
+        ]
+      }
+    },
+    {
+      "note": "What is left of a bug",
+      "request": {
+        "op": "case_evidence",
+        "project": "prj-0a0a0a0a0a0a",
+        "goal": "goal-000000000002",
+        "goal_rev": 1,
+        "case": "case-000000000007"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 12,
+        "read_at": 8640120,
+        "as_of": null,
+        "goal": "goal-000000000002",
+        "goal_rev": 1,
+        "case": {
+          "id": "case-000000000007",
+          "title": "The end of a turn is confirmed within a second",
+          "conditions": "queued input, 3D off",
+          "state": "unavailable",
+          "excluded": null,
+          "counts": {
+            "supports": 0,
+            "contradicts": 0,
+            "elsewhere": 0,
+            "unavailable": 1,
+            "unread": 3
+          },
+          "stale": 0,
+          "conflicting": false
+        },
+        "evidence": [
+          {
+            "ref": "f-000000000007",
+            "kind": "finding",
+            "group": "unavailable",
+            "near": [],
+            "title": null,
+            "state": null,
+            "said": null,
+            "limits": null,
+            "scope": null,
+            "actor": null,
+            "effective_at": null,
+            "observed_at": null,
+            "standing": "unknown",
+            "coverage": {
+              "state": "unavailable",
+              "reason": "off"
+            },
+            "source": null,
+            "owner": null,
+            "link": null,
+            "reading": {
+              "rev": 12,
+              "at": 8640120,
+              "verdict": "contradicts",
+              "reason": "It was late.",
+              "conditions": "queued input",
+              "case": {
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "queued input, 3D off"
+              },
+              "stale": []
+            }
+          },
+          {
+            "ref": "result-72fb5ab40fce",
+            "kind": "result",
+            "group": "unread",
+            "near": [
+              "feature"
+            ],
+            "title": "A trace of a busy session",
+            "state": "report",
+            "said": "One ending was confirmed after 6 seconds.",
+            "limits": null,
+            "scope": null,
+            "actor": {
+              "kind": "bridge"
+            },
+            "effective_at": 7819200,
+            "observed_at": 8640000,
+            "standing": "unknown",
+            "coverage": {
+              "state": "covered",
+              "reason": null
+            },
+            "source": "src-444625eb753a7d7b",
+            "owner": null,
+            "link": null,
+            "reading": null
+          },
+          {
+            "ref": "result-1b572b1c9f69",
+            "kind": "result",
+            "group": "unread",
+            "near": [
+              "feature"
+            ],
+            "title": "Ten endings in a quiet session",
+            "state": "report",
+            "said": "Each was confirmed in 0.3 seconds.",
+            "limits": null,
+            "scope": null,
+            "actor": {
+              "kind": "bridge"
+            },
+            "effective_at": 7041600,
+            "observed_at": 8640000,
+            "standing": "unknown",
+            "coverage": {
+              "state": "covered",
+              "reason": null
+            },
+            "source": "src-f27e96e57f1d4775",
+            "owner": null,
+            "link": null,
+            "reading": null
+          },
+          {
+            "ref": "result-7f977c4e6f39",
+            "kind": "result",
+            "group": "unread",
+            "near": [
+              "feature"
+            ],
+            "title": "Processor time of a busy session with 3D on",
+            "state": "report",
+            "said": "It took 4% of one core.",
+            "limits": null,
+            "scope": {
+              "paths": [],
+              "revision": "cccccccccccccccccccccccccccccccccccccccc",
+              "conditions": "busy, 3D on, nobody scrolled"
+            },
+            "actor": {
+              "kind": "bridge"
+            },
+            "effective_at": 6955200,
+            "observed_at": 8640000,
+            "standing": "unknown",
+            "coverage": {
+              "state": "covered",
+              "reason": null
+            },
+            "source": "src-f89d8c5c196deb81",
+            "owner": null,
+            "link": null,
+            "reading": null
+          }
+        ],
+        "more": 0,
+        "coverage": [
+          {
+            "kind": "result",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "finding",
+            "state": "unavailable",
+            "reason": "off"
+          },
+          {
+            "kind": "review",
+            "state": "covered",
+            "reason": null
+          }
+        ]
+      }
+    },
+    {
+      "note": "One for it and one against it",
+      "request": {
+        "op": "case_evidence",
+        "project": "prj-0a0a0a0a0a0a",
+        "goal": "goal-000000000002",
+        "goal_rev": 1,
+        "case": "case-000000000005"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 12,
+        "read_at": 8640120,
+        "as_of": null,
+        "goal": "goal-000000000002",
+        "goal_rev": 1,
+        "case": {
+          "id": "case-000000000005",
+          "title": "The end of a turn is confirmed within a second",
+          "conditions": "busy, 3D off",
+          "state": "contradicted",
+          "excluded": null,
+          "counts": {
+            "supports": 1,
+            "contradicts": 1,
+            "elsewhere": 0,
+            "unavailable": 0,
+            "unread": 1
+          },
+          "stale": 0,
+          "conflicting": true
+        },
+        "evidence": [
+          {
+            "ref": "result-72fb5ab40fce",
+            "kind": "result",
+            "group": "contradicts",
+            "near": [
+              "feature"
+            ],
+            "title": "A trace of a busy session",
+            "state": "report",
+            "said": "One ending was confirmed after 6 seconds.",
+            "limits": null,
+            "scope": null,
+            "actor": {
+              "kind": "bridge"
+            },
+            "effective_at": 7819200,
+            "observed_at": 8640000,
+            "standing": "unknown",
+            "coverage": {
+              "state": "covered",
+              "reason": null
+            },
+            "source": "src-444625eb753a7d7b",
+            "owner": null,
+            "link": null,
+            "reading": {
+              "rev": 11,
+              "at": 8640120,
+              "verdict": "contradicts",
+              "reason": "One took 6 seconds.",
+              "conditions": "busy, 3D off",
+              "case": {
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "busy, 3D off"
+              },
+              "stale": []
+            }
+          },
+          {
+            "ref": "result-1b572b1c9f69",
+            "kind": "result",
+            "group": "supports",
+            "near": [
+              "feature"
+            ],
+            "title": "Ten endings in a quiet session",
+            "state": "report",
+            "said": "Each was confirmed in 0.3 seconds.",
+            "limits": null,
+            "scope": null,
+            "actor": {
+              "kind": "bridge"
+            },
+            "effective_at": 7041600,
+            "observed_at": 8640000,
+            "standing": "unknown",
+            "coverage": {
+              "state": "covered",
+              "reason": null
+            },
+            "source": "src-f27e96e57f1d4775",
+            "owner": null,
+            "link": null,
+            "reading": {
+              "rev": 10,
+              "at": 8640060,
+              "verdict": "supports",
+              "reason": "I took it for a busy one.",
+              "conditions": null,
+              "case": {
+                "title": "The end of a turn is confirmed within a second",
+                "conditions": "busy, 3D off"
+              },
+              "stale": []
+            }
+          },
+          {
+            "ref": "result-7f977c4e6f39",
+            "kind": "result",
+            "group": "unread",
+            "near": [
+              "feature"
+            ],
+            "title": "Processor time of a busy session with 3D on",
+            "state": "report",
+            "said": "It took 4% of one core.",
+            "limits": null,
+            "scope": {
+              "paths": [],
+              "revision": "cccccccccccccccccccccccccccccccccccccccc",
+              "conditions": "busy, 3D on, nobody scrolled"
+            },
+            "actor": {
+              "kind": "bridge"
+            },
+            "effective_at": 6955200,
+            "observed_at": 8640000,
+            "standing": "unknown",
+            "coverage": {
+              "state": "covered",
+              "reason": null
+            },
+            "source": "src-f89d8c5c196deb81",
+            "owner": null,
+            "link": null,
+            "reading": null
+          }
+        ],
+        "more": 0,
+        "coverage": [
+          {
+            "kind": "result",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "finding",
+            "state": "unavailable",
+            "reason": "off"
+          },
+          {
+            "kind": "review",
+            "state": "covered",
+            "reason": null
+          }
+        ]
+      }
+    },
+    {
+      "note": "A reading is taken back",
+      "request": {
+        "op": "read_case",
+        "press": "press-0107",
+        "project": "prj-0a0a0a0a0a0a",
+        "goal": "goal-000000000002",
+        "goal_rev": 1,
+        "case": "case-000000000005",
+        "ref": "result-1b572b1c9f69",
+        "if_read": 10,
+        "verdict": "elsewhere",
+        "reason": "It was quiet.",
+        "conditions": null
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "rev": 13,
+        "case": "case-000000000005",
+        "ref": "result-1b572b1c9f69",
+        "replayed": false
+      }
+    },
+    {
+      "note": "Before the first reading",
+      "request": {
+        "op": "cases_at",
+        "project": "prj-0a0a0a0a0a0a",
+        "known_at": 8639999
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 1,
+        "read_at": 8640120,
+        "as_of": 8639999,
+        "goals": [
+          {
+            "id": "goal-000000000002",
+            "rev": 1,
+            "title": "Turns that end on time",
+            "state": "active",
+            "of": 5,
+            "tally": {
+              "supported": 0,
+              "contradicted": 0,
+              "unmeasured": 5,
+              "unavailable": 0,
+              "excluded": 1
+            }
+          }
+        ],
+        "goal": "goal-000000000002",
+        "cases": [
+          {
+            "id": "case-000000000003",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "quiet, 3D off",
+            "state": "unmeasured",
+            "excluded": null,
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 0
+            },
+            "stale": 0,
+            "conflicting": false
+          },
+          {
+            "id": "case-000000000004",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "quiet, 3D on",
+            "state": "unmeasured",
+            "excluded": null,
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 0
+            },
+            "stale": 0,
+            "conflicting": false
+          },
+          {
+            "id": "case-000000000005",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "busy, 3D off",
+            "state": "unmeasured",
+            "excluded": null,
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 0
+            },
+            "stale": 0,
+            "conflicting": false
+          },
+          {
+            "id": "case-000000000006",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "busy, 3D on",
+            "state": "unmeasured",
+            "excluded": null,
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 0
+            },
+            "stale": 0,
+            "conflicting": false
+          },
+          {
+            "id": "case-000000000007",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "queued input, 3D off",
+            "state": "unmeasured",
+            "excluded": null,
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 0
+            },
+            "stale": 0,
+            "conflicting": false
+          },
+          {
+            "id": "case-000000000008",
+            "title": "The end of a turn is confirmed within a second",
+            "conditions": "queued input, 3D on",
+            "state": "excluded",
+            "excluded": "Nobody queues with 3D on",
+            "counts": {
+              "supports": 0,
+              "contradicts": 0,
+              "elsewhere": 0,
+              "unavailable": 0,
+              "unread": 0
+            },
+            "stale": 0,
+            "conflicting": false
+          }
+        ],
+        "coverage": [
+          {
+            "kind": "result",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "finding",
+            "state": "unavailable",
+            "reason": "off"
+          },
+          {
+            "kind": "review",
+            "state": "covered",
+            "reason": null
+          }
+        ]
+      }
+    },
+    {
+      "note": "No such record",
+      "request": {
+        "op": "read_case",
+        "press": "press-0108",
+        "project": "prj-0a0a0a0a0a0a",
+        "goal": "goal-000000000002",
+        "goal_rev": 1,
+        "case": "case-000000000005",
+        "ref": "result-000000000000",
+        "if_read": 0,
+        "verdict": "supports",
+        "reason": "It is not there.",
+        "conditions": null
+      },
+      "status": 422,
+      "reply": {
+        "ok": false,
+        "code": "unknown_ref",
+        "error": "this project has none of it"
+      }
+    },
+    {
+      "note": "One of a bug that is switched off is taken back",
+      "request": {
+        "op": "read_case",
+        "press": "press-0109",
+        "project": "prj-0a0a0a0a0a0a",
+        "goal": "goal-000000000002",
+        "goal_rev": 1,
+        "case": "case-000000000007",
+        "ref": "f-000000000007",
+        "if_read": 12,
+        "verdict": "elsewhere",
+        "reason": "It was another bug.",
+        "conditions": null
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "rev": 14,
+        "case": "case-000000000007",
+        "ref": "f-000000000007",
+        "replayed": false
+      }
+    }
+  ],
+  "accepted": [
+    {
+      "why": "a goal that is named",
+      "step": "Nothing was measured yet",
+      "of": "request",
+      "at": [
+        "goal"
+      ],
+      "value": "goal-000000000002"
+    },
+    {
+      "why": "another moment",
+      "step": "Nothing was measured yet",
+      "of": "request",
+      "at": [
+        "known_at"
+      ],
+      "value": 0
+    },
+    {
+      "why": "a reading with no conditions",
+      "step": "The processor result is read as one of something else",
+      "of": "request",
+      "at": [
+        "conditions"
+      ],
+      "value": null
+    },
+    {
+      "why": "one thing that a review looked at",
+      "step": "The processor result is read as one of something else",
+      "of": "request",
+      "at": [
+        "ref"
+      ],
+      "value": "review-0123456789ab"
+    },
+    {
+      "why": "a result of a turn nobody dated",
+      "step": "What is near one",
+      "of": "reply",
+      "at": [
+        "evidence",
+        1,
+        "effective_at"
+      ],
+      "value": null
+    },
+    {
+      "why": "a source that could only be read in part",
+      "step": "Bugs are switched off",
+      "of": "reply",
+      "at": [
+        "coverage",
+        0
+      ],
+      "value": {
+        "kind": "result",
+        "state": "partial",
+        "reason": "limit"
+      }
+    }
+  ],
+  "refused": [
+    {
+      "why": "an op of another part",
+      "step": "Nothing was measured yet",
+      "of": "request",
+      "at": [
+        "op"
+      ],
+      "value": "goals",
+      "refused_at": "request.op"
+    },
+    {
+      "why": "a project with no id",
+      "step": "Nothing was measured yet",
+      "of": "request",
+      "at": [
+        "project"
+      ],
+      "value": "boats",
+      "refused_at": "request.project"
+    },
+    {
+      "why": "a goal that is none",
+      "step": "What is near one",
+      "of": "request",
+      "at": [
+        "goal"
+      ],
+      "value": "case-000000000006",
+      "refused_at": "request.goal"
+    },
+    {
+      "why": "no revision of the goal",
+      "step": "What is near one",
+      "of": "request",
+      "at": [
+        "goal_rev"
+      ],
+      "absent": true,
+      "refused_at": "request.goal_rev"
+    },
+    {
+      "why": "a goal before there was one",
+      "step": "What is near one",
+      "of": "request",
+      "at": [
+        "goal_rev"
+      ],
+      "value": 0,
+      "refused_at": "request.goal_rev"
+    },
+    {
+      "why": "a case that is new",
+      "step": "What is near one",
+      "of": "request",
+      "at": [
+        "case"
+      ],
+      "value": "new-1",
+      "refused_at": "request.case"
+    },
+    {
+      "why": "a time before time",
+      "step": "What is near one",
+      "of": "request",
+      "at": [
+        "known_at"
+      ],
+      "value": -1,
+      "refused_at": "request.known_at"
+    },
+    {
+      "why": "a field that nobody knows",
+      "step": "What is near one",
+      "of": "request",
+      "at": [
+        "score"
+      ],
+      "value": 1,
+      "refused_at": "request"
+    },
+    {
+      "why": "a decision is no evidence",
+      "step": "The processor result is read as one of something else",
+      "of": "request",
+      "at": [
+        "ref"
+      ],
+      "value": "decision-0123456789ab",
+      "refused_at": "request.ref"
+    },
+    {
+      "why": "a verdict of its own",
+      "step": "The processor result is read as one of something else",
+      "of": "request",
+      "at": [
+        "verdict"
+      ],
+      "value": "proves",
+      "refused_at": "request.verdict"
+    },
+    {
+      "why": "a verdict with no reason",
+      "step": "The processor result is read as one of something else",
+      "of": "request",
+      "at": [
+        "reason"
+      ],
+      "value": null,
+      "refused_at": "request.reason"
+    },
+    {
+      "why": "a reason in two lines",
+      "step": "The processor result is read as one of something else",
+      "of": "request",
+      "at": [
+        "reason"
+      ],
+      "value": "One\ntwo",
+      "refused_at": "request.reason"
+    },
+    {
+      "why": "a reading that says nothing",
+      "step": "A reading is taken back",
+      "of": "request",
+      "at": [
+        "verdict"
+      ],
+      "value": null,
+      "refused_at": "request.verdict"
+    },
+    {
+      "why": "no press",
+      "step": "The processor result is read as one of something else",
+      "of": "request",
+      "at": [
+        "press"
+      ],
+      "absent": true,
+      "refused_at": "request.press"
+    },
+    {
+      "why": "a goal newer than the view",
+      "step": "What was measured is near every case, and shows none",
+      "of": "reply",
+      "at": [
+        "goals",
+        0,
+        "rev"
+      ],
+      "value": 99,
+      "refused_at": "reply.goals.0.rev"
+    },
+    {
+      "why": "the excluded case in the denominator",
+      "step": "What was measured is near every case, and shows none",
+      "of": "reply",
+      "at": [
+        "goals",
+        0,
+        "of"
+      ],
+      "value": 6,
+      "refused_at": "reply.goals.0.of"
+    },
+    {
+      "why": "the cases of no goal",
+      "step": "What was measured is near every case, and shows none",
+      "of": "reply",
+      "at": [
+        "goal"
+      ],
+      "value": null,
+      "refused_at": "reply.goal"
+    },
+    {
+      "why": "what is near shows a case",
+      "step": "What was measured is near every case, and shows none",
+      "of": "reply",
+      "at": [
+        "cases",
+        0,
+        "state"
+      ],
+      "value": "supported",
+      "refused_at": "reply.cases.0.state"
+    },
+    {
+      "why": "nothing that was read cannot be unavailable",
+      "step": "What was measured is near every case, and shows none",
+      "of": "reply",
+      "at": [
+        "cases",
+        0,
+        "state"
+      ],
+      "value": "unavailable",
+      "refused_at": "reply.cases.0.state"
+    },
+    {
+      "why": "an excluded case that is a gap",
+      "step": "What was measured is near every case, and shows none",
+      "of": "reply",
+      "at": [
+        "cases",
+        5,
+        "state"
+      ],
+      "value": "unmeasured",
+      "refused_at": "reply.cases.5.state"
+    },
+    {
+      "why": "a contradiction that was outvoted",
+      "step": "Bugs are switched off",
+      "of": "reply",
+      "at": [
+        "cases",
+        2,
+        "state"
+      ],
+      "value": "supported",
+      "refused_at": "reply.cases.2.state"
+    },
+    {
+      "why": "more stale ones than there are",
+      "step": "Bugs are switched off",
+      "of": "reply",
+      "at": [
+        "cases",
+        0,
+        "stale"
+      ],
+      "value": 2,
+      "refused_at": "reply.cases.0.stale"
+    },
+    {
+      "why": "a conflict of one record",
+      "step": "Bugs are switched off",
+      "of": "reply",
+      "at": [
+        "cases",
+        0,
+        "conflicting"
+      ],
+      "value": true,
+      "refused_at": "reply.cases.0.conflicting"
+    },
+    {
+      "why": "a case that the goal does not count",
+      "step": "Bugs are switched off",
+      "of": "reply",
+      "at": [
+        "cases",
+        4,
+        "state"
+      ],
+      "value": "unmeasured",
+      "refused_at": "reply.cases"
+    },
+    {
+      "why": "a kind of evidence that nobody looked for",
+      "step": "Bugs are switched off",
+      "of": "reply",
+      "at": [
+        "coverage"
+      ],
+      "value": [],
+      "refused_at": "reply.coverage"
+    },
+    {
+      "why": "a reason for what was read",
+      "step": "Bugs are switched off",
+      "of": "reply",
+      "at": [
+        "coverage",
+        0,
+        "reason"
+      ],
+      "value": "off",
+      "refused_at": "reply.coverage.0.reason"
+    },
+    {
+      "why": "something near with no reason",
+      "step": "What is near one",
+      "of": "reply",
+      "at": [
+        "evidence",
+        0,
+        "near"
+      ],
+      "value": [],
+      "refused_at": "reply.evidence.0.near"
+    },
+    {
+      "why": "a finding that is called a result",
+      "step": "What is near one",
+      "of": "reply",
+      "at": [
+        "evidence",
+        0,
+        "kind"
+      ],
+      "value": "result",
+      "refused_at": "reply.evidence.0.kind"
+    },
+    {
+      "why": "something that nobody read, for the case",
+      "step": "What is near one",
+      "of": "reply",
+      "at": [
+        "evidence",
+        1,
+        "group"
+      ],
+      "value": "supports",
+      "refused_at": "reply.evidence.1.group"
+    },
+    {
+      "why": "no title of what can be read",
+      "step": "What is near one",
+      "of": "reply",
+      "at": [
+        "evidence",
+        1,
+        "title"
+      ],
+      "value": null,
+      "refused_at": "reply.evidence.1.title"
+    },
+    {
+      "why": "a finding that is a review",
+      "step": "What is near one",
+      "of": "reply",
+      "at": [
+        "evidence",
+        0,
+        "owner"
+      ],
+      "value": "audit-0123456789ab",
+      "refused_at": "reply.evidence.0.owner"
+    },
+    {
+      "why": "one that is left out and not counted",
+      "step": "What is near one",
+      "of": "reply",
+      "at": [
+        "more"
+      ],
+      "value": 1,
+      "refused_at": "reply.more"
+    },
+    {
+      "why": "a count of more than there is",
+      "step": "What is near one",
+      "of": "reply",
+      "at": [
+        "case",
+        "counts",
+        "unread"
+      ],
+      "value": 9,
+      "refused_at": "reply.case.counts.unread"
+    },
+    {
+      "why": "a switched off source that is a gap",
+      "step": "What is left of a bug",
+      "of": "reply",
+      "at": [
+        "case",
+        "state"
+      ],
+      "value": "unmeasured",
+      "refused_at": "reply.case.state"
+    },
+    {
+      "why": "a switched off source that still speaks for it",
+      "step": "What is left of a bug",
+      "of": "reply",
+      "at": [
+        "evidence",
+        0,
+        "group"
+      ],
+      "value": "contradicts",
+      "refused_at": "reply.evidence.0.group"
+    },
+    {
+      "why": "the title of a bug that is switched off",
+      "step": "What is left of a bug",
+      "of": "reply",
+      "at": [
+        "evidence",
+        0,
+        "title"
+      ],
+      "value": "It was late",
+      "refused_at": "reply.evidence.0.title"
+    },
+    {
+      "why": "what a bug that is switched off held",
+      "step": "What is left of a bug",
+      "of": "reply",
+      "at": [
+        "evidence",
+        0,
+        "said"
+      ],
+      "value": "It was late",
+      "refused_at": "reply.evidence.0.said"
+    },
+    {
+      "why": "a conflict that is not said",
+      "step": "One for it and one against it",
+      "of": "reply",
+      "at": [
+        "case",
+        "conflicting"
+      ],
+      "value": false,
+      "refused_at": "reply.case.conflicting"
+    },
+    {
+      "why": "a stale one that is not counted",
+      "step": "One for it and one against it",
+      "of": "reply",
+      "at": [
+        "evidence",
+        0,
+        "reading",
+        "stale"
+      ],
+      "value": [
+        "case"
+      ],
+      "refused_at": "reply.case.stale"
+    },
+    {
+      "why": "a stale reason that nobody knows",
+      "step": "One for it and one against it",
+      "of": "reply",
+      "at": [
+        "evidence",
+        0,
+        "reading",
+        "stale"
+      ],
+      "value": [
+        "age"
+      ],
+      "refused_at": "reply.evidence.0.reading.stale.0"
+    },
+    {
+      "why": "a reading that is still to come",
+      "step": "One for it and one against it",
+      "of": "reply",
+      "at": [
+        "evidence",
+        0,
+        "reading",
+        "rev"
+      ],
+      "value": 99,
+      "refused_at": "reply.evidence.0.reading.rev"
+    },
+    {
+      "why": "a receipt of nothing",
+      "step": "The processor result is read as one of something else",
+      "of": "reply",
+      "at": [
+        "rev"
+      ],
+      "value": 0,
+      "refused_at": "reply.rev"
+    },
+    {
+      "why": "a receipt that is a refusal",
+      "step": "The processor result is read as one of something else",
+      "of": "reply",
+      "at": [
+        "ok"
+      ],
+      "value": false,
+      "refused_at": "reply.ok"
+    },
+    {
+      "why": "a stale page that is not told what there is",
+      "step": "A page that is late",
+      "of": "reply",
+      "at": [
+        "current"
+      ],
+      "absent": true,
+      "refused_at": "reply.current"
+    },
+    {
+      "why": "what a goal is now, in the words of another part",
+      "step": "A page that is late",
+      "of": "reply",
+      "at": [
+        "current",
+        "kind"
+      ],
+      "value": "goals",
+      "refused_at": "reply.current.kind"
+    }
+  ]
+}

@@ -1179,7 +1179,8 @@ class ProfileRegistry:
             if self._availability is None:
                 from tldrack.profile_availability import ProfileAvailability
 
-                self._availability = ProfileAvailability(list(self._by_id))
+                shells = tuple(p.id for p in self._profiles if p.kind == "shell")
+                self._availability = ProfileAvailability(list(self._by_id), fixed=shells)
             return self._availability
 
     @property

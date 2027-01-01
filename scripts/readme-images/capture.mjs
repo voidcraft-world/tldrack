@@ -168,7 +168,7 @@ try {
     const focused = scene.sessions.find((row) => row.session === scene.focus);
     await page.locator('.rack__list .row__name').and(page.getByText(focused.auto_name, { exact: true })).click();
     await page.locator('.rack__project').click();
-    await page.locator('.rack__chip').filter({ hasText: 'CLAUDE' }).last().click();
+    await page.locator('.rack__chip[aria-label*="CLAUDE"]').last().click();
     await page.locator('.row--family').hover();
     await page.locator('.artifact-shelf__file').first().waitFor();
     await page.frameLocator('.canvas__frame').getByText(scene.canvas.progress, { exact: true }).waitFor();

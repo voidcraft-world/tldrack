@@ -166,7 +166,8 @@
       "/playbooks/skills",
       "/map",
       "/settings",
-      "/settings/requests"
+      "/settings/requests",
+      "/tells"
     ],
     "POST": [
       "/profile-availability",
@@ -279,7 +280,8 @@
       "/settings/request",
       "/settings/withdraw",
       "/settings/decide",
-      "/settings/browser"
+      "/settings/browser",
+      "/tells"
     ]
   }
 }

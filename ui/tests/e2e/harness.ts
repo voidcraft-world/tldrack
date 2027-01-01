@@ -92,6 +92,8 @@ const PAGE_ENV = 'TLDRACK_E2E_PAGE';
 const INSTALL_LINE = `cd ui && npx playwright install chromium   (or set ${BROWSER_ENV} to a Chromium executable)`;
 /** The sealed rack's one launch profile: dev_rack.py `SHELL_PROFILE` owns it. */
 const SHELL_PROFILE_ID = 'shell';
+/** The profile of the double's Claude account (`write_profiles`). */
+const ACCOUNT_PROFILE_ID = 'invented';
 /** How long a journey waits for the page to show something before it calls it missing. */
 export const UI_TIMEOUT_MS = 15_000;
 /** What the start of a playbook step's session and its first turn may take on a busy runner. */
@@ -192,7 +194,7 @@ const account_dir = (root: string): string => join(root, 'claude');
 function write_profiles(root: string, workers: boolean): string {
     const path = join(root, 'profiles.json');
     const shell = { id: SHELL_PROFILE_ID, label: 'SHELL', kind: 'shell' };
-    const account = { id: 'invented', label: 'INVENTED', kind: 'claude', config_dir: account_dir(root) };
+    const account = { id: ACCOUNT_PROFILE_ID, label: 'INVENTED', kind: 'claude', config_dir: account_dir(root) };
     const codex = { id: 'invented-codex', label: 'INVENTED CODEX', kind: 'codex', config_dir: join(root, 'codex') };
     const profiles = workers ? [shell, account, codex] : [shell, account];
     for (const { config_dir } of [account, ...(workers ? [codex] : [])]) mkdirSync(config_dir);
@@ -361,6 +363,11 @@ export async function snapshot(): Promise<{ sessions: SnapshotRow[]; [key: strin
  *  session it is a child of, as a coordinator's worker is. */
 export async function spawn_shell(name: string, parent_session?: string): Promise<Record<string, unknown>> {
     return bridge_json('/spawn', post_json({ name, profile: SHELL_PROFILE_ID, parent_session }), [201]);
+}
+
+/** The same of the double's Claude account (`start_rack({ lesson_draw })`): an agent's row, whose input the bridge types into. */
+export async function spawn_double(name: string): Promise<Record<string, unknown>> {
+    return bridge_json('/spawn', post_json({ name, profile: ACCOUNT_PROFILE_ID }), [201]);
 }
 
 /** `POST /kill-session`: close `session`, as its row's ✕ does. */
@@ -532,8 +539,18 @@ export async function ended_run(name: string, question: string): Promise<{ run: 
     await lead.lead('step', { steps: [{ id: 'S1', title: 'Who reads the column', brief: 'List what reads it.', kind: 'report' }] });
     const worker = await spawned_worker(`${name}-s1`, lead, run, 'S1');
     const asked = await worker.lead<{ question: string }>('ask', { text: question, blocking: false, assume: 'I list it' });
-    await lead.lead('tell', { step: 'S1', question: asked.question, text: 'Yes, in the same commit.' });
-    await worker.lead('report', { text: '# Found\n\nThe weekly menu reads it.\n' });
+    const answer = 'Yes, in the same commit.';
+    await lead.lead('tell', { step: 'S1', question: asked.question, text: answer });
+    const report = { text: '# Found\n\nThe weekly menu reads it.\n' };
+    // A pending tell reaches this worker in the first report refusal (lead/service.py).
+    const { error } = await bridge_json<{ error: string }>('/lead/report', {
+        ...post_json(report), headers: pane_headers(worker.session),
+    }, [409]);
+    const tell = `<lead-message from="${lead.session}" run="${run}" step="S1"/> ${answer}`;
+    const [reason, message, extra] = error.split('\n\n');
+    if (!reason?.startsWith('not reported: your lead wrote') || message !== tell || extra !== undefined)
+        throw new Error(`Unexpected report refusal: ${error}`);
+    await worker.lead('report', report);
     await close_step(lead, worker, 'S1');
     const { run: ended, ...told } = await lead.lead<{ run: string }>('end');
     if (ended !== run) throw new Error(`the lead of ${run} ended ${ended}`);

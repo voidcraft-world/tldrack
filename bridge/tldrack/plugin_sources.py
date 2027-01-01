@@ -47,7 +47,7 @@ PLUGINS_FILE = "plugins.json"
 
 #: The plugins on by default, in mount order. `plugins/README.md` lists each one's default;
 #: coordinator and devices are off. A test holds every name to a `plugins/<name>/` in the tree.
-DEFAULT_PLUGINS = ("worktree", "agent-canvas", "claude-skills", "laya", "phone-link")
+DEFAULT_PLUGINS = ("worktree", "agent-canvas", "claude-skills", "laya", "phone-link", "code-map")
 
 ENV, FILE, DEFAULTS, NONE = "env", "plugins.json", "checkout defaults", "none"
 

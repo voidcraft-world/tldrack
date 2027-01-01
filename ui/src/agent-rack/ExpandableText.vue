@@ -8,52 +8,28 @@
  * A cut the reader can see, with a count and one press to undo it, cannot be taken for the end.
  * `lines: 0` never cuts: a surface built for reading shows everything.
  *
- * The cap is MEASURED, never guessed from the text's length: a pane dragged wider re-flows the
- * same words into fewer lines, and the button goes once they fit. Sizes are in `em`, so the cap
+ * The cap is measured: owned by `hidden-lines.ts` — see the note there. Sizes are in `em`, so the cap
  * follows whatever type size the surface around it sets.
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
+
+import { LINE, use_hidden_lines } from './hidden-lines.ts';
 
 const props = defineProps<{ text: string; lines: number }>();
 
-/** The body's line height, as a multiple of its font size. The stylesheet's cap is `lines` of these. */
-const LINE = 1.5;
-
 const body = ref<HTMLElement | null>(null);
 /** Lines past the cap, with the text laid out at this width. 0: it fits. */
-const hidden = ref(0);
+const hidden = use_hidden_lines(
+    body,
+    () => props.lines,
+    () => props.text
+);
 const open = ref(false);
 const cut = computed(() => hidden.value > 0 && !open.value);
-let observer: ResizeObserver | null = null;
-
-function measure(): void {
-    const el = body.value;
-    if (!el || props.lines <= 0) {
-        hidden.value = 0;
-        return;
-    }
-    const line = parseFloat(getComputedStyle(el).fontSize) * LINE;
-    // `scrollHeight` is the whole text whether it is cut or not. Half a line of slack: a fractional
-    // line box must not offer a button that reveals nothing.
-    const over = Number.isFinite(line) && line > 0 ? (el.scrollHeight - line * props.lines) / line : 0;
-    hidden.value = over > 0.5 ? Math.ceil(over - 0.01) : 0;
-}
-
-onMounted(() => {
-    measure();
-    if (typeof ResizeObserver === 'undefined' || !body.value) return;
-    observer = new ResizeObserver(measure);
-    observer.observe(body.value);
-});
-onBeforeUnmount(() => observer?.disconnect());
-// New words are a new height, and a text that changed under an open block starts cut again.
+// A text that changed under an open block starts cut again.
 watch(
     () => [props.text, props.lines],
-    () => {
-        open.value = false;
-        measure();
-    },
-    { flush: 'post' }
+    () => (open.value = false)
 );
 </script>
 

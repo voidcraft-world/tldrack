@@ -24,7 +24,7 @@ Pure functions only (no I/O) — everything here is pytest-covered
 ── A COMMAND THAT CARRIES WORDS ──
 The detail is the start of a shell line, and every session and page may read it: it is in `/snapshot`, `/activity` and `/events`. A
 session hands the rack its own words as arguments or stdin of a few commands (`WORDED_COMMANDS`: what they take is read on the project
-map, which has rules on who may see it). Of a line that runs one, the detail is the command's name and nothing else: what stands around
+map, which has rules on who may see it; `WORDED_VERBS`: a message to one other session, session_tell.py). Of a line that runs one, the detail is the command's name and nothing else: what stands around
 it may hold the same words (`echo '…' |`, `CARD='…';`, a file written first).
 
 Whether a line runs one is not for this module to prove, so a doubt hides the line. `worded_names` finds a name however it is written,
@@ -100,9 +100,12 @@ WORDED_COMMANDS = (
     ("lesson", "answer"),
     ("memory", "finding"),
 )
+#: The same, for a command of one word. A group's own verb of that name is another command (`OTHER_COMMANDS`).
+WORDED_VERBS = ("tell",)
+OTHER_COMMANDS = (("lead", "tell"),)
 #: The bridge's routes that take the same words, for a line that posts them itself. An idea has no command, only its `op` on `/map`.
 WORDED_ROUTE_RE = re.compile(
-    r"(?:127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0|\$[\w{}]{1,60})(?::[^\s/]{1,60})?(/turn/result|/map)(?![\w./-])"
+    r"(?:127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0|\$[\w{}]{1,60})(?::[^\s/]{1,60})?(/turn/result|/map|/tells)(?![\w./-])"
 )
 MAP_OP_RE = re.compile(r"\bop\s*:")
 #: Commands that run nothing they are given. `echo` is none: what it writes may be the card.
@@ -170,7 +173,7 @@ def clip(text: str) -> str:
 
 
 def worded_names(command: str) -> list[str]:
-    """The `WORDED_COMMANDS` and routes that `command` names anywhere, quoted or not, each once (module note)."""
+    """The `WORDED_COMMANDS`, `WORDED_VERBS` and routes that `command` names anywhere, quoted or not, each once (module note)."""
     # An end of a command that stands in a quote ends none: it may be in the value of an option.
     line = QUOTED_RE.sub(lambda quoted: SEGMENT_SPLIT_RE.sub(" ", quoted.group()), command.replace("\\\n", ""))
     bare = line.translate(QUOTING)
@@ -189,6 +192,9 @@ def worded_names(command: str) -> list[str]:
                 near, options = True, False
             elif near and pair in WORDED_COMMANDS:
                 names.append(" ".join(("tldrack", *pair)))
+                near = False
+            elif near and pair[1] in WORDED_VERBS and pair not in OTHER_COMMANDS:
+                names.append(f"tldrack {pair[1]}")
                 near = False
             elif near:
                 options = options or word.startswith("-") or "<" in word or ">" in word
@@ -223,16 +229,21 @@ def _only_reads(command: str) -> bool:
     return True
 
 
-def _shown_command(command: str) -> str:
+def hidden_names(command: str) -> list[str]:
+    """The names to show in place of `command`, or none where it may be shown as it is (module note)."""
     names = worded_names(command)
-    return "; ".join(names) if names and not _only_reads(command) else squash(command)
+    return names if names and not _only_reads(command) else []
+
+
+def shown_command(command: str) -> str:
+    return "; ".join(hidden_names(command)) or squash(command)
 
 
 def _detail(tool_name: str, tool_input: dict) -> str:
     """Short human string for tooltips/logs — never load-bearing, best-effort."""
     if tool_name == "Bash":
         command = str(tool_input.get("command") or "")
-        return clip(f"bash: {_shown_command(command)}".strip().rstrip(":"))
+        return clip(f"bash: {shown_command(command)}".strip().rstrip(":"))
     file_path = tool_input.get("file_path") or tool_input.get("notebook_path") or tool_input.get("path")
     if isinstance(file_path, str) and file_path:
         return clip(f"{tool_name.lower()}: {file_path.rsplit('/', 1)[-1]}")

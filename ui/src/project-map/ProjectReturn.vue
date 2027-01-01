@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import {
     map_changes_request_schema,
     map_changes_reply_schema,
@@ -20,14 +20,18 @@ import { MapFailure, send_map, map_call } from './client.ts';
 import DirectionPreview from './DirectionPreview.vue';
 import NextQuestions from './NextQuestions.vue';
 import { record_words } from './record-words.ts';
+import type { MapCell } from './address.ts';
 import { same_selection } from './selection.ts';
 
-const { project } = defineProps<{ project: string; reading?: boolean }>();
+const DirectionGrid = defineAsyncComponent(() => import('./DirectionGrid.vue'));
+const { project, reading, cell = undefined } = defineProps<{ project: string; reading?: boolean; cell?: MapCell }>();
 const emit = defineEmits<{
     select: [id: string, event: MouseEvent, rev?: number, known_at?: number];
     inspect: [id: string, event: MouseEvent, cited?: SourceRef];
     failed: [error: unknown];
     digest: [];
+    cell: [cell?: MapCell];
+    feature: [id: string | null];
 }>();
 const controller = new AbortController();
 const { signal } = controller;
@@ -220,7 +224,19 @@ function choose(change: MapChange) {
     selected.value = change;
     void nextTick(() => detail.value?.focus());
 }
-onMounted(refresh);
+// A hidden recap stays mounted behind the selected result. Only load direction for a visible recap.
+const visible = ref(false);
+onMounted(() => {
+    void refresh();
+    if (reading || !section.value) return;
+    const observer = new ResizeObserver(([size]) => {
+        if (!size?.contentRect.width) return;
+        visible.value = true;
+        observer.disconnect();
+    });
+    observer.observe(section.value);
+    signal.addEventListener('abort', () => observer.disconnect());
+});
 onUnmounted(() => controller.abort());
 </script>
 
@@ -351,7 +367,16 @@ onUnmounted(() => controller.abort());
                 </button>
             </template>
         </div>
-        <DirectionPreview v-if="batch?.total" :batch="batch" :selected="selected?.id ?? null" @select="choose" />
+        <DirectionGrid
+            v-if="!reading && visible"
+            :project="project"
+            :cell="cell"
+            @cell="emit('cell', $event)"
+            @feature="emit('feature', $event)"
+            @inspect="open"
+            @failed="emit('failed', $event)"
+        />
+        <DirectionPreview v-if="reading && batch?.total" :batch="batch" :selected="selected?.id ?? null" @select="choose" />
     </section>
 </template>
 

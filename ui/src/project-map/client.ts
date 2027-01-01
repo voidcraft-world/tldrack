@@ -1,3 +1,4 @@
+import type { ZodType } from 'zod';
 import {
     MAP_OPS,
     MAP_REFUSALS,
@@ -16,7 +17,20 @@ import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 type Request =
     | Extract<
           MapRequestInput,
-          { op: 'history' | 'projects' | 'runs' | 'select' | 'tree' | 'source' | 'enrolled' | 'enroll' | 'configure' | 'reconcile' }
+          {
+              op:
+                  | 'search'
+                  | 'history'
+                  | 'projects'
+                  | 'runs'
+                  | 'select'
+                  | 'tree'
+                  | 'source'
+                  | 'enrolled'
+                  | 'enroll'
+                  | 'configure'
+                  | 'reconcile';
+          }
       >
     | IdeaPress;
 type Reply<Op extends Request['op']> = ReturnType<(typeof map_reply_schemas)[Op]['parse']>;
@@ -39,8 +53,14 @@ export async function map_call(request: Request, signal: AbortSignal) {
     return parsed.data;
 }
 
-/** One checked request to /map. Returns the unchecked body of a 200, and throws on every refusal. */
-export async function send_map(request: object, operator: boolean, signal: AbortSignal): Promise<unknown> {
+/** One checked request to /map. Returns the unchecked body of a 200, and throws on every refusal. `refusals`: a part whose stale revisions
+ * come with something of its own reads them with its own schema. */
+export async function send_map(
+    request: object,
+    operator: boolean,
+    signal: AbortSignal,
+    refusals: ZodType<Pick<MapErrorReply, 'code' | 'reason'>> = map_error_reply_schema
+): Promise<unknown> {
     const body = JSON.stringify(request);
     const send = (secret?: string) => {
         signal.throwIfAborted();
@@ -68,7 +88,7 @@ export async function send_map(request: object, operator: boolean, signal: Abort
     const value: unknown = await response.json().catch(() => null);
     signal.throwIfAborted();
     if (response.status !== 200) {
-        const refused = map_error_reply_schema.safeParse(value);
+        const refused = refusals.safeParse(value);
         if (refused.success && MAP_REFUSALS[refused.data.code] === response.status)
             throw new MapFailure(refused.data.code, refused.data.reason);
         throw new MapFailure('fault');

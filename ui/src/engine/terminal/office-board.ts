@@ -24,7 +24,7 @@ import {
     type OfficeGraphSeries,
     type OfficeLevel,
 } from './office-devices.ts';
-import { profile_codes } from './profile-codes.ts';
+import { ordered_profiles, profile_codes } from './profile-codes.ts';
 import { host_label } from './local-host.ts';
 import { standing_reason, type ProfileInfo } from './terminal-status-logic.ts';
 
@@ -88,9 +88,13 @@ function pct(value: unknown): number | null {
 
 /** The accounts worth a line: every profile that reported usage or is out. A shell, and an
  *  agent CLI whose quota never reaches the bridge, have nothing to say. */
-export function office_accounts(profiles: readonly ProfileInfo[]): OfficeAccount[] {
-    const codes = profile_codes(profiles);
-    return profiles
+export function office_accounts(
+    profiles: readonly ProfileInfo[],
+    state?: { paused: readonly string[]; order?: readonly string[] } | null
+): OfficeAccount[] {
+    const ordered = ordered_profiles(profiles, state?.order);
+    const codes = profile_codes(ordered, state?.paused);
+    return ordered
         .filter((profile) => profile.usage !== null || profile.standing !== null)
         .slice(0, MAX_ROWS)
         .map((profile) => ({

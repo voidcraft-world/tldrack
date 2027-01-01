@@ -63,10 +63,16 @@ onUnmounted(() => pending?.abort());
 
 <template>
     <form @submit.prevent="read()">
-        <label>Title<input v-model="filter.title" :maxlength="MAP_LINE_MAX" /></label>
-        <label>From<input v-model="filter.since" type="date" :max="filter.until || undefined" /></label>
-        <label>To<input v-model="filter.until" type="date" :min="filter.since || undefined" /></label>
-        <label>Evidence ID<input v-model="filter.evidence" :maxlength="MAP_LINE_MAX" placeholder="run, step, turn or commit" /></label>
+        <label>Title<input class="map-field" v-model="filter.title" :maxlength="MAP_LINE_MAX" /></label>
+        <label>From<input class="map-field" v-model="filter.since" type="date" :max="filter.until || undefined" /></label>
+        <label>To<input class="map-field" v-model="filter.until" type="date" :min="filter.since || undefined" /></label>
+        <label
+            >Evidence ID<input
+                class="map-field"
+                v-model="filter.evidence"
+                :maxlength="MAP_LINE_MAX"
+                placeholder="run, step, turn or commit"
+        /></label>
         <button type="submit">Filter cards</button>
     </form>
     <div class="cards">
@@ -100,18 +106,6 @@ label {
     display: grid;
     gap: 4px;
     min-width: 0;
-}
-input {
-    box-sizing: border-box;
-    width: 100%;
-    min-width: 0;
-    min-height: 40px;
-    padding: 6px 10px;
-    border: 1px solid var(--rack-muted);
-    border-radius: 4px;
-    background: var(--rack-base);
-    color: inherit;
-    font: inherit;
 }
 .cards {
     max-height: min(40dvh, 268px);

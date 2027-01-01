@@ -36,8 +36,12 @@ BOATS, KITES = "boats-0a0a0a0a", "kites-0b0b0b0b"
 SECRET_WORDS = "walrus-ledger"
 FIXTURES = Path(__file__).resolve().parents[2] / "schemas/tests/fixtures"
 EXCHANGE = json.loads((FIXTURES / "project-map.json").read_text(encoding="utf-8"))["exchange"]
-#: One request for each op of the goals (`test_map_goals.py`).
-_GOALS = json.loads((FIXTURES / "map-goals.json").read_text(encoding="utf-8"))["exchange"]
+#: One request for each op of the goals (`test_map_goals.py`), and of what shows their cases (`test_map_coverage.py`).
+_GOALS = [
+    step
+    for name in ("map-goals", "map-cases")
+    for step in json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))["exchange"]
+]
 GOAL_REQUESTS = list({step["request"]["op"]: step["request"] for step in _GOALS}.values())
 
 
@@ -542,6 +546,7 @@ def test_while_it_is_off_nothing_is_opened_for_any_op(world, boats, monkeypatch)
         {"op": "preview_features", "project": boats, "if_version": 0, "features": [], "overrides": []},
         {"op": "project_direction", "project": boats},
         {"op": "feature_history", "project": boats, "feature": None},
+        {"op": "timeline_at", "project": boats, "feature": None, "cutoff": None, "known_at": None, "ref": None, "file": None},
         {"op": "commit_features", "press": "press-01", "project": boats, "if_version": 0, "features": [], "overrides": []},
         *GOAL_REQUESTS,
         {
@@ -720,7 +725,7 @@ def test_every_part_of_the_map_has_its_line_and_two_of_them_cannot_have_one_op()
     waiting = {part for part, ops in routes.MODULES.items() if not ops}
     assert waiting == {
         "batch_history",
-        *("timeline", "proposals"),
+        "proposals",
     }
     with pytest.raises(ValueError, match="two ops"):
         routes.registry({**routes.MODULES, "tree": {"select": routes.OPS["select"]}})

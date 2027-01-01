@@ -120,6 +120,7 @@ def test_prompt_origin_reads_the_text_like_the_session_ledger():
     assert prompt_origin("fix the rack") == "human"
     assert prompt_origin(TASK) == "task"
     assert prompt_origin("<teammate-message from='x'>hi</teammate-message>") == "peer"
+    assert prompt_origin('<session-message from="rs-dev-b" id="5f2c"/> Is the fern watered?') == "peer"
     assert prompt_origin(None) == "human", "an unreadable prompt must never keep a loop open"
 
 
@@ -377,11 +378,13 @@ def test_self_woken_turns_repeat_and_a_human_prompt_makes_news(bridge):
     assert bridge.loops.last_class() == {"vc-1": NEW}
     bridge.turn("Wave 3 is not started.", prompt=TASK)
     assert bridge.loops.last_class() == {"vc-1": REPEAT}
+    bridge.turn("Wave 3 is still not started.", prompt='<session-message from="rs-dev-b" id="5f2c"/> Is wave 3 started?')
+    assert bridge.loops.last_class() == {"vc-1": REPEAT}
     bridge.turn("Wave 4 is not started.", prompt="what now?")
     assert bridge.loops.last_class() == {"vc-1": NEW}
     assert ("warning_new", None, 2) in bridge.signals()
-    assert ("warning_repeat", None, 1) in bridge.signals()
-    assert ("turn_end", None, 3) in bridge.signals()
+    assert ("warning_repeat", None, 2) in bridge.signals()
+    assert ("turn_end", None, 4) in bridge.signals()
 
 
 def test_seen_not_now_parks_the_loop_until_the_operator_speaks(bridge):

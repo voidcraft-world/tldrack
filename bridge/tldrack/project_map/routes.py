@@ -29,6 +29,7 @@ from tldrack.lead.runs import LeadError
 from tldrack.lessons.own_words import CannotTell
 from tldrack.project_map import (
     card_routes,
+    case_routes,
     catch_up_routes,
     digest_routes,
     direction_routes,
@@ -41,6 +42,7 @@ from tldrack.project_map import (
     question_routes,
     reads,
     return_routes,
+    timeline,
     tree_routes,
     trial_routes,
     wire,
@@ -91,9 +93,11 @@ MODULES: Mapping[str, Mapping[str, Op]] = MappingProxyType(
         # What a project's work was, over all its runs: how wide and how deep it went, by feature (direction.py).
         "history": direction_routes.OPS,
         # The same by time.
-        "timeline": _NONE,
+        "timeline": timeline.OPS,
         # What a project is for, as only the operator says and sees it (goals.py).
         "goals": goal_routes.OPS,
+        # Which of their cases something shows, and what the operator made of it (coverage.py).
+        "cases": case_routes.OPS,
         # What was proposed for a project.
         "proposals": _NONE,
     }

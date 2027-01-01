@@ -180,6 +180,7 @@ RENDERED: dict[str, Callable[[Mapping[str, Any]], str]] = {
     "prompt.result-report": lambda f: _of("tldrack.project_map.card_prompt").result_hint(f["report"]["kind"]) + " ",
     "hook.for-you": lambda f: _of("tldrack.for_you").HINT,
     "hook.finding": lambda f: _of("tldrack.memory_cli").FINDING_CUE,
+    "hook.tell": lambda f: _of("tldrack.session_tell").TELL_CUE,
     "hook.pr-ask": lambda f: _of("tldrack.pr_ask").ASK,
     "hook.pr-hint": lambda f: _of("tldrack.pr_ask").HINT,
     "hook.lead": lambda f: _of("tldrack.lead.brief").lead_context(f["run"]["id"]),

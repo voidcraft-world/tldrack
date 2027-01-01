@@ -106,7 +106,7 @@ SHED_PREFIXES = ("TLDRACK_", "VOIDCRAFT_BRIDGE_")
 SHED_NAMES = ("TMUX", "TMUX_PANE")
 
 #: The plugins a sealed rack mounts, in mount order: the checkout's default-on set without phone-link.
-SEALED_PLUGINS = ("worktree", "agent-canvas", "claude-skills", "laya")
+SEALED_PLUGINS = ("worktree", "agent-canvas", "claude-skills", "laya", "code-map")
 #: A plugin whose source starts a listener: it binds a fixed port of its own, which the live rack holds.
 LISTENER_RE = re.compile(
     r"^\s*(from\s+http\.server\s+import\s+.*HTTPServer|import\s+socketserver|from\s+socketserver\s+import)"

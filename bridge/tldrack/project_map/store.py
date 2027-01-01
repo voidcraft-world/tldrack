@@ -108,8 +108,8 @@ QUOTED: Mapping[str, tuple[str, ...]] = MappingProxyType({"result": ("outcome", 
 #: scope of a settled idea: the operator says it with `settle`, and the wire rests on it. A title cannot be null, so it is none.
 DRAFTED = ("detail", "test", "owner", "revisit", "scope")
 
-#: The kinds of event that only the operator writes and reads (module note), and what has each: `goals.py`.
-OWN_KINDS = ("goals",)
+#: The kinds of event that only the operator writes and reads (module note), and what has each: `goals.py`, `coverage.py`.
+OWN_KINDS = ("goals", "cases")
 #: Events that are nothing to open or to cite. `history` is a run's cursor.
 _NOT_INDEXED = ("history", *OWN_KINDS)
 _RECORD_KINDS = MAP_NODE_KINDS[1:]

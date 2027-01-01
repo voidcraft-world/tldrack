@@ -129,6 +129,7 @@ from typing import Any, TypeGuard
 
 from tldrack.codex_closing import CodexTurn
 from tldrack.ledger import claude_fold
+from tldrack.ledger.relay import rack_tag
 from tldrack.profiles import AGENT_SESSION_ID_RE
 from tldrack.transcript import Closing, _is_turn_start, closing_of, ends_on_question
 
@@ -464,10 +465,15 @@ def turn_request(entry: dict) -> str | None:
     """The request a turn-opening transcript entry carries: what the operator typed, or the slash
     command they ran with its arguments. None when a hook, a finished task, a child or a peer
     opened the turn: nobody asked for anything there. Who wrote a prompt is the session ledger's
-    reading (`ledger/claude_fold.py` `origin_of`), so the two never disagree."""
+    reading, so the two never disagree: a line the rack typed is known by its marker first
+    (`ledger/relay.py` `rack_tag`), because Claude Code records every typed line as a person's
+    (`turnOrigin: human`), and its text may quote a command; any other is `ledger/claude_fold.py`
+    `origin_of`'s."""
     message = entry.get("message")
     text = claude_fold.block_text(message.get("content") if isinstance(message, dict) else None).strip()
     if not text or text.startswith((claude_fold.INTERRUPT_PREFIX, *claude_fold._LOCAL_OUTPUT)):
+        return None
+    if rack_tag(text) is not None:
         return None
     command = command_request(text)
     if command is not None:

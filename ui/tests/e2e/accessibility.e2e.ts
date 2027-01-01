@@ -84,9 +84,9 @@ describe('accessibility on the sealed rack', () => {
         await stop_rack();
     });
 
-    test('all twenty screens can be inspected, violations are advisory', async () => {
+    test('all twenty-one screens can be inspected, violations are advisory', async () => {
         const timeout = UI_TIMEOUT_MS;
-        for (const key of ['shared_memory', 'lead_lessons', 'adversarial_review']) await set_feature(key, true);
+        for (const key of ['shared_memory', 'lead_lessons', 'adversarial_review', 'session_tell']) await set_feature(key, true);
         const rack = await open_rack();
         await rack.getByText('No tmux sessions').waitFor({ timeout });
         await rack.locator('.review-counts').getByText('Nothing waits for you.').waitFor({ timeout });
@@ -112,6 +112,7 @@ describe('accessibility on the sealed rack', () => {
         for (const [tab, words] of [
             ['LESSONS', 'No finished run to reflect on.'],
             ['MEMORY', 'A label can be empty'],
+            ['MESSAGES', 'No messages yet.'],
         ] as const) {
             await findings.getByRole('tab', { name: tab }).click({ timeout });
             await findings.getByText(words).waitFor({ timeout });

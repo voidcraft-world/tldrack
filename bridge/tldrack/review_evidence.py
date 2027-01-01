@@ -954,7 +954,13 @@ def _read_turn(session: _Session, opening: Mapping[str, Any]) -> _Turn:
 
 
 #: Who a prompt is from when the rack typed it. Claude Code records one as typed by a person, and `turn_request` believes it.
-_RACK_LABELS = dict(zip(RACK_TAGS, ("The rack's message", "The lead's message", "The rack's message"), strict=True))
+_RACK_LABELS = dict(
+    zip(
+        RACK_TAGS,
+        ("The rack's message", "The lead's message", "The rack's message", "Another session's message"),
+        strict=True,
+    )
+)
 _OPERATOR = "The operator's request"
 _OTHER = "another agent"
 _CLEAR = "/clear"
