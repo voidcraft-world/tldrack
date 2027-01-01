@@ -63,8 +63,8 @@ const emit = defineEmits<{
     pulls: [refs: readonly string[]];
     ask: [ids: readonly string[] | null];
     queued: [ids: readonly string[]];
-    /** The bridge has answered about its jobs, or has none. */
-    answered: [];
+    /** The bridge was asked for its jobs. `without`: it has none to read, and not that they could not be read. */
+    answered: [without: boolean];
     /** The box was put away, and what came of it. Empty: nothing was started. */
     closed: [text: string];
 }>();
@@ -128,10 +128,11 @@ async function focus_said(): Promise<void> {
     await nextTick();
     if (document.activeElement === document.body) said_line.value?.focus();
 }
+const is_in = computed(() => view.value !== null && view.value.status !== 'loading' && (view.value.whole || view.value.status !== 'ready'));
 watch(
-    () => view.value !== null && view.value.status !== 'loading' && (view.value.whole || view.value.status !== 'ready'),
-    (is_in) => {
-        if (is_in) emit('answered');
+    [is_in, () => view.value?.status === 'missing'],
+    ([said, without]) => {
+        if (said) emit('answered', without);
     },
     { immediate: true }
 );

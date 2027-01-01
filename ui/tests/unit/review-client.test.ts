@@ -626,6 +626,53 @@ describe('a report', () => {
         assert.equal(r.panel().list.more, false);
         assert.equal(r.waiting.length, 0);
     });
+
+    test('MORE that is pressed while the list cannot be read says so, and its page comes after the next good read', async () => {
+        const older: ReviewStatus = { ...clean.review, seq: 1 };
+        const newer: ReviewStatus = { ...unsaved.review, seq: 6 };
+        const r = await folded();
+        await r.act({ do: 'open' });
+        await r.answer('/reviews/capability', CAN);
+        const list = () => [r.panel().list.status, r.panel().list.more_loading, r.panel().list.reviews.map(({ seq }) => seq)];
+        // Before it was read at all.
+        await r.act({ do: 'more' });
+        assert.deepEqual(list(), ['loading', true, []]);
+        await r.answer('/reviews', page([newer], 6));
+        await r.answer('/reviews', page([newer], 6), 200, { before: '6' });
+        assert.deepEqual(list(), ['ready', false, [6]]);
+        await r.poll();
+        await r.fail('/reviews');
+        await r.act({ do: 'more' });
+        assert.deepEqual(list(), ['failed', true, [6]]);
+        assert.equal(r.waiting.length, 0, 'nothing is asked until the list is read again');
+        await r.poll();
+        await r.fail('/reviews');
+        assert.deepEqual(list(), ['failed', true, [6]]);
+        await r.poll();
+        await r.answer('/reviews', page([newer], 6));
+        await r.answer('/reviews', page([older]), 200, { before: '6' });
+        assert.deepEqual(list(), ['ready', false, [6, 1]]);
+        await r.act({ do: 'more' });
+        assert.deepEqual([list()[1], r.waiting.length], [false, 0], 'there is none left to owe');
+    });
+
+    test('an older page whose answer comes too late is asked for again', async () => {
+        const older: ReviewStatus = { ...clean.review, seq: 1 };
+        const newer: ReviewStatus = { ...unsaved.review, seq: 6 };
+        const r = await folded();
+        await r.act({ do: 'open' });
+        await r.answer('/reviews/capability', CAN);
+        await r.answer('/reviews', page([newer], 6));
+        await r.act({ do: 'more' });
+        await r.act({ do: 'read', id: newer.id });
+        await r.answer('/reviews', page([older]), 200, { before: '6' });
+        assert.deepEqual([r.panel().list.more_loading, r.panel().list.reviews.length], [true, 1]);
+        await r.answer('/reviews/capability', CAN);
+        await r.answer('/reviews', page([newer], 6), 200, { id: undefined });
+        await r.answer('/reviews', { review: unsaved.review, report: unsaved.report }, 200, { id: newer.id });
+        await r.answer('/reviews', page([older]), 200, { before: '6' });
+        assert.deepEqual([r.panel().list.more_loading, r.panel().list.reviews.length], [false, 2]);
+    });
 });
 
 // ── the words, and where REVIEW is offered ──────────────────────────────────

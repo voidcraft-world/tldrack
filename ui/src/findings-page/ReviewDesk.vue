@@ -63,8 +63,6 @@ const sources = computed<ReviewSources | null>(
 
 /** MORE was pressed: the client's own list is open, and goes past the newest page. */
 const deep = ref(false);
-/** MORE was pressed before that list was read, so its next page is still owed. */
-const owed = ref(false);
 const own_list = computed(() => (deep.value && panel.value?.source === null ? panel.value.list : null));
 const statuses = computed<readonly ReviewStatus[]>(() => {
     const recent = view.value?.recent ?? [];
@@ -77,18 +75,10 @@ const more = computed(() =>
 );
 function read_more(): void {
     deep.value = true;
-    if (own_list.value?.status === 'ready') return act({ do: 'more' });
-    owed.value = true;
     if (own_list.value === null) act({ do: 'open' });
+    // The client reads that page once it has the list: `review-client.ts` A PAGE THAT IS OWED.
+    act({ do: 'more' });
 }
-watch(
-    () => own_list.value?.status,
-    (status) => {
-        if (status !== 'ready' || !owed.value) return;
-        owed.value = false;
-        act({ do: 'more' });
-    }
-);
 
 const now_ms = ref(Date.now());
 const rows = computed(() =>
@@ -209,7 +199,7 @@ watch(
                 :rows="rows"
                 :now_ms="now_ms"
                 :more="more"
-                :more_loading="owed || own_list?.more_loading"
+                :more_loading="own_list?.more_loading"
                 @read="read"
                 @more="read_more"
             />
@@ -255,6 +245,7 @@ watch(
                     :reviews="its_rows"
                     :has_older="its_list?.more ?? false"
                     :reading_older="its_list?.more_loading ?? false"
+                    :unread="its_list?.status === 'failed' ? (its_list.error ?? 'no answer') : null"
                     :now_ms="now_ms"
                     @act="act"
                     @read="read"

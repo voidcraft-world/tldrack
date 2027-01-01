@@ -48,6 +48,8 @@ const props = defineProps<{
     reviews: readonly ReviewRow[];
     has_older: boolean;
     reading_older: boolean;
+    /** Why the last read of them failed; null when it did not. */
+    unread: string | null;
     now_ms: number;
 }>();
 const emit = defineEmits<{ act: [command: ReviewsCommand]; read: [id: string] }>();
@@ -167,9 +169,13 @@ function start(model: ReviewModel): void {
                 CHECK AGAIN
             </button>
         </div>
-        <details v-if="reviews.length" :key="source.lineage" class="reviews__fold reviews__its">
-            <summary>Its reviews · {{ reviews.length }}{{ has_older ? '+' : '' }}</summary>
+        <details v-if="reviews.length || unread !== null" :key="source.lineage" class="reviews__fold reviews__its">
+            <summary>Its reviews{{ reviews.length ? ` · ${reviews.length}${has_older ? '+' : ''}` : '' }}</summary>
+            <p v-if="unread !== null" class="reviews__note reviews__note--bad" role="status">
+                Could not read its reviews: {{ unread }}. Trying again.
+            </p>
             <ReviewList
+                v-if="reviews.length"
                 :rows="reviews"
                 :now_ms="now_ms"
                 :more="has_older"

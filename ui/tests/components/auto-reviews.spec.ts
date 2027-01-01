@@ -363,6 +363,31 @@ test('the older ones of the session are read there too', async () => {
     expect(asked.at(-1)!.path).toBe('/reviews');
 });
 
+test('MORE that is pressed there while the list cannot be read says so, and brings the older ones later', async () => {
+    const answers = (query: URLSearchParams) => (query.has('before') ? { reviews: page(75, 3), next_before: null } : { reviews: page(100, 25), next_before: 76 });
+    routes['/reviews'] = answers;
+    await open({ ask: ask({ do: 'open', lineage }) });
+    routes['/reviews'] = () => refuse(500, 'disk');
+    await wait(5_000);
+    const its = strip.get('.reviews__its');
+    expect(its.text()).toContain('Could not read its reviews: disk. Trying again.');
+    const more = its.findAll('button').find((one) => one.text() === 'MORE')!;
+    await more.trigger('click');
+    await settle();
+    expect(more.text()).toBe('READING…');
+    routes['/reviews'] = answers;
+    await wait(5_000);
+    expect(its.get('summary').text()).toBe('Its reviews · 28');
+    expect(its.text()).not.toContain('Could not read');
+});
+
+test('a session whose reviews were never read says so, and not that it has none', async () => {
+    routes['/reviews'] = () => refuse(500, 'disk');
+    await open({ ask: ask({ do: 'open', lineage }) });
+    const its = strip.get('.reviews__its');
+    expect([its.get('summary').text(), its.get('p').text()]).toEqual(['Its reviews', 'Could not read its reviews: disk. Trying again.']);
+});
+
 test('a session that was never reviewed has no such list', async () => {
     routes['/reviews'] = () => ({ reviews: [], next_before: null });
     await open({ ask: ask({ do: 'open', lineage }) });

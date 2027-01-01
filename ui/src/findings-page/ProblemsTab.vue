@@ -142,8 +142,14 @@ const session_label: SessionLabel = (lineage, saved) => (raw.value ? saved : rac
 const problems = computed(() => problems_in(list.value?.findings ?? []));
 /** Where the fix of each problem stands. Null with a bridge that has no fix jobs, and until they were read. */
 const fixes = shallowRef<FixesView | null>(null);
-/** The bridge has said whether it has fix jobs. */
+/** The bridge was asked for its fix jobs. */
 const answered = ref(false);
+/** It has none to read, so no decision ends one. */
+const without_jobs = ref(false);
+function jobs_answered(without: boolean): void {
+    answered.value = true;
+    without_jobs.value = without;
+}
 const has_fixing = computed(() => fixes.value !== null || !answered.value);
 const stages = computed(() => fixes.value?.rows ?? null);
 const progress_of = (id: string): SubjectFix | null => stages.value?.get(id) ?? null;
@@ -332,7 +338,7 @@ watch(
             // The operator's own press moved it, so what they are writing still stands on what they read.
             for (const [id, held] of drafts) if (problem?.findings.some((one) => one.id === id)) held.revs = revs_of(problem);
         } else if (!by_many.value) {
-            // What was written went with the press. A box above the list sends reasons of its own.
+            // What was written went with the press. A box above the list sends reasons of its own, and a row sees to its own (`settle_drafts`).
             for (const { id } of problem?.findings ?? []) drafts.delete(id);
         }
         if (now.batch) selected.value = [];
@@ -434,16 +440,39 @@ async function send_one(problem: Problem, decision: FindingDecision, made: Retur
     if (undoes && now) return { text: moved, ok: true, undo: { id: now.id, revs: revs_of(now) } };
     return { text: decision === 'reopen' ? moved : `${moved} REOPEN is there.`, ok: true, undo: null };
 }
-async function press_one(problem: Problem, decision: FindingDecision, made: ReturnType<typeof decide>): Promise<void> {
+type Written = ReadonlyMap<string, string>;
+/** `written`: the drafts that it settles. */
+async function press_one(
+    problem: Problem,
+    decision: FindingDecision,
+    made: ReturnType<typeof decide>,
+    written: Written = new Map()
+): Promise<void> {
     if (sending.value) return;
     notice.value = null;
-    await say(await send_one(problem, decision, made, can_undo(problem, decision, progress_of(problem.id))));
+    const said = await send_one(problem, decision, made, can_undo(problem, decision, progress_of(problem.id), without_jobs.value));
+    if (said.ok) settle_drafts(problem, written);
+    await say(said);
+}
+/**
+ * What was written when a row was pressed went with the press. What was written since, also before UNDO, stays, and stands on what the
+ * press made of the problem: it is the operator's own move. Where the problem had moved already, that still has to be read.
+ */
+function settle_drafts(before: Problem, written: Written): void {
+    const now = problem_with(problems.value, before.id);
+    for (const { id } of before.findings) {
+        const held = drafts.get(id);
+        if (!held) continue;
+        if (held.text === written.get(id)) drafts.delete(id);
+        else if (now && change_since(held.revs, before) === null) held.revs = revs_of(now);
+    }
 }
 /** What was written where it is open goes with a press in its row. When the problem moved since, nothing is sent: it says so there. */
 function decide_row(problem: Problem, decision: FindingDecision): void {
     const written = drafts.get(draft_of(problem));
+    const all: Written = new Map(problem.findings.map(({ id }) => [id, drafts.get(id)?.text ?? '']));
     if (!written?.text.trim() || change_since(written.revs, problem) === null)
-        void press_one(problem, decision, decide(problem, decision, written?.text));
+        void press_one(problem, decision, decide(problem, decision, written?.text), all);
     else if (open.value?.id === problem.id) void focus_on('.pane__title');
     else open_problem(problem.id);
 }
@@ -589,7 +618,7 @@ async function show_session(session: string, label: string): Promise<void> {
                 :bar="bar_spot"
                 :more="more_spot"
                 :brief="view.id !== 'fixing'"
-                @answered="answered = true"
+                @answered="jobs_answered"
                 @fixes="fixes = $event"
                 @pulls="pulls = $event"
                 @ask="ask_fix"

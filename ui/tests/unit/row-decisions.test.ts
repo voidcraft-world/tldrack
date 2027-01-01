@@ -121,20 +121,21 @@ describe('one press', () => {
     });
 
     test('UNDO is offered only when REOPEN brings back exactly what was there', () => {
-        assert.deepEqual((['defer', 'dismiss', 'resolve', 'reopen'] as const).map((decision) => can_undo(open, decision, null)), [true, true, false, false]);
+        assert.deepEqual((['defer', 'dismiss', 'resolve', 'reopen'] as const).map((decision) => can_undo(open, decision, null, true)), [true, true, false, false]);
         const waits = problem_of(finding(1, fixed));
-        assert.deepEqual([is_ready(waits, null), can_undo(waits, 'defer', null)], [true, false]);
+        assert.deepEqual([is_ready(waits, null), can_undo(waits, 'defer', null, true)], [true, false]);
         const mixed = problem_of(finding(1), finding(2, { same_as: id_of(1), state: 'deferred', decided_at: 2000 }));
-        assert.equal(can_undo(mixed, 'dismiss', null), false);
+        assert.equal(can_undo(mixed, 'dismiss', null, true), false);
     });
 
     test('there is no UNDO once a job had it, because REOPEN does not queue that again', () => {
         const merging = over(1, { state: 'ready', pr: pull(1), finish: finish_of({ waits: 'checks' }) });
         for (const more of [{ held: 'pull_closed' }, { held: 'pull_open' }, { held: null }, at_work(1), merging] as Partial<FixJob>[]) {
             const fix = fix_of(open, make_job(1, id_of(1), more));
-            assert.deepEqual([can_undo(open, 'defer', fix), can_undo(open, 'dismiss', fix)], [false, false], JSON.stringify(more));
+            assert.deepEqual([can_undo(open, 'defer', fix, false), can_undo(open, 'dismiss', fix, false)], [false, false], JSON.stringify(more));
         }
         const stopped = make_job(1, id_of(1), { state: 'stopped', settled_at: 2000 });
-        assert.equal(can_undo(open, 'defer', fix_of(open, stopped)), true);
+        assert.equal(can_undo(open, 'defer', fix_of(open, stopped), false), true);
+        assert.equal(can_undo(open, 'defer', null, false), false, 'the jobs were not read, so it may have ended one');
     });
 });

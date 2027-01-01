@@ -42,7 +42,7 @@ const reading = ({ review, report }: Audit): Reading => ({ id: review.id, status
 
 const offer_card = (source: ReviewsSource, more = {}) =>
     mount(ReviewOfferCard, {
-        props: { source, label: 'Rename board', capability: can!, disabled: false, reviews: [], has_older: false, reading_older: false, now_ms: 0, ...more },
+        props: { source, label: 'Rename board', capability: can!, disabled: false, reviews: [], has_older: false, reading_older: false, unread: null, now_ms: 0, ...more },
         attachTo: document.body,
     });
 const report_card = (report: Reading, more = {}) =>

@@ -13,7 +13,7 @@
  *
  * UNDO IS A REOPEN, so it is offered only when that brings back exactly what was there: every report was open, no fix waited, and no
  * job was there. LATER and NOT A BUG end a job that is still queued, and REOPEN does not queue it again. That is the bridge's to do,
- * once the decision is stored: owned by `bridge/tldrack/fixes/store.py`.
+ * once the decision is stored: owned by `bridge/tldrack/fixes/store.py`. Jobs that were not read may hold one that is queued.
  *
  * Pure: it runs under bare `node --test`.
  */
@@ -122,11 +122,14 @@ export function pane_buttons(problem: Problem, fix: SubjectFix | null, written: 
 export const decide = (problem: Problem, decision: FindingDecision, written = ''): ReturnType<typeof decide_problem> =>
     decide_problem(problem, decision, written.trim() === '' && decision !== 'resolve' ? DEFAULT_REASONS[decision] : written);
 
-/** Whether REOPEN would bring back exactly what was there before `decision`. */
-export const can_undo = (problem: Problem, decision: FindingDecision, fix: SubjectFix | null): boolean =>
+/**
+ * Whether REOPEN would bring back exactly what was there before `decision`. `without_jobs`: the bridge has no fix jobs. Else no `fix`
+ * means that they were not read, and the decision may have ended one.
+ */
+export const can_undo = (problem: Problem, decision: FindingDecision, fix: SubjectFix | null, without_jobs: boolean): boolean =>
     (decision === 'defer' || decision === 'dismiss') &&
     !is_ready(problem, fix) &&
-    !fix?.jobs.length &&
+    (fix ? !fix.jobs.length : without_jobs) &&
     problem.findings.every(({ state }) => state === 'open');
 
 export const undo = (problem: Problem): ReturnType<typeof decide_problem> => decide_problem(problem, 'reopen', UNDO_REASON);

@@ -30,6 +30,9 @@
  *
  * A LATE ANSWER IS DROPPED, NEVER MERGED: `findings-client.ts` has the same rule — see the note there.
  *
+ * A PAGE THAT IS OWED is not forgotten. MORE that is pressed while the list is not read yet, or while its last read failed, says that
+ * it is reading, and its page is read after the next good read of the list. So is one whose answer came too late to be used.
+ *
  * AN OLDER BRIDGE answers 404. Nothing is drawn, no other route is asked, and it is asked again when the page is come
  * back to.
  *
@@ -131,6 +134,7 @@ interface ReviewsList {
     reviews: readonly ReviewStatus[];
     /** There are older ones than those, also while a reread is out or failed. */
     more: boolean;
+    /** MORE was pressed, and its page is not there yet. */
     more_loading: boolean;
 }
 
@@ -273,6 +277,8 @@ interface HeldPanel {
     status: ReviewsList['status'];
     error?: string;
     pages: Pages<ReviewStatus>;
+    /** The file header's A PAGE THAT IS OWED. */
+    owes_more: boolean;
     report: Omit<ReviewsReport, 'review'> | null;
 }
 
@@ -479,7 +485,14 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
             recent.map(({ id }) => id),
             [...held.values()].map((review) => ({ ...review, freshness: { ...review.freshness, checked_at: 0 } })),
             [...gone],
-            panel && [panel.source, panel.status, panel.error, panel.pages.next_before, panel.pages.items.map(({ id }) => id)],
+            panel && [
+                panel.source,
+                panel.status,
+                panel.error,
+                panel.owes_more,
+                panel.pages.next_before,
+                panel.pages.items.map(({ id }) => id),
+            ],
             report && [report.id, report.status, report.error, report.report !== null],
         ]);
     }
@@ -492,6 +505,7 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
         await poll_once(mine);
         if (poll_out === mine) poll_out = null;
         if (!is_current(mine)) return;
+        void read_owed();
         sync_timer();
         if (signature() !== before) deps.on_change();
     }
@@ -557,17 +571,33 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
         if (!disposed && signature() !== drawn) deps.on_change();
     }
 
-    const can_page = ({ status, pages }: HeldPanel): boolean => status === 'ready' && pages.next_before !== null;
+    /** A list that was never read may have older ones. */
+    const may_have_more = ({ status, pages }: HeldPanel): boolean =>
+        pages.next_before !== null || (status !== 'ready' && !pages.items.length);
 
-    async function more(): Promise<void> {
+    function more(): void {
+        if (!may_ask() || panel === null || panel.owes_more || !may_have_more(panel)) return;
+        panel.owes_more = true;
+        void read_owed();
+        deps.on_change(); // MORE shows it is out
+    }
+
+    async function read_owed(): Promise<void> {
         const now = panel;
-        if (!may_ask() || more_out === generation || now === null || !can_page(now)) return;
+        if (!now?.owes_more || now.status !== 'ready' || more_out === generation) return;
+        if (now.pages.next_before === null) {
+            now.owes_more = false;
+            return;
+        }
         const mine = generation;
         more_out = mine;
-        deps.on_change(); // MORE shows it is out
-        const result = await read_page(now.source?.lineage, REVIEWS_PAGE_DEFAULT, now.pages.next_before ?? undefined);
+        const result = await read_page(now.source?.lineage, REVIEWS_PAGE_DEFAULT, now.pages.next_before);
         if (more_out === mine) more_out = null;
-        if (is_current(mine) && !settle_closed([result])) settle_page(now, result, fold_tail);
+        // Of an answer that is too late the page is still owed.
+        if (is_current(mine)) {
+            now.owes_more = false;
+            if (!settle_closed([result])) settle_page(now, result, fold_tail);
+        }
         sync_timer();
         if (!disposed) deps.on_change();
     }
@@ -649,7 +679,13 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
         }
     }
 
-    const open_panel = (source: HeldSource | null): HeldPanel => ({ source, status: 'loading', pages: NO_PAGES, report: null });
+    const open_panel = (source: HeldSource | null): HeldPanel => ({
+        source,
+        status: 'loading',
+        pages: NO_PAGES,
+        owes_more: false,
+        report: null,
+    });
 
     function act(command: ReviewsCommand): void {
         switch (command.do) {
@@ -685,7 +721,7 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
                 outcome = null;
                 break;
             case 'more':
-                void more();
+                more();
                 return;
             case 'send':
                 void send(command.action);
@@ -695,7 +731,7 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
         deps.on_change();
     }
 
-    function panel_view({ source, status, error, pages, report }: HeldPanel): ReviewsPanel {
+    function panel_view({ source, status, error, pages, owes_more, report }: HeldPanel): ReviewsPanel {
         return {
             source: source && { ...source, targets: offered_targets() },
             list: {
@@ -703,7 +739,7 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
                 ...(error !== undefined ? { error } : {}),
                 reviews: pages.items.map(as_held),
                 more: pages.next_before !== null,
-                more_loading: more_out === generation,
+                more_loading: owes_more,
             },
             report: report && { ...report, review: held.get(report.id) ?? null },
         };

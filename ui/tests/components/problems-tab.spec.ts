@@ -443,6 +443,61 @@ test('what was written where a problem is open goes with a press in its row', as
     expect(actions[1]).toMatchObject({ id: id_of(2), reason: 'Later' });
 });
 
+test('a reason that was recorded with a press in a row is not offered again', async () => {
+    store = [report(1)];
+    await open();
+    await click(`[data-problem="${HEAD}"]`);
+    await write(WHY);
+    await click('.pane__head button');
+    await press_in(1, 'defer');
+    await click('[data-act="undo"]');
+    await press_in(1, 'dismiss');
+    expect(actions).toMatchObject([{ action: 'defer', reason: WHY }, { action: 'reopen' }, { action: 'dismiss', reason: 'Not a bug' }]);
+    expect(page.find('.pane').exists()).toBe(false);
+});
+
+test('what is written after a press in a row outlives UNDO, and still stands', async () => {
+    store = [report(1)];
+    await open();
+    await click(`[data-problem="${HEAD}"]`);
+    await write('The first one');
+    await press_in(1, 'defer');
+    expect(written()).toBe('');
+    await write(WHY);
+    await click('[data-act="undo"]');
+    expect([written(), has('accept')]).toEqual([WHY, false]);
+    await press_in(1, 'dismiss');
+    expect(actions.at(-1)).toMatchObject({ action: 'dismiss', reason: WHY });
+});
+
+test('what was written before another change still has to be read after UNDO', async () => {
+    store = [report(1)];
+    await open();
+    await click(`[data-problem="${HEAD}"]`);
+    await press_in(1, 'defer');
+    await write(WHY);
+    change(HEAD, { repeats: 1, seen_at: now });
+    await poll();
+    await click('[data-act="undo"]');
+    expect([actions.length, written(), has('accept')]).toEqual([1, WHY, true]);
+});
+
+test('UNDO is not offered while nobody knows whether the press ended a job', async () => {
+    store = [report(1), report(2)];
+    const bridge = with_fixes();
+    bridge.jobs = [make_job(1, HEAD, { held: 'pull_open' })];
+    const { get } = bridge;
+    bridge.get = () => status(500);
+    await open('.desk__note');
+    await press_in(1, 'defer');
+    expect(bridge.jobs[0]!.state).toBe('stopped');
+    expect([notice(), page.find('[data-act="undo"]').exists()]).toEqual(['Moved to Later. REOPEN is there.', false]);
+    bridge.get = get;
+    await poll();
+    await press_in(2, 'defer');
+    expect([notice(), page.find('[data-act="undo"]').exists()]).toEqual(['Moved to Later.', true]);
+});
+
 test('a press in a row sends nothing when the problem moved since its reason was begun, and shows that instead', async () => {
     store = [report(1)];
     await open();
