@@ -126,6 +126,30 @@ def test_a_kill_between_a_label_call_and_its_count_never_locks_the_ledger(tmp_pa
     assert ledger.used() == (5 if killed_at == 1 else 10)
 
 
+def test_a_call_recorded_while_the_ledger_is_read_is_no_damage(tmp_path, monkeypatch):
+    ledger = label_calls(tmp_path)
+    ledger.use()
+    reads = {name: getattr(limit_files, name) for name in ("whole_rows", "read_count")}
+    left = ["one call"]
+
+    def and_then_a_call(name):
+        def read(*asked):
+            said = reads[name](*asked)
+            if left:
+                left.pop()
+                with monkeypatch.context() as plain:
+                    for each, real in reads.items():
+                        plain.setattr(limit_files, each, real)
+                    ledger.use()
+            return said
+
+        return read
+
+    for name in reads:
+        monkeypatch.setattr(limit_files, name, and_then_a_call(name))
+    assert ledger.used() == 10
+
+
 @pytest.mark.parametrize("held_out", [None, '{"key": "k1"}', '{"key": "k1"}\n{bad\n', '{"other": 1}\n'])
 def test_a_curated_set_whose_held_out_list_does_not_read_trains_on_nothing(tmp_path, held_out):
     folder = tmp_path / data.CURATION_DIRNAME / "routine"
@@ -165,6 +189,7 @@ def test_every_lenient_reader_says_what_a_lost_line_costs():
             if not isinstance(function, ast.FunctionDef) or path.stem == "limit_files":
                 continue
             calls = (node.func for node in ast.walk(function) if isinstance(node, ast.Call))
-            if any(isinstance(call, ast.Attribute) and call.attr in ("read_jsonl_capped", "parse_jsonl") for call in calls):
+            names = {getattr(call, "attr", None) or getattr(call, "id", None) for call in calls}
+            if names & {"read_jsonl_capped", "parse_jsonl"}:
                 found.add(f"{path.stem}.{function.name}")
     assert found == LENIENT.keys()
