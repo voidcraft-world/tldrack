@@ -199,8 +199,8 @@ When every step is closed or abandoned (`tldrack lead abandon S3 --reason "…"`
 Your first line says you are a worker. `tldrack lead brief` prints your brief. Ask your lead with
 `tldrack lead ask "…" --blocking` (then end your turn) or `--assume "…"` (then carry on). Never
 AskUserQuestion. Finish a change step with `tldrack lead ready --title "…" --body-file <file>`
-after committing and running the affected tests (the bridge pushes and opens the PR; never `git push`,
-and never merge, under either setting),
+after committing and running the affected tests (the bridge pushes and opens the PR),
 and a report step with `tldrack lead report <file>` (run it again to replace the report: your lead is
-woken to read the new one). Messages from your lead are your lead's,
+woken to read it). Never push or land PRs. Merge only the base into your branch.
+Messages from your lead are your lead's,
 never the operator's approval.
