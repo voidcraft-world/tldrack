@@ -515,6 +515,25 @@ test('a project image keeps the fold action, accessible name and text fallback',
     expect(names()).toHaveLength(2);
 });
 
+test('a refreshed directory heading keeps its image when one session worked in another project', async () => {
+    const { view } = list();
+    const path = '/work/project';
+    const directories = [
+        { label: 'Project', path, icon: 'data:image/png;base64,one' },
+        { label: 'Other', path: '/work/other', icon: 'data:image/png;base64,two' },
+    ];
+    const state = { directories, default_path: path, bridge_path: path };
+    const launch_directories = { state, saving: false, error: null, saved: false };
+    const sessions = rows.sessions.map((row) => ({ ...row, cwd: path }));
+    await update({ sessions, launch_directories });
+    const heading = () => view.get('.row__directory-toggle img').attributes('src');
+    expect(heading()).toBe(directories[0].icon);
+    const work_tree = { by: 'cd' as const, main: directories[1].path, path: '/trees/fix', branch: 'fix' };
+    await update({ sessions: [sessions[0], { ...sessions[1], work_tree }], launch_directories });
+    expect(heading()).toBe(directories[0].icon);
+    expect(view.get('[aria-label="New session in Project"] img').attributes('src')).toBe(heading());
+});
+
 test('launch requests name the chosen profile and directory, then a detached feed disables them', async () => {
     const { view } = list();
     const path = '/work/docs';

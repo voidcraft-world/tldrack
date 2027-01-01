@@ -14,13 +14,13 @@ export function directory_icons(sessions: readonly RackSession[], directories?: 
     for (const entry of sessions) {
         const project = cohort_label_for(entry);
         if (!project) continue;
-        const tree = entry.work_tree;
-        let match = tree && (match_path(tree.path) ?? match_path(tree.main));
-        const cwd = entry.cwd;
-        if (!match && cwd)
-            match = roots.find(
-                (row) => same_dir(row.path, cwd) || (directory_name(row.path) === entry.repo && path_contains(row.path, cwd))
-            );
+        // The heading follows the session's cwd. Its tools can be working in another repository's tree.
+        const { cwd, work_tree: tree } = entry;
+        let match = cwd
+            ? roots.find((row) => same_dir(row.path, cwd) || (directory_name(row.path) === entry.repo && path_contains(row.path, cwd)))
+            : undefined;
+        if (!match && tree && (entry.repo ? directory_name(tree.main) === entry.repo : tree.by === 'cwd'))
+            match = match_path(tree.path) ?? match_path(tree.main);
         if (!match && entry.repo && (!cwd || (entry.island && !tree))) {
             const named = roots.filter((row) => directory_name(row.path) === entry.repo);
             if (named.length === 1) match = named[0];
