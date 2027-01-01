@@ -639,6 +639,24 @@ def test_a_flag_wins_over_the_plan_and_says_so(plan_path, rack):
     assert "it says base feat/new-inbox; your --base main wins" in said and "--parallel" not in said
 
 
+@pytest.mark.parametrize("plan_base", [None, "feat/new-inbox"])
+def test_start_refuses_an_explicitly_empty_base(plan_path, rack, tmp_path, monkeypatch, plan_base):
+    if plan_base is not None:
+        with_run(plan_path, base=plan_base)
+    service, _, _ = build(tmp_path)
+    session = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+
+    def post(verb, body):
+        status, answer = service.handle(verb, body, session)
+        if status >= 400:
+            raise mission_cli.BridgeRefused(answer["error"], status, answer)
+        return answer
+
+    monkeypatch.setattr(lead_cli, "post", post)
+    result = lead("start", "--plan", plan_path, "--title", "T", "--base", "")
+    assert result.exit_code == 1 and "--base must be a branch name on origin" in result.output
+
+
 def test_a_plan_that_says_neither_starts_as_before(plan_path, rack):
     assert lead("start", "--plan", plan_path, "--title", "T").exit_code == 0
     (sent,) = rack.sent("/lead/start")

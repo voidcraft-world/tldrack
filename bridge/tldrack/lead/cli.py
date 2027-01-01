@@ -407,7 +407,7 @@ def start(
         base, parallel = planned(plan_doc.run_settings(json.loads(text)), base, parallel)
     else:
         path, text = (None if plan == "-" else str(Path(plan).expanduser().resolve())), read_text(plan)
-    body: dict = {"plan_text": text, "plan_path": path, "title": title, "base": base or DEFAULT_BASE}
+    body: dict = {"plan_text": text, "plan_path": path, "title": title, "base": base if base is not None else DEFAULT_BASE}
     if parallel is not None:  # unset: the bridge takes the operator's ceiling (runs.py § THE WORKER CEILING)
         body["parallel"] = parallel
     if through_wave is not None:
