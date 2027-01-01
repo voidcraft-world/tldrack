@@ -1131,6 +1131,14 @@ class PaneTypist:
         conn.executemany("UPDATE typed_queue SET session = ? WHERE id = ?", [(new, i) for i in ids])
         return ids
 
+    def erase(self, ids: Iterable[int], *, kind: str, conn: sqlite3.Connection) -> None:
+        """Delete these settled lines of `kind`, whose owner keeps nothing of them any more: the text a line typed would
+        otherwise stay here for good. A waiting one stays. An id is never given out again. `conn` is a `transaction`'s."""
+        conn.executemany(
+            "DELETE FROM typed_queue WHERE id = ? AND kind = ? AND (delivered_at IS NOT NULL OR dropped IS NOT NULL)",
+            [(i, kind) for i in ids],
+        )
+
     def typed(self, item: Mapping) -> bool:
         """Did keys of this waiting line go into the input (§ SUBMITTED)? Then it is never typed again, and
         never replaced: only its own Enter, or its owner's knowledge that the pane is gone, ends it."""
