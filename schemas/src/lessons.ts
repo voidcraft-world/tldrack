@@ -47,7 +47,8 @@
  *   given to no step. The next `applied` names the change that holds now, and from then on only what comes after THAT one brings it
  *   back. The history keeps both. No other retired lesson is ever decided about again.
  * - **Four doors.** The operator's page POSTs an *action* to LESSONS_ACTION_ROUTE. A worker's pane POSTs a *wrong report*
- *   to LESSON_WRONG_ROUTE. The session that reads a run asks and answers at LESSON_SESSION_ROUTE. The rest happens inside the bridge: a run ends, an attempt ends, a step gets its arm.
+ *   to LESSON_WRONG_ROUTE. The session that reads a run asks and answers at LESSON_SESSION_ROUTE,
+ *   and one that had no part in a run may ask there to read it. The rest happens inside the bridge: a run ends, an attempt ends, a step gets its arm.
  * - **Who is never in a request.** Requests are strict. The bridge knows the operator by the decision secret and a worker
  *   by its pane, so a request that names a session, an author or a state is refused.
  * - **An arm is no news to a worker or its lead.** The refusal to a held-out step is the one any other step gets.

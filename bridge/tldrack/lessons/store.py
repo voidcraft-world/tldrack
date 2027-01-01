@@ -870,6 +870,24 @@ class LessonStore:
             page = [run.wire(*self._context(conn, run)) for run in shown]
         return {"runs": page, "next_before_run": shown[-1].run if len(runs) > len(shown) else None}
 
+    def ended(self, run_id: str) -> Run:
+        """One finished run, as its page has it. Raises LessonRefused."""
+        with self.db.read() as conn:
+            conn.execute("BEGIN")
+            run = _ended_run(conn, run_id)
+            return run.wire(*self._context(conn, run))
+
+    def took_part(self, run_id: str, lineages: Sequence[str]) -> bool:
+        """Whether a session with one of these lineages led this run or worked on a step of it."""
+        among = compact_json(list(lineages))
+        with self.db.read() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM lead_runs WHERE id = ? AND lead_identity IN (SELECT value FROM json_each(?))"
+                " UNION SELECT 1 FROM lead_steps WHERE run_id = ? AND worker_lineage IN (SELECT value FROM json_each(?))",
+                (run_id, among, run_id, among),
+            ).fetchone()
+        return row is not None
+
     def detail(self, read: DetailRead) -> dict[str, Any]:
         """One lesson with a page of its history, newest first, and the newest steps that got it or went without."""
         with self.db.read() as conn:

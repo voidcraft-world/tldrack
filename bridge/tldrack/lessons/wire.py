@@ -624,14 +624,23 @@ def check_wrong(value: object) -> Wrong:
     return cast(Wrong, said)
 
 
+#: What a session may say at LESSON_SESSION_ROUTE, and the field each verb has beside it.
+_SAID_FIELD: Mapping[str, str | None] = MappingProxyType(
+    {"runs": None, "reflect": "run", "brief": None, "answer": "answer", "leave": None}
+)
+
+
 def check_said(value: object) -> tuple[str, object]:
-    """What the session of a reflection says: the verb, and with `answer` the answer as it came, which `check_answer` checks."""
+    """What a session says: the verb, and its one field. With `answer` that is the answer as it came, which `check_answer` checks;
+    with `reflect`, the run it asks to read."""
     verb = value.get("verb") if isinstance(value, dict) else None
-    _one_of("said.verb", verb, ("brief", "answer"))
-    said = cast("dict[str, object]", value)
-    if said.keys() != ({"verb"} if verb == "brief" else {"verb", "answer"}):
+    _one_of("said.verb", verb, tuple(_SAID_FIELD))
+    said, field = cast("dict[str, object]", value), _SAID_FIELD[cast(str, verb)]
+    if said.keys() != ({"verb"} if field is None else {"verb", field}):
         raise LessonInvalid("said", "has the fields of its verb and no other")
-    return cast(str, verb), said.get("answer")
+    if field == "run":
+        _match("said.run", said["run"], RUN_ID_RE)
+    return cast(str, verb), said[field] if field is not None else None
 
 
 def read_request(query: str) -> PageRead | RunsRead | DetailRead | PreviewRead | ProblemRead:

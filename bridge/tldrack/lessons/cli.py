@@ -1,6 +1,6 @@
-"""`tldrack lesson`: how the session that REFLECT started reads its run and answers.
+"""`tldrack lesson`: how a session reads a finished run and answers, one that REFLECT started or one that asked for the run.
 
-A client of the running bridge. The pane header (`mission_cli.call`) is the caller's whole identity, so no command takes a run.
+A client of the running bridge. The pane header (`mission_cli.call`) is the caller's whole identity, so no command takes a session.
 What a verb does: `session.py`. A worker's word that a lesson is wrong is `tldrack lead lesson`, and only the operator keeps or
 drops one, on the page."""
 
@@ -23,9 +23,41 @@ def _say(**said: Any) -> dict[str, Any]:
 
 @click.group(name="lesson")
 def lesson() -> None:
-    """The finished LEAD run this session was started to read: its brief, and your answer.
+    """Read one finished LEAD run for what it teaches: its brief, and your answer.
 
-    The operator starts a reflection with REFLECT, on the rack's findings page. No command here starts one, or keeps a lesson."""
+    A session that REFLECT started has its run: `brief`, then `answer`. When the operator asks you to reflect on runs, take
+    one at a time: `runs`, `reflect R…`, `brief`, `answer`. Each ends in at most one draft, and only the operator keeps one."""
+
+
+@lesson.command()
+def runs() -> None:
+    """The finished runs that wait to be read, newest first."""
+    for run in (page := _say(verb="runs"))["runs"]:
+        standing = "being read" if run["reflection"] and run["reflection"]["state"] == "running" else ""
+        friction = "" if run["friction"] else "nothing to learn from"
+        click.echo("  ".join(part for part in (run["run"], run["repository"], run["title"], standing or friction) if part))
+    if not page["runs"]:
+        click.echo("No finished run waits to be read.")
+    if page["next_before_run"]:
+        click.echo("There are more: these are the newest.")
+
+
+@lesson.command()
+@click.argument("run")
+def reflect(run: str) -> None:
+    """Take RUN to read it in this session, when the operator asked you to. Not one that you led or worked in."""
+    said = _say(verb="reflect", run=run)
+    if not said["run"]["friction"]:
+        click.echo(f"{run} had no question, correction or failing check: it is recorded as nothing to learn from.")
+        return
+    click.echo(f"{run} is yours to read: run `tldrack lesson brief`.")
+
+
+@lesson.command()
+def leave() -> None:
+    """Give back a run that you took with `reflect`, unread."""
+    _say(verb="leave")
+    click.echo("Given back. It can be read again.")
 
 
 @lesson.command()

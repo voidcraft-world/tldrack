@@ -950,3 +950,100 @@ def test_its_text_is_on_its_own_routes_and_nowhere_else(lessons: Lessons, capfd)
     said = b"".join([*hooks, *elsewhere, *heard]).decode() + "".join(capfd.readouterr())
     assert heard and MARK not in said and TOKEN not in said
     assert "invented" not in json.dumps([list(map(str, row)) for row in lessons.stored()])
+
+
+# ── A session that reads a run itself ─────────────────────────────────────────────────────────────────────────────
+
+#: A session of the rack that no press started, and another one.
+ASKER, OTHER = "rs-dev-a", "rs-dev-b"
+
+
+def say(lessons: Lessons, verb: str, session: str = ASKER, **more: object) -> tuple[int, dict]:
+    return lessons.ask("POST", wire.LESSON_SESSION_ROUTE, {"verb": verb, **more}, pane=PANE_OF[session])
+
+
+@pytest.fixture
+def asking(lessons: Lessons) -> Lessons:
+    lessons.sessions.open |= set(LINEAGES.values())
+    return lessons
+
+
+def test_a_session_reads_one_run_after_another_and_is_never_closed_for_it(asking: Lessons) -> None:
+    asking.ended(NEXT)
+    status, page = say(asking, "runs")
+    assert status == 200 and {run["run"] for run in page["runs"]} == {RUN, NEXT}
+    for run in (RUN, NEXT):
+        status, taken = say(asking, "reflect", run=run)
+        assert (status, taken["replayed"], taken["run"]["run"]) == (200, False, run)
+        status, brief = say(asking, "brief")
+        assert (
+            status == 200
+            and run in brief["text"]
+            and "tldrack lesson leave" in brief["text"]
+            and "the rack closes this session" not in brief["text"]
+        )
+        assert say(asking, "answer", answer=answer()) == (200, {"ok": True})
+        assert asking.reflection(run)["state"] == "lesson"
+    assert {draft["state"] for draft in asking.lessons()} == {"draft"}, "only the operator keeps one"
+    assert asking.launches == [] and asking.sessions.done == [], "nothing was started, and nobody may close the asker"
+    assert say(asking, "runs")[1]["runs"] == []
+
+
+def test_who_had_a_part_in_a_run_cannot_read_it(asking: Lessons) -> None:
+    asking.ended(NEXT)
+    with asking.service.store.db.write() as conn:
+        conn.execute("UPDATE lead_steps SET worker_lineage = ? WHERE run_id = ?", (LINEAGES[ASKER], RUN))
+        conn.execute("UPDATE lead_runs SET lead_identity = ? WHERE id = ?", (LINEAGES[ASKER], NEXT))
+    for run in (RUN, NEXT):
+        status, reply = say(asking, "reflect", run=run)
+        assert (status, reply["code"]) == (422, "bad_transition") and "another one has to read it" in reply["error"]
+    assert say(asking, "reflect", OTHER, run=RUN)[0] == 200
+
+
+def test_a_session_has_one_run_at_a_time_and_nobody_elses(asking: Lessons) -> None:
+    asking.ended(NEXT)
+    assert say(asking, "reflect", run=RUN)[1]["replayed"] is False
+    assert say(asking, "reflect", run=RUN)[1]["replayed"] is True, "the same one again is the same attempt"
+    assert say(asking, "reflect", run=NEXT)[1]["code"] == "bad_transition"
+    assert say(asking, "reflect", OTHER, run=RUN)[1]["code"] == "bad_transition"
+    assert say(asking, "answer", OTHER, answer=answer())[1]["code"] == "no_reflection"
+    assert asking.run()["session"] == READER, "the page can show who reads it"
+    assert say(asking, "leave") == (200, {"ok": True})
+    left = asking.reflection()
+    assert (left["state"], left["reason"]) == ("failed", "cancelled")
+    assert say(asking, "answer", answer=answer())[1]["code"] == "no_reflection", "it was given back"
+    assert say(asking, "reflect", OTHER, run=RUN)[0] == 200, "so another one can read it"
+
+
+def test_it_waits_its_turn_and_can_give_the_run_back_while_it_does(asking: Lessons, monkeypatch) -> None:
+    monkeypatch.setattr(service, "TURN_SECONDS", 0.05)
+    asking.ended(NEXT)
+    asking.running()
+    assert say(asking, "reflect", run=NEXT)[0] == 200
+    status, reply = say(asking, "brief")
+    assert (status, reply["code"]) == (403, "no_reflection") and "waits its turn" in reply["error"]
+    assert say(asking, "leave")[0] == 200 and asking.run(NEXT)["reflection"]["reason"] == "cancelled"
+    assert say(asking, "reflect", run=NEXT)[1]["replayed"] is False, "one it left does not keep it from asking again"
+    assert say(asking, "reflect", "rs-dev-e", run=NEXT)[1]["code"] == "bad_transition", "one that REFLECT started has its run"
+    asking.hold(False)
+    monkeypatch.setattr(service, "TURN_SECONDS", WAIT)
+    assert NEXT in say(asking, "brief")[1]["text"]
+    assert say(asking, "answer", answer=answer("none"))[0] == 200
+    assert asking.reflection(NEXT)["state"] == "none"
+
+
+def test_a_session_that_forgets_its_run_loses_it_and_holds_no_queue(asking: Lessons) -> None:
+    asking.service._reader._asked_seconds = 0.05  # type: ignore[attr-defined]
+    assert say(asking, "reflect", run=RUN)[0] == 200
+    assert asking.reflection()["reason"] == "timeout"
+    assert asking.reflected(if_rev=1)["state"] == "lesson", "the operator can press on it"
+
+
+def test_a_run_is_refused_to_a_pane_of_no_session_and_one_without_friction_needs_no_reader(asking: Lessons) -> None:
+    asking.ended(NEXT, friction=False)
+    assert say(asking, "reflect", "rs-dev-e", run=RUN)[1]["code"] == "no_reflection", "it wears no lineage"
+    assert asking.ask("POST", wire.LESSON_SESSION_ROUTE, {"verb": "reflect", "run": RUN})[1]["code"] == "no_reflection"
+    assert say(asking, "reflect", run=LAST)[1]["code"] == "unknown_run"
+    assert say(asking, "reflect", run="../x")[1]["code"] == "invalid"
+    assert say(asking, "reflect", run=NEXT)[1]["run"]["friction"] is False
+    assert asking.reflection(NEXT)["reason"] == "no_friction"

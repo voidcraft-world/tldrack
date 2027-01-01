@@ -474,7 +474,7 @@ the change yourself. **MARK FIXED** and **MARK ALL FIXED** remain available for 
 If a later run or report brings the lesson back, **FIX AGAIN** starts a new job. The lesson stays out of briefs
 and its history keeps both changes.
 
-Switch on **LEAD lessons** in Settings → Features. It needs no login of its own. Nothing starts until you press **REFLECT**
+Switch on **LEAD lessons** in Settings → Features. It needs no login of its own. No session starts until you press **REFLECT**
 on a run:
 
 - One press starts one session in the rack, on the account AUTO picks and in the run's repository. It has no cap of its own:
@@ -487,6 +487,11 @@ on a run:
 - A run with no question, correction or failing check starts no session: it says there is nothing to learn from.
 - A reflection that fails says why on its card, and you can press again. A restart ends one that was running or queued and starts nothing.
 - Runs that ended before you first switched this on are not offered.
+
+**Or ask a session that is open to do it**: "reflect on 5 of the finished runs". It lists them with `tldrack lesson runs` and takes
+one at a time: `reflect R…`, `brief`, `answer`. It waits its turn in the same queue, its answers pass the same check, and what it
+drafts waits for your **KEEP** like any draft. It cannot read a run that it led or worked in. It has 30 minutes for each run, and
+`tldrack lesson leave` gives one back unread. The rack does not close this session when it has answered.
 
 **MAKE A LESSON** does the same with a problem under FINDINGS that has three reports or more, also once it is resolved. It needs
 **Shared memory** too. The session gets the reports, the fix, your decisions and the lessons of the repository that you choose
