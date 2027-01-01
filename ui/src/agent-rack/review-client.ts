@@ -213,7 +213,7 @@ function offer_lineage(offer: ReviewOffer): string | null {
     return (offer.state === 'ready' ? offer.target : offer.choices[0]?.target)?.lineage ?? null;
 }
 
-const UNKNOWN_ERROR = 'no answer from the bridge, so it may have gone through. The list below shows what stands';
+const UNKNOWN_ERROR = 'no answer from the bridge, so it may have gone through. Look at its reviews before you press again';
 
 interface Settled {
     outcome: ReviewsOutcome;

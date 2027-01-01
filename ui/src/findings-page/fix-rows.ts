@@ -36,9 +36,9 @@ import {
     type FixStart,
 } from '@tldrack/schemas/fixes.ts';
 
-import { finish_step, resolved_by } from './fix-finish.ts';
+import { can_ask_finish, can_take_back, finish_step, resolved_by } from './fix-finish.ts';
 import type { FixWords } from './fix-words.ts';
-import { LANDED_WORD, counted, type ReadRevs } from './problems-view.ts';
+import { CLOSED_WORD, LANDED_WORD, counted, fix_text, type ReadRevs } from './problems-view.ts';
 
 /** How long the second press of STOP and of CLOSE FINISHED is waited for. */
 export const ARM_MS = 4_000;
@@ -74,6 +74,8 @@ export interface FixSubject {
     fix: { ref: string; at: number } | null;
     waits: boolean;
     settles: boolean;
+    /** It was found in these pull requests and nowhere else, so its job starts once one of them has landed. */
+    found_in?: readonly string[];
 }
 
 export type FixStage = 'todo' | 'working' | 'ready' | 'done';
@@ -179,6 +181,8 @@ const HELD_WORDS: Readonly<Record<FixHeld, string>> = {
     no_worktrees: 'the worktree plugin is not there',
     not_served: 'the rack does not serve its repository now',
     failed: 'its last start failed',
+    pull_open: 'starts once the pull request it was found in is merged',
+    pull_closed: 'the pull request it was found in was closed, so it may be not a bug',
 };
 const SESSION_WORDS = {
     busy: '',
@@ -193,6 +197,28 @@ export function job_text({ state, held, session }: FixJob): string {
     if (state === 'starting') return 'starting';
     return state === 'working' && session?.now ? SESSION_WORDS[session.now] : '';
 }
+
+/** The job waits for the pull request that its subject was found in. Once that is closed, nothing starts it. */
+export const waits_for_pull = ({ state, held }: FixJob): boolean => state === 'queued' && (held === 'pull_open' || held === 'pull_closed');
+export const is_out_of_reach = (job: FixJob): boolean => waits_for_pull(job) && job.held === 'pull_closed';
+/** Something is wrong, or the operator has to answer: what is said of the job is drawn to be seen. */
+export const needs_operator = (job: FixJob): boolean =>
+    (job.held !== null && job.held !== 'pull_open') || job.session?.now === 'asks' || finish_step(job)?.stage === 'ready';
+
+/**
+ * The presses on a job. `word` is what is said beside its pull request. STOP of a ready job sets it aside, and a row offers that
+ * only when the pull request was closed, or when the job was to finish by itself and waits for the operator now.
+ */
+export const row_can_stop = (job: FixJob, word: string | undefined): boolean =>
+    is_unsettled(job) || word === CLOSED_WORD || finish_step(job)?.stage === 'ready';
+/** MERGE WHEN GREEN, DON'T MERGE, or null for neither. */
+export function merge_press(job: FixJob, word: string | undefined): 'ask' | 'take_back' | null {
+    if (can_ask_finish(job) && word !== LANDED_WORD && word !== CLOSED_WORD) return 'ask';
+    return can_take_back(job) ? 'take_back' : null;
+}
+/** A row of this fix has a press on one of its jobs. */
+export const has_job_press = ({ jobs }: SubjectFix, landed: ReadonlyMap<string, string>): boolean =>
+    jobs.some((job) => row_can_stop(job, landed.get(job.pr ?? '')) || merge_press(job, landed.get(job.pr ?? '')) !== null);
 
 /** Why a job ended with no pull request. */
 export const short_text = ({ reason }: FixJob, { cannot }: FixWords): string =>
@@ -239,6 +265,17 @@ export interface StartRow {
     taken: string | null;
     /** What moved since it was read, which took its tick. */
     changed: string | null;
+    /** Why its job would not start at once. */
+    waits: string | null;
+}
+
+/** What a job on `subject` would wait for before it starts; null when nothing. What is not known is not said. */
+function waits_for({ found_in = [] }: FixSubject, landed: ReadonlyMap<string, string>): string | null {
+    const said = found_in.map((ref) => landed.get(ref));
+    if (!found_in.length || said.some((word) => word === undefined || word === LANDED_WORD)) return null;
+    const names = found_in.map(fix_text).join(', ');
+    if (said.every((word) => word === CLOSED_WORD)) return `Found only in ${names}, which was closed. It may be not a bug.`;
+    return `Starts once ${names} is merged: it was found only there.`;
 }
 
 /** Each subject that FIX was pressed for and that is still listed as one, in the order of the list. */
@@ -248,7 +285,8 @@ export function start_rows(
     fixes: ReadonlyMap<string, SubjectFix>,
     suggested: ReadonlyMap<string, string>,
     picks: StartPicks,
-    { taken: taken_words }: FixWords
+    { taken: taken_words }: FixWords,
+    landed: ReadonlyMap<string, string> = new Map()
 ): StartRow[] {
     const asked = new Set(ids);
     return subjects.flatMap((subject): StartRow[] => {
@@ -260,7 +298,7 @@ export function start_rows(
         const taken = fix.can_fix ? null : fix.stage === null ? `It is ${fix.word.toLowerCase()}.` : taken_words[fix.stage];
         const changed = taken === null && pick ? subject.changed(pick.revs) : null;
         const ticked = taken === null && changed === null && repository !== null && (pick?.on ?? true);
-        return [{ id, subject, repository, ticked, taken, changed }];
+        return [{ id, subject, repository, ticked, taken, changed, waits: taken === null ? waits_for(subject, landed) : null }];
     });
 }
 
@@ -282,7 +320,8 @@ export function start_text(rows: readonly StartRow[], limit: number | null, amon
     const names = [...new Set(ticked.map(({ repository }) => repository_name(repository ?? '', among)))];
     const where = names.length > 3 ? `in ${names.length} repositories` : `in ${names.join(', ')}`;
     const queue = limit !== null && ticked.length > limit ? `, at most ${limit} at once. The others wait for their turn` : '';
-    return `Starts ${counted(ticked.length, 'agent')} ${where}${queue}.`;
+    const later = ticked.filter(({ waits }) => waits !== null).length;
+    return `Starts ${counted(ticked.length, 'agent')} ${where}${queue}.${later ? ` ${later} of them not yet: see below.` : ''}`;
 }
 
 /** One press for each page of the ticked rows, each with an id of its own. `then_merge`: every job finishes by itself. */

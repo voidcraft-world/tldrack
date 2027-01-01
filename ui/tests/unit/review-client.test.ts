@@ -26,7 +26,6 @@ import {
     cannot_rerun,
     cannot_start,
     freshness_text,
-    head_text,
     limits_text,
     outcome_text,
     save_text,
@@ -656,17 +655,9 @@ test('work that moved is out of date and not run again; a source that is gone is
     assert.match(moved('revision')!, /that is gone/);
 });
 
-test('the head never reads as a verdict, and an outcome is said once', () => {
+test('why nothing can start is said, and an outcome is said once', () => {
     const ready = { status: 'ready', capability: CAN } as ReviewsView['capability'];
-    assert.equal(head_text({ capability: ready, recent: [running.review, clean.review] }), '1 running');
-    assert.equal(head_text({ capability: ready, recent: [] }), 'none yet');
-    assert.equal(head_text({ capability: ready, recent: [clean.review] }), 'ready');
-    assert.equal(head_text({ capability: { status: 'ready', capability: { state: 'unavailable', reason: 'no_login' } }, recent: [] }), 'cannot run');
-    for (const status of ['loading', 'missing'] as const) {
-        assert.ok(head_text({ capability: { status }, recent: [] }));
-        assert.ok(cannot_start({ status }));
-    }
-    assert.equal(head_text({ capability: { status: 'failed', error: 'x' }, recent: [] }), 'cannot read');
+    for (const status of ['loading', 'missing'] as const) assert.ok(cannot_start({ status }));
     assert.match(cannot_start({ status: 'failed', error: 'x' })!, /x/);
     assert.equal(cannot_start(ready), null);
     const head = { action: 'start', target: A } as const;

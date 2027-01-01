@@ -130,13 +130,12 @@ describe('the page loads', () => {
         for (const key of ['lead_lessons', 'adversarial_review', 'script_runner']) await set_feature(key, true);
         await come_back(findings);
         await section('LESSONS');
-        assert.deepEqual(await names(), ['FINDINGS', 'LESSONS', 'REVIEWS', 'MEMORY', 'SCRIPT RUNS']);
+        assert.deepEqual(await names(), ['FINDINGS', 'LESSONS', 'MEMORY', 'SCRIPT RUNS']);
         // Each is the rack's own section, open without a press.
         const asked: string[] = [];
         findings.on('request', (request) => asked.push(new URL(request.url()).pathname));
         for (const [tab, words] of [
             ['LESSONS', 'No finished run to reflect on.'],
-            ['REVIEWS', 'None yet. Start one with REVIEW on a finished session’s row in the rack.'],
             ['MEMORY', 'No observations yet. ALL shows every key.'],
         ] as const) {
             await findings.getByRole('tab', { name: tab }).click();

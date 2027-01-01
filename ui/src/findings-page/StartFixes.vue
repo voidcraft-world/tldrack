@@ -42,6 +42,8 @@ const props = defineProps<{
     ids: readonly string[];
     subjects: readonly FixSubject[];
     fixes: ReadonlyMap<string, SubjectFix>;
+    /** What is said beside each pull request, by its link. */
+    landed: ReadonlyMap<string, string>;
     /** Null while the bridge has not said. */
     limit: FixLimitReply['limit'] | null;
     /** A press is out, from here or from elsewhere on the page. */
@@ -82,7 +84,9 @@ const name_of = (key: string): string => repository_name(key, repositories.value
 // ── the list ─────────────────────────────────────────────────────────────────
 
 const picks = shallowRef<StartPicks>(new Map());
-const rows = computed(() => start_rows(props.ids, props.subjects, props.fixes, suggested.value.by_id, picks.value, props.words));
+const rows = computed(() =>
+    start_rows(props.ids, props.subjects, props.fixes, suggested.value.by_id, picks.value, props.words, props.landed)
+);
 const ticked = computed(() => rows.value.filter((row) => row.ticked));
 const nowhere = computed(() => rows.value.filter((row) => row.taken === null && row.repository === null));
 // What is drawn is what the operator reads, so a tick is about that.
@@ -238,6 +242,7 @@ const send_again = (): Promise<void> => send(rest.value, sent.value ?? undefined
                     <option v-if="row.repository === null" value="">choose a repository</option>
                     <option v-for="key in repositories" :key="key" :value="key">{{ name_of(key) }}</option>
                 </select>
+                <span v-if="row.waits" class="start__meta">{{ row.waits }}</span>
                 <span v-if="row.changed" class="start__meta start__note--warn">
                     Changed since you opened this list: {{ row.changed }}. Tick it to fix it as it is now.
                 </span>

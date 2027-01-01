@@ -4,6 +4,9 @@
  * press shows every one that waits with a fix, and the second settles the ticked ones. What is ticked and when GitHub is asked:
  * owned by `resolve-fixed.ts` — see the notes there. What is sent is the list's (`settle`).
  *
+ * The press is in the list's bar while something has landed, and in its menu while nothing has (`bar`, `more`: owned by
+ * `FixDesk.vue` — see the note there).
+ *
  * A bridge that cannot say what has landed gets no button, and the rows are as they were.
  *
  * Every text here is from some session: interpolated, never bound as HTML. Only `SafeLink.vue` makes an address.
@@ -14,9 +17,11 @@ import { FIXES_LANDED_ROUTE, fix_landed_reply_schema } from '@tldrack/schemas/fi
 
 import { watch_page_return } from '../agent-rack/page-return.ts';
 import { posting, read_checked } from '../agent-rack/paged-reads.ts';
+import { mdiCheck } from '../config/icons.ts';
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 import type { FixSubject } from './fix-rows.ts';
 import type { FixWords } from './fix-words.ts';
+import PathIcon from './PathIcon.vue';
 import { at_least, counted, fix_text } from './problems-view.ts';
 import {
     LANDED_TIMEOUT_MS,
@@ -46,6 +51,8 @@ const props = defineProps<{
     sending: boolean;
     /** Settle the ticked ones, one after another. `on_row` is told before each, and says whether anyone waits for it still. */
     settle: (rows: readonly FixedRow[], on_row: () => boolean) => Promise<SentInTurn<FixedRow>>;
+    bar?: HTMLElement | null;
+    more?: HTMLElement | null;
 }>();
 /** What to say beside each fix in the list, by its `ref`. */
 const emit = defineEmits<{
@@ -107,7 +114,9 @@ const rows = computed(() => fixed_rows(props.subjects, landed.value.fixes, picks
 const ticked = computed(() => rows.value.filter((row) => row.ticked));
 /** Some answer came, so the count is one. */
 const answered = computed(() => rows.value.some(({ ref: fix }) => landed.value.fixes.has(fix)));
-const count = computed(() => at_least(rows.value.filter((row) => row.landed).length, props.whole && !landed.value.asking));
+const many = computed(() => rows.value.filter((row) => row.landed).length);
+const count = computed(() => at_least(many.value, props.whole && !landed.value.asking));
+const place = computed(() => (many.value ? props.bar : props.more));
 
 /** The place of the one being resolved, from 1. */
 const at = ref<number | null>(null);
@@ -163,18 +172,20 @@ async function settle_ticked(): Promise<void> {
 <template>
     <div class="fixed">
         <div v-if="!shown" class="problems__acts">
-            <button
-                v-if="answered"
-                ref="opener"
-                type="button"
-                class="rack-panel-action fixed__go"
-                data-act="show-fixed"
-                :title="words.settle.about"
-                @click="open"
-            >
-                {{ words.settle.all }} · {{ count }}
-            </button>
-            <span v-if="landed.asking" class="fixed__note" role="status">asking GitHub which fixes have landed…</span>
+            <Teleport v-if="place !== null" :to="place" :disabled="place === undefined">
+                <button
+                    v-if="answered"
+                    ref="opener"
+                    type="button"
+                    class="rack-panel-action fixed__go"
+                    data-act="show-fixed"
+                    :title="words.settle.about"
+                    @click="open"
+                >
+                    <PathIcon v-if="place" :path="mdiCheck" />{{ words.settle.all }} · {{ count }}
+                </button>
+            </Teleport>
+            <span v-if="landed.asking && bar === undefined" class="fixed__note" role="status">asking GitHub which fixes have landed…</span>
         </div>
         <p v-if="landed.failed && !landed.failed.missing" class="fixed__note fixed__note--warn" role="status">
             Could not ask which fixes have landed: {{ landed.failed.error }}.

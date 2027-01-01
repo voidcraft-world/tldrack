@@ -111,6 +111,7 @@ describe('a coordinator’s reviews', () => {
         await shows(final, /Clean: every claim held.* · \$0(\.00)? at list price/);
         assert.equal(review_double.packets().length, 2);
         const [opened] = await Promise.all([page.waitForEvent('popup', { timeout: 3_000 }).catch(() => page), final.getByRole('link').click()]);
+        await opened.locator('.reviews__more > summary').click({ timeout: UI_TIMEOUT_MS });
         await shows(opened.locator('.reviews'), /CLAIMS CHECKED/);
         assert.deepEqual(watch(page).dialogs, []);
     });

@@ -8,6 +8,9 @@
  *
  * A NUMBER FROM A LIST THAT WAS NOT READ TO ITS END SAYS SO (`12+`).
  *
+ * WHAT AN AGENT WORKS ON IS NOT IN WAITING: it is in FIXING and nowhere else beside ALL, and what its fix made ready is the first
+ * of WAITING. Whether one works is the fix jobs' to say (`fix-rows.ts`), so without them nothing is in FIXING.
+ *
  * Pure: it runs under bare `node --test`.
  */
 import {
@@ -19,6 +22,7 @@ import {
     finding_reason_schema,
     type FindingAction,
     type FindingDecision,
+    type FindingEntry,
     type FindingFix,
     type FindingRecord,
     type FindingStanding,
@@ -27,6 +31,9 @@ import {
 
 import type { FindingsCommand, FindingsOutcome } from '../agent-rack/findings-client.ts';
 import { STATE_WORDS, make_decision, type SessionLabel } from '../agent-rack/findings-view.ts';
+import { head_and_rest } from '../agent-rack/first-sentence.ts';
+import type { FixStage } from './fix-rows.ts';
+import { review_in_hash } from './page-tabs.ts';
 
 /** Several reports of one bug, in one row. */
 export interface Problem {
@@ -121,25 +128,79 @@ export function problem_with(problems: readonly Problem[], finding: string | nul
     return problems.find(({ id, findings }) => id === finding || findings.some((one) => one.id === finding)) ?? null;
 }
 
+// ── where it was found ───────────────────────────────────────────────────────
+
+/** Who reported it first: a session, the worker of a LEAD step, or a review that a second model made. */
+export type FoundBy = 'session' | 'worker' | 'review';
+export const found_by = ({ findings: [{ author, run }] }: Problem): FoundBy =>
+    author.kind === 'reviewer' ? 'review' : run?.step ? 'worker' : 'session';
+
+/** The pull requests that a review read it in, each once. None of them is its fix. */
+export const seen_in_pulls = ({ findings }: Problem): string[] => [...new Set(findings.flatMap(({ pull }) => pull ?? []))];
+
+/**
+ * It was seen in pull requests and nowhere else, as far as this page has read: who sent a repeat is in the history only, so one
+ * with a repeat is not said to be. What its fix waits for is the bridge's to say: owned by `schemas/src/fixes.ts` (`FIX_HELD`).
+ */
+export const is_only_in_pulls = ({ findings }: Problem): boolean =>
+    findings.every(({ author, pull, repeats }) => author.kind === 'reviewer' && Boolean(pull) && repeats === 0);
+
+/** A review's report, and the concern in it that became a finding; null when that is not said. */
+export interface ReviewOf {
+    id: string;
+    concern: string | null;
+}
+
+/**
+ * The review that found it: of the report being read, else of any other, else of a repeat in the history that was read. Any
+ * session names its reports as it likes, so what is no review's id (`page-tabs.ts` `review_in_hash`) leads nowhere.
+ */
+export function review_of({ findings }: Problem, reading: string, history: readonly FindingEntry[]): ReviewOf | null {
+    const first = findings.filter(({ id }) => id === reading);
+    const sightings = [
+        ...[...first, ...findings].map(({ author, submission_id }) => ({ by: author, as: submission_id })),
+        ...history.flatMap((entry) => (entry.kind === 'repeated' ? [{ by: entry.actor, as: entry.submission_id }] : [])),
+    ];
+    for (const { by, as } of sightings) {
+        if (by.kind !== 'reviewer' || review_in_hash(`#review=${by.audit_id}`) === null) continue;
+        return { id: by.audit_id, concern: as?.startsWith(`${by.audit_id}.`) ? as.slice(by.audit_id.length + 1) : null };
+    }
+    return null;
+}
+
 // ── which are listed ─────────────────────────────────────────────────────────
 
+/** `more`: it is in the menu, and is drawn beside the others only while it is open. */
 export const PROBLEM_VIEWS = [
-    { id: 'waiting', label: 'WAITING', standings: ['came_back', 'fix_waits', 'open'], empty: 'No problem waits for you.' },
-    { id: 'deferred', label: 'DEFERRED', standings: ['deferred'], empty: 'No problem is deferred.' },
-    { id: 'solved', label: 'SOLVED', standings: ['resolved'], empty: 'No problem is resolved yet.' },
-    { id: 'dismissed', label: 'DISMISSED', standings: ['dismissed'], empty: 'No problem is dismissed.' },
-    { id: 'all', label: 'ALL', standings: FINDING_STANDINGS, empty: 'No agent has reported a bug yet.' },
-] as const satisfies readonly { id: string; label: string; standings: readonly FindingStanding[]; empty: string }[];
+    { id: 'waiting', label: 'WAITING', more: false, standings: ['came_back', 'fix_waits', 'open'], empty: 'No problem waits for you.' },
+    { id: 'fixing', label: 'FIXING', more: false, standings: [], empty: 'No agent is fixing a problem now.' },
+    { id: 'solved', label: 'SOLVED', more: false, standings: ['resolved'], empty: 'No problem is solved yet.' },
+    { id: 'deferred', label: 'LATER', more: true, standings: ['deferred'], empty: 'No problem is put off until later.' },
+    { id: 'dismissed', label: 'NOT A BUG', more: true, standings: ['dismissed'], empty: 'You have called no report “not a bug”.' },
+    { id: 'all', label: 'ALL', more: true, standings: FINDING_STANDINGS, empty: 'No agent has reported a bug yet.' },
+] as const satisfies readonly { id: string; label: string; more: boolean; standings: readonly FindingStanding[]; empty: string }[];
 export type ProblemView = (typeof PROBLEM_VIEWS)[number];
 export type ProblemViewId = ProblemView['id'];
 
 export type ProblemOrder = 'default' | 'recent';
 
+/** The stage of each fix by its problem's id. Null: nobody knows, or the bridge has no fix jobs. */
+export type ProblemStages = ReadonlyMap<string, { stage: FixStage | null }> | null;
+
 /** By default the settled views show the newest decision first. Recency always means the latest report, including repeats. */
-export function in_view(problems: readonly Problem[], view: ProblemView, order: ProblemOrder = 'default'): Problem[] {
+export function in_view(
+    problems: readonly Problem[],
+    view: ProblemView,
+    order: ProblemOrder = 'default',
+    stages: ProblemStages = null
+): Problem[] {
     const standings: readonly FindingStanding[] = view.standings;
-    const listed = problems.filter(({ standing }) => standings.includes(standing));
+    const is_at = ({ id }: Problem, stage: FixStage): boolean => stages?.get(id)?.stage === stage;
+    const listed = problems.filter((problem) =>
+        view.id !== 'all' && is_at(problem, 'working') ? view.id === 'fixing' : standings.includes(problem.standing)
+    );
     if (order === 'recent') return listed.sort((a, b) => b.last - a.last);
+    if (view.id === 'waiting') return listed.sort((a, b) => Number(is_at(b, 'ready')) - Number(is_at(a, 'ready')));
     return view.id === 'solved' || view.id === 'dismissed' ? listed.sort((a, b) => (b.settled ?? 0) - (a.settled ?? 0)) : listed;
 }
 
@@ -282,6 +343,9 @@ export const ungroup_action = ({ id, rev }: FindingRecord): FindingAction => ({ 
 
 /** The start of a report on one line. */
 export const one_line = (text: string, most = 300): string => text.replace(/\s+/g, ' ').slice(0, most);
+
+/** What a problem is called: the first sentence of its main report, and what that goes on with. */
+export const title_of = ({ findings: [{ description }] }: Problem): [title: string, rest: string] => head_and_rest(description);
 
 const COMMIT_PATH = /^\/([\w.-]+\/[\w.-]+)\/commit\/([0-9a-f]{40})\/?$/;
 const PULL_PATH = /^\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:\/(?:files|commits|checks))?\/?$/;
