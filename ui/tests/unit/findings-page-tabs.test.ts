@@ -53,7 +53,8 @@ test('an address of one finding is FINDINGS, in the shape the bridge gives it', 
 
 test('a section whose switch is off has no tab', () => {
     const ids = (on: readonly string[]) => tabs_on(on).map((tab) => tab.id);
-    assert.deepEqual(ids(ALL), ['findings', 'ideas', 'lessons', 'memory', 'script-runs']);
+    assert.deepEqual(ids(ALL), ['findings', 'ideas', 'lessons', 'memory', 'script-runs', 'messages']);
+    assert.deepEqual(ids(['session_tell']), ['messages']);
     assert.deepEqual(ids(['shared_memory']), ['findings', 'memory']);
     assert.deepEqual(ids(['adversarial_review']), ['findings'], 'a report is read there with Shared memory off');
     assert.deepEqual(ids(['script_runner', 'lead_lessons']), ['lessons', 'script-runs']);
@@ -73,7 +74,7 @@ test('the page shows what was asked for, says when that is off, and else opens t
 });
 
 test('the switches are the bridge’s own, by key and by the title Settings draws', () => {
-    assert.deepEqual(ALL, [SHARED_MEMORY_FEATURE, 'project_map', LESSONS_FEATURE, 'adversarial_review', SCRIPT_RUNNER_FEATURE]);
+    assert.deepEqual(ALL, [SHARED_MEMORY_FEATURE, 'project_map', LESSONS_FEATURE, 'adversarial_review', SCRIPT_RUNNER_FEATURE, 'session_tell']);
     const features = readFileSync(new URL('../../../bridge/tldrack/features.py', import.meta.url), 'utf8');
     for (const { key, title } of SECTION_SWITCHES) {
         const name = new RegExp(`^([A-Z_]+) = "${key}"$`, 'm').exec(features)?.[1];
