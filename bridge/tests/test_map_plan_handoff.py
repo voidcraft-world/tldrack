@@ -358,8 +358,9 @@ def test_it_goes_to_the_plan_it_was_approved_for_and_to_no_other(rack, shell, tm
 
 def test_a_linked_worktree_writes_the_main_checkouts_copy(shell, tmp_path):
     root, tree = shell.path.parents[1], tmp_path / "tree"
+    who = ("-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false")
     for args in (("add", "-A"), ("commit", "-qm", "The plan"), ("worktree", "add", "-q", str(tree))):
-        subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(root), *who, *args], check=True, capture_output=True)
     note = shell.approve()
     twin = tree / "docs/boats.plan.html"
     assert shell.hand_on(note["key"], "--plan", twin).exit_code == 0
