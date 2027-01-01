@@ -711,7 +711,9 @@ def on_github(bridge: Fixes, state: str = "landed", *, served: bool = True) -> O
 
 def retires(bridge: Fixes, lesson: str, *args: str, session: str | None = "rs-dev-a", stdin: str | None = None):
     env = {"TLDRACK_STATUS_PORT": str(bridge.rack.port), "TMUX_PANE": PANE_OF[session] if session else None}
-    return CliRunner().invoke(lesson_command, ["retire", lesson, *(args or ("--pr", PULL, "--proof", "A test."))], env=env, input=stdin)
+    return CliRunner().invoke(
+        lesson_command, ["retire", lesson, *(args or ("--pr", PULL, "--proof", "A test."))], env=env, input=stdin
+    )
 
 
 @pytest.mark.parametrize("keep", [True, False])
@@ -777,7 +779,9 @@ def test_an_operators_decision_while_github_is_asked_stands(bridge, store):
     assert (head(store, lesson)["state"], head(store, lesson)["rev"]) == ("kept", 2)
 
 
-def test_a_lesson_a_session_retired_as_a_draft_comes_back_when_a_later_run_teaches_it_and_can_be_retired_again(bridge, rows, store):
+def test_a_lesson_a_session_retired_as_a_draft_comes_back_when_a_later_run_teaches_it_and_can_be_retired_again(
+    bridge, rows, store
+):
     bridge.rack.handler.lessons.store = store  # so what it stores is at the rack's invented time too
     lesson = drafted(store, FIRST)
     on_github(bridge)

@@ -6542,7 +6542,9 @@ def build_status_handler(
             caller = self._pane_caller()
             pane = list_tmux_sessions().get(caller[1]) if caller is not None else None
             lineage = (pane or {}).get("lineage") or {}
-            self._answer_lesson(partial(lessons.said, [lineage["id"]] if lineage else [], body, caller[1] if caller is not None else ""))
+            self._answer_lesson(
+                partial(lessons.said, [lineage["id"]] if lineage else [], body, caller[1] if caller is not None else "")
+            )
 
         # ── Playbooks ───────────────────────────────────────────────────────────────────────────────────────────
         # What each answers: playbooks/routes.py. The guards are a lesson's (§ Lessons), in the same order.
