@@ -9,9 +9,8 @@ description: Use the rack's script runner (`tldrack run`) — EXPERIMENTAL and o
 
 1. the operator's rack-wide switch: Settings → FEATURES → **Script runner** (`script_runner` in
    `bridge/tldrack/features.py`, off on every install);
-2. the session's own opt-in, chosen when it was launched: **RUNNER** (a session) or **LEAD+RUNNER**
-   (a LEAD) on the launch fork, Claude or Codex sessions. A LEAD's workers are never opted in: who may, and
-   why, is owned by `bridge/tldrack/rack_script/trial.py`.
+2. the session is a LEAD (the COORDINATOR button), Claude or Codex. Its workers and plain sessions never
+   get it: who may, and why, is owned by `bridge/tldrack/rack_script/access.py`.
 
 Both are read at every call, so neither can be assumed from an earlier turn. Your prompt says so when
 both hold. Without that line, do not try the runner: it refuses with exit 3 and prints nothing.
@@ -70,7 +69,7 @@ Each run keeps `script.mjs`, `stdout.log`, `stderr.log` and its result under
 `<state>/script-runs/<run id>/`, readable by this account only; the newest runs are kept, nothing is sent
 off this machine. The bridge records each run's metadata and traces each rack call (the verb, its target
 names, time, bytes and outcome, never a value). The operator watches both on the findings page:
-**SCRIPT RUNS** (every run, live, and its timeline of calls) and **TRIAL** (the trial's two arms compared). Assume the operator reads what your script did.
+**SCRIPT RUNS** (every run, live, and its timeline of calls). Assume the operator reads what your script did.
 
 ## One fan-out: which of my sessions need me
 

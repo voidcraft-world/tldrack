@@ -614,12 +614,6 @@ export interface RackPayload {
      * none. The host owns it (`agent-rack/settings-requests-client.ts`; the `'settings_request'` action).
      */
     settings_requests?: import('../../agent-rack/settings-requests-client.ts').SettingsRequestsView;
-    /**
-     * `true` while the operator has the script runner on for this rack (the bridge's `script_runner` switch): the
-     * LAUNCH fork then offers RUNNER on a Claude or Codex chip. Absent while off, or on a bridge that does not know it.
-     * The host owns it (`agent-rack/review-counts.ts`, its `runner_on()`).
-     */
-    script_runner?: true;
     for_you_rev?: string;
     /** How often this page heard that `GET /playbooks` answers something else, for the board on it (`playbooks/PlaybookBoard.vue`).
      *  Absent before the first. */
@@ -933,7 +927,6 @@ export interface RackViewInput extends Pick<
     devices_mounted?: boolean;
     /** `GET /plugin/devices/vitals`, read while the section is closed; omit where it did not answer — see `RackPayload.devices_flag`. */
     devices_vitals?: VitalsState;
-    script_runner?: boolean;
 }
 
 /**
@@ -1223,7 +1216,6 @@ export function build_rack_payload(input: RackViewInput): RackPayload {
     if (input.reviews !== undefined) payload.reviews = input.reviews;
     if (input.votes !== undefined) payload.votes = input.votes;
     if (input.settings_requests !== undefined) payload.settings_requests = input.settings_requests;
-    if (input.script_runner === true) payload.script_runner = true;
     if (input.for_you_rev) payload.for_you_rev = input.for_you_rev;
     if (input.playbooks_heard) payload.playbooks_heard = input.playbooks_heard;
     if (input.diagnostics) payload.diagnostics = input.diagnostics;

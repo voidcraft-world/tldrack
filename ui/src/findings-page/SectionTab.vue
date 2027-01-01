@@ -9,14 +9,12 @@
  */
 import { computed, defineAsyncComponent, ref } from 'vue';
 
-import { create_feature_switch } from '../agent-rack/feature-switch.ts';
 import { create_findings_owner } from '../agent-rack/findings-client.ts';
 import { create_lessons_owner } from '../agent-rack/lessons-client.ts';
 import { focus_text, show_on_rack } from '../agent-rack/rack-focus-ask.ts';
 import { create_review_owner, type ReviewsCommand } from '../agent-rack/review-client.ts';
 import { create_script_runs_owner } from '../agent-rack/script-runs-client.ts';
 import { create_memory_owner } from '../agent-rack/shared-memory-client.ts';
-import { create_trial_arms_owner } from '../agent-rack/trial-arms-client.ts';
 import { review_in_hash, type PageTab, type PageTabId } from './page-tabs.ts';
 import { base_url, use_late, use_live_rows, use_section } from './use-section.ts';
 
@@ -25,7 +23,6 @@ const IdeasTab = defineAsyncComponent(() => import('./IdeasTab.vue'));
 const LessonsTab = defineAsyncComponent(() => import('./LessonsTab.vue'));
 const ReviewPanel = defineAsyncComponent(() => import('../agent-rack/ReviewPanel.vue'));
 const SharedMemoryBar = defineAsyncComponent(() => import('../agent-rack/SharedMemoryBar.vue'));
-const TrialArmsBar = defineAsyncComponent(() => import('../agent-rack/TrialArmsBar.vue'));
 const ScriptRunsBar = defineAsyncComponent(() => import('../agent-rack/ScriptRunsBar.vue'));
 
 const props = defineProps<{
@@ -46,20 +43,6 @@ const memory = only(['memory'], () => use_section(create_memory_owner, gone));
 /** PROMOTE keeps a note as a finding. Folded, so it reads counts and no finding. */
 const findings = only(['memory'], () => use_section(create_findings_owner, () => {}));
 const script_runs = only(['script-runs'], () => use_section(create_script_runs_owner, gone));
-const trial = only(['trial'], () =>
-    use_section((io) => {
-        const runner = create_feature_switch({ ...io, key: props.tab.needs.key, wanted: io.visible });
-        const arms = create_trial_arms_owner({ ...io, runner_on: () => runner.state() === true, on_off: () => void runner.tick() });
-        runner.start();
-        return {
-            ...arms,
-            dispose: () => {
-                runner.stop();
-                arms.dispose();
-            },
-        };
-    }, gone)
-);
 
 const rows = only(['lessons', 'reviews', 'script-runs'], use_live_rows);
 const labels = computed(() => Object.fromEntries((rows?.value ?? []).map(({ session, label }) => [session, label])));
@@ -69,7 +52,7 @@ const sources = computed(() =>
 
 /** Something is drawn. Without the live rows every session of REVIEWS and SCRIPT RUNS would read as closed, so those two wait for them. */
 const ready = computed(() => {
-    const section = lessons ?? reviews ?? memory ?? trial ?? script_runs;
+    const section = lessons ?? reviews ?? memory ?? script_runs;
     return section?.view.value !== undefined && (lessons !== null || rows?.value !== null);
 });
 const late = use_late();
@@ -136,7 +119,6 @@ const promote = (key: string, rev: number): void =>
             @promote="promote"
             @show_finding="(id) => emit('go', 'findings', id)"
         />
-        <TrialArmsBar v-else-if="trial?.view.value" :trial="trial.view.value" always_open @act="trial.act" />
         <ScriptRunsBar
             v-else-if="script_runs?.view.value"
             :runs="script_runs.view.value"

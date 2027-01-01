@@ -190,7 +190,7 @@ export type LeadHold = z.infer<typeof lead_hold_schema>;
 /**
  * REVIEWS A LEAD RUN MAY ASK FOR. The operator chooses them at launch, for that run alone: named plan steps, one final
  * review of the whole run, or both. No choice means manual only, and nothing else can stand in for one: not the plan's
- * text, a worker's report or the script runner trial.
+ * text, a worker's report or the script runner.
  *
  * - **It only advises.** No field here blocks, permits or undoes a merge or a close, and a choice that carries one is
  *   refused whole. A review that cannot run is `skipped` or `incomplete`, and the LEAD goes on.
@@ -411,7 +411,7 @@ export const lead_state_schema = z.object({
 export type LeadState = z.infer<typeof lead_state_schema>;
 
 /**
- * `POST /lead/launch {profile, resume?, model?, worker_model?, runner_trial?, reviews?}` → 201. `profile` is `"auto"` or a
+ * `POST /lead/launch {profile, resume?, model?, worker_model?, reviews?}` → 201. `profile` is `"auto"` or a
  * Claude profile id. `model` / `worker_model` override the standing pair for this one launch; a
  * RESUME ignores them and takes its run's.
  */
@@ -425,9 +425,6 @@ export const lead_launch_request_schema = z
             .string()
             .regex(/^[0-9a-f]{16}$/)
             .optional(),
-        /** LEAD+RUNNER: the lead starts in the script runner trial, its workers never. Only ever asked, so only `true`;
-         *  a RESUME keeps its run's choice. Owned by `bridge/tldrack/lead/runs.py` § THE SCRIPT RUNNER TRIAL. */
-        runner_trial: z.literal(true).optional(),
         /** The reviews this run may use (§ REVIEWS A LEAD RUN MAY ASK FOR). Every launch carries
          *  DECISION_SECRET_HEADER, with reviews or without. */
         reviews: requested_lead_reviews_schema.optional(),
@@ -446,8 +443,6 @@ export const lead_launch_response_schema = z.object({
     session: z.string(),
     profile: z.string(),
     run: z.string().nullable(),
-    /** Echoed when the lead was launched into the script runner trial. */
-    runner_trial: z.literal(true).optional(),
     /** The choice the bridge bound to this lead, a RESUME's included. A page that asked for reviews and reads none here
      *  says they are not confirmed: an older bridge ignores the field. One it cannot read is none, never a reason to call a
      *  started lead a failure. */

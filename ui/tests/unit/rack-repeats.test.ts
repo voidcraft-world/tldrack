@@ -332,7 +332,6 @@ describe('each input that a payload is built from', () => {
         devices: { to: { sample_s: 2, devices: [] } },
         devices_mounted: { from: false, to: true },
         devices_vitals: { from: { devices: [machine] }, to: { devices: [{ ...machine, disk: DISK }] }, beside: { devices_open: false } },
-        script_runner: { from: false, to: true },
     };
 
     for (const [name, { from, to, beside }] of Object.entries(changes)) {

@@ -67,25 +67,20 @@ export function classify_spawn_status(status: number): SpawnResult {
     return 'error';
 }
 
-/** `POST /spawn`'s body as the rack sends it. `runner_trial` is the operator's opt-in to the script runner trial for
- *  this one session (`bridge/tldrack/rack_script/trial.py`): sent only as `true`, and only from the launch fork's
- *  RUNNER, which is drawn only while the rack's switch is on. */
+/** `POST /spawn`'s body as the rack sends it. */
 export interface SpawnRequest {
     name: string;
     profile: string;
     cwd?: string;
-    runner_trial?: true;
 }
 
-/** A launch value the rack sends as JSON (`launch_new`): a launch directory, the trial opt-in, or both. */
+/** A launch value the rack sends as JSON (`launch_new`): a profile in a launch directory. */
 export interface LaunchRequest {
     profile: string | null;
-    cwd?: string;
-    runner_trial?: true;
+    cwd: string;
 }
 
-/** `value` read as a JSON launch request, or null when it is not one. A `cwd` must be absolute and one line; a
- *  `runner_trial` must be `true`; one of the two must be there. */
+/** `value` read as a JSON launch request, or null when it is not one. The `cwd` must be there, absolute and one line. */
 export function parse_launch_request(value: string): LaunchRequest | null {
     let raw: unknown;
     try {
@@ -96,22 +91,14 @@ export function parse_launch_request(value: string): LaunchRequest | null {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const candidate = raw as Record<string, unknown>;
     if (candidate.profile !== null && typeof candidate.profile !== 'string') return null;
-    const request: LaunchRequest = { profile: candidate.profile };
-    if (candidate.cwd !== undefined) {
-        if (
-            typeof candidate.cwd !== 'string' ||
-            !candidate.cwd.startsWith('/') ||
-            candidate.cwd.length > 4096 ||
-            /[\x00-\x1f\x7f]/.test(candidate.cwd)
-        )
-            return null;
-        request.cwd = candidate.cwd;
-    }
-    if (candidate.runner_trial !== undefined) {
-        if (candidate.runner_trial !== true) return null;
-        request.runner_trial = true;
-    }
-    return request.cwd !== undefined || request.runner_trial ? request : null;
+    if (
+        typeof candidate.cwd !== 'string' ||
+        !candidate.cwd.startsWith('/') ||
+        candidate.cwd.length > 4096 ||
+        /[\x00-\x1f\x7f]/.test(candidate.cwd)
+    )
+        return null;
+    return { profile: candidate.profile, cwd: candidate.cwd };
 }
 
 export interface SpawnOutcome {
@@ -220,18 +207,16 @@ function choose_launch(profile: string | null, profiles: readonly ProfileInfo[],
 export async function launch_new(value: string | null, hooks: LaunchNewHooks): Promise<void> {
     let profile = value;
     let cwd: string | undefined;
-    let runner_trial: true | undefined;
     if (value?.startsWith('{')) {
         const request = parse_launch_request(value);
         if (request === null) {
             hooks.on_failure('Invalid launch request');
             return;
         }
-        ({ profile, cwd, runner_trial } = request);
+        ({ profile, cwd } = request);
     }
     const legacy = (): void => {
-        if (runner_trial) hooks.on_failure('Restart the bridge to launch into the script runner trial');
-        else if (cwd) hooks.on_failure('Restart the bridge to launch in this directory');
+        if (cwd) hooks.on_failure('Restart the bridge to launch in this directory');
         else hooks.legacy_new();
     };
     const profiles = hooks.profiles();
@@ -247,7 +232,7 @@ export async function launch_new(value: string | null, hooks: LaunchNewHooks): P
 
     let name = next_session_name(hooks.known_sessions());
     hooks.set_pending(name, chosen.shown);
-    const extra = { ...(cwd ? { cwd } : {}), ...(runner_trial ? { runner_trial } : {}) };
+    const extra = cwd ? { cwd } : {};
     let outcome = await spawn_session(hooks.base_url, { name, profile: chosen.request, ...extra }, hooks.fetch_impl);
 
     if (outcome.result === 'taken') {

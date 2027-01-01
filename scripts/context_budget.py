@@ -177,7 +177,7 @@ RENDERED: dict[str, Callable[[Mapping[str, Any]], str]] = {
     "hook.lead": lambda f: _of("tldrack.lead.brief").lead_context(f["run"]["id"]),
     "hook.worker": lambda f: _of("tldrack.lead.brief").worker_context(f["run"]["id"], f["step"]["step_id"]),
     "hook.mission-rules": lambda f: _of("tldrack.missions")._RULES,
-    "hook.script-runner": lambda f: _of("tldrack.rack_script.trial").RUNNER_PROMPT,
+    "hook.script-runner": lambda f: _of("tldrack.rack_script.access").RUNNER_PROMPT,
     "hook.canvas-start": _canvas_start,
     "hook.canvas-nudge": lambda f: _of("agent_canvas.nudge").reminder(f["made"], f["canvas"]),
     "deny.lead-edit": lambda f: _of("tldrack.lead.brief").EDIT_DENIAL,

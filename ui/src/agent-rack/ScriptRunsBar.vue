@@ -160,7 +160,7 @@ function toggle_row(id: string): void {
                 SCRIPT RUNS
                 <span
                     class="fui-tag fui-tag--warn script-runs__tag"
-                    title="The script runner is on trial: off by default, and this view may change"
+                    title="The script runner is experimental: off by default, and this view may change"
                     >EXP</span
                 >
             </span>

@@ -360,9 +360,8 @@ CREATE TABLE checklist_items (
 );
 """
 
-#: Whether a lead was launched into the script runner trial (1) or not (0), keyed like its merge setting by the lead's
-#: identity, so its run, a RESUME of it and an adoption all read the one launch's choice: owned by lead/runs.py § THE
-#: SCRIPT RUNNER TRIAL — see the note there. A lead launched before this rung reads 0, which is what every lead was.
+#: Whether a lead was launched into the script runner trial (1) or not (0). Nothing reads or writes it since the trial ended
+#: (rack_script/access.py): the column stays as the record of the leads that were.
 _SCHEMA_V18 = """
 ALTER TABLE lead_sessions ADD COLUMN runner_trial INTEGER NOT NULL DEFAULT 0;
 """

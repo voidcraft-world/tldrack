@@ -22,7 +22,7 @@ from click.testing import CliRunner
 
 from lead_fakes import build, ok
 from test_profiles import CLAUDE_HELP, CODEX_AUTO_HELP
-from test_runner_trial import lead_launch, make_rack, option, stamps  # noqa: F401
+from test_runner_access import lead_launch, make_rack, option
 from test_session_routes import _record_tmux, _with_body, spawner  # noqa: F401
 from tldrack import main as main_module
 from tldrack import mission_cli, plan_ask, plan_cli, plan_doc, plan_page
@@ -486,10 +486,10 @@ def test_a_picked_plan_skips_accounts_that_refuse_auto_and_never_downgrades(tmp_
 
 
 @pytest.mark.parametrize(("profile", "flag"), [("claude-a", "--permission-mode auto"), ("custom-cx", "--approve-for-me")])
-def test_lead_this_plan_starts_and_stamps_auto_mode(tmp_path, stamps, monkeypatch, profile, flag):
+def test_lead_this_plan_starts_and_stamps_auto_mode(tmp_path, monkeypatch, profile, flag):
     plans = PlanStore(tmp_path / "plans")
     key = plans.put("/work/app/docs/plan.html", base(), None)["key"]
-    h = make_rack(tmp_path, stamps, rack_db=RackDb(tmp_path / "rack.sqlite"), plans=plans)
+    h = make_rack(tmp_path, rack_db=RackDb(tmp_path / "rack.sqlite"), plans=plans)
     monkeypatch.setattr(main_module.SubscriptionGate, "refusal", lambda *_asked: None)
     monkeypatch.setattr(h.registry, "_help_of", lambda cli: CODEX_AUTO_HELP if cli.endswith("codex") else CLAUDE_HELP)
     if profile == "custom-cx":
@@ -498,22 +498,6 @@ def test_lead_this_plan_starts_and_stamps_auto_mode(tmp_path, stamps, monkeypatc
     assert status == 201, body
     (argv,) = calls
     assert flag in " ".join(argv) and option(argv, PERMISSION_MODE_OPTION) == "auto"
-
-
-def test_a_lead_launched_on_a_plan_into_the_runner_trial_keeps_the_plan_and_the_opt_in(tmp_path):
-    # The PLANS page's LEAD+RUNNER: one launch carries both, and neither drops the other.
-    service, fake, _ = build(tmp_path)
-    fake.runner_switch = True
-    launch = {"profile": "auto", "plan_path": "/work/app/docs/plan.html", "runner_trial": True}
-    body = ok(service.handle("launch", launch, None))
-    spawned = fake.spawned[-1]
-    assert body["runner_trial"] is True and spawned["runner_trial"] is True
-    assert spawned["permission_mode"] == "auto"
-    assert "start --plan '/work/app/docs/plan.html'" in spawned["prompt"] and "do not ask for one" in spawned["prompt"]
-    # The switch off refuses the whole launch: no lead starts on the plan in the other arm by accident.
-    fake.runner_switch = False
-    status, refused = service.handle("launch", launch, None)
-    assert status == 400 and "script runner is off" in refused["error"] and len(fake.spawned) == 1
 
 
 @pytest.mark.parametrize(

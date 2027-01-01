@@ -120,7 +120,7 @@ test('one panel of counts stands where the sections were, over DEVICES, and ther
     await update({ devices: [], review_counts: { findings, lessons: { status: 'off' } } });
     await vi.waitFor(() => expect(view.find('.review-counts').exists()).toBe(true));
     expect(view.findAll('.section-band__body > section').map((part) => part.classes()[0])).toEqual(['review-counts', 'rack__devices']);
-    for (const gone of ['memory', 'findings', 'lessons', 'reviews', 'trial', 'script-runs']) expect(view.find(`.${gone}`).exists(), gone).toBe(false);
+    for (const gone of ['memory', 'findings', 'lessons', 'reviews', 'script-runs']) expect(view.find(`.${gone}`).exists(), gone).toBe(false);
     await view.get('[data-count=open]').trigger('click');
     expect(open.mock.lastCall![0]).toMatch(/\/findings\.html#findings$/);
     expect(transport.send).not.toHaveBeenCalled();

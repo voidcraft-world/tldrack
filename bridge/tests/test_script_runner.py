@@ -1,7 +1,7 @@
 """`tldrack run` end to end: the real CLI in its own process, real Node, a real handler on a real port.
 
 The bridge's access is switched on here by handing the handler an access that says yes, standing in
-for the rack's switch and the session's opt-in (rack_script/trial.py; `test_runner_trial.py` holds
+for the rack's switch and the session's role (rack_script/access.py; `test_runner_access.py` holds
 those two to their rules). No tmux runs: the pane `%7` is resolved to an invented session by the
 handler's pane cache, and the CLI names that pane.
 
@@ -55,9 +55,6 @@ class On:
 
     def session_on(self, session: str) -> bool:
         return True
-
-    def arm(self, session: str) -> str | None:
-        return None if not self.rack_on() else "on" if self.session_on(session) else "off"
 
 
 def serve(runs: ScriptRuns, monkeypatch) -> int:
