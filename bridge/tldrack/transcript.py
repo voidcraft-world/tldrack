@@ -824,7 +824,7 @@ class TranscriptTracker:
             entry = self._state.get(session) or {}
             opened = _iso_epoch((entry.get("opening") or {}).get("timestamp"))
             tools = entry.get("tools") or {}
-            last = next(reversed(tools.values()), {})
+            last: dict = next(reversed(tools.values()), {})
             at, result = last.get("at"), last.get("result_at")
             if not last.get("machine_denied") or opened is None or at is None or result is None:
                 return False
