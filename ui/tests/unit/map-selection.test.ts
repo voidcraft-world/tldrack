@@ -5,6 +5,7 @@ import { map_runs_reply_schema, map_select_reply_schema } from '@tldrack/schemas
 import fixture from '../../../schemas/tests/fixtures/project-map.json' with { type: 'json' };
 import { set_bridge_origin } from '../../src/config/bridge-origin.ts';
 import { map_call, MapFailure } from '../../src/project-map/client.ts';
+import { record_words } from '../../src/project-map/record-words.ts';
 import { load_map } from '../../src/project-map/selection.ts';
 import { read_source, revision_status, select_result } from '../../src/project-map/evidence.ts';
 
@@ -139,6 +140,9 @@ test('an operator refusal at the secret endpoint sends no map request', async (t
 test('an idea cites its origin even when the pinned result is its only other evidence', () => {
     const idea = first.records.find((record) => record.kind === 'idea')!;
     if (idea.kind !== 'idea') throw new Error('expected an idea');
+    assert.equal(record_words({ ...idea, state: 'proposed' }), 'idea · Draft');
+    assert.equal(record_words(report), 'report');
+    assert.equal(record_words(merge), 'merge');
     const card = select_result({ ...idea, origin: source.id, evidence: [report.id] }, first);
     assert.deepEqual(card.sources.map(({ id }) => id), [report.id, source.id]);
 });

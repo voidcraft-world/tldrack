@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fx_active, fx_levels, fx_signal, parse_fx } from '../../src/engine/terminal/terminal-fx.ts';
+import { fx_active, fx_levels, fx_signal, load_fx, parse_fx, save_fx, with_fx_level } from '../../src/engine/terminal/terminal-fx.ts';
 
 test('Native and zero intensity cost no overlay. Corrupt storage selects safe defaults', () => {
     for (const raw of [null, '', 'null', '{}', '{"preset":"__proto__"}', '{"preset":"constructor"}']) {
@@ -27,4 +27,23 @@ test('context pressure uses percent consumed, and missing readings stay clear', 
     assert.equal(fx_signal({ ...row, exited: { code: 1 } }).pulse, 'error');
     assert.equal(fx_signal({ ...row, exited: { code: 0 } }).pulse, 'done');
     assert.equal(fx_signal().speed, 0);
+});
+
+test('a manual change preserves the other levels across reloads and storage denial falls back to native', t => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    t.after(() => {
+        if (original) Object.defineProperty(globalThis, 'localStorage', original);
+        else Reflect.deleteProperty(globalThis, 'localStorage');
+    });
+    const data = new Map<string, string>();
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+        getItem: data.get.bind(data), setItem: data.set.bind(data),
+    } });
+    const before = load_fx();
+    const custom = with_fx_level(before, 'scan', 42);
+    assert.equal(save_fx(custom), true);
+    assert.deepEqual(fx_levels(load_fx()), { ...fx_levels(before), scan: 42 });
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new Error('blocked'); } });
+    assert.equal(save_fx(custom), false);
+    assert.deepEqual(load_fx(), parse_fx(null));
 });

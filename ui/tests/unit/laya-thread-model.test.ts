@@ -26,7 +26,7 @@ import {
     opening_band,
     opening_row,
     pager_at,
-    preview_text,
+    preview_text, turn_excerpt,
     thread_bands,
     thread_hue,
     thread_key,
@@ -498,4 +498,9 @@ describe('turn_groups', () => {
         assert.equal(first_in_groups(groups, ask(12, 'something else')), false);
         assert.equal(first_in_groups(groups, null), false);
     });
+});
+
+it('plain text excerpts come from the closing line, with an action for an empty one', () => {
+    assert.equal(turn_excerpt(row(), turn({ closing_tail: '## **Finished**\nDetails' })), 'Finished');
+    assert.equal(turn_excerpt(row({ text: '' }), null), 'View reply');
 });

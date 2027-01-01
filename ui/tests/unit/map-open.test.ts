@@ -7,7 +7,7 @@ import { open_project_map, session_run, take_map_run } from '../../src/agent-rac
 import { PROJECT_MAP_FEATURE } from '../../src/agent-rack/use-feature-switch.ts';
 import { set_bridge_origin } from '../../src/config/bridge-origin.ts';
 import { PICK_PROJECT } from '../../src/project-map/address.ts';
-import { load_rack_run } from '../../src/project-map/selection.ts';
+import { keep_shown_project, shown_project, load_rack_run } from '../../src/project-map/selection.ts';
 
 const exchange = fixture.exchange.filter(({ status }) => status === 200);
 const {
@@ -39,7 +39,7 @@ test('a press transfers just one run to the named window, and a blocked popup ke
     const storage = new Map<string, string>();
     const sessionStorage = {
         setItem: storage.set.bind(storage),
-        getItem: storage.get.bind(storage),
+        getItem: (key: string) => storage.get(key) ?? null,
         removeItem: storage.delete.bind(storage),
     };
     const popup = { sessionStorage, location, focus: t.mock.fn() };
@@ -62,9 +62,20 @@ test('a press transfers just one run to the named window, and a blocked popup ke
     assert.ok(open_project_map(event, 'a path or title'));
     assert.equal(take_map_run(), null);
     assert.equal(focus.mock.callCount(), 0);
+    keep_shown_project(project.id);
+    assert.equal(shown_project(), project.id);
+    keep_shown_project(null);
+    assert.equal(shown_project(), null);
+    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, get() { throw new Error('storage blocked'); } });
+    keep_shown_project(project.id);
+    assert.equal(shown_project(), null);
+    assert.equal(take_map_run(), null);
     open.mock.mockImplementation(() => null);
     assert.equal(open_project_map(event, match.run), false);
     assert.equal(focus.mock.callCount(), 1);
+    open.mock.mockImplementation(() => { throw new Error('window inaccessible'); });
+    assert.equal(open_project_map(event, match.run), false);
+    assert.equal(focus.mock.callCount(), 2);
 });
 
 test('only the destination reads runs, staying within the chosen project through pagination', async (t) => {

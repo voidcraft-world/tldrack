@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 
 import { FINDING_NOTE_MAX_BYTES, type FindingDetailReply } from '@tldrack/schemas/findings.ts';
 
-import { readable_name, entry_text, link_href, make_decision, make_fix, progress_text } from '../../src/agent-rack/findings-view.ts';
+import { actor_text, link_text, readable_name, entry_text, link_href, make_decision, make_fix, progress_text } from '../../src/agent-rack/findings-view.ts';
 
 const { steps, problems } = JSON.parse(
     readFileSync(new URL('../../../schemas/tests/fixtures/findings-exchange.json', import.meta.url), 'utf8'),
@@ -54,4 +54,13 @@ describe('what is said of a finding', () => {
         for (const entry of DETAIL.history) assert.ok(entry_text(entry));
         for (const { reply } of problems.steps) for (const entry of reply.history ?? []) assert.ok(entry_text(entry), entry.kind);
     });
+});
+
+test('only an agent uses the current session label and only a fix displays its reference', () => {
+    const label = (id: string, name: string) => id === 'current' ? 'Now' : name;
+    assert.equal(actor_text({ kind: 'agent', name: 'Then', lineage: 'current' }, label), 'agent Now');
+    assert.equal(actor_text({ kind: 'reviewer', name: 'Audit', audit_id: 'first' }, label), 'reviewer Audit');
+    assert.equal(actor_text({ kind: 'operator' }, label), 'operator');
+    assert.equal(link_text({ kind: 'fix', ref: 'b'.repeat(40) }), 'b'.repeat(40));
+    assert.equal(link_text({ kind: 'repeat', finding: ID }), ID);
 });

@@ -148,6 +148,8 @@ describe('the PLANS page', () => {
         assert.deepEqual(of('/a/web/app', '/a/api/app', '/a/tools'), ['api/app /a/api/app', 'tools /a/tools', 'web/app /a/web/app']);
         assert.deepEqual(of('/app', '/x/app'), ['/app /app', 'x/app /x/app']);
         assert.deepEqual(of(''), ['/ /']);
+        // Equivalent display names sort by their full paths even when pushed in reverse order.
+        assert.deepEqual(of('/z/caf\u00e9', '/a/cafe\u0301'), ['cafe\u0301 /a/cafe\u0301', 'caf\u00e9 /z/caf\u00e9']);
     });
 
     test('names who is on a plan: the run\'s lead and live workers, then whoever follows it', () => {

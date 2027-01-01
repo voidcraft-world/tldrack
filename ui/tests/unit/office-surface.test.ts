@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Group, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, Ray, Raycaster, Vector2, Vector3 } from 'three';
+import { OfficeLinks } from '../../src/engine/terminal/office-links.ts';
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, Ray, Raycaster, Vector2, Vector3 } from 'three';
 import { create_scenery } from '../../src/agent-office/agent-scenery.ts';
 import { OFFICE_CAMERA } from '../../src/agent-office/office-camera.ts';
 import { free_look, surface_hit, surface_pan } from '../../src/agent-office/office-surface.ts';
@@ -160,4 +161,19 @@ test('free look swings the pivot with edge gain, keeps its distance and reverses
     free_look(eye, target, -60, 40, 0, 0);
     assert.ok(target.distanceTo(start) < 1e-8);
     assert.deepEqual(eye, new Vector3(0, 2, 4));
+});
+
+test('the repository water accepts a drag even when its geometry is not a plane', () => {
+    const water = new Mesh(new BoxGeometry(10, 1, 10), new MeshBasicMaterial());
+    const ray = view_at(new Vector3(0, 4, 1), new Vector3()).aim();
+    assert.equal(surface_pan(water, ray), null);
+    water.name = 'repo-water';
+    assert.ok(surface_pan(water, ray));
+});
+
+test('team link animation wraps after twenty seconds', () => {
+    const links = new OfficeLinks();
+    links.tick(21_250);
+    assert.equal(links.drawing.material.uniforms.seconds.value, 1.25);
+    links.dispose();
 });

@@ -8,6 +8,7 @@ import {
     LAYA_ROUTE_PREDATES,
     fail_text,
     load_laya_ops,
+    load_laya_verifier, publish_laya_verifier, post_laya_challenger, load_laya_training, load_review_item, load_votes_status, load_votes_list,
     load_review_queue,
     load_review_recent,
     post_laya_lab,
@@ -378,4 +379,29 @@ describe('great example writes', () => {
         assert.ok(!bad.ok);
         assert.equal(bad.kind, 'invalid');
     });
+});
+
+it('review history scopes the subject to a bounded set of names and encodes item keys', async () => {
+    reply = json(200, {});
+    await load_review_recent(null, 8, { session: { name: 'now', aliases: Array.from({ length: 11 }, (_, i) => 'old' + i), since: 123 } });
+    const query = new URL(calls[0].url).searchParams;
+    assert.equal(query.get('subject'), 'now,old0,old1,old2,old3,old4,old5,old6,old7');
+    assert.equal(query.get('since'), '123');
+    await load_review_item('turn', 'a&b');
+    assert.equal(calls[1].url, BASE + '/review/item?surface=turn&key=a%26b');
+    await load_votes_status();
+    await load_votes_list(0);
+    assert.deepEqual(calls.slice(2).map(call => call.url), [BASE + '/votes', BASE + '/review/votes?limit=1']);
+});
+
+it('a refused verifier action stays refused and each request names its exact target', async () => {
+    reply = json(403, { ok: false, message: 'not allowed' });
+    const digest = 'c'.repeat(64);
+    assert.equal((await load_laya_verifier()).ok, false);
+    assert.equal((await publish_laya_verifier(digest)).ok, false);
+    assert.equal((await post_laya_challenger('reject', 'turn', 'sample')).ok, false);
+    assert.equal((await load_laya_training('test & train')).ok, false);
+    assert.deepEqual(calls.map(call => call.url.slice(BASE.length)), ['/card', '/card/publish', '/challenger', '/training?surface=test%20%26%20train']);
+    assert.deepEqual(JSON.parse(String(calls[1].init?.body)), { digest });
+    assert.deepEqual(JSON.parse(String(calls[2].init?.body)), { action: 'reject', surface: 'turn', token: 'sample' });
 });
