@@ -21,7 +21,6 @@ import {
 } from '@tldrack/schemas/lead.ts';
 import { PLAN_ASK_ABOUT_MAX } from '@tldrack/schemas/plan.ts';
 import { REVIEW_LIST_USD_MAX } from '@tldrack/schemas/review-summary.ts';
-import { fork_offers } from '../agent-rack/launch-fork.ts';
 import type { LeadLaunchRequest } from '../agent-rack/lead-client.ts';
 import { plural, review_usd_max, usd } from '../agent-rack/review-basics.ts';
 import { format_model_name, type ProfileInfo } from '../engine/terminal/terminal-status-logic.ts';
@@ -223,15 +222,6 @@ export function matching_directories(directories: PlanDirectory[], query: string
         .filter((group) => group.running.length + group.finished.length > 0);
 }
 
-/**
- * Is COORDINATOR+RUNNER drawn beside START COORDINATOR? The LAUNCH fork's own rule, asked for AUTO: the bridge selects
- * an eligible account at launch. `lead` is the last `/lead/state` (null: this bridge
- * launches no COORDINATOR), `runner_on` the operator's switch. Owned by `agent-rack/launch-fork.ts` — see the note there.
- */
-export function offers_lead_runner(lead: LeadState | null | undefined, runner_on: boolean): boolean {
-    return fork_offers({ lead_available: !!lead, runner_on, eligible: true }).lead_runner;
-}
-
 /** What RUN AS reads of a launch profile. */
 export type RunAsProfile = Pick<ProfileInfo, 'id' | 'label' | 'kind' | 'cli_found'> & { paused?: boolean };
 
@@ -424,20 +414,18 @@ export function picks_text(picks: ReviewPicks): string {
 }
 
 /**
- * The body for START COORDINATOR, or with `runner_trial` its COORDINATOR+RUNNER: a coordinator that starts on the plan `key`
- * names, on AUTO unless RUN AS named an account. A key, never a path; the opt-in is sent only when asked, so a plain press is in the trial's other arm, and
+ * The body for START COORDINATOR: a coordinator that starts on the plan `key`
+ * names, on AUTO unless RUN AS named an account. A key, never a path, and
  * a model pair only when RUN AS named one. Reviews go only when the operator confirmed them for this launch.
  */
 export function lead_plan_request(
     key: string,
-    runner_trial: boolean,
     choice?: Pick<RunAs, 'pair' | 'profile'>,
     reviews?: LeadReviewChoice | null
 ): LeadLaunchRequest {
     return {
         profile: choice?.profile ?? 'auto',
         plan: key,
-        ...(runner_trial ? { runner_trial: true as const } : {}),
         ...choice?.pair,
         ...(reviews ? { reviews } : {}),
     };

@@ -61,6 +61,13 @@ afterEach(() => {
     vi.restoreAllMocks();
 });
 
+test('a turn with its words removed keeps the unknown fields without a report pointer', async () => {
+    const { view } = await open({}, { record: { ...record, outcome: null, limits: null, card: null } });
+    for (const text of ['no outcome recorded', 'no method recorded', 'no limits recorded', 'no linked question'])
+        expect(view.text()).toContain('Unknown · ' + text);
+    expect(view.text()).not.toMatch(/saved report|Open report/i);
+});
+
 test('an ordinary turn says why it is provisional, where its session is, and that nothing else of it was captured', async () => {
     const { asked, view } = await open({ session: session_reply });
     expect(asked).toEqual([{ op: 'session', project, card: record.id }]);

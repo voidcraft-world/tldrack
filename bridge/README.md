@@ -497,7 +497,7 @@ the names `ledger`, `decisions`, `rack` and `laya`.
 | `TLDRACK_STANDING_PATH` | `state/account-standing.json` | Account failures by launch profile |
 | `TLDRACK_STARS_PATH` | `state/session-stars.json` | Starred conversations |
 | `TLDRACK_STATS_PATH` | `state/rack-stats.sqlite` | What TLDRack itself uses: its model calls, CPU and memory, kept 90 days |
-| `TLDRACK_TRIAL_ARMS_PATH` | `state/trial-arms.jsonl` | Script runner trial assignments |
+| `TLDRACK_TRIAL_ARMS_PATH` | `state/trial-arms.jsonl` | What the ended script runner trial recorded. Read only. |
 | `TLDRACK_USAGE_PATH` | `state/usage-limits.json` | Account rate limits and reset times |
 | `TLDRACK_VERDICTS_PATH` | `state/session-verdicts.json` | Laya's turn-end verdicts |
 | `TLDRACK_WORK_TREES_PATH` | `state/session-work-trees.json` | Evidence of the worktree each session is using |
@@ -518,7 +518,7 @@ All off until you turn them on. `tldrack doctor` lists each one.
 | A hosted page may call the bridge | `settings.json`: `"allowed_origins": ["https://rack.example"]` |
 | A model names each session from its first prompt, never after its directory | `settings.json`: `"session_namer": true` for Haiku, or a family: `"opus"`, `"sonnet"`, `"fable"`. Calls run on your Claude subscription only |
 | A local model suggests the next step for a finished session | Settings → Features or `tldrack next-step --mode live`. Use `shadow` to log suggestions without showing them. |
-| Phone pushes when an agent has waited a while | `tldrack notify --init` once, then the switch in Settings → Features |
+| Phone pushes when an agent has waited a while, or the disk has less than 50 GB free (`low_disk_gb` in `notify.json`) | `tldrack notify --init` once, then the switch in Settings → Features |
 | An app of yours owns and restarts the bridge | `settings.json`: `"supervisor_url": "myapp://bridge/start"` |
 | Standing missions, decision import, a resource lease | `settings.json`: see `tldrack/settings.py` |
 

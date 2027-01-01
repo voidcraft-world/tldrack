@@ -7,9 +7,10 @@ asks a question and what orders them: owned by `questions.py`, see the note ther
 THE OPERATOR'S ALONE, because the order rests on what they opened last. So no session's pane is answered. Nothing here keeps anything of
 it or moves that point, and the reply says how near a question is and not what to.
 
-WHAT IS SHOWN WAS JUST READ. The runs that the chosen questions rest on are opened as `select` opens one, and then all is ranked again,
-until every run behind the choice was read. So an answer that came in meanwhile, or a proof that went, changes the choice and not only
-what the page finds when it opens one. A run that no chosen question rests on is as the store has it: `changes_since` reads them all.
+WHAT IS SHOWN WAS JUST READ. The runs that the chosen questions and their newer results rest on are opened as `select` opens one, and
+then all is ranked again, until every run behind the choice was read. So an answer that came in meanwhile, or a proof that went, changes
+the choice and not only what the page finds when it opens one. A run that none of these rests on is as the store has it: `changes_since`
+reads them all.
 """
 
 from __future__ import annotations
@@ -26,13 +27,17 @@ from tldrack.project_map.questions import (
     MAP_CHECK_KINDS,
     MAP_LEADS_TO,
     MAP_LEFT_OUT,
+    MAP_NEWER_BY,
+    MAP_NEWER_MAX,
     MAP_QUESTION_KINDS,
     MAP_QUESTION_ORDER,
     MAP_QUESTIONS_MAX,
     Focus,
     Found,
     named_by,
+    newer_of,
     next_questions,
+    rests_on,
 )
 from tldrack.project_map.reads import read_indexed, unread_runs
 from tldrack.project_map.return_point import OF_A_RUN, ReturnPoints, still_open
@@ -80,7 +85,19 @@ class Order(TypedDict):
     ahead_by: str | None
 
 
+class NewerResult(TypedDict):
+    ref: str
+    by: str
+
+
+class Newer(TypedDict):
+    count: int
+    results: list[NewerResult]
+
+
 class Question(TypedDict):
+    """`newer` is there only when a result came after the question."""
+
     id: str
     kind: str
     question: str
@@ -92,6 +109,7 @@ class Question(TypedDict):
     evidence: list[str]
     also: list[str]
     order: Order
+    newer: Newer
 
 
 class LeftOut(TypedDict):
@@ -177,7 +195,7 @@ def _held(project: str, reply: Mapping[str, Any]) -> set[str]:
 
 
 def _question(at: str, value: object) -> Question:
-    said = wire._fields(at, value, Question)
+    said = wire._fields(at, value, Question, optional=("newer",))
     wire._match(f"{at}.id", said["id"], wire.MAP_RECORD_ID_RE)
     wire._one_of(f"{at}.kind", said["kind"], MAP_QUESTION_KINDS)
     wire._words(f"{at}.question", said["question"])
@@ -217,6 +235,19 @@ def _question(at: str, value: object) -> Question:
         raise wire.MapInvalid(f"{at}.evidence", "starts with the record that asks")
     if (order["cost"] == "stated") != (check["kind"] in ("test", "repeat") and check["text"] is not None):
         raise wire.MapInvalid(f"{at}.order.cost", "is stated when somebody wrote the check down")
+    if "newer" in said:
+        newer = wire._fields(f"{at}.newer", said["newer"], Newer)
+        wire._rev(f"{at}.newer.count", newer["count"])
+        results = wire._items(f"{at}.newer.results", newer["results"], most=MAP_NEWER_MAX)
+        for place, item in results:
+            result = wire._fields(place, item, NewerResult)
+            wire._record_id(f"{place}.ref", result["ref"], "result")
+            wire._one_of(f"{place}.by", result["by"], MAP_NEWER_BY)
+        wire._distinct(f"{at}.newer.results", newer_of(said))
+        if min(newer["count"], MAP_NEWER_MAX) != len(results):
+            raise wire.MapInvalid(f"{at}.newer.count", "is of all of them, and only past the bound are some not named")
+        if set(newer_of(said)) & set(rests_on(said)):
+            raise wire.MapInvalid(f"{at}.newer.results", "are results that the question does not rest on")
     return cast(Question, said)
 
 
@@ -283,10 +314,12 @@ def _focus(call: MapCall, view: MapView) -> Focus | None:
 
 
 def _runs_behind(call: MapCall, found: Found, runs: Mapping[str, IndexedRun]) -> Iterable[IndexedRun]:
-    """The runs that hold a source which a chosen question names."""
+    """The runs that hold a source which a chosen question names, or which a newer result that one names cites."""
     by_id = {run.id: run for run in runs.values()}
     behind: dict[str, IndexedRun] = {}
-    for ref in (ref for question in found.shown for ref in named_by(question)):
+    named = [ref for question in found.shown for ref in named_by(question)]
+    named += [ref for question in found.shown for newer in newer_of(question) for ref in found.items[newer]["evidence"]]
+    for ref in dict.fromkeys(named):
         locator = found.items[ref].get("locator", {})
         if locator.get("kind") not in OF_A_RUN:
             continue

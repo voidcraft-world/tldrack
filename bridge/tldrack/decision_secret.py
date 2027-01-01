@@ -35,6 +35,7 @@ from __future__ import annotations
 import hmac
 import secrets
 from collections.abc import Callable, Mapping
+from ipaddress import ip_address
 
 from voidcraft_world_bridge.guards import LOOPBACK_HOSTS, host_header_hostname
 
@@ -67,10 +68,19 @@ def browser_origin(headers: Mapping[str, str], origin_allowed: Callable[[str | N
     return origin
 
 
-def from_local_shell(headers: Mapping[str, str]) -> bool:
-    """Whether this is a plain client on this machine: no header only a browser sends, and a loopback Host (a proxy
-    that lets another machine in keeps the name it was asked by)."""
-    if _header(headers, "Origin") is not None or _header(headers, "Sec-Fetch-Site") is not None:
+def from_local_shell(headers: Mapping[str, str], peer: str | None) -> bool:
+    """The shell exception needs a loopback peer and Host. Requests marked as forwarded still need operator proof."""
+    if not peer:
+        return False
+    try:
+        if not ip_address(peer).is_loopback:
+            return False
+    except ValueError:
+        return False
+    names = [key.lower() for key in headers]
+    if names.count("host") != 1 or any(name.startswith("x-forwarded-") for name in names):
+        return False
+    if set(names) & {"origin", "sec-fetch-site", "forwarded", "via", "x-real-ip"}:
         return False
     return host_header_hostname(_header(headers, "Host") or "") in LOOPBACK_HOSTS
 

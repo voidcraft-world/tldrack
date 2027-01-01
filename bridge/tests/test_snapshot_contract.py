@@ -49,6 +49,7 @@ UNPRIMED = {
     "open_work_held": "needs a Laya verdict the blind study drew",
     "open_work_labelled": "needs a Laya verdict",
     "lead": "needs a LEAD run, which needs a pane the bridge resolves through tmux",
+    "runner_trial": "needs a LEAD (test_runner_access.py reaches it)",
     "worker": "needs a LEAD run",
     # Legacy (step 6.8): `worker` was `crew` before 0.1.0, and the row still writes both for one release.
     "crew": "needs a LEAD run",
@@ -96,7 +97,6 @@ def tmux_state(cwd: Path, tree: Path, *, with_closing: bool) -> dict:
             "launch_model": "opus",
             "subagent_model": "haiku",
             "created_at": 1764300000,
-            "runner_trial": True,
         },
         "vc-2": {**pane, "profile": "claude-a", "lineage": {"id": CHILD_ID, "parent_id": PARENT_ID, "parent_name": "vc-1"}},
         "vc-4": {**pane, "profile": "claude-a"},
@@ -212,10 +212,10 @@ def primed_snapshot(tmp_path_factory) -> dict:
             }
         )
     )
-    # Nothing on a timer reaches past this bridge's own directories: no agent CLI, no ledger walk. The script
-    # runner is on, so a row launched into its trial says so, and so are playbooks, for the row that holds a step.
+    # Nothing on a timer reaches past this bridge's own directories: no agent CLI, no ledger walk. Playbooks
+    # are on, for the row that holds a step.
     (roles["config"] / "features.json").write_text(
-        json.dumps({"version": 1, "off": ["public_status", "ledger_ingest"], "on": ["script_runner", "playbooks"]})
+        json.dumps({"version": 1, "off": ["public_status", "ledger_ingest"], "on": ["playbooks"]})
     )
     tmux_file = tmp / "tmux.json"
     tmux_file.write_text(json.dumps(tmux_state(tmp, tree, with_closing=True)))

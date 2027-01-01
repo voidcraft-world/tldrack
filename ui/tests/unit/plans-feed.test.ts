@@ -44,7 +44,7 @@ async function settle(): Promise<void> {
 
 const mirrored = (key: string, title = key[0]!): Mirrored => ({ ...answers.detail.plan, key, path: `/work/${key[0]}.html`, synced_at: 100, followers: [], plan: { ...base, title } });
 const run_on = (key: string) => ({ id: 'R7', title: 'Seven', state: 'open', lead_session: 'lead-1', lead_live: true, profile: null, plan_path: '/work/a.html', plan_key: key, created_at: 1, steps: [], decisions: [] });
-const ROUTES = ['/plans', '/lead/state', '/snapshot', '/features'];
+const ROUTES = ['/plans', '/lead/state', '/snapshot'];
 
 /** A page on a bridge. Nothing is read before `start`. */
 function setup() {
@@ -72,7 +72,7 @@ function setup() {
             if (path === '/plans') return plans.respond(input);
             if (path === '/lead/state') return Response.json({ runs: bridge.runs });
             if (path === '/snapshot') return Response.json(snapshot());
-            return Response.json({ features: [{ key: 'script_runner', on: true }] });
+            throw new Error(`the feed asks nothing of ${path}`);
         };
         const made = await answer();
         const waiting = held.get(path);
@@ -153,16 +153,16 @@ describe('each read stands alone', () => {
             one.bridge.runs = [run_on(A)];
             one.hold(late);
             await one.start();
-            const { plans, run_known, lead, sessions, profiles, runner_on } = one.feed.view();
+            const { plans, run_known, lead, sessions, profiles } = one.feed.view();
             assert.deepEqual(
-                { '/plans': plans !== null, '/lead/state': run_known(A) || lead !== null, '/snapshot': !!sessions || !!profiles, '/features': runner_on !== undefined },
+                { '/plans': plans !== null, '/lead/state': run_known(A) || lead !== null, '/snapshot': !!sessions || !!profiles },
                 // Which runs are on a plan is known of a plan, so with no list it is known of none.
                 Object.fromEntries(ROUTES.map((route) => [route, route !== late])),
                 late
             );
             await one.release(late);
             const whole = one.feed.view();
-            assert.deepEqual([whole.plans?.rows.length, whole.run_known(A), whole.lead?.runs[0]?.id, whole.sessions, whole.runner_on], [1, true, 'R7', [], true], late);
+            assert.deepEqual([whole.plans?.rows.length, whole.run_known(A), whole.lead?.runs[0]?.id, whole.sessions], [1, true, 'R7', []], late);
             one.feed.stop();
         }
     });
@@ -237,29 +237,29 @@ describe('each read stands alone', () => {
         bridge.down = new Set(ROUTES);
         await start();
         const none = feed.view();
-        assert.deepEqual([none.plans, none.reachable, none.run_known(A), none.sessions, none.runner_on], [null, false, false, undefined, undefined]);
+        assert.deepEqual([none.plans, none.reachable, none.run_known(A), none.sessions], [null, false, false, undefined]);
         bridge.down.clear();
         await pass(4);
         const here = () => {
-            const { reachable, plans, lead, run_known, sessions, runner_on } = feed.view();
-            return [reachable, plans?.rows.length, lead?.runs.length, run_known(A), sessions?.length, runner_on];
+            const { reachable, plans, lead, run_known, sessions } = feed.view();
+            return [reachable, plans?.rows.length, lead?.runs.length, run_known(A), sessions?.length];
         };
-        assert.deepEqual(here(), [true, 1, 1, true, 1, true]);
+        assert.deepEqual(here(), [true, 1, 1, true, 1]);
         bridge.down = new Set(ROUTES);
         await frame('changed', { domain: 'plans', epoch: ONE, rev: 1 });
         await pass(8);
-        assert.deepEqual(here(), [false, 1, 1, true, 1, true], 'only the page says that the bridge is away');
+        assert.deepEqual(here(), [false, 1, 1, true, 1], 'only the page says that the bridge is away');
         bridge.down.clear();
         await frame('snapshot', snapshot());
         await pass(4);
-        assert.deepEqual(here(), [true, 1, 1, true, 1, true]);
+        assert.deepEqual(here(), [true, 1, 1, true, 1]);
     });
 
     test('a bridge without a route has answered: it has none', async () => {
         const { bridge, feed, start } = setup();
-        bridge.absent = new Set(['/lead/state', '/features']);
+        bridge.absent = new Set(['/lead/state']);
         await start();
-        assert.deepEqual([feed.view().run_known(A), feed.view().lead, feed.view().runner_on], [true, null, false]);
+        assert.deepEqual([feed.view().run_known(A), feed.view().lead], [true, null]);
     });
 });
 
@@ -277,7 +277,7 @@ describe('a change reaches the page', () => {
         bridge.runs = [run_on(A)];
         await frame('changed', { domain: 'lead', epoch: ONE, rev: 1 });
         assert.equal(feed.view().lead?.runs.length, 1);
-        assert.deepEqual(took(), { '/plans': 2, '/lead/state': 1, '/snapshot': 0, '/features': 0 });
+        assert.deepEqual(took(), { '/plans': 2, '/lead/state': 1, '/snapshot': 0 });
     });
 
     test('though its hint was the last thing said and was lost, by the next count; also with no stream at all', async () => {
@@ -303,17 +303,17 @@ describe('a change reaches the page', () => {
         push(A, 'a2');
         bridge.changes = { epoch: ONE, revs: { plans: 1 } };
         await pass(20);
-        assert.deepEqual([took(), streams(), titles()], [{ '/plans': 0, '/lead/state': 0, '/snapshot': 0, '/features': 0 }, 0, ['a']]);
+        assert.deepEqual([took(), streams(), titles()], [{ '/plans': 0, '/lead/state': 0, '/snapshot': 0 }, 0, ['a']]);
         await look(false);
         assert.deepEqual([titles(), streams()], [['a2'], 1]);
         const { '/plans': lists, ...others } = took();
         assert.ok(lists! >= 1 && lists! <= 2);
-        assert.deepEqual(others, { '/lead/state': 1, '/snapshot': 1, '/features': 1 });
+        assert.deepEqual(others, { '/lead/state': 1, '/snapshot': 1 });
         feed.stop();
         assert.equal(streams(), 0);
         await look(false);
         await pass(8);
-        assert.deepEqual([took(), streams()], [{ '/plans': 0, '/lead/state': 0, '/snapshot': 0, '/features': 0 }, 0], 'a page that was left');
+        assert.deepEqual([took(), streams()], [{ '/plans': 0, '/lead/state': 0, '/snapshot': 0 }, 0], 'a page that was left');
     });
 
     test('from a bridge that restarted under it, whose counts begin again', async () => {
@@ -334,7 +334,7 @@ describe('a page where nothing happens', () => {
         await start();
         took();
         await pass(REST_MS / 1000 - 4);
-        assert.deepEqual(took(), { '/plans': 0, '/lead/state': 14, '/snapshot': 14, '/features': 14 });
+        assert.deepEqual(took(), { '/plans': 0, '/lead/state': 14, '/snapshot': 14 });
         await pass(4);
         assert.equal(took()['/plans'], 1);
         paints();

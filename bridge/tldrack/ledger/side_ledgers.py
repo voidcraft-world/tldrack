@@ -11,8 +11,8 @@ after a rotation, a restart or a shrink inserts nothing twice (`bridge_rows` is 
 `(source, row_key)`). Paths are spelled here, not imported from a plugin (a bridge module may not
 import a plugin), so a plugin that lists these stores spells the same names.
 
-Two sources serve the runner trial's comparison (`ledger/trial_arms.py`). `trial-arms` is the bridge's
-log of which arm each conversation was in (`rack_script/trial_arms.py`), append-only like the rest.
+Two sources serve the runner trial's comparison (`ledger/trial_arms.py`). `trial-arms` is the
+log of which arm each conversation was in, which nothing adds to since the trial ended (`rack_script/trial_arms.py`).
 `session-costs` is not a log: the cost store (`session_costs.py`) keeps each conversation's latest
 running total and forgets a conversation after `KEEP_DAYS`, so `fold_session_costs` copies each
 conversation's total into one row keyed by its conversation id and updates that row in place when the

@@ -1,8 +1,8 @@
 """`tldrack run FILE [ARGS]...` (or a script on stdin): run one Node script in this shell and print one envelope.
 
 Experimental and off (the package docstring). The command is hidden, and it prints and runs nothing
-until the bridge says this pane may (`GET /script-runs/access`: the rack's switch, then this
-session's own opt-in, `trial.py`): a bridge that refuses, or none answering, is exit 3 with the
+until the bridge says this pane may (`GET /script-runs/access`: the rack's switch, then whether
+this session leads, `access.py`): a bridge that refuses, or none answering, is exit 3 with the
 reason, no API printed and no Node started. `--api` asks the same question, so a session the runner
 is off for never learns the API from here either. Exit 0 is a run that returned a result; exit 1 a
 run that did not.

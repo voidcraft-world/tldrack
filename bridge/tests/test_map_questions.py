@@ -9,7 +9,8 @@ import pytest
 from test_map_digest import Rack as Digest
 from test_map_return import Rack as Back
 from test_map_routes import KITES, OPERATOR, PAGE
-from test_map_store import OTHER, SCOPE, SESSION, idea, read, result
+from test_map_run_sources import MERGED
+from test_map_store import BRIDGE, OTHER, SCOPE, SESSION, fact, idea, read, result, source
 from test_memory_routes import PANE_OF
 
 from tldrack.project_map import question_routes, questions, wire
@@ -83,6 +84,14 @@ class Rack(Digest, Back):
         new = self.write(project, title, None, scope=scope)
         self.joins(project, "contradicts", new, old, **more)
         return new
+
+    def settles(self, project, card):
+        """What opening a card does once its turn is over (`card_links.py`): the same words, at a later revision."""
+
+        def ended(now):
+            return {**now, "card": {**now["card"], "standing": "settled"}}
+
+        self.map.store.append_event(project, MapEvent("result", ended, BRIDGE, subject=card))
 
 
 @pytest.fixture
@@ -472,6 +481,219 @@ def test_a_focus_that_the_project_no_longer_has_is_none(world, boats):
     world.give_run_to(KITES)
     (only,) = world.asks(boats)["questions"]
     assert only["order"]["near"] == "unknown"
+
+
+# ── What came after ───────────────────────────────────────────────────────────────────────────────────────────────
+
+BUY = "Should we buy cotton?"
+
+
+def cotton(world, boats, **more):
+    """A card that asks whether to buy cotton after a test in fresh water."""
+    card = {"standing": "provisional", "how": "One basin.", "next": {"decision": BUY, "changes": "The order", "unless": None}}
+    return world.write(boats, "Cotton in fresh water", card=card, outcome="It floated.", **more)
+
+
+def newer(reply, question=BUY):
+    return next(each for each in reply["questions"] if each["question"] == question).get("newer")
+
+
+def named(*results, count=None):
+    return {"count": count or len(results), "results": [{"ref": ref, "by": by} for ref, by in results]}
+
+
+def test_a_question_that_ranks_first_by_nearness_names_the_later_result_of_its_session(world, boats):
+    card = cotton(world, boats)
+    assert newer(world.asks(boats)) is None
+    world.opens(boats, card, 0)
+    world.reviews(boats, world.asks(boats)["rev"], 0)
+    world.clock.now += 60
+    brine = world.write(boats, "Cotton in brine", None, outcome="Cotton sank.")
+    world.write(boats, "Linen floats", "Which cloth is bought", by="rs-dev-b")
+    world.settles(boats, card)  # it is opened again, and so has a later revision than the result
+    reply = world.asks(boats)
+    first = reply["questions"][0]
+    assert first["id"] == card and (first["order"]["near"], first["order"]["ahead_by"]) == ("same", "near")
+    assert first["newer"] == named((brine, "session"))
+    assert next(each for each in reply["records"] if each["id"] == brine)["outcome"] == "Cotton sank."
+    assert reply["answered"] == [] and left_out(reply) == {}, "nothing is closed by it"
+
+
+def test_a_later_result_of_another_session_counts_only_on_the_same_step(world, boats):
+    world.step("S1")
+    world.step("S2")
+    world.read(boats)
+    step, other = world.ref(boats, "step", "S1"), world.ref(boats, "step", "S2")
+    cotton(world, boats, evidence=[step])
+    world.write(boats, "The pier clock", None, by="rs-dev-b")
+    world.write(boats, "The pump", None, by="rs-dev-b", evidence=[other])
+    assert newer(world.asks(boats)) is None
+    brine = world.write(boats, "Cotton in brine", None, by="rs-dev-b", evidence=[step])
+    assert newer(world.asks(boats)) == named((brine, "step"))
+
+
+def test_an_idea_has_the_later_results_of_the_step_it_was_found_in(world, boats):
+    world.step("S1")
+    world.read(boats)
+    step = world.ref(boats, "step", "S1")
+    world.write(boats, "Before it", None, evidence=[step])
+    world.keep(boats, "Would wax help?", test="Wax one", origin=step)
+    assert newer(world.asks(boats), "Would wax help?") is None
+    wax = world.write(boats, "Wax holds", None, evidence=[step])
+    assert newer(world.asks(boats), "Would wax help?") == named((wax, "step"))
+
+
+def test_a_later_result_that_the_question_rests_on_is_not_named(world, boats):
+    fresh = world.write(boats, "Cotton floats", None, scope=COLD)
+    brine = world.write(boats, "Cotton in brine", None)
+    world.joins(boats, "contradicts", fresh, brine)
+    (only,) = world.asks(boats)["questions"]
+    assert only["id"] == fresh and only["at_stake"]["ref"] == brine and "newer" not in only
+    last = world.write(boats, "Cotton in mud", None)
+    assert world.asks(boats)["questions"][0]["newer"] == named((last, "session"))
+
+
+def test_a_later_card_that_asks_the_same_is_named_beside_the_one_that_stands_first(world, boats):
+    world.step("S1")
+    world.read(boats)
+    step = world.ref(boats, "step", "S1")
+    card = cotton(world, boats, evidence=[step])
+    world.clock.now += 60
+    later = world.write(boats, "Cotton in brine", "Which cloth is bought", by="rs-dev-b", evidence=[step])
+    (only,) = world.asks(boats)["questions"]
+    assert (only["id"], only["also"]) == (later, [card]) and "newer" not in only
+    world.opens(boats, card, 0)
+    (only,) = world.asks(boats)["questions"]
+    assert (only["id"], only["also"]) == (card, [later])
+    assert only["newer"] == named((later, "step"))
+
+
+def test_later_results_are_named_in_the_order_they_came(world, boats):
+    cotton(world, boats)
+    brine = world.write(boats, "Cotton in brine", None)
+    clock = world.write(boats, "The pier clock", None)
+    assert newer(world.asks(boats)) == named((brine, "session"), (clock, "session"))
+    world.settles(boats, brine)
+    assert newer(world.asks(boats)) == named((brine, "session"), (clock, "session")), "what was settled later was not said later"
+
+
+def test_the_result_that_followed_the_question_is_named_when_the_same_session_went_on_to_other_work(world, boats):
+    """The night of the rehearsal: seven turns of one session, and only the second is about what the first one asks."""
+    card = cotton(world, boats)
+    world.opens(boats, card, 0)
+    world.reviews(boats, world.asks(boats)["rev"], 0)
+    later = {}
+    for title, changes in (
+        ("Cotton in brine", None),
+        ("Linen in brine", "Which cloth is bought"),
+        ("Spare pump", "Whether the pump is kept"),
+        ("Stencil", None),
+        ("Inventory", None),
+        ("Pier clock", None),
+    ):
+        world.clock.now += 60
+        later[title] = world.write(boats, title, changes, outcome=f"{title}, done.")
+    reply = world.asks(boats)
+    assert reply["questions"][0]["id"] == card
+    shown = [later[title] for title in ("Cotton in brine", "Linen in brine", "Spare pump", "Stencil", "Pier clock")]
+    assert newer(reply) == named(*((ref, "session") for ref in shown), count=6)
+    assert set(shown) <= {record["id"] for record in reply["records"]}
+
+
+@pytest.mark.parametrize("past", [-1, 0, 1, 7])
+def test_the_first_after_the_question_and_always_the_newest_are_named_and_all_are_counted(world, boats, past):
+    cotton(world, boats)
+    most = questions.MAP_NEWER_MAX
+    later = [world.write(boats, f"Turn {number}", None) for number in range(most + past)]
+    told = newer(world.asks(boats))
+    shown = later if past <= 0 else [*later[: most - 1], later[-1]]
+    assert told == named(*((ref, "session") for ref in shown), count=len(later))
+
+
+def test_the_run_behind_each_result_that_is_named_is_read_again(world, boats):
+    world.step("S1")
+    world.read(boats)
+    cotton(world, boats)
+    world.write(boats, "Cotton in brine", None, evidence=[world.ref(boats, "step", "S1")])
+    world.write(boats, "The pier clock", None)
+    world.asks(boats)
+    world.close("S1", MERGED)
+    events = world.events()
+    world.asks(boats)
+    assert world.events() > events, "what the run of the first one led to since is there now"
+
+
+def test_an_earlier_card_that_is_settled_later_is_not_newer(world, boats):
+    before = world.write(boats, "Cotton was dyed", None)
+    cotton(world, boats)
+    world.settles(boats, before)
+    assert newer(world.asks(boats)) is None
+
+
+def test_a_later_result_that_was_taken_back_or_that_nobody_may_see_is_not_counted(world, boats):
+    cotton(world, boats)
+    gone = {"state": "missing", "reason": "removed"}
+    world.write(boats, "On a file that went", None, evidence=[world.read_report(boats, "S1", coverage=gone)])
+    asked = {**fact("How far?"), "kind": "decision", "actor": BRIDGE, "detail": None, "answer": None, "state": "withdrawn"}
+    taken = world.map.store.append_event(boats, read("decision", asked)).item["id"]
+    world.write(boats, "On a question that was taken back", None, evidence=[taken])
+    assert newer(world.asks(boats)) is None
+
+    world.step("S2")
+    world.read(boats)
+    hidden = world.write(boats, "Of the run", None, evidence=[world.ref(boats, "step", "S2")])
+    assert newer(world.asks(boats)) == named((hidden, "session"))
+    world.give_run_to(KITES)
+    reply = world.asks(boats)
+    assert newer(reply) is None and hidden not in json.dumps(reply)
+
+
+def test_a_later_result_whose_words_were_removed_is_not_counted(world, boats):
+    cotton(world, boats)
+    file = source(boats, {"kind": "file", "path": "brine.txt"}, title="Notes")
+    world.map.store.append_event(boats, read("source", file))
+    world.write(boats, "Cotton in brine", None, evidence=[file["id"]])
+    assert newer(world.asks(boats))["count"] == 1
+    world.map.store.purge_quotes(boats, file["id"])
+    assert newer(world.asks(boats)) is None
+
+
+def test_the_past_has_only_what_had_come_by_then(world, boats):
+    cotton(world, boats)
+    then = int(world.clock.now)
+    world.clock.now += 60
+    first = world.write(boats, "Cotton in brine", None)
+    world.clock.now += 60
+    world.write(boats, "Cotton in mud", None)
+
+    def at(known_at):
+        view = world.map.store.read_as_of(boats, known_at=known_at)
+        (only,) = questions.next_questions(view, world.map.index.sources_of(boats), None).shown
+        return only.get("newer")
+
+    assert at(then) is None
+    assert at(then + 60) == named((first, "session"))
+    assert at(None)["count"] == 2
+
+
+def test_a_worker_hears_the_same_bytes_with_it_and_without_it(world, boats, monkeypatch):
+    world.step("S1")
+    world.read(boats)
+    report = world.read_report(boats, "S1")
+    cotton(world, boats, evidence=[report], scope=COLD)
+    world.write(boats, "Cotton in brine", None, evidence=[report], scope=COLD)
+    assert newer(world.asks(boats))["count"] == 1
+
+    def near():
+        return world.rack.call("POST", "/map", {"op": "near", "path": "src/fold.py"}, pane=PANE_OF["rs-dev-a"])[1]
+
+    asked = []
+    told = questions._Held.newer_than
+    monkeypatch.setattr(questions._Held, "newer_than", lambda held, each: asked.append(told(held, each)) or {})
+    without = near()
+    monkeypatch.setattr(questions._Held, "newer_than", told)
+    assert near() == without and b"newer" not in without
+    assert all(each == {} for each in asked)
 
 
 # ── Who may ask, and what was looked at ───────────────────────────────────────────────────────────────────────────

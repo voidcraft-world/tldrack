@@ -4,7 +4,7 @@ import { after, before, describe, test } from 'node:test';
 import { PLANS_PAGE } from '../../src/config/pages.ts';
 import { DECISION_SECRET_HEADER } from '@tldrack/schemas/lead.ts';
 import { REVIEWS_REST_POLL_MS } from '../../src/agent-rack/review-client.ts';
-import { SCRIPT_RUNNER_FEATURE } from '../../src/agent-rack/launch-fork.ts';
+import { SCRIPT_RUNNER_FEATURE } from '../../src/agent-rack/script-runs-client.ts';
 import type { Page } from 'playwright';
 import {
     UI_TIMEOUT_MS, bridge_json, eventually, launched_lead, open_page, open_rack, push_plan, select_row, set_feature, start_rack, stop_rack, watch, type RunSession,
@@ -62,19 +62,15 @@ describe('the PLANS page from a sealed rack', () => {
         assert.deepEqual(watch(page).console_errors, []);
     });
 
-    test('COORDINATOR+RUNNER is on a plan only while the script runner is on, and RUN AS launches into the trial on the picked model', async () => {
+    test('a plan has one coordinator button whatever the script runner is, and RUN AS launches on the picked model', async () => {
         const key = await push_plan('/work/app/docs/plans/load.html', PLAN);
+        await set_feature(SCRIPT_RUNNER_FEATURE, true);
         const page = await open_page(PLANS_PAGE);
         const tile = page.locator('.plans__tile', { hasText: 'load.html' });
         const lead = tile.getByRole('button', { name: 'START COORDINATOR', exact: true });
-        const lead_runner = tile.getByRole('button', { name: 'COORDINATOR+RUNNER', exact: true });
         await lead.waitFor();
-        // Off, as every install starts: nothing of the trial is drawn.
-        assert.equal(await lead_runner.count(), 0);
-
-        await set_feature(SCRIPT_RUNNER_FEATURE, true);
-        await lead_runner.waitFor();
-        await lead_runner.click();
+        assert.equal(await tile.getByRole('button', { name: /RUNNER/ }).count(), 0);
+        await lead.click();
         // The first press only opens RUN AS, and sends nothing.
         const run_as = tile.getByRole('group', { name: 'Run as' });
         await run_as.waitFor();
@@ -84,17 +80,14 @@ describe('the PLANS page from a sealed rack', () => {
             page.waitForRequest((request) => new URL(request.url()).pathname === '/lead/launch'),
             run_as.getByRole('button', { name: /^Opus/ }).click(),
         ]);
-        assert.deepEqual(launch.postDataJSON(), { profile: 'auto', plan: key, runner_trial: true, model: 'opus', worker_model: 'opus' });
+        assert.deepEqual(launch.postDataJSON(), { profile: 'auto', plan: key, model: 'opus', worker_model: 'opus' });
         // The sealed rack has no Claude or Codex account (its one profile is a shell), so the bridge starts nothing and the
         // page says so in the bridge's words: the launch reached `verb_launch` whole.
         await page.getByRole('alert').filter({ hasText: 'Coordinator not started: no Claude or Codex account is available right now' }).waitFor();
         assert.deepEqual(watch(page).console_errors.filter((line) => !line.includes('/lead/launch')), []);
         assert.deepEqual(watch(page).failed_requests, [`POST ${new URL('/lead/launch', page.url()).href}: 503`]);
 
-        // Switched off again: the button goes at the next poll, and START COORDINATOR stays.
         await set_feature(SCRIPT_RUNNER_FEATURE, false);
-        await lead_runner.waitFor({ state: 'detached' });
-        await lead.waitFor();
     });
 
     test('reviews are offered only while they are on, none is chosen, and a launch with one is confirmed before it is sent', async () => {
@@ -128,7 +121,7 @@ describe('the PLANS page from a sealed rack', () => {
         assert.deepEqual(rest, { profile: 'auto', plan: key, model: 'opus', worker_model: 'opus' });
         assert.deepEqual([reviews.steps, reviews.final, reviews.model, reviews.calls_max], [[], true, 'opus', 1]);
         assert.ok(launch.headers()[DECISION_SECRET_HEADER.toLowerCase()]);
-        // The sealed rack has no account, so nothing started: owned by the COORDINATOR+RUNNER journey above.
+        // The sealed rack has no account, so nothing started: owned by the RUN AS journey above.
         await page.getByRole('alert').filter({ hasText: 'Coordinator not started' }).waitFor();
         await set_feature('adversarial_review', false);
     });

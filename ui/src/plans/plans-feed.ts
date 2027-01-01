@@ -1,5 +1,5 @@
 /**
- * Everything the PLANS page reads on its own: the plans, the runs, the sessions with the launch profiles, and the runner's switch.
+ * Everything the PLANS page reads on its own: the plans, the runs, and the sessions with the launch profiles.
  *
  * EACH READ STANDS ALONE. The list is drawn as soon as it is here, whatever the others do. Each of them has a lane of its own
  * (`plugin-poller.ts` `create_read_lane`), so an older answer never lands on a newer one, and one that did not come leaves what was
@@ -8,7 +8,7 @@
  * NOT READ IS NOT "NONE". Until `/lead/state` has answered, no plan is known to be without a coordinator, so the page may not
  * offer to start one (`run_known`). The same holds for a plan that is new in the list: the answer about the runs may be older than
  * the plan is, so the runs are read again, and until then that plan's run is not known. One that was forgotten and pushed again is new
- * too: the bridge ties a run to a plan only while it has that plan, so an answer from in between names none. `sessions`, `profiles` and `runner_on` are
+ * too: the bridge ties a run to a plan only while it has that plan, so an answer from in between names none. `sessions` and `profiles` are
  * undefined until they were read. A bridge without the route (a 404) has answered: it has none.
  *
  * ONE STREAM. `rack-ingestor.ts` is the rack's own loop over `/snapshot` and `/events`, and the page runs one: it brings the
@@ -18,8 +18,6 @@
  *
  * Free of the DOM: it runs under bare `node --test`.
  */
-import { read_feature_switch } from '../agent-rack/feature-switch.ts';
-import { SCRIPT_RUNNER_FEATURE } from '../agent-rack/launch-fork.ts';
 import { fetch_lead_state, lead_signature, type LeadState } from '../agent-rack/lead-client.ts';
 import type { PlanListRow } from '../agent-rack/plan-reads.ts';
 import { create_read_lane, fetch_or_absent, poller_io, type PollerIoDeps } from '../agent-rack/plugin-poller.ts';
@@ -43,7 +41,6 @@ export interface PlansView {
     run_known: (key: string) => boolean;
     sessions: PlanSessionRow[] | undefined;
     profiles: RunAsProfile[] | undefined;
-    runner_on: boolean | undefined;
     /** Epoch seconds, moved on by the poll. */
     now: number;
 }
@@ -88,7 +85,6 @@ export function create_plans_feed(deps: PlansFeedDeps): PlansFeed {
     let sessions: PlanSessionRow[] | undefined;
     let profiles: RunAsProfile[] | undefined;
     let seen = '';
-    let runner_on: boolean | undefined;
     let lead: LeadState | null | undefined;
     /** The plans that were in the list when the last answer about the runs was asked for, and are in it since. Null: there was no list yet. */
     let covered: Set<string> | null = null;
@@ -153,17 +149,6 @@ export function create_plans_feed(deps: PlansFeedDeps): PlansFeed {
         },
     });
 
-    const runner = create_read_lane({
-        read: () => fetch_or_absent((asking) => read_feature_switch(base_url, SCRIPT_RUNNER_FEATURE, asking), do_fetch),
-        show: (said) => {
-            const next = said === undefined ? runner_on : said === true;
-            if (next === runner_on) return;
-            runner_on = next;
-            changed();
-        },
-        wanted,
-    });
-
     function take_snapshot(snapshot: PortSnapshot): void {
         let news = false;
         if (snapshot.reachable) {
@@ -202,7 +187,6 @@ export function create_plans_feed(deps: PlansFeedDeps): PlansFeed {
         }
         void library.refresh();
         void runs.refresh();
-        void runner.refresh();
         rack.start_polling();
         void rack.tick(); // for a page that never said it was hidden: its poll was not stopped, so it did not begin with a read
     }
@@ -216,7 +200,6 @@ export function create_plans_feed(deps: PlansFeedDeps): PlansFeed {
             run_known,
             sessions,
             profiles,
-            runner_on,
             now,
         }),
         open: library.open,
@@ -229,13 +212,11 @@ export function create_plans_feed(deps: PlansFeedDeps): PlansFeed {
             // Also on a page that opens in the background: it is there when it is looked at.
             void library.demand();
             void runs.demand();
-            void runner.demand();
             if (page.hidden) void rack.tick();
             else rack.start_polling();
             timer = start_timer(() => {
                 void library.poll();
                 void runs.poll();
-                void runner.poll();
             }, POLL_MS);
             page.addEventListener('visibilitychange', on_visibility);
         },

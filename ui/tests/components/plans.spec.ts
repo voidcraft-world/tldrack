@@ -297,7 +297,6 @@ async function arriving(held: readonly string[], run = false) {
         if (path === '/plans') return served.respond(input);
         if (path === '/lead/state') return Response.json(lead);
         if (path === '/snapshot') return Response.json({ sessions: [row], profiles: [] });
-        if (path === '/features') return Response.json({ features: [{ key: 'script_runner', on: true }] });
         return Response.json({}, { status: 404 });
     });
     const page = mount(PlansPage);
@@ -321,7 +320,7 @@ async function arriving(held: readonly string[], run = false) {
     };
 }
 const LINEAGE = '11111111-1111-4111-8111-111111111111';
-const LATE = ['/lead/state', '/snapshot', '/features'];
+const LATE = ['/lead/state', '/snapshot'];
 
 test('the list is drawn as soon as it is here, and no plan is offered a coordinator before all it stands on was read', async () => {
     for (const last of LATE) {
@@ -336,7 +335,7 @@ test('the list is drawn as soon as it is here, and no plan is offered a coordina
             for (const path of LATE.filter((one) => one !== last)) await arrive(path);
             expect(launch()).toEqual([run && last !== '/lead/state' ? '[COORDINATOR R7]' : '[START COORDINATOR]']);
             await arrive(last);
-            expect(launch()).toEqual([...(run ? ['[COORDINATOR R7]'] : ['START COORDINATOR', 'COORDINATOR+RUNNER']), 'on it: lead-1']);
+            expect(launch()).toEqual([...(run ? ['[COORDINATOR R7]'] : ['START COORDINATOR']), 'on it: lead-1']);
             page.unmount();
         }
     }
@@ -403,10 +402,6 @@ async function reviewing(start: { on?: boolean; runs?: unknown[]; confirms?: boo
         if (path === '/plans') return served.respond(input);
         if (path === '/lead/state') return Response.json({ runs: bridge.runs, models: bridge.models });
         if (path === '/snapshot') return Response.json({ sessions: [], profiles: [] });
-        if (path === '/features')
-            return Response.json({
-                features: [{ key: 'script_runner', on: true }],
-            });
         // No login, so nothing can run: the choice is still the operator's to make, and each review would say why it did not.
         if (path === '/reviews/capability') return Response.json({ state: 'unavailable', reason: bridge.on ? 'no_login' : 'off' });
         if (path === '/reviews') return Response.json({ reviews: [], next_before: null });
@@ -425,9 +420,9 @@ async function reviewing(start: { on?: boolean; runs?: unknown[]; confirms?: boo
         await vi.advanceTimersByTimeAsync(ms);
         await settle();
     };
-    const open = (runner = false) => page.findAll('.plans__acts button').find((one) => one.text() === (runner ? 'COORDINATOR+RUNNER' : 'START COORDINATOR'))!;
-    const press_open = async (runner = false) => {
-        await open(runner).trigger('click');
+    const open = () => page.findAll('.plans__acts button').find((one) => one.text() === 'START COORDINATOR')!;
+    const press_open = async () => {
+        await open().trigger('click');
         await settle();
     };
     const tick = (name: string, on = true) => page.get(`.launch-reviews input[${name === 'final' ? 'name' : 'value'}="${name}"]`).setValue(on);
@@ -448,19 +443,17 @@ test('with reviews off no choice is drawn, and a run already given some still sa
 });
 
 test('nothing is ticked at first, and a launch with nothing ticked starts at once as manual only', async () => {
-    for (const runner of [false, true]) {
-        const { page, bridge, press_open, as } = await reviewing();
-        await press_open(runner);
-        const boxes = page.findAll('.launch-reviews input');
-        expect(boxes.map((box) => (box.element as HTMLInputElement).checked)).toEqual([false, false, false, false]);
-        expect(page.get('.launch-reviews summary').text()).toContain('none, manual only');
-        expect(page.find('.plans__scope').exists()).toBe(false);
-        await as('Auto').trigger('click');
-        await flushPromises();
-        expect(bridge.launches).toEqual([
-            { body: { profile: 'auto', plan: REVIEWED_PLAN.key, ...(runner ? { runner_trial: true } : {}) }, secret: 's'.repeat(32) },
-        ]);
-    }
+    const { page, bridge, press_open, as } = await reviewing();
+    await press_open();
+    const boxes = page.findAll('.launch-reviews input');
+    expect(boxes.map((box) => (box.element as HTMLInputElement).checked)).toEqual([false, false, false, false]);
+    expect(page.get('.launch-reviews summary').text()).toContain('none, manual only');
+    expect(page.find('.plans__scope').exists()).toBe(false);
+    await as('Auto').trigger('click');
+    await flushPromises();
+    expect(bridge.launches).toEqual([
+        { body: { profile: 'auto', plan: REVIEWED_PLAN.key }, secret: 's'.repeat(32) },
+    ]);
 });
 
 test('a plan pushed while its reviews are chosen holds the launch until its steps are read again, then asks anew', async () => {
@@ -532,45 +525,42 @@ test('on an older bridge the reviews are chosen and bound the same way, and noth
     expect(bridge.launches).toHaveLength(1);
 });
 
-test('either launch says exactly what may run and the most it can use before it can be confirmed, then sends that', async () => {
-    for (const runner of [false, true]) {
-        const { page, bridge, press_open, tick, as, confirm } = await reviewing();
-        await press_open(runner);
-        await tick('1.3');
-        await tick('1.2');
-        await tick('final');
-        await page.get('.launch-reviews select').setValue(1);
-        const scope = page.get('.plans__scope').text();
-        for (const part of ['At most 4 reviews and $8.00', 'Step 1.2', 'Step 1.3', 'up to 1 more', 'The whole run', 'model opus', '5 minutes', 'your own Claude login', 'billed if extra usage is on', 'refuses near the limit', 'switching extra usage off'])
-            expect(scope).toContain(part);
-        expect(confirm().exists()).toBe(false);
-        await as('Opus').trigger('click');
-        await flushPromises();
-        expect(bridge.launches).toEqual([]);
-        expect(confirm().text()).toBe('START ON Opus WITH AT MOST 4 REVIEWS?');
-        await confirm().trigger('click');
-        await flushPromises();
-        expect(bridge.launches).toHaveLength(1);
-        const [{ body, secret }] = bridge.launches as [(typeof bridge.launches)[0]];
-        expect(secret).toBe('s'.repeat(32));
-        expect(body.runner_trial).toBe(runner ? true : undefined);
-        expect(body.reviews).toEqual({
-            plan_version: REVIEWED_PLAN.synced_at,
-            steps: ['1.2', '1.3'],
-            final: true,
-            model: 'opus',
-            calls_max: 4,
-            list_usd_max: 2,
-            wait_seconds: 300,
-        });
-        expect(page.get('[role=status]').text()).toContain('At most 4 reviews and $8.00');
-        // The next launch starts from nothing again.
-        await press_open(runner);
-        expect(page.get('.launch-reviews summary').text()).toContain('none, manual only');
-    }
+test('a launch says exactly what may run and the most it can use before it can be confirmed, then sends that', async () => {
+    const { page, bridge, press_open, tick, as, confirm } = await reviewing();
+    await press_open();
+    await tick('1.3');
+    await tick('1.2');
+    await tick('final');
+    await page.get('.launch-reviews select').setValue(1);
+    const scope = page.get('.plans__scope').text();
+    for (const part of ['At most 4 reviews and $8.00', 'Step 1.2', 'Step 1.3', 'up to 1 more', 'The whole run', 'model opus', '5 minutes', 'your own Claude login', 'billed if extra usage is on', 'refuses near the limit', 'switching extra usage off'])
+        expect(scope).toContain(part);
+    expect(confirm().exists()).toBe(false);
+    await as('Opus').trigger('click');
+    await flushPromises();
+    expect(bridge.launches).toEqual([]);
+    expect(confirm().text()).toBe('START ON Opus WITH AT MOST 4 REVIEWS?');
+    await confirm().trigger('click');
+    await flushPromises();
+    expect(bridge.launches).toHaveLength(1);
+    const [{ body, secret }] = bridge.launches as [(typeof bridge.launches)[0]];
+    expect(secret).toBe('s'.repeat(32));
+    expect(body.reviews).toEqual({
+        plan_version: REVIEWED_PLAN.synced_at,
+        steps: ['1.2', '1.3'],
+        final: true,
+        model: 'opus',
+        calls_max: 4,
+        list_usd_max: 2,
+        wait_seconds: 300,
+    });
+    expect(page.get('[role=status]').text()).toContain('At most 4 reviews and $8.00');
+    // The next launch starts from nothing again.
+    await press_open();
+    expect(page.get('.launch-reviews summary').text()).toContain('none, manual only');
 });
 
-test('any change takes the confirmation back: a tick, the extra reviews, another model, the other button, a new push', async () => {
+test('any change takes the confirmation back: a tick, the extra reviews, another model, a new push, closing it', async () => {
     const { page, bridge, poll, press_open, tick, as, confirm } = await reviewing();
     await press_open();
     await tick('1.2');
@@ -599,7 +589,7 @@ test('any change takes the confirmation back: a tick, the extra reviews, another
     await poll();
     expect(confirm().exists()).toBe(false);
     await arm();
-    await press_open(true);
+    await press_open(); // the row closes
     expect(confirm().exists()).toBe(false);
     expect(page.find('.plans__scope').exists()).toBe(false);
     expect(bridge.launches).toEqual([]);

@@ -415,25 +415,21 @@ flowchart LR
 ## Script runner
 
 An experimental way for an agent to make several rack calls in one Node script and keep only what they add up
-to. Off until the operator switches it on, and then only for a Claude session launched into the trial: both are
-asked at every prompt and every run, so switching the rack off refuses an opted-in session at once.
+to. Off until the operator switches it on, and then only for a coordinator: both are
+asked at every prompt and every run, so switching the rack off refuses it at once.
 
 ```mermaid
 flowchart TD
     switch["Settings: Script runner<br/>features.json, off by default"]
-    launch["LAUNCH fork › RUNNER<br/>Claude or Codex, drawn only while on"]
-    leadlaunch["LAUNCH fork › COORDINATOR+RUNNER<br/>PLANS page › COORDINATOR+RUNNER on a plan<br/>coordinator only, workers excluded"]
-    spawn["POST /spawn runner_trial<br/>@vc_runner_trial = the session's lineage id"]
-    leadspawn["POST /lead/launch runner_trial<br/>the same spawn and stamp<br/>its run keeps the choice for a RESUME"]
-    access["RunnerSwitch (bridge)<br/>switch, then the pane's own opt-in<br/>a rename keeps it, a reused name never has it"]
+    lead["a coordinator's session<br/>launched, resumed or adopting<br/>never its workers, never a plain session"]
+    access["RunnerSwitch (bridge)<br/>switch, then: does this pane lead?"]
     prompt["UserPromptSubmit answer<br/>names tldrack run, to that session only"]
     cli["tldrack run · --api<br/>Node in the agent's own shell"]
     runs["/script-runs (bridge)<br/>metadata only: who, outcome, bytes"]
     trace["/script-runs/trace · /script-runs/source (bridge)<br/>each call's group, verb, names, time, bytes; never a value<br/>the source only from the run's own copy, hash checked"]
     recent["Findings page › SCRIPT RUNS<br/>live rows, a run's timeline, its source on demand<br/>no request at all while off"]
     switch --> access
-    launch --> spawn --> access
-    leadlaunch --> leadspawn --> spawn
+    lead --> access
     access -->|"yes"| prompt
     cli -->|"GET /script-runs/access, then POST start · end"| runs
     cli -->|"POST /script-runs/trace while it runs"| trace
@@ -441,12 +437,6 @@ flowchart TD
     trace --> access
     recent -->|"GET /features, then GET /script-runs while on"| runs
     recent -->|"GET /script-runs/trace?run= while its row is open · GET /script-runs/source?run= on SOURCE"| trace
-    arms["trial-arms.jsonl (bridge)<br/>each conversation's arm, logged once<br/>keyed by conversation id"]
-    ledger["session ledger<br/>arms + per-conversation cost<br/>folded at ingest"]
-    trial["Findings page › TRIAL<br/>both arms on the baseline's rules<br/>read once when opened, only while on"]
-    prompt -->|"on or off, at the answer"| arms
-    arms --> ledger
-    trial -->|"GET /ledger/trial-arms while on"| ledger
 ```
 
 ## Coordinator
@@ -493,7 +483,7 @@ flowchart TD
     mirror["plans.py mirror (bridge state)<br/>the last push · followers by lineage"]
     page["GET /plan/page<br/>sandboxed, no network"]
     card["Rack PLAN card<br/>count · chart · who holds what"]
-    plans["PLANS page<br/>every plan, by directory · START COORDINATOR · COORDINATOR+RUNNER · NEW · IMPORT · MARK COMPLETE"]
+    plans["PLANS page<br/>every plan, by directory · START COORDINATOR · NEW · IMPORT · MARK COMPLETE"]
     draft["a session's input<br/>the request, no Enter"]
     fresh["a new vc-N session<br/>AUTO, a saved directory, the request as its first prompt"]
     lead["lead status · spawn · close<br/>reconcile: a verified close is the tick"]
@@ -504,7 +494,7 @@ flowchart TD
     mirror -->|"GET /plans?list=1 on a `plans` hint, else a poll: a light row per plan<br/>?key=: a plan whole, while its steps or reviews are open"| plans
     plans -->|"POST /plan/ask: a kind and one field"| draft
     plans -->|"POST /plan/ask new_session: armed, two presses"| fresh
-    plans -->|"POST /lead/launch: a plan's key, a model pair?, runner_trial?, reviews?<br/>with the decision secret"| lead
+    plans -->|"POST /lead/launch: a plan's key, a model pair?, reviews?<br/>with the decision secret"| lead
     mirror --> page --> card
     runs -->|"GET /lead/state: plan_key, plan_step"| card
     runs --> lead -->|"claims and ticks through the same lock"| file

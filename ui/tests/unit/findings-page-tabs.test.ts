@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs';
 
 import { LESSONS_FEATURE } from '@tldrack/schemas/lessons.ts';
 
-import { SCRIPT_RUNNER_FEATURE } from '../../src/agent-rack/launch-fork.ts';
 import { parse_reviews_command } from '../../src/agent-rack/review-client.ts';
+import { SCRIPT_RUNNER_FEATURE } from '../../src/agent-rack/script-runs-client.ts';
 import { SHARED_MEMORY_FEATURE } from '../../src/agent-rack/shared-memory-client.ts';
 import { idea_hash, idea_in_hash } from '../../src/project-map/address.ts';
 import { PAGE_TABS, SECTION_SWITCHES, page_view, review_in_hash, tab_in_hash, tabs_on } from '../../src/findings-page/page-tabs.ts';
@@ -34,9 +34,9 @@ test('an address of one review, or of one session to review, is REVIEWS, and one
 
 test('a section whose switch is off has no tab', () => {
     const ids = (on: readonly string[]) => tabs_on(on).map((tab) => tab.id);
-    assert.deepEqual(ids(ALL), ['findings', 'ideas', 'lessons', 'reviews', 'memory', 'trial', 'script-runs']);
+    assert.deepEqual(ids(ALL), ['findings', 'ideas', 'lessons', 'reviews', 'memory', 'script-runs']);
     assert.deepEqual(ids(['shared_memory']), ['findings', 'memory']);
-    assert.deepEqual(ids(['script_runner', 'lead_lessons']), ['lessons', 'trial', 'script-runs']);
+    assert.deepEqual(ids(['script_runner', 'lead_lessons']), ['lessons', 'script-runs']);
     assert.deepEqual(ids(['playbooks']), []);
 });
 
@@ -45,9 +45,9 @@ test('the page shows what was asked for, says when that is off, and else opens t
         const view = page_view(...args);
         return view && [view.tab.id, view.off];
     };
-    assert.deepEqual(shown('trial', ALL), ['trial', false]);
-    assert.deepEqual(shown('trial', ['shared_memory']), ['trial', true]);
-    assert.deepEqual(shown('trial', []), ['trial', true]);
+    assert.deepEqual(shown('script-runs', ALL), ['script-runs', false]);
+    assert.deepEqual(shown('script-runs', ['shared_memory']), ['script-runs', true]);
+    assert.deepEqual(shown('script-runs', []), ['script-runs', true]);
     assert.deepEqual(shown(null, ['lead_lessons']), ['lessons', false]);
     assert.equal(shown(null, []), null);
 });

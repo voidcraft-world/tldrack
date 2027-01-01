@@ -123,6 +123,15 @@
        "consequence": "named",
        "cost": "unknown",
        "ahead_by": "consequence"
+      },
+      "newer": {
+       "count": 1,
+       "results": [
+        {
+         "ref": "result-00000000000a",
+         "by": "session"
+        }
+       ]
       }
      },
      {
@@ -392,6 +401,38 @@
       "project": "prj-0a0a0a0a0a0a",
       "observed_at": 1900000240,
       "rev": 9
+     },
+     {
+      "title": "Cut with a guide",
+      "effective_at": 1900000270,
+      "scope": null,
+      "reason": null,
+      "revisit": null,
+      "evidence": [
+       "src-816dd8da6bca1c9a",
+       "src-4c8c29a2d97b6a4a"
+      ],
+      "kind": "result",
+      "actor": {
+       "kind": "session",
+       "lineage": "b0b0b0b0-0000-4000-8000-00000000000b",
+       "name": "rs-dev-b"
+      },
+      "proof": {
+       "kind": "claim",
+       "pr": null
+      },
+      "outcome": "Three of ten were straight.",
+      "limits": "The guide was bent.",
+      "card": {
+       "standing": "provisional",
+       "how": "Ten cuts along a guide.",
+       "next": null
+      },
+      "id": "result-00000000000a",
+      "project": "prj-0a0a0a0a0a0a",
+      "observed_at": 1900000270,
+      "rev": 12
      }
     ]
    }
@@ -1042,6 +1083,165 @@
    ],
    "value": "prj-0b0b0b0b0b0b",
    "refused_at": "reply.sources.0.project"
+  },
+  {
+   "why": "a newer result that the question rests on",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    1,
+    "newer",
+    "results",
+    0,
+    "ref"
+   ],
+   "value": "result-000000000003",
+   "refused_at": "reply.questions.1.newer.results"
+  },
+  {
+   "why": "a newer thing that is no result",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    1,
+    "newer",
+    "results",
+    0,
+    "ref"
+   ],
+   "value": "idea-4608002c0fb5",
+   "refused_at": "reply.questions.1.newer.results.0.ref"
+  },
+  {
+   "why": "a newer result that is not in the reply",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    1,
+    "newer",
+    "results",
+    0,
+    "ref"
+   ],
+   "value": "result-0000000000ff",
+   "refused_at": "reply.questions.1"
+  },
+  {
+   "why": "a newer result of nobody known",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    1,
+    "newer",
+    "results",
+    0,
+    "by"
+   ],
+   "value": "words",
+   "refused_at": "reply.questions.1.newer.results.0.by"
+  },
+  {
+   "why": "a newer result that is there twice",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    1,
+    "newer",
+    "results"
+   ],
+   "value": [
+    {
+     "ref": "result-00000000000a",
+     "by": "session"
+    },
+    {
+     "ref": "result-00000000000a",
+     "by": "session"
+    }
+   ],
+   "refused_at": "reply.questions.1.newer.results"
+  },
+  {
+   "why": "more newer results than a question names",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    1,
+    "newer",
+    "results"
+   ],
+   "value": [
+    {
+     "ref": "result-000000000010",
+     "by": "session"
+    },
+    {
+     "ref": "result-000000000011",
+     "by": "session"
+    },
+    {
+     "ref": "result-000000000012",
+     "by": "session"
+    },
+    {
+     "ref": "result-000000000013",
+     "by": "session"
+    },
+    {
+     "ref": "result-000000000014",
+     "by": "session"
+    },
+    {
+     "ref": "result-000000000015",
+     "by": "session"
+    }
+   ],
+   "refused_at": "reply.questions.1.newer.results"
+  },
+  {
+   "why": "a newer result that is not counted",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    1,
+    "newer",
+    "count"
+   ],
+   "value": 0,
+   "refused_at": "reply.questions.1.newer.count"
+  },
+  {
+   "why": "one that is not named though there was room",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    1,
+    "newer",
+    "count"
+   ],
+   "value": 2,
+   "refused_at": "reply.questions.1.newer.count"
+  },
+  {
+   "why": "a newer result that is called an answer",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    1,
+    "newer",
+    "answers"
+   ],
+   "value": true,
+   "refused_at": "reply.questions.1.newer"
   }
  ]
 }

@@ -602,10 +602,11 @@ describe('the Python twins', () => {
 
   it('the next question of a project: bridge/tldrack/project_map/questions.py words, question_routes.py op and fields', () => {
     const rules = python('bridge/tldrack/project_map/questions.py');
-    for (const name of ['MAP_QUESTION_KINDS', 'MAP_CHECK_KINDS', 'MAP_LEADS_TO', 'MAP_LEFT_OUT'] as const) {
+    for (const name of ['MAP_QUESTION_KINDS', 'MAP_CHECK_KINDS', 'MAP_LEADS_TO', 'MAP_NEWER_BY', 'MAP_LEFT_OUT'] as const) {
       assert.deepEqual(tuple(rules, name), [...map_questions[name]], name);
     }
     assert.equal(integer(rules, 'MAP_QUESTIONS_MAX'), map_questions.MAP_QUESTIONS_MAX);
+    assert.equal(integer(rules, 'MAP_NEWER_MAX'), map_questions.MAP_NEWER_MAX);
     assert.deepEqual(table(rules, 'MAP_QUESTION_ORDER'), map_questions.MAP_QUESTION_ORDER);
     const wire = python('bridge/tldrack/project_map/question_routes.py');
     assert.deepEqual(table(wire, 'MAP_QUESTION_OPS'), map_questions.MAP_QUESTION_OPS);
@@ -617,6 +618,8 @@ describe('the Python twins', () => {
       Check: map_questions.map_question_check_schema,
       Outcome: map_questions.map_question_outcome_schema,
       Order: map_questions.map_question_order_schema,
+      NewerResult: map_questions.map_newer_result_schema,
+      Newer: map_questions.map_newer_schema,
       Question: map_questions.map_question_schema,
       LeftOut: map_questions.map_left_out_schema,
       Answered: map_questions.map_answered_schema,

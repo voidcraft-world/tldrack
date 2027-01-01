@@ -876,6 +876,30 @@ def test_an_observed_row_from_before_the_latch_still_stops():
     assert kinds(events) == ["stopped"]
 
 
+def test_background_flaps_after_a_settle_wake_once_per_confirmed_turn(tmp_path):
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    session = worker_appears(service, fake, lead, "S1", run_id)
+    row = next(r for r in fake.rows if r["session"] == session)
+    ended = clock.now
+    service.bridge.worker_turn_end = lambda name: ended if name == session else None
+
+    def settle(svc):
+        for state in ("background", "free", "free"):
+            clock.now += IDLE_SETTLE_SECONDS + 1
+            row["state"] = state
+            svc.tick()
+        return sum(e["kind"] == "stopped" for e in svc.runs.history(run_id, 500))
+
+    assert settle(service) == 1
+    rebuilt, _, _ = build(tmp_path, clock)
+    rebuilt.bridge = service.bridge
+    assert settle(rebuilt) == 1
+    ended = clock.now  # a new turn ended between ticks
+    assert settle(rebuilt) == 2
+
+
 def test_a_worker_on_a_background_test_wakes_its_lead_once_across_a_service_restart(tmp_path):
     service, fake, clock = build(tmp_path)
     lead, run_id = launch_and_start(service, fake, steps=("S1",))

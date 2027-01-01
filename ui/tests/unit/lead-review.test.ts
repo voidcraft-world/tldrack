@@ -66,9 +66,7 @@ describe('choosing the reviews of one launch', () => {
         assert.deepEqual(NO_REVIEWS, picks([]));
         assert.equal(review_choice(NO_REVIEWS, plan), null);
         assert.equal(picks_text(NO_REVIEWS), 'none, manual only');
-        for (const runner of [false, true]) {
-            assert.ok(!('reviews' in lead_plan_request(plan.key, runner, undefined, review_choice(NO_REVIEWS, plan))));
-        }
+        assert.ok(!('reviews' in lead_plan_request(plan.key, undefined, review_choice(NO_REVIEWS, plan))));
     });
 
     test('a plan that asks for reviews in its own text chooses none', () => {
@@ -100,23 +98,20 @@ describe('choosing the reviews of one launch', () => {
         assert.equal(of('reading', null), null, 'with no plan read there is nothing to tick');
     });
 
-    test('every combination of both buttons and both modes sends exactly what was ticked', () => {
+    test('every mode sends exactly what was ticked', () => {
         const modes: [ReviewPicks, string[], boolean, number][] = [
             [picks(['1.2']), ['1.2'], false, 1],
             [picks(['1.3', '1.2'], false, 3), ['1.2', '1.3'], false, 5],
             [picks([], true), [], true, 1],
             [picks(['1.2', '1.3'], true, 2), ['1.2', '1.3'], true, 5],
         ];
-        for (const runner of [false, true]) {
-            for (const [ticked, steps, final, calls_max] of modes) {
-                const request = lead_plan_request(plan.key, runner, { pair: { model: 'opus', worker_model: null } }, review_choice(ticked, plan));
-                assert.deepEqual(request.reviews, { plan_version: plan.synced_at, steps, final, model: 'opus', calls_max, list_usd_max: 2, wait_seconds: 300 });
-                assert.equal(request.runner_trial, runner ? true : undefined, 'a review asks for no runner, and the runner for no review');
-                assert.deepEqual(parse_lead_launch_request(JSON.stringify(request)), request, 'the wire takes it whole');
-            }
+        for (const [ticked, steps, final, calls_max] of modes) {
+            const request = lead_plan_request(plan.key, { pair: { model: 'opus', worker_model: null } }, review_choice(ticked, plan));
+            assert.deepEqual(request.reviews, { plan_version: plan.synced_at, steps, final, model: 'opus', calls_max, list_usd_max: 2, wait_seconds: 300 });
+            assert.deepEqual(parse_lead_launch_request(JSON.stringify(request)), request, 'the wire takes it whole');
         }
-        assert.deepEqual(lead_plan_request(plan.key, false, undefined, review_choice(picks(['1.2', '1.3'], true, 2), plan)), launch_of('both'));
-        assert.deepEqual(lead_plan_request(plan.key, false, undefined, review_choice(picks([], true), plan)), launch_of('the final review alone'));
+        assert.deepEqual(lead_plan_request(plan.key, undefined, review_choice(picks(['1.2', '1.3'], true, 2), plan)), launch_of('both'));
+        assert.deepEqual(lead_plan_request(plan.key, undefined, review_choice(picks([], true), plan)), launch_of('the final review alone'));
     });
 
     test('extra reviews never pass the run’s limit, and are only for steps', () => {

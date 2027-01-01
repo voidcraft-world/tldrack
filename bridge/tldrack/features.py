@@ -21,8 +21,7 @@ can use the operator's Claude plan, each with its own yes, `playbooks` (the PLAY
 started and in no other place), `project_map` (`/map`; owned by `project_map/`), `test_gate` (one line in DEVICES; owned by `plugins/devices/devices_plugin/gate_view.py`),
 `cloud_hosts` (the operator's rented machines in DEVICES, with START and STOP; owned by
 `plugins/devices/devices_plugin/cloud_view.py`),
-and `script_runner` (`tldrack run`; `rack_script/trial.py` owns who may use it, and why a
-session also opts in at its launch). No code path defaults these on: the `default=False` row
+and `script_runner` (`tldrack run`; `rack_script/access.py` owns who may use it). No code path defaults these on: the `default=False` row
 is the only place their default is said. A build that predates `"on"` reads the file as if that key
 were absent.
 The third kind that starts off is an EXTRA: a plugin of the checkout's own `plugins/` that the
@@ -290,14 +289,13 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         SCRIPT_RUNNER,
         BRIDGE,
         "Script runner",
-        "Experimental. A session launched into the trial (the LAUNCH fork's RUNNER, or LEAD+RUNNER for a LEAD; "
-        "Claude or Codex, a LEAD's workers never) can hand "
+        "Experimental. A coordinator can hand "
         "the rack one Node script (`tldrack run`) that makes several rack calls and returns only what they add "
         "up to, and the findings page shows its recent runs.",
-        "Nothing until a trial session runs a script: then Node in that session's own shell, and a few hundred "
+        "A few lines on each of a coordinator's prompts. When it runs a script: Node in its own shell, and a few hundred "
         "bytes of metadata per run in the bridge's memory.",
-        "No session hears of the runner or can run one, sessions launched into the trial included; there is no "
-        "launch choice, and no TRIAL or SCRIPT RUNS on the findings page. Their opt-in is kept for when it is back on.",
+        "No coordinator hears of the runner or can run a script, and the findings page has no SCRIPT RUNS. "
+        "Coordinators still work as they do now: each rack call prints its whole output to them.",
         lite=True,
         default=False,
     ),
