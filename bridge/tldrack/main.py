@@ -3286,6 +3286,7 @@ def build_status_handler(
             turn_of=running_turn,
             summaries=lambda: checklists.summaries() if checklists is not None else {},
             landed=landed_fixes,
+            decided=lambda finding, decision: fix_service.decided(finding, decision) if fix_service is not None else None,
         )
         if rack_db is not None
         else None
@@ -6353,7 +6354,7 @@ def build_status_handler(
                 self._send_json(*read(fixes, urlsplit(self.path).query))
 
         def _handle_fix_action(self) -> None:
-            """POST /fixes/action {action: start|stop|stop_queued|limit|close_sessions|finish|finish_off, …}: the operator's, and no session's."""
+            """POST /fixes/action {action: start|stop|stop_queued|start_now|limit|close_sessions|finish|finish_off, …}: the operator's, and no session's."""
             fixes = self._fixes_ready() if self._origin_allowed() else None
             if fixes is None:
                 return

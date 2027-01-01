@@ -2,7 +2,8 @@
 
 LANDED MEANS ON THE DEFAULT BRANCH, for a pull request and for a commit alike, so both end in one question: is this commit
 an ancestor of `HEAD`, which on GitHub is the default branch? A pull request that merged into another branch is `open` until
-its merge commit is there. The words are `schemas/src/fixes.ts`'s.
+its merge commit is there, which is never when that branch is squashed or rebased. So `answers` tells the two apart (ELSEWHERE) for a
+job that waits. The words of the route are `schemas/src/fixes.ts`'s, which have none for it.
 
 NOTHING IS ASKED UNLESS A PAGE ASKS, the finisher checks a problem or lesson PR (`finish.py`), a queued job waits for one
 (`pull_waits.py`), or a session asks to resolve what it says has landed (`finding_routes.py`). There is no timer here. What was answered is kept in memory: `landed` for good, anything
@@ -76,6 +77,8 @@ class Change(NamedTuple):
 
 
 LANDED, OPEN, CLOSED = Answer("landed"), Answer("open"), Answer("closed")
+#: Merged into another branch, and not on the default one. `answers` alone says it.
+ELSEWHERE = Answer("elsewhere")
 
 
 def unknown(reason: str) -> Answer:
@@ -159,6 +162,7 @@ class LandedFixes:
         about = [_placed(named[ref], slugs.get(repository)) for ref, repository in asked]
         said = self._answer(dict.fromkeys(each for each in about if isinstance(each, Change)), end)
         answers = [each if isinstance(each, Answer) else said.get(each, unknown("later")) for each in about]
+        answers = [OPEN if answer == ELSEWHERE else answer for answer in answers]
         return {
             "fixes": [
                 {"ref": ref, "state": answer.state, "reason": answer.reason}
@@ -292,7 +296,8 @@ class _Asking:
             return CLOSED
         if pull is None or state != "MERGED" or pull["commit"] is None:
             return unknown("failed")
-        return self._on_default_branch(change.repository, pull["commit"])
+        on_default = self._on_default_branch(change.repository, pull["commit"])
+        return ELSEWHERE if on_default == OPEN else on_default
 
     def _on_default_branch(self, repository: str | None, commit: str) -> Answer:
         path = f"repos/{repository}/compare/HEAD...{commit}?per_page=1"

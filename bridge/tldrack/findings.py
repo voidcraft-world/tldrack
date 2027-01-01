@@ -943,6 +943,10 @@ class FindingProblems:
         decisions = [move.decision for move in self.moves(finding_id) if move.decision is not None]
         return "resolve" in decisions and "reopen" in decisions[decisions.index("resolve") :]
 
+    def state(self, finding_id: str) -> str:
+        """The state that the problem of a known finding is in: `open` while any of it is."""
+        return self._stands(finding_id).state
+
     def standing(self, finding_id: str) -> str:
         """Where the problem of a known finding stands."""
         return self._stands(finding_id).standing
@@ -967,16 +971,23 @@ class FindingProblems:
 
     def pulls(self, finding_id: str) -> tuple[str, ...]:
         """The pull requests that the problem of a known finding was ONLY ever seen in. None when any report of it came from
-        somewhere else: then it may be on the default branch already. Only an audit's report names one (`FindingProducer`)."""
+        somewhere else: then it may be on the default branch already. Only an audit's report names one (`FindingProducer`).
+
+        Of a problem that was resolved only what was reported since counts: what was seen before that was fixed, and says nothing of
+        where it came back. The history is asked, because REOPEN clears the state. With no report since, the fix was none, and every
+        report counts."""
         ids = compact_json(self.ids(finding_id))
-        rows = self._conn.execute(
-            "SELECT json_extract(made, '$.pull') AS pull FROM findings WHERE id IN (SELECT value FROM json_each(?))"
-            " UNION SELECT json_extract(e.entry, '$.pull') FROM finding_entries e JOIN findings f ON f.seq = e.finding"
+        reports = self._conn.execute(
+            "SELECT created_at AS at, json_extract(made, '$.pull') AS pull FROM findings WHERE id IN (SELECT value FROM json_each(?))"
+            " UNION ALL SELECT e.at, json_extract(e.entry, '$.pull') FROM finding_entries e JOIN findings f ON f.seq = e.finding"
             " WHERE f.id IN (SELECT value FROM json_each(?)) AND e.rev > 1 AND e.producer_kind IS NOT NULL"
             " AND substr(e.digest, 1, ?) <> ?",
             (ids, ids, len(_CLAIM), _CLAIM),
-        )
-        found = [row["pull"] for row in rows]
+        ).fetchall()
+        if all(report["pull"] is None for report in reports):
+            return ()
+        resolved = max((move.at for move in self.moves(finding_id) if move.decision == "resolve"), default=float("-inf"))
+        found = {report["pull"] for report in reports if report["at"] > resolved} or {report["pull"] for report in reports}
         return () if None in found else tuple(sorted(found))
 
     def seen(self, finding_id: str) -> list[float]:

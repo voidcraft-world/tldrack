@@ -11,9 +11,16 @@ WHAT EACH ANSWER MEANS for a job whose problem was seen in these pull requests (
 2. One is open: `pull_open`.
 3. GitHub did not answer this time about one: the job waits, and says what it said before. An unknown is never told as open or
    closed.
-4. Every one was closed and never merged: `pull_closed`. The job waits still, because a closed one can be opened again, and only the
+4. One was merged into another branch: `pull_elsewhere`. When that branch is squashed or rebased, GitHub never says that it landed.
+5. Every one was closed and never merged: `pull_closed`. The job waits still, because a closed one can be opened again, and only the
    operator can say that the problem is no bug.
-5. The rest can never be asked about (no `gh`, no login, not for this login): the job starts, and its brief names the pull request.
+6. The rest could never be asked about (no `gh`, no login, not for this login): the job starts, and its brief names the pull request.
+
+WHAT WAS ONCE ANSWERED STANDS until GitHub answers otherwise. A login that ran out, another account or a `gh` that is being upgraded
+says nothing new of a pull request that was open, and a start cannot be taken back. So an unknown is only looked at where no answer
+ever came, and it never lets a job go that is held for its pull request by now: a bridge before this one had the answer.
+
+START NOW is the operator's way out of every wait here. The store leaves such a job out (`FixStore.outlook`).
 
 `gh` IS SLOW, and one answer can take two calls. So it is asked here, on a thread of its own, and the engine only reads what was
 answered: no start waits for it. An answer that changed wakes the engine. Every link that is due goes into one read, which has the
@@ -31,11 +38,10 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from tldrack.fixes.landed import CLOSED, LANDED, OPEN, Answer, next_pause
+from tldrack.fixes.landed import CLOSED, ELSEWHERE, LANDED, OPEN, Answer, next_pause
+from tldrack.fixes.wire import FIX_PULL_HOLDS
 from tldrack.session_engine import SessionEngine
 
-#: The holds that say where a pull request stands.
-PULL_HOLDS = ("pull_open", "pull_closed")
 #: The reasons of an unknown that another try can change. Every other one is of the link, the machine or the login.
 _TRY_AGAIN = ("too_slow", "later", "failed")
 
@@ -51,9 +57,11 @@ class Wait(NamedTuple):
 
 @dataclass
 class _Pull:
-    """What was last answered of a pull request, since when it is the same, and when it is asked about again."""
+    """What was last answered of a pull request, since when it is the same, and when it is asked about again. `known`: the last answer
+    that says where it stands."""
 
     answer: Answer | None = None
+    known: Answer | None = None
     since: float = 0.0
     again_at: float = float("-inf")
 
@@ -88,14 +96,20 @@ class PullWaits(SessionEngine):
     def waits(self, links: Collection[str], before: str | None) -> Wait:
         """Whether a job whose problem was only seen in these waits for them. `before`: why it is held by now."""
         with self._lock:
-            answers = [self._pulls.get(link, _Pull()).answer for link in links]
+            pulls = [self._pulls.get(link, _Pull()) for link in links]
+        answers = [pull.known or pull.answer for pull in pulls]
         if LANDED in answers:
             return Wait(False)
         if OPEN in answers:
             return Wait(True, "pull_open")
+        was = before if before in FIX_PULL_HOLDS else None
         if any(answer is None or answer.reason in _TRY_AGAIN for answer in answers):
-            return Wait(True, before if before in PULL_HOLDS else None)
-        return Wait(True, "pull_closed") if all(answer == CLOSED for answer in answers) else Wait(False)
+            return Wait(True, was)
+        if ELSEWHERE in answers:
+            return Wait(True, "pull_elsewhere")
+        if all(answer == CLOSED for answer in answers):
+            return Wait(True, "pull_closed")
+        return Wait(was is not None, was)
 
     # ── This thread's ──
 
@@ -121,5 +135,7 @@ class PullWaits(SessionEngine):
                     continue
                 if pull.answer != answer:
                     pull.answer, pull.since, moved = answer, now, True
+                if answer.state != "unknown":
+                    pull.known = answer
                 pull.again_at = float("inf") if answer == LANDED else now + next_pause(now - pull.since)
         return moved

@@ -18,10 +18,10 @@ from test_shared_memory import Clock
 
 from tldrack import session_engine
 from tldrack.features import SHARED_MEMORY
-from tldrack.findings import FindingDecision, FindingObserver, FindingProducer, FindingStore
+from tldrack.findings import FindingDecision, FindingLink, FindingObserver, FindingProducer, FindingStore, read_request
 from tldrack.fixes import worktrees as fix_worktrees
 from tldrack.fixes.engine import FIRST_LINE, RETRY_SECONDS, FixEngine, Rack, wire_job
-from tldrack.fixes.landed import CLOSED, LANDED, LAST_PAUSE, OPEN, Answer, unknown
+from tldrack.fixes.landed import CLOSED, ELSEWHERE, LANDED, LAST_PAUSE, OPEN, Answer, unknown
 from tldrack.fixes.store import Asked, FixStore, StoredJob
 from tldrack.fixes.worktrees import Start, Worktrees, session_name
 from tldrack.lead.subscription import SubscriptionGate
@@ -532,6 +532,11 @@ SPENT, GONE = unknown("failed"), unknown("not_readable")
         (OPEN, CLOSED, "pull_open"),
         (OPEN, GONE, "pull_open"),
         (CLOSED, CLOSED, "pull_closed"),
+        (ELSEWHERE, LANDED, "starts"),
+        (ELSEWHERE, OPEN, "pull_open"),
+        (CLOSED, ELSEWHERE, "pull_elsewhere"),
+        (ELSEWHERE, GONE, "pull_elsewhere"),
+        (ELSEWHERE, SPENT, None),
         (CLOSED, SPENT, None),
         (GONE, SPENT, None),
         (CLOSED, GONE, "starts"),
@@ -571,6 +576,101 @@ def test_an_answer_that_did_not_come_is_told_as_what_was_said_before(world, reas
     world.bridge()
     looks(world)
     assert held(world, job) == ("queued", "pull_open") and world.starts == []
+
+
+@pytest.mark.parametrize("reason", ["no_gh", "signed_out", "not_readable"])
+@pytest.mark.parametrize("known, said", [(OPEN, "pull_open"), (CLOSED, "pull_closed"), (ELSEWHERE, "pull_elsewhere")])
+def test_github_that_cannot_be_asked_any_more_lets_no_job_go_that_it_held(world, reason, known, said):
+    world.github = {ITS_PULL: known}
+    _found, job = fix_of(world, reviewer())
+    looks(world)
+    world.github[ITS_PULL] = unknown(reason)
+    looks(world, LAST_PAUSE)
+    _again, later = fix_of(world, reviewer(), press="press-000010")
+    looks(world, LAST_PAUSE)
+    assert held(world, job) == held(world, later) == ("queued", said)  # also one that was pressed since
+    world.bridge()
+    looks(world)
+    looks(world, LAST_PAUSE)
+    assert held(world, job) == held(world, later) == ("queued", said) and world.starts == []
+    world.github[ITS_PULL] = LANDED
+    looks(world, LAST_PAUSE)
+    assert [start.job for start in world.starts] == [job, later]
+
+
+def resolved(world: World, finding: str, rev: int) -> None:
+    store = FindingStore(RackDb(world.path), clock=world.clock)
+    store.transition(FindingDecision("resolve", finding, rev, reason="It was fixed"))
+
+
+@pytest.mark.parametrize("how", ["repeated", "grouped", "reopened"])
+def test_a_problem_that_came_back_in_another_pull_request_waits_for_that_one(world, how):
+    store, other = FindingStore(RackDb(world.path), clock=world.clock), reviewer(OTHER_PULL, "audit-000000000691")
+    found = store.capture(report("sub-label-01"), reviewer()).id
+    store.capture(report("sub-label-02", repeats=found), agent(lineage_of(0xA), "rs-dev-a"))
+    world.clock.now += 60
+    resolved(world, found, 2)
+    world.clock.now += 60
+    if how == "grouped":
+        again = store.capture(report("sub-label-03"), other).id
+        store.link(FindingLink(again, 1, "repeat", found))
+    else:
+        store.capture(report("sub-label-03", repeats=found), other)
+    if how == "reopened":
+        world.clock.now += 60
+        store.transition(FindingDecision("reopen", found, 4, reason="It is back"))
+    rev = store.detail(read_request(f"id={found}")).finding.rev
+    world.github = {ITS_PULL: LANDED, OTHER_PULL: OPEN}
+    (one,) = world.store.start("press-000009", [Asked(found, rev, BOX)], [BOX]).subjects
+    assert one.job is not None
+    looks(world)
+    assert held(world, one.job["id"]) == ("queued", "pull_open") and world.starts == []
+    assert world.looked == [[OTHER_PULL]]
+    world.github[OTHER_PULL] = LANDED
+    looks(world, LAST_PAUSE)
+    assert len(world.starts) == 1
+
+
+def test_a_problem_that_was_reopened_with_no_new_report_is_where_it_was_found(world):
+    store = FindingStore(RackDb(world.path), clock=world.clock)
+    found = store.capture(report("sub-label-01"), reviewer()).id
+    world.clock.now += 60
+    resolved(world, found, 1)
+    store.transition(FindingDecision("reopen", found, 2, reason="The fix was wrong"))
+    world.github = {ITS_PULL: OPEN}
+    world.store.start("press-000009", [Asked(found, 3, BOX)], [BOX])
+    looks(world)
+    assert world.looked == [[ITS_PULL]] and world.starts == []
+    world.github[ITS_PULL] = LANDED
+    looks(world, LAST_PAUSE)
+    assert len(world.starts) == 1
+
+
+@pytest.mark.parametrize("now, said", [(OPEN, "pull_open"), (CLOSED, "pull_closed"), (ELSEWHERE, "pull_elsewhere")])
+def test_a_job_that_is_started_now_waits_for_no_pull_request_also_in_a_later_bridge(world, now, said):
+    world.github, world.profile = {ITS_PULL: now}, None
+    _found, job = fix_of(world, reviewer())
+    looks(world)
+    looks(world, LAST_PAUSE)
+    assert held(world, job) == ("queued", said)
+    assert world.store.start_now(job)["held"] is None
+    looked = len(world.looked)
+    looks(world, LAST_PAUSE)
+    assert held(world, job) == ("queued", "no_account")  # what else holds it still does
+    world.bridge()
+    world.profile = "claude-1"
+    looks(world)
+    assert [start.job for start in world.starts] == [job] and len(world.looked) == looked
+
+
+def test_a_job_that_was_started_now_still_ends_with_its_problem(world):
+    world.github, world.profile = {ITS_PULL: OPEN}, None
+    found, job = fix_of(world, reviewer())
+    world.store.start_now(job)
+    FindingStore(RackDb(world.path)).decide_problem(FindingDecision("dismiss", found, 1, reason="It is on purpose"))
+    world.profile = "claude-1"
+    looks(world)
+    assert held(world, job) == ("stopped", None) and world.starts == [] == world.looked
 
 
 def test_a_new_bridge_asks_again_before_it_starts_anything(world):

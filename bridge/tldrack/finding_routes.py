@@ -55,14 +55,17 @@ class FindingRoutes:
         turn_of: Callable[[str], object],
         summaries: Callable[[], Mapping[str, Mapping[str, Any]]],
         landed: LandedFixes,
+        decided: Callable[[str, str], None] = lambda _finding, _decision: None,
     ) -> None:
         """`role_of` is a session's place in a LEAD run (lead/service.py), `turn_of` the id of the turn it is in, and
-        `summaries` each checklist's progress by lineage (checklists.py). `landed` asks GitHub (fixes/landed.py)."""
+        `summaries` each checklist's progress by lineage (checklists.py). `landed` asks GitHub (fixes/landed.py).
+        `decided` is told of each finding and the decision about it, once that is stored (fixes/service.py)."""
         self.store = store
         self._role_of = role_of
         self._turn_of = turn_of
         self._summaries = summaries
         self.landed = landed
+        self._decided = decided
 
     def submit(self, author: MemoryAuthor, body: object) -> dict[str, Any]:
         """`POST /findings`: a receipt. `author` is the session the caller's pane resolved to."""
@@ -104,9 +107,11 @@ class FindingRoutes:
             finding = self.store.ungroup(action)
         elif action.members is not None:
             finding, *members = self.store.decide_problem(action)
+            self._decided(action.id, action.decision)
             return {"ok": True, "finding": finding.wire(), "members": [member.wire() for member in members]}
         else:
             finding = self.store.transition(action)
+            self._decided(action.id, action.decision)
         return {"ok": True, "finding": finding.wire()}
 
     def read(self, query: str) -> dict[str, Any]:

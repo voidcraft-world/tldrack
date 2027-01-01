@@ -427,6 +427,7 @@ def test_whatever_makes_room_or_work_wakes_the_engine_and_a_read_does_not(fixes)
     fixes.engine.advance()
     sessions = [session_name(job) for job in jobs]
     assert woken(lambda: fixes.act(action="limit", limit=2)) == both
+    assert woken(lambda: fixes.act(action="start_now", job=jobs[0])) == both
     assert woken(lambda: fixes.act(action="stop_queued")) == both
     assert woken(lambda: fixes.verb(sessions[0], verb="ready", pr=PULL)) == both
     assert woken(lambda: fixes.verb(sessions[1], verb="cannot", reason="It is on purpose")) == both
@@ -747,6 +748,52 @@ def test_a_finding_of_an_open_pull_request_waits_for_it_and_its_brief_names_it(b
     brief = fixes.verb(session, verb="brief")[1]["problem"]
     assert [one["pull"] for one in brief["reports"]] == [{"url": ITS_PULL, "revision": HEAD}]
     assert f"> {ITS_PULL} at {HEAD}\n" in fixes.says(session, "brief").stdout
+
+
+@pytest.mark.parametrize("decision", ["defer", "dismiss"])
+@pytest.mark.parametrize("whole", [False, True], ids=["the finding", "the problem"])
+def test_a_decision_on_the_page_ends_the_queued_job_once_it_is_stored(fixes, decision, whole):
+    finding = audited(fixes)
+    (job,) = fixes.pressed(finding)
+    said = decide(decision, finding, 7) | ({"group": True, "members": []} if whole else {})
+    fixes.woken.clear()
+    status, reply = fixes.ask("POST", "/findings/action", said, headers=OPERATOR)
+    assert status == 409, reply
+    assert fixes.store.jobs([job])[job]["state"] == "queued" and fixes.woken == []  # it was refused, and nothing is lost
+    fixes.decided({**said, "if_rev": 1})
+    assert fixes.store.jobs([job])[job]["state"] == "stopped" and fixes.woken == ["engine", "finisher", "pages"]
+    fixes.engine.advance()
+    fixes.engine.pulls.advance()
+    fixes.engine.advance()
+    assert fixes.plugin.made == []
+
+
+def test_fix_on_a_problem_that_was_put_off_still_starts(fixes):
+    finding = fixes.reported()
+    fixes.woken.clear()
+    fixes.decided(decide("defer", finding, 1))
+    assert fixes.woken == ["engine"]
+    (job,) = fixes.pressed(finding)
+    fixes.engine.advance()
+    assert fixes.store.jobs([job])[job]["state"] == "starting" and len(fixes.plugin.made) == 1
+
+
+def test_a_decision_stands_when_the_jobs_cannot_be_read(fixes, monkeypatch):
+    finding = fixes.reported()
+    (job,) = fixes.pressed(finding)
+
+    def breaks(*_asked) -> int:
+        raise sqlite3.OperationalError("quagga")
+
+    monkeypatch.setattr(type(fixes.store), "decided", breaks)
+    logged: list[str] = []
+    fixes.engine.rack = replace(fixes.engine.rack, log=logged.append)
+    fixes.woken.clear()
+    fixes.decided(decide("dismiss", finding, 1))
+    assert logged == ["fixes: the queued jobs of a decided problem could not be stopped (OperationalError)"]
+    assert fixes.woken == ["engine"]  # which stops it
+    fixes.engine.advance()
+    assert fixes.store.jobs([job])[job]["state"] == "stopped"
 
 
 def test_only_the_reports_of_a_pull_request_name_one_in_the_brief(fixes):

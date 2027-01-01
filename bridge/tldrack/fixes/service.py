@@ -6,8 +6,8 @@ store finds the one job that holds it. A request names no job. tmux that cannot 
 job": an agent that is told it has none gives up its work.
 
 A PRESS IS SEEN AT ONCE. The engine sleeps while nothing is open, so whatever makes room or work wakes it: a start, a stop, the
-limit, and a job that its session settled. The open pages are told to look, and nothing more. What finishes a job by itself is
-woken with it (`finish.py`). Only the operator can ask for a merge.
+limit, a decision about a finding, and a job that its session settled. The open pages are told to look, and nothing more. What
+finishes a job by itself is woken with it (`finish.py`). Only the operator can ask for a merge.
 
 THE BRIEF IS READ, NEVER STORED. It holds the reports of the problem as it stands when it is asked for. The head's own comes
 first, because it is what the operator pressed FIX on, then the newest. The oldest are left out past the bounds, and counted. A
@@ -77,6 +77,19 @@ class FixService:
 
         return _answer(count)
 
+    def decided(self, finding: str, decision: str) -> None:
+        """A decision about a finding is stored (`finding_routes.py`), and what was queued for its problem goes with it. Whatever comes of
+        this, the decision stands, so nothing here refuses it."""
+        stopped = 0
+        try:
+            stopped = self.engine.store.decided(finding, decision)
+        except sqlite3.Error as err:
+            self.engine.rack.log(f"fixes: the queued jobs of a decided problem could not be stopped ({type(err).__name__})")
+        if stopped:
+            self._moved()
+        else:
+            self.engine.wake()
+
     # ── A job's session ──
 
     def said(self, body: object, session: str | None) -> Answer:
@@ -101,6 +114,9 @@ class FixService:
             said = {"subjects": subjects, "replayed": pressed.replayed}
         elif action["action"] == "stop":
             job = store.stop(action["job"])
+            said = {"job": self._jobs([job])[job["id"]]}
+        elif action["action"] == "start_now":
+            job = store.start_now(action["job"])
             said = {"job": self._jobs([job])[job["id"]]}
         elif action["action"] == "stop_queued":
             said = {"stopped": store.stop_queued()}

@@ -25,8 +25,9 @@ served, or a start that failed, holds its own job alone, and the ones behind it 
 A PROBLEM THAT IS ONLY IN A PULL REQUEST waits until that lands (`pull_waits.py`, see the note there). That is asked first, and of
 every queued job, also while the most are at work: it is not their turn that these wait for. It holds its own job alone.
 
-A PROBLEM THAT WAS DECIDED WHILE ITS JOB WAITED ends the job: it is stopped, as the operator's STOP does, and gets no session. Each
-pass looks, and the claim looks again in its own transaction.
+A PROBLEM THAT WAS DECIDED WHILE ITS JOB WAITED ends the job: it is stopped, as the operator's STOP does, and gets no session. A
+decision on the page does that at once, LATER too (`FixStore.decided`). One that was made anywhere else is found here: each pass looks,
+and the claim looks again in its own transaction.
 
 THE FIRST LINE is FIRST_LINE, the same for every job: what the job is about is never typed, and its agent asks for it. It is typed
 as a LEAD's worker gets its brief (`pane_typist.py`), pinned to the job's lineage, and queued BEFORE the session is asked for. So

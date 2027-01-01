@@ -326,13 +326,15 @@ def test_what_waits_for_pull_requests_asks_about_all_of_them_in_one_read(asker):
         links[0]: landed.LANDED,
         links[1]: landed.OPEN,
         links[2]: landed.CLOSED,
-        links[3]: landed.OPEN,
+        links[3]: landed.ELSEWHERE,  # the page is told `open`
         links[4]: landed.unknown("not_readable"),
         f"{links[0]}/files": landed.LANDED,
         "https://example.org/pull/1": landed.unknown("not_github"),
     }
     asked = len(asker.hub.calls)
     assert asker.fixes.answers(links) == {link: said[link] for link in links} and len(asker.hub.calls) == asked
+    assert asker.read(links[3]) == [("open", None)] and asker.fixes.state(links[3]) == "open"
+    assert len(asker.hub.calls) == asked
     assert asker.fixes.answers([]) == {} and asker.git_calls == []
 
 
