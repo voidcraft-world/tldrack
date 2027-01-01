@@ -300,6 +300,11 @@ FORGED = "holds a tag that marks a line of the rack, or what reads as one: name 
 _STATUS_SIGN = re.compile(r"^[✳\u2800-\u28ff]\s+")
 #: An opening or a closing tag of the rack or of a peer, which in a message would read as a second marker.
 _MARKER = re.compile(r"<\s*/?\s*(?:" + "|".join(re.escape(tag[1:]) for tag in PEER_TAGS) + r")\b", re.IGNORECASE)
+#: What stands in folded text for a character that is not drawn (`_as_read`). It may be anywhere in a marker, and it ends a word.
+_UNSEEN = "\0"
+_MARKER_AS_READ = re.compile(
+    rf"<[\s{_UNSEEN}]*/?[\s{_UNSEEN}]*(?:" + "|".join(f"{_UNSEEN}*".join(map(re.escape, tag[1:])) for tag in PEER_TAGS) + r")\b"
+)
 #: What looks like a character of a marker and is none to Unicode's own folding: angle brackets, hyphens, a slash, and the Cyrillic
 #: and Greek twins of the letters. Escapes, because on the page each would look like the other.
 _TWINS = {
@@ -310,11 +315,13 @@ _TWINS = {
     "c": "\u0441\u03f2",
     "d": "\u0501",
     "e": "\u0435\u03b5",
+    "f": "\u0192\u03dd",
     "g": "\u0261\u0581",
     "i": "\u0456\u03b9\u0131",
     "k": "\u043a\u03ba",
     "l": "\u04cf\u01c0",
-    "m": "\u043c",
+    "m": "\u043c\u03bc",
+    "n": "\u03bd\u0578",
     "o": "\u043e\u03bf",
     "p": "\u0440\u03c1",
     "r": "\u0433",
@@ -329,19 +336,18 @@ _BLANKS = frozenset("\u115f\u1160\u3164\uffa0\u2800")
 
 
 def _as_read(text: str) -> str:
-    """`text` as its reader sees it, for a look at its markers alone: nothing invisible in it, no accents, and each character that
-    stands for a plain one, or looks like it, as that one."""
+    """`text` as its reader sees it, for a look at its markers alone: what is not drawn, and each accent, is `_UNSEEN`, and each
+    character that stands for a plain one, or looks like it, is that one."""
     folded = "".join(
-        char
+        _UNSEEN if char in _BLANKS or (not char.isspace() and unicodedata.category(char)[0] in "CM") else char
         for char in unicodedata.normalize("NFKD", text)
-        if char.isspace() or (char not in _BLANKS and unicodedata.category(char)[0] not in "CM")
     )
     return folded.casefold().translate(_TWIN_OF)
 
 
 def _forges(text: str) -> bool:
     """Does this hold a rack marker, as it is or as it is read (§ NO MESSAGE CARRIES A MARKER)?"""
-    return _MARKER.search(text) is not None or _MARKER.search(_as_read(text)) is not None
+    return _MARKER.search(text) is not None or _MARKER_AS_READ.search(_as_read(text)) is not None
 
 
 class TellInvalid(WireInvalid):
