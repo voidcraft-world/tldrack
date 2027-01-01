@@ -49,7 +49,7 @@ describe('+ NEW makes a session', () => {
     let frame: Frame;
 
     async function press_new(): Promise<void> {
-        const chip = page.locator('.rack__chip', { hasText: 'SHELL' });
+        const chip = page.getByRole('button', { name: /^Launch SHELL$/i });
         // The chips stay out after a launch, and the directory button would put them away.
         if (!(await chip.isVisible())) await page.getByRole('button', { name: /^New session in / }).click({ timeout: UI_TIMEOUT_MS });
         await chip.click({ timeout: UI_TIMEOUT_MS });

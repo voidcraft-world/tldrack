@@ -165,8 +165,8 @@ describe('the projection a rack relays', () => {
         assert.ok(message?.type === 'office:rack');
         assert.deepEqual(message.rack.board, {
             accounts: [
-                { label: 'ONE', five_hour: null, week: 41, out: null },
-                { label: 'TWO', five_hour: null, week: null, out: 'signed out' },
+                { label: 'P1', five_hour: null, week: 41, out: null },
+                { label: 'P2', five_hour: null, week: null, out: 'signed out' },
             ],
             machines: [],
         });

@@ -84,7 +84,7 @@ describe('the page loads', () => {
         assert.ok(await create.isEnabled(), 'the create button is disabled');
         // Opening the LAUNCH row starts nothing: a session starts only when a chip is pressed.
         await create.click();
-        const shell = page.locator('.rack__chip', { hasText: 'SHELL' });
+        const shell = page.getByRole('button', { name: /^Launch SHELL$/i });
         await shell.waitFor({ state: 'visible', timeout: UI_TIMEOUT_MS });
         assert.ok(await shell.isEnabled(), 'the SHELL chip is not launchable');
         assert.deepEqual((await snapshot()).sessions, [], 'opening the LAUNCH row started a session');

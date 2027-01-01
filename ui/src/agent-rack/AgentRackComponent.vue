@@ -118,6 +118,9 @@ const payload = shallowRef<RackPayload | null>(null);
 import {
     mdiCheck,
     mdiClose,
+    mdiAccountCogOutline,
+    mdiConsole,
+    mdiHistory,
     mdiCog,
     mdiTuneVariant,
     mdiCrown,
@@ -168,6 +171,7 @@ import SectionBand from './SectionBand.vue';
 import { RACK_SWITCHES } from './use-feature-switch.ts';
 import { MAP_BLOCKED, open_project_map, session_run } from './map-open.ts';
 import RackRowScope from './RackRowScope.vue';
+import { profile_codes } from '../engine/terminal/profile-codes.ts';
 import { held, held_by_key, hold_rows } from './held.ts';
 import { use_rack_layout } from './use-rack-layout.ts';
 const QuickTerminal = defineAsyncComponent(() => import('./QuickTerminal.vue'));
@@ -921,6 +925,7 @@ interface LaunchChip {
 const NEW_CHIP_KEY = '+new';
 
 const profiles = computed<ProfileInfo[]>(() => payload.value?.profiles ?? []);
+const codes = held(() => profile_codes(profiles.value));
 
 /** Where AUTO would launch right now, or null on a bridge that cannot pick
  *  (no AUTO chip then — structural gating, like `profiles`). The bridge owns
@@ -1057,7 +1062,14 @@ function used_pct(profile: ProfileInfo, window: 'five_hour' | 'seven_day'): numb
 const five_hour = (profile: ProfileInfo): number | null => used_pct(profile, 'five_hour');
 const weekly = (profile: ProfileInfo): number | null => used_pct(profile, 'seven_day');
 const active_profile = computed(() => payload.value?.sessions.find((s) => s.session === payload.value?.focused)?.profile);
-const weekly_profiles = computed(() => available_profiles.value.filter((profile) => profile.cli_found && profile.kind !== 'shell'));
+function shows_usage(profile: ProfileInfo): boolean {
+    return profile.cli_found && profile.kind !== 'shell';
+}
+const weekly_profiles = computed(() => available_profiles.value.filter(shows_usage));
+const launching = computed(() => launch_open.value && !props.usage_target);
+const visible_chips = computed(() =>
+    launching.value ? launch_chips.value : launch_chips.value.filter((chip) => chip.profile && shows_usage(chip.profile))
+);
 const usage_dialog = ref<HTMLDialogElement | null>(null);
 const usage_detail = ref<string | null>(null);
 const usage_profile = computed(() => weekly_profiles.value.find((p) => p.id === usage_detail.value));
@@ -1109,6 +1121,13 @@ function chip_what(chip: LaunchChip): string {
     return chip.label ? `a new ${chip.label} session` : 'a new tmux session';
 }
 
+function chip_label(chip: LaunchChip): string {
+    if (chip.kind === 'auto') return `Auto → ${auto_pick.value?.label ?? '—'}`;
+    if (!chip.profile) return 'New session';
+    const code = codes.value.get(chip.profile.id);
+    return code ? `Launch ${code} ${chip.profile.label}` : `Launch ${chip.profile.label}`;
+}
+
 function chip_title(chip: LaunchChip): string {
     if (launch_directory.value && !payload.value?.launch_cwd) return 'Reload the parent app to launch in a selected directory';
     const profile = chip.profile;
@@ -1122,7 +1141,7 @@ function chip_title(chip: LaunchChip): string {
             ? `Start ${chip_what(chip)} — then ${places.slice(0, -1).join(', ')} or ${places[places.length - 1]}`
             : `Start ${chip_what(chip)} and focus it`,
     ];
-    if (chip.kind === 'auto' && auto_pick.value) parts.push(`now ${auto_pick.value.reason}`);
+    if (chip.kind === 'auto' && auto_pick.value) parts.push(`now ${auto_pick.value.label} · ${auto_pick.value.reason}`);
     if (!profile) return parts.join(' · ');
     if (profile.subscription) parts.push(`${profile.kind} ${profile.subscription}`);
     if (profile.capacity && profile.capacity !== 1) parts.push(`AUTO weight ×${profile.capacity}`);
@@ -1154,16 +1173,16 @@ function lead_title(chip: LaunchChip): string {
     return `Start a coordinator on ${who}. It assigns plan steps to workers in separate worktrees and queues questions for you.`;
 }
 
-/** id → label, for the row chips. */
-const profile_labels = held<Map<string, string>>(() => new Map(profiles.value.map((p) => [p.id, p.label])));
+const profile_badges = held(
+    () =>
+        new Map(
+            profiles.value.map(({ id, kind, label }) => [id, { label, code: kind === 'shell' ? '>_' : (codes.value.get(id) ?? label) }])
+        )
+);
 /** What a row reads of the accounts, without their usage, which moves on its own. */
 const row_profiles = held(() => profiles.value.map(({ id, kind, model_label }) => ({ id, kind, model_label })));
 
-/** The PROFILE column: drawn wherever there is a choice of account (the same
- *  test as the LAUNCH label), on every session row, default included. The rule
- *  since 2026-10-28: not only where a row DIFFERS from the default, because a
- *  blank there reads the same as "account unknown", and a column is read top to
- *  bottom, where A is the answer and not wallpaper. */
+/** Show the default account too, so only an unattributed session has a dash. */
 const show_profile_column = computed<boolean>(() => profiles.value.length >= 2);
 
 /** The trailing cell (MODEL, then PROFILE) exists when either has something to print. */
@@ -1178,14 +1197,8 @@ function row_model(row: RackRow): string | null {
     return row.model === own ? null : row.model;
 }
 
-/** The column's width in characters: the longest label the bridge lists, so a
- *  row's label sits at one x whatever the rack happens to be running. */
-const profile_column_chars = computed<number>(() => Math.max(1, ...profiles.value.map((p) => p.label.length)));
-
-/** A row's account, or null when the bridge attributes it to none — a session
- *  started outside the rack, or a profile id this bridge no longer lists. */
-function row_profile_label(row: RackRow): string | null {
-    return (row.profile && profile_labels.value.get(row.profile)) || null;
+function row_badge(row: RackRow) {
+    return row.profile ? profile_badges.value.get(row.profile) : undefined;
 }
 
 // ── kill arming ─────────────────────────────────────────────────────────
@@ -2249,26 +2262,28 @@ onUnmounted(() => {
                         >{{ session_count }} {{ session_count === 1 ? 'session' : 'sessions' }}</span
                     ></span
                 >
-                <button
-                    type="button"
-                    class="fui-btn rack__icon rack__settings-button"
-                    :aria-label="settings_label"
-                    :title="settings_label"
-                    @click="open_settings()"
-                >
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCog" /></svg>Settings
-                    <span
-                        v-if="update_note"
-                        :class="['rack__update-dot', 'rack__update-dot--' + update_note.level]"
-                        aria-hidden="true"
-                    ></span>
-                </button>
                 <VotesSwitch
                     v-if="payload?.votes"
                     :votes="payload.votes"
                     :disabled="frozen"
                     @press="(value) => send('votes', undefined, value)"
                 />
+                <button
+                    v-if="closed_view"
+                    type="button"
+                    :class="['fui-btn', 'rack__icon', { 'rack__restore-btn': (closed_view.restorable?.count ?? 0) > 0 }]"
+                    :aria-pressed="closed_view.open"
+                    :aria-expanded="closed_view.open"
+                    :disabled="frozen"
+                    :title="closed_button_title || closed_button_label"
+                    :aria-label="closed_button_label"
+                    @click="send('closed')"
+                >
+                    <template v-if="closed_view.restorable?.count">{{ closed_button_label }}</template>
+                    <template v-else
+                        ><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiHistory" /></svg>{{ closed_view.count }}</template
+                    >
+                </button>
                 <button
                     type="button"
                     class="fui-btn rack__icon"
@@ -2282,16 +2297,18 @@ onUnmounted(() => {
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiTuneVariant" /></svg>
                 </button>
                 <button
-                    v-if="closed_view"
                     type="button"
-                    :class="['fui-btn', { 'rack__restore-btn': (closed_view.restorable?.count ?? 0) > 0 }]"
-                    :aria-pressed="closed_view.open"
-                    :aria-expanded="closed_view.open"
-                    :disabled="frozen"
-                    :title="closed_button_title"
-                    @click="send('closed')"
+                    class="fui-btn rack__icon rack__settings-button"
+                    :aria-label="settings_label"
+                    :title="settings_label"
+                    @click="open_settings()"
                 >
-                    {{ closed_button_label }}
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCog" /></svg>
+                    <span
+                        v-if="update_note"
+                        :class="['rack__update-dot', 'rack__update-dot--' + update_note.level]"
+                        aria-hidden="true"
+                    ></span>
                 </button>
             </header>
 
@@ -2312,71 +2329,8 @@ onUnmounted(() => {
                 />
             </Teleport>
 
-            <section
-                v-if="payload?.reachable && (summary_counts || weekly_profiles.length)"
-                class="rack__attention"
-                aria-label="Rack summary"
-            >
-                <p v-if="summary_counts" class="rack__summary-copy">{{ summary_counts }}</p>
-                <Teleport :to="usage_target || 'body'" :disabled="!usage_target">
-                    <aside
-                        v-if="weekly_profiles.length"
-                        class="rack__weekly"
-                        :class="{ 'rack__weekly--inline': usage_target }"
-                        aria-label="Weekly allowance used by active profiles"
-                    >
-                        <div class="rack__weekly-label">
-                            Weekly used
-                            <button v-if="!usage_target" class="fui-btn" type="button" @click="manage_profiles">Profiles</button>
-                        </div>
-                        <div class="rack__weekly-profiles">
-                            <button
-                                type="button"
-                                @click="usage_detail = profile.id"
-                                v-for="profile in weekly_profiles"
-                                :key="profile.id"
-                                :class="[
-                                    'rack__weekly-profile',
-                                    {
-                                        'rack__weekly-profile--current': profile.id === active_profile,
-                                        'rack__weekly-profile--warn': (weekly(profile) ?? 0) >= USAGE_WARN_PCT,
-                                        'rack__weekly-profile--out': is_out(profile),
-                                    },
-                                ]"
-                                :title="weekly_title(profile)"
-                                :aria-label="weekly_title(profile)"
-                            >
-                                <span>{{ profile.label }}</span><b>{{
-                                    is_out(profile) ? 'OUT' : weekly(profile) === null ? '—' : `${Math.round(weekly(profile)!)}%`
-                                }}</b>
-                                <i v-if="weekly(profile) !== null && !is_out(profile)" :style="{ width: weekly(profile) + '%' }"></i>
-                            </button>
-                        </div>
-                    </aside>
-                    <dialog
-                        v-if="usage_profile"
-                        ref="usage_dialog"
-                        class="usage-dialog"
-                        aria-label="Profile usage"
-                        @close="usage_detail = null"
-                    >
-                        <button type="button" aria-label="Close profile usage" @click="usage_dialog?.close()">✕</button>
-                        <strong>{{ usage_profile.label }}</strong>
-                        <p>{{ weekly_title(usage_profile) }}</p>
-                        <p v-if="!is_out(usage_profile)">
-                            {{
-                                five_hour(usage_profile) !== null
-                                    ? '5h · ' +
-                                      Math.round(five_hour(usage_profile)!) +
-                                      '% used' +
-                                      resets_label(usage_profile.usage?.five_hour?.resets_at)
-                                    : usage_profile.five_hour_limit === false
-                                      ? 'No 5h cap'
-                                      : '5h usage unavailable'
-                            }}
-                        </p>
-                    </dialog></Teleport
-                >
+            <section v-if="payload?.reachable && summary_counts" class="rack__attention" aria-label="Rack summary">
+                <p class="rack__summary-copy">{{ summary_counts }}</p>
             </section>
 
             <section
@@ -2435,7 +2389,8 @@ onUnmounted(() => {
                         <p>Pause to hide a profile from Launch and exclude it from Auto. Existing sessions stay available.</p>
                         <div v-for="profile in profiles" :key="profile.id" class="rack__profile-setting">
                             <span
-                                >{{ profile.label }} <small>{{ profile_paused(profile) ? 'Paused' : profile.kind }}</small></span
+                                ><b v-if="codes.has(profile.id)">{{ codes.get(profile.id) }} · </b>{{ profile.label }}
+                                <small>{{ profile_paused(profile) ? 'Paused' : profile.kind }}</small></span
                             >
                             <button
                                 type="button"
@@ -2577,12 +2532,8 @@ onUnmounted(() => {
              The buttons share the row and wrap when the names outgrow it. ✎ opens Directories. A bridge that names no directories
              keeps the one `+ New session` toggle.
              A chip forks into HERE / 🏝 under it — the why, and the fallbacks, are owned
-             by the `launch` block in the script. Mono, no hue: hue means STATE on this
-             page, and a profile is identity, not state. Each Claude chip reads
-             its account's WEEKLY % (number) and 5-hour window (bar); a capped
-             account is struck through. AUTO, first where the bridge can pick,
-             reads where it would land (`→ A`); while its fork is open that
-             chip is outlined dashed. -->
+             by the `launch` block in the script. The allowance button stays available
+             when the launch choices are closed, including in the focus toolbar. -->
             <section class="rack__create" aria-label="New session">
                 <div v-if="directory_state" class="rack__projects" role="group" aria-label="New session in a directory">
                     <button
@@ -2597,7 +2548,7 @@ onUnmounted(() => {
                         :disabled="frozen"
                         @click="pick_directory(directory.path, $event)"
                     >
-                        <span aria-hidden="true">{{ directory.path === directory_state.default_path ? '★' : '+' }}</span>
+                        <span v-if="directory.path === directory_state.default_path" class="rack__default" aria-hidden="true">★</span>
                         <DirectoryIcon :src="directory.icon" :label="directory.label" :size="26">
                             <span class="rack__project-name">{{ directory.label }}</span>
                         </DirectoryIcon>
@@ -2610,7 +2561,7 @@ onUnmounted(() => {
                         title="Manage launch directories"
                         @click="toggle_launch_setup"
                     >
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPencilOutline" /></svg>Manage
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPencilOutline" /></svg>
                     </button>
                 </div>
                 <button
@@ -2624,127 +2575,164 @@ onUnmounted(() => {
                 >
                     <span>+ New session</span><span aria-hidden="true">{{ launch_open ? '▾' : '▸' }}</span>
                 </button>
-                <div v-show="launch_open" id="rack-launch-options" class="rack__launch-options">
-                    <p v-if="directory_state && !payload?.launch_cwd" class="rack__project-note">
-                        Reload the parent app to launch in a selected directory.
-                    </p>
-                    <p v-if="profiles.length && !available_profiles.length" class="rack__project-note">
-                        All profiles are paused. <button type="button" class="fui-btn" @click="manage_profiles">Manage profiles</button>
-                    </p>
-                    <div class="rack__launch" role="group" aria-label="Launch an agent">
-                        <span
-                            v-for="chip in launch_chips"
-                            :key="chip.key"
-                            :class="['rack__launch-slot', { 'rack__launch-slot--open': fork_key === chip.key }]"
-                            @keydown.esc="on_fork_esc"
+                <Teleport :to="usage_target || 'body'" :disabled="!usage_target">
+                    <div
+                        v-show="launching || (payload?.reachable && weekly_profiles.length)"
+                        id="rack-launch-options"
+                        :class="['rack__launch-options', { 'rack__weekly--inline': usage_target }]"
+                    >
+                        <p v-if="launching && directory_state && !payload?.launch_cwd" class="rack__project-note">
+                            Reload the parent app to launch in a selected directory.
+                        </p>
+                        <p v-if="profiles.length && !available_profiles.length" class="rack__project-note">
+                            All profiles are paused. <button type="button" class="fui-btn" @click="manage_profiles">Manage profiles</button>
+                        </p>
+                        <div
+                            class="rack__launch"
+                            role="group"
+                            :aria-label="launching ? 'Launch an agent' : 'Weekly allowance used by active profiles'"
                         >
-                            <button
-                                type="button"
+                            <span
+                                v-for="chip in visible_chips"
+                                :key="chip.key"
                                 :class="[
-                                    'fui-tag',
-                                    'rack__chip',
+                                    'rack__launch-slot',
                                     {
-                                        'rack__chip--new': chip.kind === 'new',
-                                        'rack__chip--on': chip_on(chip),
-                                        'rack__chip--spent': chip.profile !== null && is_spent(chip.profile),
-                                        'rack__chip--auto-target': is_auto_target(chip),
+                                        'rack__launch-slot--open': launching && chip_on(chip),
+                                        'rack__launch-slot--utility': !chip.profile || chip.profile.kind === 'shell',
                                     },
                                 ]"
-                                :disabled="frozen || !chip_launchable(chip)"
-                                :aria-expanded="chip_forks(chip) ? fork_key === chip.key : undefined"
-                                :title="chip_title(chip)"
-                                @click="on_chip(chip, $event)"
+                                @keydown.esc="on_fork_esc"
                             >
-                                <template v-if="chip.profile">
-                                    <span class="rack__chip-head">
-                                        <span class="rack__chip-label"
-                                            >{{ chip.profile.label
-                                            }}<span v-if="chip.profile.hooks_ok === false" class="rack__chip-warn" aria-hidden="true"
-                                                >!</span
-                                            ></span
-                                        >
-                                        <span
-                                            v-if="is_out(chip.profile)"
-                                            class="rack__chip-week rack__chip-week--out"
-                                            :aria-label="`${chip.profile.label} is out: ${standing_reason(chip.profile.standing!)}`"
-                                            >OUT</span
-                                        >
-                                        <span
-                                            v-else-if="weekly(chip.profile) !== null"
-                                            :class="[
-                                                'rack__chip-week',
-                                                { 'rack__chip-week--warn': weekly(chip.profile)! >= USAGE_WARN_PCT },
-                                            ]"
-                                            :aria-label="`${chip.profile.label} weekly usage ${Math.round(weekly(chip.profile)!)}%`"
-                                            >{{ Math.round(weekly(chip.profile)!) }}%</span
-                                        >
-                                    </span>
-                                    <span
-                                        v-if="!is_out(chip.profile) && five_hour(chip.profile) !== null"
-                                        :class="[
-                                            'fui-meter',
-                                            'rack__chip-meter',
-                                            { 'fui-meter--warn': five_hour(chip.profile)! >= USAGE_WARN_PCT },
-                                        ]"
-                                        role="meter"
-                                        :aria-label="`${chip.profile.label} 5-hour usage`"
-                                        :aria-valuenow="Math.round(five_hour(chip.profile)!)"
-                                        aria-valuemin="0"
-                                        aria-valuemax="100"
+                                <span
+                                    :class="[
+                                        'rack__tile',
+                                        {
+                                            'rack__weekly-profile--current': chip.profile && chip.id === active_profile,
+                                            'rack__chip--auto-target': is_auto_target(chip),
+                                            'rack__chip--spent': chip.profile && is_spent(chip.profile),
+                                        },
+                                    ]"
+                                >
+                                    <button
+                                        v-if="launching"
+                                        type="button"
+                                        class="rack__chip"
+                                        :disabled="frozen || !chip_launchable(chip)"
+                                        :aria-expanded="chip_forks(chip) ? fork_key === chip.key : undefined"
+                                        :aria-label="chip_label(chip)"
+                                        :title="chip_title(chip)"
+                                        @click="on_chip(chip, $event)"
                                     >
-                                        <i class="fui-meter__fill" :style="{ width: `${five_hour(chip.profile)}%` }" />
-                                    </span>
-                                </template>
-                                <template v-else-if="chip.kind === 'auto'">
-                                    <span class="rack__chip-head"><span class="rack__chip-label">AUTO</span></span>
-                                    <span
-                                        :class="['rack__chip-target', { 'rack__chip-week--warn': auto_pick?.spent }]"
-                                        :aria-label="auto_pick?.id ? `AUTO would launch ${auto_pick.label}` : 'AUTO has nothing to launch'"
-                                        >→ {{ auto_pick?.label ?? '—' }}</span
+                                        <template v-if="chip.profile">
+                                            <svg v-if="chip.profile.kind === 'shell'" viewBox="0 0 24 24" aria-hidden="true">
+                                                <path :d="mdiConsole" />
+                                            </svg>
+                                            <span v-else class="rack__chip-label">{{
+                                                codes.get(chip.profile.id) ?? chip.profile.label
+                                            }}</span>
+                                            <span v-if="chip.profile.hooks_ok === false" class="rack__chip-warn" aria-hidden="true">!</span>
+                                        </template>
+                                        <template v-else-if="chip.kind === 'auto'">
+                                            Auto
+                                            <span :class="['rack__chip-target', { 'rack__chip-week--warn': auto_pick?.spent }]"
+                                                >→ {{ codes.get(auto_pick?.id ?? '') ?? auto_pick?.label ?? '—' }}</span
+                                            >
+                                        </template>
+                                        <template v-else>+ NEW</template>
+                                    </button>
+                                    <button
+                                        v-if="chip.profile && shows_usage(chip.profile)"
+                                        class="rack__weekly-profile"
+                                        type="button"
+                                        :title="weekly_title(chip.profile)"
+                                        :aria-label="weekly_title(chip.profile)"
+                                        @click="usage_detail = chip.profile.id"
                                     >
-                                </template>
-                                <template v-else>+ NEW</template>
-                            </button>
-                            <!-- The fork: WHERE the agent works. 🏝 is the row's own island
-                     drawing (`IslandGlyph.vue`) — what you press is what the
-                     row then wears. -->
-                            <span v-if="fork_key === chip.key" class="rack__fork">
-                                <button
-                                    type="button"
-                                    class="rack__fork-btn rack__fork-main"
-                                    :disabled="frozen"
-                                    :title="main_title(chip)"
-                                    @click="launch_main(chip)"
-                                >
-                                    {{ launch_directory ? 'HERE' : 'MAIN' }}
-                                </button>
-                                <button
-                                    v-if="worktrees_available"
-                                    type="button"
-                                    class="rack__fork-btn rack__fork-island"
-                                    :disabled="frozen || !island_launch"
-                                    :title="island_title(chip)"
-                                    :aria-label="island_title(chip)"
-                                    @click="launch_island(chip)"
-                                >
-                                    <IslandGlyph />
-                                </button>
-                                <button
-                                    v-if="chip_offers_lead(chip)"
-                                    type="button"
-                                    class="rack__fork-btn"
-                                    :disabled="frozen || !repository_launch"
-                                    :title="lead_title(chip)"
-                                    @click="launch_lead(chip)"
-                                >
-                                    COORDINATOR
-                                </button>
+                                        <span v-if="!launching" class="rack__chip-label">{{
+                                            codes.get(chip.profile.id) ?? chip.profile.label
+                                        }}</span>
+                                        <b v-if="is_out(chip.profile)" class="rack__chip-week--out">OUT</b>
+                                        <b v-else :class="{ 'rack__chip-week--warn': (weekly(chip.profile) ?? 0) >= USAGE_WARN_PCT }">{{
+                                            weekly(chip.profile) === null ? '—' : `${Math.round(weekly(chip.profile)!)}%`
+                                        }}</b>
+                                        <i
+                                            v-if="weekly(chip.profile) !== null && !is_out(chip.profile)"
+                                            :style="{ width: weekly(chip.profile) + '%' }"
+                                        ></i>
+                                    </button>
+                                </span>
+                                <!-- The island button carries the same mark as the session it launches. -->
+                                <span v-if="launching && fork_key === chip.key" class="rack__fork">
+                                    <button
+                                        type="button"
+                                        class="rack__fork-btn rack__fork-main"
+                                        :disabled="frozen"
+                                        :title="main_title(chip)"
+                                        @click="launch_main(chip)"
+                                    >
+                                        {{ launch_directory ? 'HERE' : 'MAIN' }}
+                                    </button>
+                                    <button
+                                        v-if="worktrees_available"
+                                        type="button"
+                                        class="rack__fork-btn rack__fork-island"
+                                        :disabled="frozen || !island_launch"
+                                        :title="island_title(chip)"
+                                        :aria-label="island_title(chip)"
+                                        @click="launch_island(chip)"
+                                    >
+                                        <IslandGlyph />
+                                    </button>
+                                    <button
+                                        v-if="chip_offers_lead(chip)"
+                                        type="button"
+                                        class="rack__fork-btn"
+                                        :disabled="frozen || !repository_launch"
+                                        :title="lead_title(chip)"
+                                        @click="launch_lead(chip)"
+                                    >
+                                        COORDINATOR
+                                    </button>
+                                </span>
                             </span>
-                        </span>
+                            <button
+                                v-if="!usage_target && available_profiles.length"
+                                type="button"
+                                class="rack__icon rack__profile-edit"
+                                aria-label="Manage profiles"
+                                title="Manage profiles"
+                                @click="manage_profiles"
+                            >
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiAccountCogOutline" /></svg>
+                            </button>
+                        </div>
+                        <p v-if="launching && launch_note && fork_key !== null" class="rack__project-note">{{ launch_note }}</p>
                     </div>
-
-                    <p v-if="launch_note && fork_key !== null" class="rack__project-note">{{ launch_note }}</p>
-                </div>
+                    <dialog
+                        v-if="usage_profile"
+                        ref="usage_dialog"
+                        class="usage-dialog"
+                        aria-label="Profile usage"
+                        @close="usage_detail = null"
+                    >
+                        <button type="button" aria-label="Close profile usage" @click="usage_dialog?.close()">✕</button>
+                        <strong>{{ codes.get(usage_profile.id) }} · {{ usage_profile.label }}</strong>
+                        <p>{{ weekly_title(usage_profile) }}</p>
+                        <p v-if="!is_out(usage_profile)">
+                            {{
+                                five_hour(usage_profile) !== null
+                                    ? '5h · ' +
+                                      Math.round(five_hour(usage_profile)!) +
+                                      '% used' +
+                                      resets_label(usage_profile.usage?.five_hour?.resets_at)
+                                    : usage_profile.five_hour_limit === false
+                                      ? 'No 5h cap'
+                                      : '5h usage unavailable'
+                            }}
+                        </p>
+                    </dialog>
+                </Teleport>
             </section>
 
             <!-- A launch that did not go as asked. Expires on its own; the rack
@@ -2839,7 +2827,6 @@ onUnmounted(() => {
                 ref="list_el"
                 @scroll.passive="measure_current"
                 :class="['rack__list', { 'rack__list--emoji': use_state_emoji, 'rack__list--profiles': show_who_column }]"
-                :style="{ '--rack-profile-chars': profile_column_chars }"
             >
                 <!-- THE LEDGER GRID. The list is the grid and every session row a
                  subgrid, so the trailing CTX and PROFILE columns are shared by every
@@ -3387,13 +3374,13 @@ onUnmounted(() => {
                                 }}</span>
                                 <span
                                     v-if="show_profile_column"
-                                    :class="['row__profile', { 'row__profile--none': !row_profile_label(row) }]"
+                                    :class="['row__profile', { 'row__profile--none': !row_badge(row) }]"
                                     :title="
-                                        row_profile_label(row)
-                                            ? `Launched as ${row_profile_label(row)}`
+                                        row_badge(row)
+                                            ? `Launched as ${row_badge(row)?.label}`
                                             : 'Launched outside the rack — account unknown'
                                     "
-                                    >{{ row_profile_label(row) ?? '—' }}</span
+                                    >{{ row_badge(row)?.code ?? '—' }}</span
                                 >
                             </span>
 
@@ -3750,10 +3737,6 @@ onUnmounted(() => {
     transform: translateY(1px);
 }
 
-/* LAUNCH chips. `.fui-tag` shape in neutral ink — the open one takes the
-   create accent's border, which is chrome (what the press will do), not a hue
-   per profile. The meter sits under the label inside the chip so the column
-   never reflows as usage moves. */
 .rack__settings {
     flex: 0 0 auto;
     display: grid;
@@ -3761,8 +3744,6 @@ onUnmounted(() => {
     padding: 8px 10px;
     border-bottom: 1px solid rgba(180, 190, 200, 0.3);
 }
-/* The launch row. Each directory takes its name's width and the row's spare room; a name
-   wraps to a new line before it is cut, and only a name wider than the rack is cut. */
 .rack__projects {
     display: flex;
     flex-wrap: wrap;
@@ -3770,14 +3751,13 @@ onUnmounted(() => {
     flex-shrink: 0;
 }
 .rack__project {
-    flex: 1 1 auto;
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
     min-width: 64px;
+    min-height: 42px;
     max-width: 100%;
-    min-height: 38px;
 }
 .rack__project-name {
     min-width: 0;
@@ -3800,7 +3780,7 @@ onUnmounted(() => {
     min-width: 0;
 }
 @media (pointer: coarse) {
-    .rack__project,
+    .rack .rack__projects .rack__project,
     .rack__project-edit {
         min-height: 44px;
         min-width: 44px;
@@ -3815,91 +3795,142 @@ onUnmounted(() => {
     gap: 6px;
     flex: 0 0 auto;
 }
+.rack__create {
+    container: launch / inline-size;
+}
 .rack__launch-slot {
-    display: inline-flex;
+    display: flex;
+    flex: 1 1 96px;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 6px;
     align-items: center;
+}
+.rack__launch-slot--utility {
+    flex: none;
+}
+.rack__tile {
+    position: relative;
+    display: flex;
+    flex: 1;
+    overflow: hidden;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    color: var(--rack-text);
+    background: var(--rack-raised);
+}
+.rack__weekly-profile--current,
+.rack__launch-slot--open .rack__tile {
+    background: #233f3d;
+    border-color: #558e80;
+    color: var(--color-accent-green, #93ffd4);
 }
 .rack__launch-slot--open {
     flex-basis: 100%;
-    padding: 8px 0;
 }
-.rack__chip {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 2px;
-    cursor: pointer;
-    background: transparent;
-    color: rgba(244, 247, 255, 0.72);
-    border-color: rgba(244, 247, 255, 0.28);
-    font-size: 0.72rem;
+.rack__launch-slot--open .rack__tile {
+    flex: 0 0 auto;
 }
-.rack__chip:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.06);
-}
-.rack__chip--on {
-    color: #f4f7ff;
-    border-color: #42ffa8;
-    background: rgba(66, 255, 168, 0.1);
-}
-.rack__chip:focus-visible {
-    outline: 1px solid #42ffa8;
-    outline-offset: 2px;
-}
-.rack__chip-warn {
-    margin-left: 4px;
-    color: #f8c146;
-}
-.rack__chip-meter {
-    height: 3px;
-    min-width: 28px;
-}
-/* The WEEKLY readout is the number, the 5-hour window the bar under it: two
-   different windows, so neither restates the other. Amber at the warn line is
-   the only colour (the hue contract above); a spent account dims as a whole. */
-.rack__chip-head {
+.rack__chip,
+.rack__weekly-profile,
+.rack__profile-edit {
     display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 6px;
+    flex: 1 0 auto;
+    justify-content: center;
+    align-items: center;
+    gap: 5px;
+    min-height: 40px;
+    min-width: 40px;
+    padding: 0 6px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: 650 14px/1.2 system-ui;
+    white-space: nowrap;
+    cursor: pointer;
 }
-.rack__chip-week {
-    font-size: 0.68rem;
+.rack__profile-edit {
+    flex: none;
+    min-width: 34px;
+    border-radius: 6px;
+    color: var(--rack-muted);
+}
+.rack__chip svg {
+    width: 23px;
+    height: 23px;
+    fill: currentColor;
+}
+.rack__chip:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+:is(.rack__chip, .rack__weekly-profile, .rack__profile-edit):hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+}
+:is(.rack__chip, .rack__weekly-profile, .rack__profile-edit):focus-visible {
+    outline: 2px solid var(--color-accent-green, #93ffd4);
+    outline-offset: -2px;
+}
+.rack__chip-label {
+    font:
+        800 18px/1.1 ui-monospace,
+        monospace;
+}
+.rack__weekly-profile {
+    padding: 0;
+    gap: 0;
+}
+.rack__weekly-profile > * {
+    flex: 1 0 auto;
+    padding-inline: 5px;
+}
+.rack__weekly-profile b {
+    border-left: 1px solid color-mix(in srgb, var(--rack-muted) 35%, transparent);
     font-variant-numeric: tabular-nums;
-    color: var(--rack-text);
+    color: var(--rack-muted);
 }
-.rack__chip-week--warn {
-    color: #f8c146;
-    opacity: 1;
+.rack__weekly-profile i {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    height: 3px;
+    background: #88d9bf;
+    padding: 0;
+    pointer-events: none;
 }
-/* The offline red (`.device--bad`): not a level of usage, an account that runs nothing. */
-.rack__chip-week--out {
+.rack__chip-target {
+    color: var(--color-accent-green, #93ffd4);
+}
+.rack__chip-warn,
+.rack__chip-week--warn,
+.rack__weekly-profile .rack__chip-week--warn {
+    color: var(--fui-warn, #f8c146);
+}
+.rack__weekly-profile .rack__chip-week--out {
     color: #ff7b72;
-    letter-spacing: 0.06em;
 }
 .rack__chip--spent .rack__chip-label {
     text-decoration: line-through;
     opacity: 0.55;
 }
-/* AUTO: its second line is WHERE it lands, not a usage reading. Amber only
-   when every account is spent and it is pointing at the soonest reset. */
-.rack__chip-target {
-    font-size: 0.68rem;
-    opacity: 0.8;
-    white-space: nowrap;
-}
-/* The chip AUTO lands on: a dashed outline in the same create accent, so it
-   reads as "this one, by AUTO" beside AUTO's own solid accent. */
 .rack__chip--auto-target {
-    border-style: dashed;
-    border-color: rgba(66, 255, 168, 0.6);
+    border: 1px dashed var(--color-accent-green, #93ffd4);
 }
-/* The lone `+ NEW` chip (fewer than two profiles) reads as the create button it is. */
-.rack__chip--new {
-    color: #42ffa8;
-    border-color: currentColor;
-    letter-spacing: 0.1em;
+@container launch (max-width: 490px) {
+    .rack__launch-slot--utility,
+    .rack__profile-edit {
+        order: 1;
+    }
+    .rack__launch-slot:not(.rack__launch-slot--utility, .rack__launch-slot--open) {
+        flex-basis: 30%;
+    }
+}
+@media (pointer: coarse) {
+    .rack__chip,
+    .rack__weekly-profile,
+    .rack__profile-edit {
+        min-width: 44px;
+        min-height: 44px;
+    }
 }
 
 /* The selected profile expands in flow so its choices never cover search or sessions. */
@@ -3943,21 +3974,14 @@ onUnmounted(() => {
     font-size: 12px;
 }
 
-/* The PROFILE column. Unboxed mono ink, no hue (a profile is identity, not
-   state), sized to the longest label the bridge lists — `ch` plus the
-   letter-spacing per character — so the column holds still as rows come and go.
-   Right-aligned inside that width: every label ends at the row's edge, whatever
-   its length, and the negative margin takes back the spacing after the last letter. */
 .row__profile {
-    min-width: calc(var(--rack-profile-chars, 3) * (1ch + 0.08em));
-    margin-right: -0.08em;
+    min-width: 2ch;
     text-align: right;
-    font-size: 0.68rem;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    font:
+        750 14px/1.2 ui-monospace,
+        monospace;
     white-space: nowrap;
     color: var(--rack-muted);
-    font-weight: 600;
 }
 .row__profile--none {
     opacity: 0.25;
@@ -5102,17 +5126,29 @@ span.mark__open-work {
     opacity: 0.4;
     cursor: not-allowed;
 }
-.rack .rack__project {
-    padding: 8px 10px;
+.rack .rack__projects .rack__project {
+    position: relative;
+    flex: 1 1 90px;
+    padding: 6px;
+    border-radius: 7px;
+}
+.rack .rack__projects .rack__project:has(.rack__default) {
+    padding-inline: 16px;
     font-size: 14px;
-    font-weight: 550;
-    background: var(--rack-raised);
+    font-weight: 600;
 }
-.rack .rack__project-edit {
-    gap: 5px;
-    color: var(--rack-muted);
+.rack__default {
+    position: absolute;
+    left: 5px;
+    top: 4px;
+    font-size: 12px;
 }
-.rack :is(.rack__project, .rack__project-edit, .rack__settings .fui-btn)[aria-expanded='true'] {
+.rack .rack__projects .rack__project[aria-expanded='true'] {
+    background: #233f3d;
+    border-color: #558e80;
+    color: var(--color-accent-green, #93ffd4);
+}
+.rack .rack__settings .fui-btn[aria-expanded='true'] {
     background: var(--rack-raised);
     border-color: var(--rack-text);
     color: var(--rack-text);
@@ -5159,79 +5195,12 @@ span.mark__open-work {
     font-size: 12px;
 }
 
-.rack__weekly {
-    flex: 1 1 240px;
-    min-width: 0;
+.rack__weekly--inline .rack__launch {
+    flex-wrap: nowrap;
+    width: max-content;
 }
-.rack__weekly-label {
-    font-size: 13px;
-    color: var(--rack-text);
-    font-weight: 600;
-    margin-bottom: 4px;
-}
-.rack__weekly-profiles {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(58px, 1fr));
-    gap: 4px;
-}
-.rack__weekly-profile {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 1px;
-    border-radius: 5px;
-    min-width: 0;
-    font: 600 12px/1.25 system-ui;
-    color: var(--rack-muted);
-    background: var(--rack-raised);
-    border: 1px solid transparent;
-    cursor: pointer;
-    overflow: hidden;
-    padding: 3px 2px 5px;
-    position: relative;
-}
-.rack__weekly-profile span {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-.rack__weekly-profile b {
-    font-size: 14px;
-    color: var(--rack-text);
-    font-variant-numeric: tabular-nums;
-}
-.rack__weekly-profile--current,
-.rack__weekly-profile--current b {
-    color: var(--color-accent-green);
-    background: #233f3d;
-    border-color: #558e80;
-}
-.rack__weekly-profile--warn b {
-    color: var(--fui-warn, #f8c146);
-}
-.rack__weekly-profile--out b {
-    color: #ff7b72;
-}
-.rack__weekly-profile:hover {
-    border-color: currentColor;
-}
-.rack__weekly--inline,
-.rack__weekly--inline .rack__weekly-profiles {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    max-width: max-content;
-}
-.rack__weekly--inline .rack__weekly-profile {
-    flex-direction: row;
-    gap: 5px;
+.rack__weekly--inline .rack__launch-slot {
     flex: none;
-    padding-inline: 6px;
-}
-.rack__weekly--inline .rack__weekly-label {
-    white-space: nowrap;
-    margin: 0;
 }
 .usage-dialog {
     max-width: min(410px, 86vw);
@@ -5277,8 +5246,8 @@ span.mark__open-work {
     font: inherit;
     cursor: pointer;
 }
-.rack__launch-options {
-    padding: 10px 2px 4px;
+.rack__launch-options:not(.rack__weekly--inline) {
+    padding-top: 8px;
 }
 .rack__profiles {
     padding: 8px;
@@ -5450,9 +5419,6 @@ span.mark__open-work {
         min-height: 44px;
     }
 }
-.rack__head > [aria-pressed='true'] {
-    border-color: var(--color-accent-green, #93ffd4);
-}
 .rack__icon {
     display: inline-flex;
     align-items: center;
@@ -5530,33 +5496,28 @@ html:not(.fui-motion-off) .rack__update-dot--busy {
     gap: 6px;
     border-radius: 7px;
 }
-.rack .rack__head .rack__settings-button {
-    background: #224538;
-    border-color: #558878;
-    color: #b2f6df;
-    padding-inline: 10px;
-    font: 600 14px/1.25 system-ui;
-    text-transform: none;
-    letter-spacing: normal;
+.rack .rack__head .rack__icon:not(.rack__restore-btn),
+.rack .rack__projects .rack__project-edit {
+    background: transparent;
+    border-color: transparent;
+    color: var(--rack-muted);
+    padding-inline: 5px;
+    font: 650 14px/1.2 system-ui;
 }
-.rack .rack__weekly-label,
+.rack .rack__head .rack__icon[aria-pressed='true'] {
+    color: var(--color-accent-green, #93ffd4);
+    background: var(--rack-raised);
+}
+.rack__head .rack__icon svg,
+.rack__create .rack__icon svg {
+    width: 19px;
+    height: 19px;
+}
 .rack__tools {
     display: flex;
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
-    justify-content: space-between;
-}
-.rack__tools {
-    justify-content: start;
-}
-.rack__weekly-profile i {
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    height: 3px;
-    background: #88d9bf;
-    border-radius: 4px;
 }
 .rack .rack__settings {
     background: var(--rack-base);
