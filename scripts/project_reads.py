@@ -441,25 +441,31 @@ def changed_tests(root: Path, base: str) -> dict[Project, list[str]]:
     return found
 
 
+def wait_until(deadline: float, running: list[subprocess.Popen]) -> None:
+    for ran in running:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            ran.wait(max(0.0, deadline - time.monotonic()))
+
+
 def run_until(deadline: float, command: list[str], cwd: Path, shares: list[dict[str, str]]) -> None:
     """Run it once for each share's environment, side by side, and at the deadline stop every one with all it started.
-    Interrupted first: pytest then takes its fixtures down."""
+    Interrupted first: pytest then takes its fixtures down. They stop the same way when this process is stopped."""
     quiet = subprocess.DEVNULL
     env = {**os.environ, "UV_NO_SYNC": "1"}
-    running = [
-        subprocess.Popen(command, cwd=cwd, env={**env, **share}, stdout=quiet, stderr=quiet, start_new_session=True)
-        for share in shares
-    ]
-    for until, stop in ((deadline, signal.SIGINT), (deadline + STOP_S, signal.SIGKILL)):
-        for ran in running:
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                ran.wait(max(0.0, until - time.monotonic()))
-        running = [ran for ran in running if ran.poll() is None]
-        for ran in running:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(ran.pid, stop)
-    for ran in running:
-        ran.wait()
+    running: list[subprocess.Popen] = []
+    try:
+        for share in shares:
+            running.append(
+                subprocess.Popen(command, cwd=cwd, env={**env, **share}, stdout=quiet, stderr=quiet, start_new_session=True)
+            )
+        wait_until(deadline, running)
+    finally:
+        for stop in (signal.SIGINT, signal.SIGKILL):
+            left = [ran for ran in running if ran.poll() is None]
+            for ran in left:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(ran.pid, stop)
+            wait_until(time.monotonic() + STOP_S, left)
 
 
 def check_changed(root: Path, base: str, seconds: float = CHANGED_S) -> dict[str, list[str]]:
@@ -513,6 +519,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"project_reads: a change to any tracked file that {args.check}'s tests opened runs them")
             return 1 if missed else 0
         if args.changed:
+            signal.signal(signal.SIGTERM, lambda *_: sys.exit(2))  # the gate's limit: unwind, so the tests and the clone go
             found = check_changed(ROOT, args.changed)
             for project, missed in found.items():
                 say_missed(project, missed)
