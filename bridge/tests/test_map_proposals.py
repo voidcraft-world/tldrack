@@ -288,8 +288,12 @@ def test_the_words_of_a_finding_in_a_notice_do_not_travel(desk, bench):
     desk.tick()
     questions = desk.act("next_questions", goal=desk.goal["id"], revisits=True)["questions"]
     asked = next({"id": q["id"], "kind": q["kind"], "ref": q["at_stake"]["ref"]} for q in questions if q["kind"] == "revisit")
-    seen = bench.preview(asked, text=f"Look again: {told}.")
-    assert (seen["text"]["blocked"], seen["key"]) == ("private", None)
+    for _ in range(2):
+        seen = bench.preview(asked, text=f"Look again: {told}.")
+        assert (seen["text"]["blocked"], seen["key"]) == ("private", None)
+        # The operator repeats it in an idea that no worker sees: the finding's words are still the finding's.
+        mine = idea(told, evidence=[desk.late], test=TEST)
+        desk.kept.append_event(desk.boats, MapEvent("idea", mine, THE_OPERATOR, press=desk.named(), asked="bell"))
 
 
 @pytest.mark.parametrize(

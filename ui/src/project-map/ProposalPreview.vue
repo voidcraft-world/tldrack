@@ -60,12 +60,14 @@ const parts = computed(() => {
     if (!reply.value) return [];
     const { question, check, stop } = reply.value.parts;
     return [
-        { name: 'Question', ...question },
-        { name: CHECKS[reply.value.check], ...check },
-        { name: 'Stop when', ...stop },
+        { name: 'Question', ...question, none: undefined },
+        { name: CHECKS[reply.value.check], ...check, none: undefined },
+        { name: 'Stop when', ...stop, none: 'Not specified. You can write one into the text.' },
     ];
 });
 const approved = computed(() => (reply.value?.kept?.act === 'approve' ? reply.value.kept : undefined));
+/** Enough of a digest to tell two apart by eye. */
+const short = (digest: string) => digest.split(':').at(-1)!.slice(0, 8);
 const date = (at: number) => new Date(at * 1000).toLocaleString();
 
 function lost(error: unknown) {
@@ -166,7 +168,8 @@ onUnmounted(() => {
         <p ref="status" role="status" tabindex="-1">{{ message }}</p>
         <template v-if="reply">
             <p>
-                <b>{{ reply.goal.title }}</b> · {{ case_words(reply.case) }} · {{ STATE_WORDS[reply.case.state] }}
+                <b>{{ reply.goal.title }}</b> · goal revision {{ reply.goal.rev }} · {{ case_words(reply.case) }} ·
+                {{ STATE_WORDS[reply.case.state] }}
             </p>
             <p v-if="approved" class="note" :data-broken="approved.broken.length > 0">
                 <b>You approved version {{ approved.version }}</b> · {{ date(approved.at) }} · {{ holds_words(approved) }}
@@ -196,7 +199,8 @@ onUnmounted(() => {
             </p>
             <div v-if="reviewed && reply.text.now" class="diff" role="group" aria-label="Reviewed change">
                 <p v-if="reply.target">
-                    <b>Added to step {{ reply.target.step }}</b> · {{ reply.target.state }} · as it is now
+                    <b>Added to step {{ reply.target.step }}</b> · {{ reply.target.state }} · step revision
+                    {{ short(reply.target.revision) }}
                 </p>
                 <p v-else><b>The start of a new plan</b></p>
                 <pre><span v-if="reply.target?.notes">  {{ reply.target.notes }}
@@ -234,7 +238,7 @@ onUnmounted(() => {
                                   ? 'only on the map, not named'
                                   : 'stays here: a worker may not see it now'
                         }}
-                        {{ row.rev ? ' · r' + row.rev : '' }}
+                        {{ row.rev ? ' · map r' + row.rev : '' }}{{ row.revision ? ' · measured at ' + row.revision : '' }}
                     </small>
                     <button
                         v-if="side !== 'asks'"
@@ -248,7 +252,7 @@ onUnmounted(() => {
 
             <h5>How it is checked, and when it stops</h5>
             <p v-for="part in parts" :key="part.name">
-                <b>{{ part.name }}</b> · {{ part.text ?? 'Not specified' }}
+                <b>{{ part.name }}</b> · {{ part.text ?? part.none ?? 'Not specified' }}
                 <small v-if="part.blocked">Stays here: {{ STAYS_WORDS[part.blocked] }}.</small>
             </p>
             <p v-for="outcome in reply.outcomes" :key="outcome.leads_to">

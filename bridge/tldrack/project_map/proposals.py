@@ -431,16 +431,18 @@ def basis_of(
     evidence = [_read(each, askers, seen, against.view) for each in readings]
     evidence += [_asking(ref, askers, seen, against.view) for ref in rests_on(said) if ref not in read and ref in seen.held]
     away = {ref: item for ref, item in seen.held.items() if ref not in seen.items}
-    own = {text for item in away.values() for text in _own_texts(against.view, item)}
-    hidden = {text for item in away.values() for text in _texts(item)}
-    hidden.update(each[name] or "" for each in evidence if not each["travels"] for name in ("title", "said"))
+    # Whose words they are is asked of each record by itself: an idea that the operator wrote may repeat those of a finding.
+    own = {ref: _own_texts(against.view, item) for ref, item in away.items()}
+    hidden = {text for ref, item in away.items() for text in _texts(item) if text not in own[ref]}
+    for each in evidence:
+        if not each["travels"]:
+            hidden.update({each["title"] or "", each["said"] or ""} - own.get(each["ref"], set()))
     hidden.update(each.item.limits or "" for each in readings if each.item.ref not in seen.items)
-    hidden.update(
-        text for name in ("question", "at_stake", "why_now", "check", "outcomes", "stop") for text in _texts(said[name])
-    )
     facts = notice["facts"] if notice is not None else []
     hidden.update(fact[name] or "" for fact in facts if fact["ref"] not in seen.items for name in ("title", "said", "conditions"))
-    hidden -= own | seen.texts | {""}
+    fields = {text for name in ("question", "at_stake", "why_now", "check", "outcomes", "stop") for text in _texts(said[name])}
+    hidden |= fields.difference(*own.values())
+    hidden -= seen.texts | {""}
     told = {"question": said["question"], "check": said["check"]["text"], "stop": said["stop"]}
     parts: dict[str, Part] = {}
     for name, text in told.items():
