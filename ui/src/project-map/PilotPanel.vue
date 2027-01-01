@@ -20,7 +20,7 @@ import { use_visit } from './pilot-visit.ts';
 import { pilot_call } from './pilot-client.ts';
 
 const props = defineProps<{ project: string; standalone?: boolean; selected?: MapRecord | null }>();
-const emit = defineEmits<{ recap: [ids: string[], button: HTMLElement] }>();
+const emit = defineEmits<{ recap: [id: string, button: HTMLElement] }>();
 const { project } = props;
 const visit = use_visit(project);
 const controller = new AbortController();
@@ -40,9 +40,12 @@ function case_ids(id: string) {
     const decision = inventory.value?.decisions.find((item) => item.id === id);
     return decision ? [id, ...decision.investigations.map(([ref]) => ref), ...decision.outcomes.map(([ref]) => ref)] : [id];
 }
-const exposed = computed(
-    () => new Set(inventory.value?.reading.filter((item) => case_ids(item.case).some((id) => visit.shown.has(id))).map((item) => item.case))
-);
+const exposed = computed(() => new Set(inventory.value?.reading.map((item) => item.case).filter(visit.may_know)));
+// Three decisions, one in each view, and the quiet cases. The order is owned by bridge/tldrack/project_map/trial.py, see the note there.
+const first_block = computed(() => {
+    const decisions = inventory.value?.decisions.filter((item) => item.counts).length ?? 0;
+    return Math.min(decisions, state.value?.rules?.views.length ?? 0) + (inventory.value?.quiet.length ?? 0);
+});
 
 function choose_case(event: Event) {
     position.value = (event.target as HTMLSelectElement).selectedIndex;
@@ -52,7 +55,13 @@ function choose_case(event: Event) {
 
 function toggle_evidence() {
     evidence.value = !evidence.value;
-    if (evidence.value && turn.value) visit.remember([turn.value.case]);
+    if (evidence.value && turn.value) visit.mark([turn.value.case]);
+}
+
+function show_later(event: Event) {
+    if (!(event.target as HTMLDetailsElement).open) return;
+    const ids = new Set(batch.value?.later.map((change) => change.id));
+    visit.mark(inventory.value?.reading.map((item) => item.case).filter((id) => case_ids(id).some((ref) => ids.has(ref))) ?? []);
 }
 
 const result_links = computed(() => {
@@ -145,11 +154,15 @@ async function run(wait: string, action: () => Promise<void>, focus = false) {
         await action();
     } catch (failure) {
         if (signal.aborted) return;
+        // The pilot's settings could be read, so this bridge knows pilots. It is the rules that it no longer draws by.
+        const outdated = failure instanceof MapFailure && failure.code === 'unsupported' && !!state.value?.rules;
         batch.value = state.value = undefined;
         error.value =
             failure instanceof MapFailure && failure.code === 'full'
                 ? 'Collection is full. No older entries were removed.'
-                : 'Could not confirm the pilot settings or results. Check access and reload before trying again.';
+                : outdated
+                  ? 'This pilot began under earlier rules. Reload it, then withdraw it to start again.'
+                  : 'Could not confirm the pilot settings or results. Check access and reload before trying again.';
     } finally {
         busy.value = '';
         await nextTick();
@@ -234,6 +247,7 @@ function save(request: Extract<MapTrialRequest, { op: 'record_exposure' | 'rate_
         if ('sampled' in result) {
             notice.value = result.sampled ? 'Reading counted.' : 'Visit saved outside the comparison.';
             seconds.value = opens.value = chosen.value = '';
+            visit.finish(result.case);
         } else {
             notice.value = 'Rating updated.';
             rating.value = changed.value = '';
@@ -364,9 +378,9 @@ onUnmounted(() => controller.abort());
                         <template v-if="turn && inventory">
                             <p>
                                 Read cases in order in the assigned view. Decide whether to pursue, defer or stop and why. Log only readings
-                                made for this comparison. Leave a skipped case blank.
+                                made for this comparison, and save each before the next case. Leave a skipped case blank.
                             </p>
-                            <p v-if="exposed.size">• marks a case this browser has shown before.</p>
+                            <p v-if="exposed.size">• marks a case this browser may have given away.</p>
                             <label
                                 >Case and view
                                 <select :value="position" class="cases" @change="choose_case">
@@ -378,7 +392,11 @@ onUnmounted(() => controller.abort());
                             </label>
                             <p class="identity">{{ turn.case }}</p>
                             <p v-if="exposed.has(turn.case)" role="note" class="warning">
-                                Already shown in this browser. Skip this case if you saw it before deciding.
+                                Maybe already shown in this browser. Skip this case if you saw how it ended before deciding.
+                            </p>
+                            <p v-if="position >= first_block - 1">
+                                The comparison is complete after case {{ first_block
+                                }}{{ inventory.reading.length > first_block ? '. Later cases may have been given away' : '' }}.
                             </p>
                             <div v-if="place" class="place">
                                 <div v-if="place.run">
@@ -406,7 +424,7 @@ onUnmounted(() => controller.abort());
                             <p v-else-if="turn.view === 'return'">
                                 <template v-if="standalone">
                                     <span class="recap-note">The recap may reveal other cases.</span>
-                                    <button type="button" @click="emit('recap', case_ids(turn.case), $event.currentTarget as HTMLElement)">
+                                    <button type="button" @click="emit('recap', turn.case, $event.currentTarget as HTMLElement)">
                                         Open project recap
                                     </button>
                                 </template>
@@ -480,9 +498,9 @@ onUnmounted(() => controller.abort());
                 </details>
                 <template v-if="batch && show_results">
                     <p v-if="!batch.later.length">No later changes recorded.</p>
-                    <details v-else :key="turn?.case">
+                    <details v-else :key="turn?.case" @toggle="show_later">
                         <summary>Later changes across all cases · {{ batch.later.length }}</summary>
-                        <p v-for="(change, index) in batch.later" :key="index" :data-shown="change.id">
+                        <p v-for="(change, index) in batch.later" :key="index">
                             {{ change.id }} · {{ later[change.what] }} {{ change.rev === null ? '' : '· revision ' + change.rev }}
                         </p>
                     </details>
@@ -497,6 +515,10 @@ onUnmounted(() => controller.abort());
                         <p>
                             Only first readings in the assigned view count. Matched decisions come from complete sets of three of similar
                             age, one per view. Difficulty may differ. Small batches are inconclusive.
+                        </p>
+                        <p v-if="state.rules.version > 1">
+                            The project recap is always read last in its set, so practice or tiredness can count for or against it. No quiet
+                            case is read in it.
                         </p>
                         <div class="grid">
                             <div v-for="row in summary.views" :key="row.view + row.quiet + row.replay">

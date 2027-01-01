@@ -28,17 +28,17 @@ const PilotPanel = defineAsyncComponent(() => import('./PilotPanel.vue'));
 const pilot_open = ref(false);
 const track = track_visits();
 const main = ref<HTMLElement>();
-const assigned = shallowRef<Set<string>>();
+const assigned = shallowRef<{ case: string }>();
 let case_button: HTMLElement | undefined;
 const inspection = shallowRef<Awaited<ReturnType<typeof read_record>>>();
 function pilot_link(project: string) {
     return map_hash({ project, ref: null, known_at: null, pilot: true });
 }
 
-function open_assigned(ids: string[], button: HTMLElement) {
+function open_assigned(id: string, button: HTMLElement) {
     case_button = button;
     history.pushState({ pilot_recap: true }, '');
-    assigned.value = new Set(ids);
+    assigned.value = { case: id };
 }
 
 async function inspect_assigned(id: string, event: MouseEvent, rev?: number, at?: number) {
@@ -103,7 +103,7 @@ const address = computed<MapAddress>(() => view.value?.selection ?? PICK_PROJECT
 watch(
     () => address.value.project,
     (project, _, cleanup) => {
-        if (project && main.value) cleanup(track(main.value, project, () => assigned.value));
+        if (project && main.value) cleanup(track(main.value, project, () => assigned.value?.case));
     },
     { flush: 'post' }
 );
@@ -712,7 +712,7 @@ onUnmounted(() => {
                                 v-for="(row, index) in view.runs"
                                 :key="row_id(row)"
                                 class="map-run"
-                                :data-shown="row.record?.id"
+                                :data-shown="row_id(row)"
                                 :tabindex="row_id(row) === focus_id ? 0 : -1"
                                 :aria-current="row_id(row) === address.ref"
                                 @focus="focus_id = row_id(row)"

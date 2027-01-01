@@ -1,50 +1,83 @@
-import { inject, onUnmounted, provide, reactive, type InjectionKey } from 'vue';
+import { inject, onMounted, onUnmounted, provide, reactive, type InjectionKey } from 'vue';
 import { MAP_RECORD_ID_RE } from '@tldrack/schemas/project-map-ids.ts';
 import type { MapTrialReply } from '@tldrack/schemas/map-trial.ts';
 
-// A courtesy local to the reader. No pilot request on a normal map visit.
-// Keep only ids, and only carry them across reloads once we know the fixed batch.
+// What this browser may have given away of a pilot. A courtesy to its reader, and no pilot request on a normal map visit.
+// The recap, the index and the full map each show how other cases ended, and a turn card can repeat a report's finding
+// under an id of its own. So once one was open, every case without a saved reading is marked, whatever its id.
+// Every tab shares it, for a card and the full map open in tabs of their own. Only ids are kept.
+interface Seen {
+    /** The start count and the revision of the fixed batch. Empty until the pilot was opened here with one. */
+    batch: string;
+    choice: string;
+    /** ALL, or the one case whose own assigned recap is all that was open. That reading does not give the case itself away. */
+    opened: string;
+    marked: string[];
+    /** Read while it had no mark. Nothing that is opened later marks it. */
+    read: string[];
+}
+const ALL = 'all';
+const NOTHING: Seen = { batch: '', choice: '', opened: '', marked: [], read: [] };
+
+function is_id(value: unknown): value is string {
+    return typeof value === 'string' && MAP_RECORD_ID_RE.test(value);
+}
+function parse_seen(text: string | null): Seen {
+    const { batch, choice, opened, marked, read } = JSON.parse(text ?? '{}');
+    return {
+        batch: /^\d+:\d+$/.test(batch) ? batch : '',
+        choice: is_id(choice) ? choice : '',
+        opened: opened === ALL || is_id(opened) ? opened : '',
+        marked: Array.isArray(marked) ? marked.filter(is_id) : [],
+        read: Array.isArray(read) ? read.filter(is_id) : [],
+    };
+}
+
 function visit(project: string) {
     const key = 'tldrack:pilot:' + project;
-    const shown = reactive(new Set<string>());
-    let batch = '';
-    let choice = '';
-    try {
-        const [stamp, selected, ...ids] = (sessionStorage.getItem(key) ?? '').split(' ');
-        if (/^\d+:\d+$/.test(stamp)) batch = stamp;
-        if (MAP_RECORD_ID_RE.test(selected)) choice = selected;
-        if (batch) for (const id of ids) if (MAP_RECORD_ID_RE.test(id)) shown.add(id);
-    } catch {
-        // Storage can be disabled.
-    }
-    function save() {
+    const seen = reactive({ ...NOTHING });
+    function sync() {
         try {
-            if (batch) sessionStorage.setItem(key, [batch, choice, ...shown].join(' '));
-            else sessionStorage.removeItem(key);
+            Object.assign(seen, parse_seen(localStorage.getItem(key)));
         } catch {
-            // Still remember this page.
+            // Storage can be disabled. Still remember this page.
         }
     }
-    function remember(ids: string[]) {
-        for (const id of ids) shown.add(id);
-        if (batch) save();
+    // Another tab may have written since.
+    function change(next: () => Partial<Seen>) {
+        sync();
+        Object.assign(seen, next());
+        try {
+            localStorage.setItem(key, JSON.stringify(seen));
+        } catch {
+            // The same.
+        }
     }
+    function may_know(id: string) {
+        return seen.marked.includes(id) || (!!seen.opened && seen.opened !== id && !seen.read.includes(id));
+    }
+    sync();
     return {
-        shown,
-        remember,
-        restore(state: MapTrialReply) {
-            const next = state.batch?.reading.length ? state.begun + ':' + state.batch.rev : '';
-            if (!next || (batch && batch !== next)) {
-                choice = '';
-                shown.clear();
-            }
-            batch = next;
-            save();
-            return Math.max(0, state.batch?.reading.findIndex((item) => item.case === choice) ?? 0);
+        sync,
+        may_know,
+        /** `own`: the case whose assigned recap this is. */
+        open(own?: string) {
+            const opened = () => (own && ['', own].includes(seen.opened) ? own : ALL);
+            if (seen.opened !== opened()) change(() => ({ opened: opened() }));
         },
-        choose(id: string) {
-            choice = id;
-            save();
+        mark(ids: string[]) {
+            change(() => ({ marked: [...new Set([...seen.marked, ...ids.filter((id) => !seen.read.includes(id))])] }));
+        },
+        finish(id: string) {
+            change(() => (may_know(id) ? { marked: [...new Set([...seen.marked, id])] } : { read: [...new Set([...seen.read, id])] }));
+        },
+        restore(state: MapTrialReply) {
+            const batch = state.batch?.reading.length ? state.begun + ':' + state.batch.rev : '';
+            change(() => (!batch || (seen.batch && seen.batch !== batch) ? { ...NOTHING, batch } : { batch }));
+            return Math.max(0, state.batch?.reading.findIndex((item) => item.case === seen.choice) ?? 0);
+        },
+        choose(choice: string) {
+            change(() => ({ choice }));
         },
     };
 }
@@ -65,35 +98,21 @@ export function track_visits() {
         return active;
     }
     provide(visits, current);
-    // A comparison card opens with noopener. Its full-map exit can expose other cases in that tab.
-    let channel: BroadcastChannel | undefined;
-    try {
-        if (typeof BroadcastChannel === 'function') channel = new BroadcastChannel('tldrack:map-shown');
-    } catch {
-        // A browser blocking storage can also block the channel.
+    function sync() {
+        for (const page of projects.values()) page.sync();
     }
-    if (channel)
-        channel.onmessage = ({ data }) => {
-            if (Array.isArray(data?.ids) && data.ids.every((id: unknown) => typeof id === 'string' && MAP_RECORD_ID_RE.test(id)))
-                projects.get(data.project)?.remember(data.ids);
-        };
-    onUnmounted(() => channel?.close());
-    return (root: HTMLElement, project: string, assigned: () => Set<string> | undefined) => {
+    onMounted(() => window.addEventListener('storage', sync));
+    onUnmounted(() => window.removeEventListener('storage', sync));
+    return (root: HTMLElement, project: string, assigned: () => string | undefined) => {
         const page = current(project);
+        function is_drawn(el: HTMLElement) {
+            if (el.checkVisibility?.() === false) return false;
+            // A summary can itself be inside a closed group. Vue also keeps folded rows mounted.
+            const content = el.matches('summary') ? el.parentElement?.parentElement : el;
+            return !content?.closest('details:not([open]), [style*="display: none"]');
+        }
         function collect() {
-            if (document.hidden) return;
-            const ids = new Set<string>();
-            for (const el of root.querySelectorAll<HTMLElement>('[data-shown]')) {
-                const id = el.dataset.shown ?? '';
-                if (!MAP_RECORD_ID_RE.test(id) || page.shown.has(id) || assigned()?.has(id) || el.checkVisibility?.() === false) continue;
-                // A summary can itself be inside a closed group. Vue also keeps folded rows mounted.
-                const content = el.matches('summary') ? el.parentElement?.parentElement : el;
-                if (content?.closest('details:not([open]), [style*="display: none"]')) continue;
-                ids.add(id);
-            }
-            if (!ids.size) return;
-            page.remember([...ids]);
-            channel?.postMessage({ project, ids: [...ids] });
+            if (!document.hidden && [...root.querySelectorAll<HTMLElement>('[data-shown]')].some(is_drawn)) page.open(assigned());
         }
         const observer = new MutationObserver(collect);
         observer.observe(root, { subtree: true, childList: true, attributeFilter: ['data-shown', 'open', 'style'] });

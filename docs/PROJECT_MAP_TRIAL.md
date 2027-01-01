@@ -84,6 +84,8 @@ An inventory holds ids, revisions and numbers. It has no title, answer or name. 
 
 After that nothing changes the batch. What becomes of its records is listed beside it: `decided`, `changed`, `contradicted`, `replaced`, `gone`, or `asked` for a quiet case that has a question now. Whoever reads the verdict has to see that list.
 
+The rules have a version, now 2. Version 1 mixed the recap in with the other readings. A trial that began under it and has no batch yet is refused: withdraw it and begin again. A batch that was fixed under it is kept and is never drawn again.
+
 Each project has its own trial. One that is sparse, off or withdrawn says nothing about another, and their numbers are never added up.
 
 Withdrawing removes the rules, the batch and all that was collected at once. Only the number of times that a trial was begun stays. A second start after a batch was seen shows as a second start.
@@ -100,8 +102,10 @@ Each case is read once, in one of three views:
 
 - **One reading per case.** Who has read a case knows how it ends, so a second reading measures memory.
 - **The same time for each**: at most 5 minutes, in every view.
-- **Random order.** Cases go in blocks of three, the newest first. Each view gets one case of a block, by chance, and the block is shuffled. Stop after any whole block and each view has as many.
-- **Quiet cases** are mixed into the first block.
+- **Chance decides which case gets which view.** Cases go in blocks of three, the newest first, and each view gets one case of a block. Stop after any whole block and each view has as many.
+- **The recap is always read last in its block**, because it shows how other cases ended. The rest of the block comes in random order. So the first block is three decisions, one in each view, each decided before anything could give it away, and whoever stops there has a whole comparison.
+- **Quiet cases** are mixed into the first block, before its recap. They are read as a close or a card, never as a recap, so how quiet the recap itself is, is not measured by a reading.
+- **Later blocks may have been given away** by the recap of an earlier one. The panel says so after the first block and marks the cases.
 - **Turns that nobody flagged** are sampled too. Else the trial only sees what the rack already pointed at.
 
 For each case the reader says what to do next, pursue, defer or stop, and why. "Nothing" is a good answer. Then the record is opened and compared.
@@ -156,6 +160,7 @@ Nothing else reads any of this: not Laya's scoring or training, no export, not `
 
 - **It is feedback on the product.** Three decisions and a quiet case can show that the map helped once, or where it misled. They do not show how large the effect is.
 - **No difference between views is a finding** at this size. With one case for each view, the case and the view cannot be told apart. Write "inconclusive".
+- **The recap has an order of its own.** It is always read last in a block, so practice or tiredness can count for or against it, and no number here tells that from the view.
 - **Cases are matched by kind and by age**, and not by how hard they are.
 - **The operator reads their own project** and may remember a case. Say which ones.
 - **Whether a question mattered is a person's judgement.** The rules see that there was a choice, not that it was worth making. They do not read where an answer leads.
@@ -177,6 +182,9 @@ A second question of the same trial: does a short excerpt of the map in a worker
 ## Reading the panel
 
 Record readings manually in batch order. Use the assigned view, then check the case. Opening a link alone records no reading.
+Save each reading before you open the next case. Once the recap, the index or the full map was open in this browser, in any tab,
+every case without a saved reading is marked with •: it may have been given away. Skip it if you saw how it ended. Reading a case in its own assigned recap
+does not mark that case. The marks are a guess, stay in this browser, and are never part of a reading.
 You can also rate the current selection. A useful reason to stop counts as useful. Leave unanswered fields blank.
 The panel separates replay from fresh readings and quiet cases from decisions. It matches only complete blocks of three decisions
 from the same period. Totals show their own denominators. A case over the reading limit contributes no measure.
