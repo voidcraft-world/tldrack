@@ -1,7 +1,7 @@
 """What the worker's map says near one path.
 
-The path is a name, never a file to open. Exact scope comes first. A containing directory may stand for a
-folded change (merge_scope.py), and a shared directory or words are weaker still. A hint says what matched.
+The path is a name, never a file to open. Exact scope comes first, then the deepest directory shared with a
+file or a folded change (merge_scope.py). A hint says what matched.
 A step in progress is an assignment, with no claim about what its worker has open.
 
 Only the current project index, its run identities and saved report proofs are needed. Project the evidence
@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, TypedDict
+from typing import Any, NamedTuple, TypedDict
 
 from tldrack.findings import compact_json
 from tldrack.lessons.evidence import kept_bytes
@@ -33,8 +34,22 @@ MAP_NEAR_WHY_BYTES = 64
 MAP_NEAR_MAX_BYTES = 4096
 REPORTS_MAX = 20
 
+# Frequent words tend to name whole areas of the project.
+TERM_MAX_SHARE = 0.05
+# In a small project even a single mention can exceed that share.
+TERM_MIN_ALLOWANCE = 3
+
 Row = dict[str, Any]
-Match = tuple[int, str]
+
+
+class Match(NamedTuple):
+    rank: int
+    why: str
+    depth: int = 0
+    scoped: bool = False
+
+
+LINKED = Match(2, "hint, linked evidence")
 
 
 class NearRow(TypedDict):
@@ -59,21 +74,42 @@ def _terms(words: str) -> set[str]:
     }
 
 
-def path_match(path: str, terms: set[str], item: Row) -> Match | None:
+def _shared_terms(path: str, items: Mapping[str, Row]) -> Iterable[tuple[str, set[str]]]:
+    """Count each path word once per visible candidate, even when a stronger match will win."""
+    terms = _terms(str(Path(path).with_suffix("")))
+    shared: dict[str, set[str]] = {}
+    counts: Counter[str] = Counter()
+    for ref, item in items.items():
+        if "kind" not in item and "assignment" not in item:
+            continue
+        paths = (item.get("scope") or {}).get("paths", [])
+        detail = item.get("detail") or item.get("outcome") or item.get("answer") or ""
+        words = " ".join((item["title"], *paths, detail[:512]))
+        shared[ref] = terms & _terms(words)
+        counts.update(shared[ref])
+    limit = max(TERM_MIN_ALLOWANCE, len(shared) * TERM_MAX_SHARE)
+    rare = {word for word, count in counts.items() if count <= limit}
+    for ref, common in shared.items():
+        yield ref, common & rare
+
+
+def path_match(path: str, common: set[str], item: Row) -> Match | None:
     """The strongest reason to show a record, including the actual common path or words."""
     paths = (item.get("scope") or {}).get("paths", [])
     if path in paths:
-        return 5, "exact path"
-    parents = [p for p in paths if path.startswith(p + "/")]
-    if parents:
-        return 4, "hint, change under " + max(parents, key=len) + "/"
+        return Match(4, "exact path", scoped=True)
+    parent = max((p for p in paths if "/" in p and path.startswith(p + "/")), key=len, default="")
     directory = path.rpartition("/")[0]
-    if directory and any(p.rpartition("/")[0] == directory for p in paths):
-        return 2, "hint, shared path " + directory + "/"
-    words = " ".join((item["title"], *paths, (item.get("detail") or item.get("outcome") or item.get("answer") or "")[:512]))
-    common = terms & _terms(words)
+    if len(directory) > len(parent) and any(p.rpartition("/")[0] == directory for p in paths):
+        return Match(3, "hint, shared path " + directory + "/", directory.count("/") + 1, scoped=bool(parent))
+    if parent:
+        return Match(3, "hint, change under " + parent + "/", parent.count("/") + 1, scoped=True)
+    # A fold to the whole top directory must not come back as a word hint.
+    top = path.partition("/")[0]
+    if top in paths:
+        common = common - _terms(top)
     if common:
-        return 1, "hint, shared terms " + ", ".join(sorted(common)[:3])
+        return Match(1, "hint, shared terms " + ", ".join(sorted(common)[:3]))
     return None
 
 
@@ -167,18 +203,17 @@ def _source(item: Row, items: Mapping[str, Row]) -> str | None:
 
 
 def _matches(path: str, items: Mapping[str, Row], edges: Mapping[str, Row]) -> tuple[dict[str, Match], set[str]]:
-    terms = _terms(str(Path(path).with_suffix("")))
     matches: dict[str, Match] = {}
-    for item in items.values():
-        if ("kind" in item or "assignment" in item) and (match := path_match(path, terms, item)):
-            matches[item["id"]] = match
+    for ref, common in _shared_terms(path, items):
+        if match := path_match(path, common, items[ref]):
+            matches[ref] = match
     # One hop from a scoped record. A shared run alone would bring in unrelated work.
-    scoped = {ref for ref, (score, _) in matches.items() if score >= 4}
+    scoped = {ref for ref, match in matches.items() if match.scoped}
     beside = {ref for key in scoped for ref in _cites(items[key]) if items[ref].get("locator", {}).get("kind") != "run"}
     linked = scoped | beside
     for ref, item in items.items():
         if ref in beside or not linked.isdisjoint(_cites(item)):
-            matches[ref] = max(matches.get(ref, (0, "")), (3, "hint, linked evidence"))
+            matches[ref] = max(matches.get(ref, LINKED), LINKED)
     contrary = set()
     for edge in edges.values():
         if edge["standing"] == "suggested":
@@ -186,8 +221,8 @@ def _matches(path: str, items: Mapping[str, Row], edges: Mapping[str, Row]) -> t
         start, end = edge["from_id"], edge["to_id"]
         if edge["relation"] == "contradicts" and (start in matches or end in matches) and items[start].get("kind") == "result":
             contrary.add(start)
-            score, reason = matches.get(start, (3, "linked evidence"))
-            matches[start] = score, "contradicts " + end + ", " + reason
+            match = matches.get(start, Match(LINKED.rank, "linked evidence"))
+            matches[start] = match._replace(why="contradicts " + end + ", " + match.why)
     return matches, contrary
 
 
@@ -222,7 +257,7 @@ def near_path(call: MapCall, path: str) -> list[NearRow]:
     items = {entry.id: entry.item for entry in kept if "from_id" not in entry.item}
     edges = {entry.id: entry.item for entry in kept if "from_id" in entry.item}
     matches, contrary = _matches(path, items, edges)
-    ranked = sorted(matches, key=lambda ref: (-matches[ref][0], -items[ref].get("rev", 0), ref))
+    ranked = sorted(matches, key=lambda ref: (-matches[ref].rank, -matches[ref].depth, -items[ref].get("rev", 0), ref))
     rows: list[NearRow] = []
 
     def add(kind: str, ref: str, text: str) -> None:
@@ -231,7 +266,7 @@ def near_path(call: MapCall, path: str) -> list[NearRow]:
         source = _source(items[ref], items)
         said = _clip(text, MAP_NEAR_TEXT_BYTES)
         if source and said and not any(row["kind"] == kind and row["text"] == said for row in rows):
-            rows.append(NearRow(kind=kind, ref=ref, source=source, why=_clip(matches[ref][1], MAP_NEAR_WHY_BYTES), text=said))
+            rows.append(NearRow(kind=kind, ref=ref, source=source, why=_clip(matches[ref].why, MAP_NEAR_WHY_BYTES), text=said))
 
     for ref in ranked:
         summary = _summary(items[ref], ref in contrary)
