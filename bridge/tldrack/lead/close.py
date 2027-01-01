@@ -256,9 +256,17 @@ def merge_proof(step: Mapping) -> dict | None:
     if kind_token(step.get("kind")) != "change":
         return None
     record = step.get("merged")
-    if isinstance(record, Mapping) and _SHA.fullmatch(str(record.get("head") or "")):
-        return {key: record.get(key) for key in ("pr", "url", "head", "commit", "at")} | {"by": record.get("by") or "lead merge"}
     closed = step.get("close_facts")
+    # A reopened step can close on another commit before that PR merges. Its earlier merge proves only the earlier head.
+    closed_head = None
+    if isinstance(closed, Mapping) and step.get("state", "closed") == "closed":
+        closed_head = closed.get("claim") or closed.get("merged_head")
+    if (
+        isinstance(record, Mapping)
+        and _SHA.fullmatch(str(record.get("head") or ""))
+        and (closed_head is None or closed_head == record["head"])
+    ):
+        return {key: record.get(key) for key in ("pr", "url", "head", "commit", "at")} | {"by": record.get("by") or "lead merge"}
     if (
         isinstance(closed, Mapping)
         and "merge" not in closed
