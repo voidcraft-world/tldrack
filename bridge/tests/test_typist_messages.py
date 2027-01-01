@@ -24,6 +24,7 @@ from tldrack.pane_typist import (
     MAX_AGE_SECONDS,
     MESSAGE_KIND,
     NO_GUARD,
+    RELINEAGED,
     STALE,
     STALE_SECONDS,
     TYPED_UNSEEN,
@@ -197,6 +198,132 @@ def test_a_leads_own_typed_line_is_never_given_up_as_cleared(queue):
     assert queue.line(wake)["dropped"] is None
 
 
+def on(state: str) -> dict:
+    return {"vc-2": row(state=state)}
+
+
+def test_an_unrecorded_message_is_found_behind_a_wake_that_waits_for_a_background_agent(queue):
+    """That wake never holds on the draft, so nobody would look: once the agent is free, the message would block it."""
+    first, wake = queue.put(), queue.put(WAKE, kind="wake")
+    queue.panes.screens["vc-2"] = boxed(message())
+    assert queue.again().flush(on("background")) == [first]
+    assert queue.flush() == [wake] and queue.panes.keys == [("vc-2", WAKE)]
+
+
+@pytest.mark.parametrize("state", ["busy", "attention"])
+@pytest.mark.parametrize("with_wake", [False, True])
+def test_a_message_that_is_in_the_input_never_goes_stale_there(queue, state, with_wake):
+    first = queue.put()
+    wake = queue.put(WAKE, kind="wake") if with_wake else None
+    queue.panes.screens["vc-2"] = boxed(message())
+    queue.clock.now += STALE_SECONDS[MESSAGE_KIND] + 1
+    assert queue.flush(on(state)) == [] and queue.line(first)["dropped"] is None
+    assert queue.flush() == [first], "entered at the first moment that is safe"
+    assert wake is None or queue.flush() == [wake]
+    assert [text for _, text in queue.panes.keys] == ([WAKE] if with_wake else []), "it was never typed again"
+
+
+def test_a_stale_message_whose_pane_cannot_be_read_waits_for_a_look_and_is_then_dropped_and_not_typed(queue):
+    first = queue.put()
+    queue.clock.now += STALE_SECONDS[MESSAGE_KIND] + 1
+    read, queue.typist._capture = queue.typist._capture, lambda _session: None
+    assert queue.flush() == [] and queue.line(first)["dropped"] is None
+    looks = iter([None])
+    queue.typist._capture = lambda session: next(looks, read(session))
+    assert queue.flush() == [] and queue.line(first)["dropped"] == STALE and queue.panes.keys == []
+
+
+def test_a_persons_draft_keeps_no_stale_message(queue):
+    first = queue.put()
+    queue.panes.screens["vc-2"] = boxed("half a sentence of the operator")
+    queue.clock.now += STALE_SECONDS[MESSAGE_KIND] + 1
+    queue.flush()
+    assert queue.line(first)["dropped"] == STALE
+
+
+class Stopped(BaseException):
+    """The bridge stops here."""
+
+
+def stopping(queue, at: int, *, after: bool) -> None:
+    """Stop the bridge at the `at`th thing it does to tmux or to a line's row, before or after it took effect."""
+    done = iter(range(10_000))
+
+    def wrapped(call):
+        def made(*args, **more):
+            here = next(done) == at
+            if here and not after:
+                raise Stopped
+            result = call(*args, **more)
+            if here:
+                raise Stopped
+            return result
+
+        return made
+
+    for name in ("_run", "_capture", "_mark", "_settle"):
+        setattr(queue.typist, name, wrapped(getattr(queue.typist, name)))
+
+
+@pytest.mark.parametrize("state", ["free", "background"])
+@pytest.mark.parametrize("with_wake", [False, True])
+def test_a_bridge_that_stops_anywhere_sends_a_message_once_says_so_and_blocks_no_wake(tmp_path, state, with_wake):
+    stops = 0
+    for at in range(14):
+        for after in (False, True):
+            queue = Queue(tmp_path / f"{at}-{after}.sqlite")
+            first = queue.put()
+            stopping(queue, at, after=after)
+            try:
+                queue.flush(on(state))
+            except Stopped:
+                stops += 1
+            wake = queue.put(WAKE, kind="wake") if with_wake else None
+            queue = queue.again()
+            for _ in range(6):
+                queue.clock.now += GONE_SECONDS / 2
+                queue.flush(on(state))
+            queue.flush()  # a wake waits for this, and the message may stand behind it
+            queue.flush()
+            told = queue.line(first)
+            assert [text for _, text in queue.panes.sent].count(message()) == 1, (at, after)
+            assert [text for _, text in queue.panes.keys].count(message()) == 1, (at, after)
+            assert told["delivered_at"] is not None and told["dropped"] is None, (at, after)
+            assert wake is None or queue.line(wake)["delivered_at"] is not None, (at, after)
+    assert stops >= 10
+
+
+@pytest.mark.parametrize("kind", [*LEAD_KINDS, "fix", MESSAGE_KIND])
+def test_only_a_messages_enter_is_written_down_before_it_is_pressed(queue, kind):
+    item = queue.put(WAKE if kind != MESSAGE_KIND else message(), kind=kind)
+    seen, press = [], queue.typist._run
+
+    def run(argv):
+        if argv[-1] == "Enter":
+            seen.append(queue.line(item)["entered_at"] is not None)
+        return press(argv)
+
+    queue.typist._run = run
+    assert queue.flush() == [item]
+    assert seen == [kind == MESSAGE_KIND] and queue.line(item)["entered_at"] is not None
+
+
+def test_a_stale_tell_is_dropped_without_a_look_at_its_pane(queue):
+    tell = queue.put("<lead-message/> use 410", kind="tell")
+    queue.panes.screens["vc-2"] = boxed("<lead-message/> use 410")
+    queue.clock.now += STALE_SECONDS["tell"] + 1
+    queue.typist._capture = lambda _session: pytest.fail("it looked")
+    assert queue.flush() == [] and queue.line(tell)["dropped"] == STALE
+    assert [item["id"] for item in queue.typist.take_dropped()] == [tell]
+
+
+def test_a_lead_line_in_the_input_of_a_background_agent_is_left_to_its_owner(queue):
+    wake = queue.put(WAKE, kind="wake")
+    queue.panes.screens["vc-2"] = boxed(WAKE)
+    assert queue.flush(on("background")) == [] and queue.line(wake)["last_hold"] == "the agent is background"
+    assert queue.panes.sent == []
+
+
 def test_a_message_goes_stale_behind_a_held_line_too_and_no_lead_is_told(queue):
     brief = queue.typist.queue("vc-2", None, FIRST_BRIEF_KIND, "<lead-message/> brief")  # never pinned: held for good
     first = queue.put()
@@ -241,6 +368,26 @@ def test_the_hook_settles_a_message_wherever_it_stands(queue):
     assert queue.typist.note_prompt("vc-2", message(n=3)) is None
     assert queue.line(mine)["receipt"] == "hook"
     assert [queue.flush(), queue.flush()] == [[wake], [other]]
+
+
+def pasted(text: str) -> str:
+    return f'<pasted_content id="ab12">\n{text}\n</pasted_content id="ab12">'
+
+
+def test_the_hook_settles_a_message_that_claude_wrapped_as_a_paste(queue):
+    queue.panes.blind = True
+    first = queue.put()
+    queue.flush()
+    assert queue.typist.note_prompt("vc-2", pasted(message(n=2))) is None, "another message"
+    assert queue.typist.note_prompt("vc-2", pasted(message())) == first
+    assert queue.line(first)["receipt"] == "hook"
+
+
+@pytest.mark.parametrize("kind", [*LEAD_KINDS, "fix"])
+def test_the_hook_settles_every_other_line_as_before(queue, kind):
+    item = queue.put(WAKE, kind=kind)
+    assert queue.typist.note_prompt("vc-2", pasted(WAKE)) is None
+    assert queue.typist.note_prompt("vc-2", "  " + WAKE) == item
 
 
 def test_a_hook_for_a_message_being_typed_settles_it_though_a_wake_was_queued_meanwhile(queue):
@@ -322,6 +469,17 @@ def test_a_target_that_is_gone_or_named_twice_is_not_guessed(queue):
     for rows in ({"other": row("id-x")}, {"atlas": row(), "borealis": row()}, {"atlas": row(live=False)}):
         assert queue.flush(rows) == [] and queue.line(item)["session"] == "vc-2"
         assert queue.line(item)["last_hold"] == "the session is not live"
+
+
+def test_a_session_that_takes_another_lineage_keeps_its_messages_and_only_them(queue):
+    mine, wake, stranger = queue.put(), queue.put(WAKE, kind="wake"), queue.put(lineage="id-other", to="vc-3")
+    with queue.typist.transaction() as conn:
+        queue.typist.move_lineage("id-t", "id-run", kinds=(MESSAGE_KIND,), conn=conn)
+    assert [queue.line(item)["lineage"] for item in (mine, wake, stranger)] == ["id-run", "id-t", "id-other"]
+    queue.typist.drop(wake, "x")
+    queue.flush()  # with rows read before the change
+    assert queue.line(mine)["last_hold"] == RELINEAGED and queue.line(mine)["dropped"] is None
+    assert queue.flush({"vc-2": row("id-run")}) == [mine]
 
 
 def test_no_other_owners_line_follows_a_lineage(queue):
@@ -470,6 +628,7 @@ def test_a_lead_neither_reads_nor_drops_nor_ends_another_sessions_message(rack):
     status = ok(service.handle("status", {}, lead))
     assert "walrus" not in str(status) and f"T-{item}" not in str(status)
     assert status["queued"] == []
+    assert service.typist.line(item)["last_hold"] is not None and service._waiting() == {}, "no step's line says that one waits"
     code, refused = service.handle("drop", {"queued": f"T-{item}"}, lead)
     assert code == 409 and "walrus" not in str(refused)
     told = ok(service.handle("tell", {"step": "S1", "text": "use 410"}, lead))
@@ -524,7 +683,11 @@ def test_a_flush_that_cannot_have_the_lock_says_so_and_types_nothing(service):
     lead, fake = service
     with lead._typing:
         began = time.monotonic()
-        assert lead.flush_now(0.05) is False
+        said: list[bool] = []
+        asking = threading.Thread(target=lambda: said.append(lead.flush_now(0.05)), daemon=True)  # one that never gives up hangs
+        asking.start()
+        asking.join(timeout=10)
+        assert said == [False]
         assert time.monotonic() - began < 2
     assert fake.typed == [] and len(lead.typist.pending()) == 2
     assert lead.flush_now(0.05) is True, "the lock was never left held"
