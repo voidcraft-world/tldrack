@@ -301,8 +301,10 @@ export interface RackRow {
     cohort?: string;
     /** Session count for a heading whose label and count are drawn separately. */
     cohort_count?: number;
-    /** A folded directory's heading only: its sessions that are not drawn. Absent when all of them are. */
+    /** A folded directory's heading only: how many sessions it hides, which is all of them. */
     cohort_hidden?: number;
+    /** How many of `cohort_hidden` need the operator. Absent when none does. */
+    cohort_asks?: number;
     text: string;
     /** Session rows only: `text` before it was joined. */
     segments?: RowSegment[];
