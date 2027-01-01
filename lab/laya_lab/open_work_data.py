@@ -1155,8 +1155,9 @@ def read_label_calls(base: Path) -> list[dict[str, Any]]:
     """Every row of the call ledger. One that is damaged, or holds less than it did, stops the command: read as it stands,
     the week's cap would be spent again."""
     try:
-        found = limit_files.whole_rows(label_calls_path(base), LABEL_CALLS_CAP_BYTES) or []
+        # The count first: a call that is recorded between the two reads leaves the ledger the higher one.
         count = limit_files.read_count(label_count_path(base), ("rows", "asked"))
+        found = limit_files.whole_rows(label_calls_path(base), LABEL_CALLS_CAP_BYTES) or []
     except ValueError as error:
         raise _label_calls_damaged(base, str(error)) from None
     valid = [
