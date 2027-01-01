@@ -1652,6 +1652,36 @@ WHEN NEW.kind = 'delivery' AND NEW.bytes IS NULL AND (OLD.kind <> 'delivery' OR 
 BEGIN SELECT RAISE(ABORT, 'a delivery needs its size'); END;
 """
 
+#: The features of a project, each with the id and the place that it keeps for good, and every version of the operator's list of them:
+#: owned by project_map/features.py — see the note there.
+_SCHEMA_V48 = """
+CREATE TABLE map_features (
+    project TEXT NOT NULL REFERENCES map_projects(id),
+    id TEXT NOT NULL,
+    slot INTEGER NOT NULL CHECK (slot > 0),
+    PRIMARY KEY (project, id)
+) WITHOUT ROWID;
+CREATE UNIQUE INDEX map_features_slot ON map_features(project, slot);
+CREATE TRIGGER map_features_never_removed BEFORE DELETE ON map_features
+BEGIN SELECT RAISE(ABORT, 'the place of a feature is never given away'); END;
+CREATE TRIGGER map_features_never_moved BEFORE UPDATE ON map_features
+BEGIN SELECT RAISE(ABORT, 'a feature keeps its id and its place'); END;
+CREATE TABLE map_feature_versions (
+    project TEXT NOT NULL REFERENCES map_projects(id),
+    version INTEGER NOT NULL CHECK (version > 0),
+    at INTEGER NOT NULL,
+    press TEXT NOT NULL,
+    asked TEXT NOT NULL,
+    rules TEXT NOT NULL,
+    PRIMARY KEY (project, version)
+);
+CREATE UNIQUE INDEX map_feature_versions_press ON map_feature_versions(project, press);
+CREATE TRIGGER map_feature_versions_never_removed BEFORE DELETE ON map_feature_versions
+BEGIN SELECT RAISE(ABORT, 'a version of the features is never removed'); END;
+CREATE TRIGGER map_feature_versions_never_edited BEFORE UPDATE ON map_feature_versions
+BEGIN SELECT RAISE(ABORT, 'a version of the features is never edited'); END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1700,6 +1730,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V45,
     _SCHEMA_V46,
     _SCHEMA_V47,
+    _SCHEMA_V48,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

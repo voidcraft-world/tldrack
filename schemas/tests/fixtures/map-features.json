@@ -1,0 +1,1947 @@
+{
+  "about": [
+    "The one exchange of the features of a project. schemas/tests/map-features.test.ts and bridge/tests/test_map_features.py both replay all of it, and the second holds it to what a store answers. Every name, id and number is invented.",
+    "exchange: a request, its status and the reply. A 200 is read as the reply to its op, anything else as a refusal.",
+    "accepted and refused: the request or the reply of a step (`of`) with the value at `at` changed: set to `value`, or removed (`absent`). `refused_at` is the place that both sides name."
+  ],
+  "exchange": [
+    {
+      "note": "Before there is a feature",
+      "request": {
+        "op": "features",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 5,
+        "version": 0,
+        "latest": 0,
+        "accepted_at": null,
+        "features": [],
+        "overrides": [],
+        "unassigned": {
+          "paths": 6,
+          "records": 4
+        },
+        "paths": [
+          "README.md",
+          "folds/hull/narrow.md",
+          "folds/hull/wide.md",
+          "folds/sail.md",
+          "shop/prices.toml",
+          "shop/till.py"
+        ],
+        "next_after": null,
+        "draft": [
+          {
+            "id": "new-1",
+            "name": "Files at the top",
+            "globs": [
+              "README.md"
+            ]
+          },
+          {
+            "id": "new-2",
+            "name": "Files in folds",
+            "globs": [
+              "folds/sail.md"
+            ]
+          },
+          {
+            "id": "new-3",
+            "name": "folds/hull",
+            "globs": [
+              "folds/hull/**"
+            ]
+          },
+          {
+            "id": "new-4",
+            "name": "shop",
+            "globs": [
+              "shop/**"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "note": "The operator tries a first list",
+      "request": {
+        "op": "preview_features",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_version": 0,
+        "features": [
+          {
+            "id": "new-1",
+            "name": "Folds",
+            "globs": [
+              "folds/**"
+            ]
+          },
+          {
+            "id": "new-2",
+            "name": "Shop",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "new-3",
+            "name": "Festival",
+            "globs": []
+          }
+        ],
+        "overrides": []
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 5,
+        "version": 0,
+        "features": [
+          {
+            "id": "new-1",
+            "slot": null,
+            "name": "Folds",
+            "globs": [
+              "folds/**"
+            ],
+            "before": null,
+            "holds": {
+              "paths": 3,
+              "records": 2
+            }
+          },
+          {
+            "id": "new-2",
+            "slot": null,
+            "name": "Shop",
+            "globs": [
+              "shop/*.{py,toml}"
+            ],
+            "before": null,
+            "holds": {
+              "paths": 2,
+              "records": 1
+            }
+          },
+          {
+            "id": "new-3",
+            "slot": null,
+            "name": "Festival",
+            "globs": [],
+            "before": null,
+            "holds": {
+              "paths": 0,
+              "records": 0
+            }
+          }
+        ],
+        "removed": [],
+        "unassigned": {
+          "before": {
+            "paths": 6,
+            "records": 4
+          },
+          "after": {
+            "paths": 1,
+            "records": 1
+          }
+        },
+        "moved": 3,
+        "renamed": 0,
+        "affected": [
+          {
+            "record": "result-000000000003",
+            "rev": 4,
+            "title": "The till adds up",
+            "change": "moved",
+            "before": [],
+            "after": [
+              "new-2"
+            ]
+          },
+          {
+            "record": "result-000000000002",
+            "rev": 2,
+            "title": "The sail folds",
+            "change": "moved",
+            "before": [],
+            "after": [
+              "new-1"
+            ]
+          },
+          {
+            "record": "result-000000000001",
+            "rev": 1,
+            "title": "The hull folds",
+            "change": "moved",
+            "before": [],
+            "after": [
+              "new-1"
+            ]
+          }
+        ],
+        "next_before": null
+      }
+    },
+    {
+      "note": "The operator accepts it",
+      "request": {
+        "op": "commit_features",
+        "press": "press-first",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_version": 0,
+        "features": [
+          {
+            "id": "new-1",
+            "name": "Folds",
+            "globs": [
+              "folds/**"
+            ]
+          },
+          {
+            "id": "new-2",
+            "name": "Shop",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "new-3",
+            "name": "Festival",
+            "globs": []
+          }
+        ],
+        "overrides": []
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "version": 1,
+        "accepted_at": 1360,
+        "features": [
+          {
+            "id": "feature-000000000005",
+            "slot": 1,
+            "name": "Folds",
+            "globs": [
+              "folds/**"
+            ]
+          },
+          {
+            "id": "feature-000000000006",
+            "slot": 2,
+            "name": "Shop",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "feature-000000000007",
+            "slot": 3,
+            "name": "Festival",
+            "globs": []
+          }
+        ],
+        "overrides": [],
+        "replayed": false
+      }
+    },
+    {
+      "note": "The same press again",
+      "request": {
+        "op": "commit_features",
+        "press": "press-first",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_version": 0,
+        "features": [
+          {
+            "id": "new-1",
+            "name": "Folds",
+            "globs": [
+              "folds/**"
+            ]
+          },
+          {
+            "id": "new-2",
+            "name": "Shop",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "new-3",
+            "name": "Festival",
+            "globs": []
+          }
+        ],
+        "overrides": []
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "version": 1,
+        "accepted_at": 1360,
+        "features": [
+          {
+            "id": "feature-000000000005",
+            "slot": 1,
+            "name": "Folds",
+            "globs": [
+              "folds/**"
+            ]
+          },
+          {
+            "id": "feature-000000000006",
+            "slot": 2,
+            "name": "Shop",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "feature-000000000007",
+            "slot": 3,
+            "name": "Festival",
+            "globs": []
+          }
+        ],
+        "overrides": [],
+        "replayed": true
+      }
+    },
+    {
+      "note": "A split, another name and one left out",
+      "request": {
+        "op": "preview_features",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_version": 1,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "feature-000000000005",
+            "name": "Folds",
+            "globs": [
+              "folds/hull/**"
+            ]
+          },
+          {
+            "id": "new-1",
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ]
+          }
+        ],
+        "overrides": [
+          {
+            "path": null,
+            "record": "idea-000000000004",
+            "features": [
+              "new-1"
+            ]
+          },
+          {
+            "path": "README.md",
+            "record": null,
+            "features": []
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 5,
+        "version": 1,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "slot": 2,
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ],
+            "before": {
+              "name": "Shop",
+              "holds": {
+                "paths": 2,
+                "records": 1
+              }
+            },
+            "holds": {
+              "paths": 2,
+              "records": 1
+            }
+          },
+          {
+            "id": "feature-000000000005",
+            "slot": 1,
+            "name": "Folds",
+            "globs": [
+              "folds/hull/**"
+            ],
+            "before": {
+              "name": "Folds",
+              "holds": {
+                "paths": 3,
+                "records": 2
+              }
+            },
+            "holds": {
+              "paths": 2,
+              "records": 1
+            }
+          },
+          {
+            "id": "new-1",
+            "slot": null,
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ],
+            "before": null,
+            "holds": {
+              "paths": 1,
+              "records": 2
+            }
+          }
+        ],
+        "removed": [
+          {
+            "id": "feature-000000000007",
+            "slot": 3,
+            "name": "Festival",
+            "globs": [],
+            "holds": {
+              "paths": 0,
+              "records": 0
+            }
+          }
+        ],
+        "unassigned": {
+          "before": {
+            "paths": 1,
+            "records": 1
+          },
+          "after": {
+            "paths": 1,
+            "records": 0
+          }
+        },
+        "moved": 2,
+        "renamed": 1,
+        "affected": [
+          {
+            "record": "idea-000000000004",
+            "rev": 5,
+            "title": "Would wax help?",
+            "change": "moved",
+            "before": [],
+            "after": [
+              "new-1"
+            ]
+          },
+          {
+            "record": "result-000000000003",
+            "rev": 4,
+            "title": "The till adds up",
+            "change": "renamed",
+            "before": [
+              "feature-000000000006"
+            ],
+            "after": [
+              "feature-000000000006"
+            ]
+          },
+          {
+            "record": "result-000000000002",
+            "rev": 2,
+            "title": "The sail folds",
+            "change": "moved",
+            "before": [
+              "feature-000000000005"
+            ],
+            "after": [
+              "new-1"
+            ]
+          }
+        ],
+        "next_before": null
+      }
+    },
+    {
+      "note": "The first two records of that",
+      "request": {
+        "op": "preview_features",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_version": 1,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "feature-000000000005",
+            "name": "Folds",
+            "globs": [
+              "folds/hull/**"
+            ]
+          },
+          {
+            "id": "new-1",
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ]
+          }
+        ],
+        "overrides": [
+          {
+            "path": null,
+            "record": "idea-000000000004",
+            "features": [
+              "new-1"
+            ]
+          },
+          {
+            "path": "README.md",
+            "record": null,
+            "features": []
+          }
+        ],
+        "limit": 2
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 5,
+        "version": 1,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "slot": 2,
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ],
+            "before": {
+              "name": "Shop",
+              "holds": {
+                "paths": 2,
+                "records": 1
+              }
+            },
+            "holds": {
+              "paths": 2,
+              "records": 1
+            }
+          },
+          {
+            "id": "feature-000000000005",
+            "slot": 1,
+            "name": "Folds",
+            "globs": [
+              "folds/hull/**"
+            ],
+            "before": {
+              "name": "Folds",
+              "holds": {
+                "paths": 3,
+                "records": 2
+              }
+            },
+            "holds": {
+              "paths": 2,
+              "records": 1
+            }
+          },
+          {
+            "id": "new-1",
+            "slot": null,
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ],
+            "before": null,
+            "holds": {
+              "paths": 1,
+              "records": 2
+            }
+          }
+        ],
+        "removed": [
+          {
+            "id": "feature-000000000007",
+            "slot": 3,
+            "name": "Festival",
+            "globs": [],
+            "holds": {
+              "paths": 0,
+              "records": 0
+            }
+          }
+        ],
+        "unassigned": {
+          "before": {
+            "paths": 1,
+            "records": 1
+          },
+          "after": {
+            "paths": 1,
+            "records": 0
+          }
+        },
+        "moved": 2,
+        "renamed": 1,
+        "affected": [
+          {
+            "record": "idea-000000000004",
+            "rev": 5,
+            "title": "Would wax help?",
+            "change": "moved",
+            "before": [],
+            "after": [
+              "new-1"
+            ]
+          },
+          {
+            "record": "result-000000000003",
+            "rev": 4,
+            "title": "The till adds up",
+            "change": "renamed",
+            "before": [
+              "feature-000000000006"
+            ],
+            "after": [
+              "feature-000000000006"
+            ]
+          }
+        ],
+        "next_before": 4
+      }
+    },
+    {
+      "note": "And the rest, of the same revision",
+      "request": {
+        "op": "preview_features",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_version": 1,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "feature-000000000005",
+            "name": "Folds",
+            "globs": [
+              "folds/hull/**"
+            ]
+          },
+          {
+            "id": "new-1",
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ]
+          }
+        ],
+        "overrides": [
+          {
+            "path": null,
+            "record": "idea-000000000004",
+            "features": [
+              "new-1"
+            ]
+          },
+          {
+            "path": "README.md",
+            "record": null,
+            "features": []
+          }
+        ],
+        "limit": 2,
+        "rev": 5,
+        "before": 4
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 5,
+        "version": 1,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "slot": 2,
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ],
+            "before": {
+              "name": "Shop",
+              "holds": {
+                "paths": 2,
+                "records": 1
+              }
+            },
+            "holds": {
+              "paths": 2,
+              "records": 1
+            }
+          },
+          {
+            "id": "feature-000000000005",
+            "slot": 1,
+            "name": "Folds",
+            "globs": [
+              "folds/hull/**"
+            ],
+            "before": {
+              "name": "Folds",
+              "holds": {
+                "paths": 3,
+                "records": 2
+              }
+            },
+            "holds": {
+              "paths": 2,
+              "records": 1
+            }
+          },
+          {
+            "id": "new-1",
+            "slot": null,
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ],
+            "before": null,
+            "holds": {
+              "paths": 1,
+              "records": 2
+            }
+          }
+        ],
+        "removed": [
+          {
+            "id": "feature-000000000007",
+            "slot": 3,
+            "name": "Festival",
+            "globs": [],
+            "holds": {
+              "paths": 0,
+              "records": 0
+            }
+          }
+        ],
+        "unassigned": {
+          "before": {
+            "paths": 1,
+            "records": 1
+          },
+          "after": {
+            "paths": 1,
+            "records": 0
+          }
+        },
+        "moved": 2,
+        "renamed": 1,
+        "affected": [
+          {
+            "record": "result-000000000002",
+            "rev": 2,
+            "title": "The sail folds",
+            "change": "moved",
+            "before": [
+              "feature-000000000005"
+            ],
+            "after": [
+              "new-1"
+            ]
+          }
+        ],
+        "next_before": null
+      }
+    },
+    {
+      "note": "It is accepted",
+      "request": {
+        "op": "commit_features",
+        "press": "press-split",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_version": 1,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "feature-000000000005",
+            "name": "Folds",
+            "globs": [
+              "folds/hull/**"
+            ]
+          },
+          {
+            "id": "new-1",
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ]
+          }
+        ],
+        "overrides": [
+          {
+            "path": null,
+            "record": "idea-000000000004",
+            "features": [
+              "new-1"
+            ]
+          },
+          {
+            "path": "README.md",
+            "record": null,
+            "features": []
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "version": 2,
+        "accepted_at": 1660,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "slot": 2,
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "feature-000000000005",
+            "slot": 1,
+            "name": "Folds",
+            "globs": [
+              "folds/hull/**"
+            ]
+          },
+          {
+            "id": "feature-000000000008",
+            "slot": 4,
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ]
+          }
+        ],
+        "overrides": [
+          {
+            "path": null,
+            "record": "idea-000000000004",
+            "features": [
+              "feature-000000000008"
+            ]
+          },
+          {
+            "path": "README.md",
+            "record": null,
+            "features": []
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "note": "What belongs where now",
+      "request": {
+        "op": "features",
+        "project": "prj-0a0a0a0a0a0a",
+        "limit": 1
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 5,
+        "version": 2,
+        "latest": 2,
+        "accepted_at": 1660,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "slot": 2,
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ],
+            "holds": {
+              "paths": 2,
+              "records": 1
+            }
+          },
+          {
+            "id": "feature-000000000005",
+            "slot": 1,
+            "name": "Folds",
+            "globs": [
+              "folds/hull/**"
+            ],
+            "holds": {
+              "paths": 2,
+              "records": 1
+            }
+          },
+          {
+            "id": "feature-000000000008",
+            "slot": 4,
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ],
+            "holds": {
+              "paths": 1,
+              "records": 2
+            }
+          }
+        ],
+        "overrides": [
+          {
+            "path": null,
+            "record": "idea-000000000004",
+            "features": [
+              "feature-000000000008"
+            ]
+          },
+          {
+            "path": "README.md",
+            "record": null,
+            "features": []
+          }
+        ],
+        "unassigned": {
+          "paths": 1,
+          "records": 0
+        },
+        "paths": [
+          "README.md"
+        ],
+        "next_after": null,
+        "draft": []
+      }
+    },
+    {
+      "note": "What the first list would say of the same",
+      "request": {
+        "op": "features",
+        "project": "prj-0a0a0a0a0a0a",
+        "version": 1
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 5,
+        "version": 1,
+        "latest": 2,
+        "accepted_at": 1360,
+        "features": [
+          {
+            "id": "feature-000000000005",
+            "slot": 1,
+            "name": "Folds",
+            "globs": [
+              "folds/**"
+            ],
+            "holds": {
+              "paths": 3,
+              "records": 2
+            }
+          },
+          {
+            "id": "feature-000000000006",
+            "slot": 2,
+            "name": "Shop",
+            "globs": [
+              "shop/*.{py,toml}"
+            ],
+            "holds": {
+              "paths": 2,
+              "records": 1
+            }
+          },
+          {
+            "id": "feature-000000000007",
+            "slot": 3,
+            "name": "Festival",
+            "globs": [],
+            "holds": {
+              "paths": 0,
+              "records": 0
+            }
+          }
+        ],
+        "overrides": [],
+        "unassigned": {
+          "paths": 1,
+          "records": 1
+        },
+        "paths": [
+          "README.md"
+        ],
+        "next_after": null,
+        "draft": []
+      }
+    },
+    {
+      "note": "Another tab still has the first list",
+      "request": {
+        "op": "commit_features",
+        "press": "press-other",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_version": 1,
+        "features": [
+          {
+            "id": "new-1",
+            "name": "Folds",
+            "globs": [
+              "folds/**"
+            ]
+          },
+          {
+            "id": "new-2",
+            "name": "Shop",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "new-3",
+            "name": "Festival",
+            "globs": []
+          }
+        ],
+        "overrides": []
+      },
+      "status": 409,
+      "reply": {
+        "ok": false,
+        "code": "stale_rev",
+        "error": "the features have changed since that version",
+        "current": {
+          "kind": "features",
+          "version": 2
+        }
+      }
+    },
+    {
+      "note": "An id that this project never had",
+      "request": {
+        "op": "preview_features",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_version": 2,
+        "features": [
+          {
+            "id": "feature-ffffffffffff",
+            "name": "Kites",
+            "globs": []
+          }
+        ],
+        "overrides": []
+      },
+      "status": 422,
+      "reply": {
+        "ok": false,
+        "code": "unknown_ref",
+        "error": "this project never had such a feature"
+      }
+    }
+  ],
+  "accepted": [
+    {
+      "why": "as many alternatives as one glob may have",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "globs",
+        0
+      ],
+      "value": "x{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"
+    },
+    {
+      "why": "a brace with no comma is part of a name",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "globs",
+        0
+      ],
+      "value": "folds/{a}/**"
+    },
+    {
+      "why": "nested braces",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "globs",
+        0
+      ],
+      "value": "folds/{hull,sail{s,}}/*.md"
+    },
+    {
+      "why": "an empty list",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features"
+      ],
+      "value": []
+    },
+    {
+      "why": "a feature with no globs",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "globs"
+      ],
+      "value": []
+    },
+    {
+      "why": "the last name that a new feature can have",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features",
+        2,
+        "id"
+      ],
+      "value": "new-999"
+    },
+    {
+      "why": "the first page names no revision",
+      "step": "The first two records of that",
+      "of": "request",
+      "at": [
+        "limit"
+      ],
+      "absent": true
+    },
+    {
+      "why": "a view of a project with nothing in it",
+      "step": "Before there is a feature",
+      "of": "request",
+      "at": [
+        "rev"
+      ],
+      "value": 0
+    }
+  ],
+  "refused": [
+    {
+      "why": "an absolute path",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "globs",
+        0
+      ],
+      "value": "/folds/**",
+      "refused_at": "request.features.0.globs.0"
+    },
+    {
+      "why": "a way out of the repository",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "globs",
+        0
+      ],
+      "value": "folds/../../x",
+      "refused_at": "request.features.0.globs.0"
+    },
+    {
+      "why": "a way out that a brace hides",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "globs",
+        0
+      ],
+      "value": "{..,folds}/x",
+      "refused_at": "request.features.0.globs.0"
+    },
+    {
+      "why": "an absolute path that a brace hides",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "globs",
+        0
+      ],
+      "value": "{,folds}/x",
+      "refused_at": "request.features.0.globs.0"
+    },
+    {
+      "why": "a directory with nothing after it, that a brace hides",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "globs",
+        0
+      ],
+      "value": "folds/{,x}",
+      "refused_at": "request.features.0.globs.0"
+    },
+    {
+      "why": "a home directory",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "globs",
+        0
+      ],
+      "value": "~/folds",
+      "refused_at": "request.features.0.globs.0"
+    },
+    {
+      "why": "an empty glob",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "globs",
+        0
+      ],
+      "value": "",
+      "refused_at": "request.features.0.globs.0"
+    },
+    {
+      "why": "more alternatives than one glob may have",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "globs",
+        0
+      ],
+      "value": "x{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}",
+      "refused_at": "request.features.0.globs.0"
+    },
+    {
+      "why": "a glob that is there twice",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "globs"
+      ],
+      "value": [
+        "a",
+        "a"
+      ],
+      "refused_at": "request.features.0.globs"
+    },
+    {
+      "why": "more globs than a feature may have",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "globs"
+      ],
+      "value": [
+        "a0",
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "refused_at": "request.features.0.globs"
+    },
+    {
+      "why": "more alternatives than a list may have",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features"
+      ],
+      "value": [
+        {
+          "id": "new-1",
+          "name": "F1",
+          "globs": [
+            "x{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"
+          ]
+        },
+        {
+          "id": "new-2",
+          "name": "F2",
+          "globs": [
+            "x{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"
+          ]
+        },
+        {
+          "id": "new-3",
+          "name": "F3",
+          "globs": [
+            "x{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"
+          ]
+        },
+        {
+          "id": "new-4",
+          "name": "F4",
+          "globs": [
+            "x{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"
+          ]
+        },
+        {
+          "id": "new-5",
+          "name": "F5",
+          "globs": [
+            "x{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"
+          ]
+        },
+        {
+          "id": "new-6",
+          "name": "F6",
+          "globs": [
+            "x{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"
+          ]
+        },
+        {
+          "id": "new-7",
+          "name": "F7",
+          "globs": [
+            "x{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"
+          ]
+        },
+        {
+          "id": "new-8",
+          "name": "F8",
+          "globs": [
+            "x{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"
+          ]
+        },
+        {
+          "id": "new-9",
+          "name": "F9",
+          "globs": [
+            "x{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"
+          ]
+        },
+        {
+          "id": "new-10",
+          "name": "F10",
+          "globs": [
+            "x{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"
+          ]
+        },
+        {
+          "id": "new-11",
+          "name": "F11",
+          "globs": [
+            "x{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"
+          ]
+        },
+        {
+          "id": "new-12",
+          "name": "F12",
+          "globs": [
+            "x{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"
+          ]
+        },
+        {
+          "id": "new-13",
+          "name": "F13",
+          "globs": [
+            "x{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"
+          ]
+        },
+        {
+          "id": "new-14",
+          "name": "F14",
+          "globs": [
+            "x{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"
+          ]
+        },
+        {
+          "id": "new-15",
+          "name": "F15",
+          "globs": [
+            "x{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"
+          ]
+        },
+        {
+          "id": "new-16",
+          "name": "F16",
+          "globs": [
+            "x{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"
+          ]
+        }
+      ],
+      "refused_at": "request.features"
+    },
+    {
+      "why": "two features with one name",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features",
+        1,
+        "name"
+      ],
+      "value": "Folds",
+      "refused_at": "request.features"
+    },
+    {
+      "why": "one feature twice",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features",
+        1,
+        "id"
+      ],
+      "value": "new-1",
+      "refused_at": "request.features"
+    },
+    {
+      "why": "a new feature with no number",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "id"
+      ],
+      "value": "new-0",
+      "refused_at": "request.features.0.id"
+    },
+    {
+      "why": "a name of two lines",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "name"
+      ],
+      "value": "a\nb",
+      "refused_at": "request.features.0.name"
+    },
+    {
+      "why": "a place that the page chose",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "slot"
+      ],
+      "value": 7,
+      "refused_at": "request.features.0"
+    },
+    {
+      "why": "an override of a feature that is not in the list",
+      "step": "A split, another name and one left out",
+      "of": "request",
+      "at": [
+        "overrides",
+        0,
+        "features"
+      ],
+      "value": [
+        "new-9"
+      ],
+      "refused_at": "request.overrides.0.features"
+    },
+    {
+      "why": "an override of nothing",
+      "step": "A split, another name and one left out",
+      "of": "request",
+      "at": [
+        "overrides",
+        0,
+        "record"
+      ],
+      "value": null,
+      "refused_at": "request.overrides.0"
+    },
+    {
+      "why": "an override of a path and a record",
+      "step": "A split, another name and one left out",
+      "of": "request",
+      "at": [
+        "overrides",
+        0,
+        "path"
+      ],
+      "value": "a",
+      "refused_at": "request.overrides.0"
+    },
+    {
+      "why": "an override of a path outside",
+      "step": "A split, another name and one left out",
+      "of": "request",
+      "at": [
+        "overrides",
+        1,
+        "path"
+      ],
+      "value": "../a",
+      "refused_at": "request.overrides.1.path"
+    },
+    {
+      "why": "an override of a source",
+      "step": "A split, another name and one left out",
+      "of": "request",
+      "at": [
+        "overrides",
+        0,
+        "record"
+      ],
+      "value": "src-0123456789abcdef",
+      "refused_at": "request.overrides.0.record"
+    },
+    {
+      "why": "two overrides of one path",
+      "step": "A split, another name and one left out",
+      "of": "request",
+      "at": [
+        "overrides",
+        0
+      ],
+      "value": {
+        "path": "README.md",
+        "record": null,
+        "features": []
+      },
+      "refused_at": "request.overrides"
+    },
+    {
+      "why": "no version",
+      "step": "The operator accepts it",
+      "of": "request",
+      "at": [
+        "if_version"
+      ],
+      "absent": true,
+      "refused_at": "request.if_version"
+    },
+    {
+      "why": "no press",
+      "step": "The operator accepts it",
+      "of": "request",
+      "at": [
+        "press"
+      ],
+      "absent": true,
+      "refused_at": "request.press"
+    },
+    {
+      "why": "who asks",
+      "step": "The operator accepts it",
+      "of": "request",
+      "at": [
+        "actor"
+      ],
+      "value": "operator",
+      "refused_at": "request"
+    },
+    {
+      "why": "a further page with no revision",
+      "step": "Before there is a feature",
+      "of": "request",
+      "at": [
+        "after"
+      ],
+      "value": "a",
+      "refused_at": "request.after"
+    },
+    {
+      "why": "records after the view",
+      "step": "A split, another name and one left out",
+      "of": "request",
+      "at": [
+        "before"
+      ],
+      "value": 3,
+      "refused_at": "request.before"
+    },
+    {
+      "why": "version 0 is none",
+      "step": "Before there is a feature",
+      "of": "request",
+      "at": [
+        "version"
+      ],
+      "value": 0,
+      "refused_at": "request.version"
+    },
+    {
+      "why": "features before a list was accepted",
+      "step": "Before there is a feature",
+      "of": "reply",
+      "at": [
+        "features"
+      ],
+      "value": [
+        {
+          "id": "feature-000000000001",
+          "slot": 1,
+          "name": "A",
+          "globs": [],
+          "holds": {
+            "paths": 0,
+            "records": 0
+          }
+        }
+      ],
+      "refused_at": "reply.features"
+    },
+    {
+      "why": "a list with no time",
+      "step": "What belongs where now",
+      "of": "reply",
+      "at": [
+        "accepted_at"
+      ],
+      "value": null,
+      "refused_at": "reply.accepted_at"
+    },
+    {
+      "why": "a version after the newest",
+      "step": "What belongs where now",
+      "of": "reply",
+      "at": [
+        "latest"
+      ],
+      "value": 1,
+      "refused_at": "reply.version"
+    },
+    {
+      "why": "two features in one place",
+      "step": "What belongs where now",
+      "of": "reply",
+      "at": [
+        "features",
+        0,
+        "slot"
+      ],
+      "value": 1,
+      "refused_at": "reply.features"
+    },
+    {
+      "why": "more paths than there are",
+      "step": "What belongs where now",
+      "of": "reply",
+      "at": [
+        "unassigned",
+        "paths"
+      ],
+      "value": 0,
+      "refused_at": "reply.paths"
+    },
+    {
+      "why": "a page that goes on from elsewhere",
+      "step": "What belongs where now",
+      "of": "reply",
+      "at": [
+        "next_after"
+      ],
+      "value": "zzz",
+      "refused_at": "reply.next_after"
+    },
+    {
+      "why": "paths out of order",
+      "step": "Before there is a feature",
+      "of": "reply",
+      "at": [
+        "paths"
+      ],
+      "value": [
+        "b",
+        "a"
+      ],
+      "refused_at": "reply.paths"
+    },
+    {
+      "why": "a draft that has an id",
+      "step": "Before there is a feature",
+      "of": "reply",
+      "at": [
+        "draft",
+        0,
+        "id"
+      ],
+      "value": "feature-000000000001",
+      "refused_at": "reply.draft.0.id"
+    },
+    {
+      "why": "a new feature with a place",
+      "step": "A split, another name and one left out",
+      "of": "reply",
+      "at": [
+        "features",
+        2,
+        "slot"
+      ],
+      "value": 9,
+      "refused_at": "reply.features.2.slot"
+    },
+    {
+      "why": "a feature with no place",
+      "step": "A split, another name and one left out",
+      "of": "reply",
+      "at": [
+        "features",
+        0,
+        "slot"
+      ],
+      "value": null,
+      "refused_at": "reply.features.0.slot"
+    },
+    {
+      "why": "one that is left out and there",
+      "step": "A split, another name and one left out",
+      "of": "reply",
+      "at": [
+        "removed",
+        0,
+        "id"
+      ],
+      "value": "feature-000000000005",
+      "refused_at": "reply.removed"
+    },
+    {
+      "why": "a record that moved and stayed",
+      "step": "A split, another name and one left out",
+      "of": "reply",
+      "at": [
+        "affected",
+        0,
+        "change"
+      ],
+      "value": "renamed",
+      "refused_at": "reply.affected.0.change"
+    },
+    {
+      "why": "a record of a later revision",
+      "step": "A split, another name and one left out",
+      "of": "reply",
+      "at": [
+        "affected",
+        0,
+        "rev"
+      ],
+      "value": 99,
+      "refused_at": "reply.affected.0.rev"
+    },
+    {
+      "why": "fewer than are shown",
+      "step": "A split, another name and one left out",
+      "of": "reply",
+      "at": [
+        "moved"
+      ],
+      "value": 0,
+      "refused_at": "reply.moved"
+    },
+    {
+      "why": "a record in a feature that is not there",
+      "step": "A split, another name and one left out",
+      "of": "reply",
+      "at": [
+        "affected",
+        0,
+        "after"
+      ],
+      "value": [
+        "new-9"
+      ],
+      "refused_at": "reply.affected.0.after"
+    },
+    {
+      "why": "a record that was in a feature that there is not",
+      "step": "A split, another name and one left out",
+      "of": "reply",
+      "at": [
+        "affected",
+        2,
+        "before"
+      ],
+      "value": [
+        "feature-ffffffffffff"
+      ],
+      "refused_at": "reply.affected.2.before"
+    },
+    {
+      "why": "a page of records that goes on from elsewhere",
+      "step": "The first two records of that",
+      "of": "reply",
+      "at": [
+        "next_before"
+      ],
+      "value": 3,
+      "refused_at": "reply.next_before"
+    },
+    {
+      "why": "a new feature that was there before",
+      "step": "A split, another name and one left out",
+      "of": "reply",
+      "at": [
+        "features",
+        2,
+        "before"
+      ],
+      "value": {
+        "name": "Sails",
+        "holds": {
+          "paths": 0,
+          "records": 0
+        }
+      },
+      "refused_at": "reply.features.2.before"
+    },
+    {
+      "why": "a refusal that is none",
+      "step": "Another tab still has the first list",
+      "of": "reply",
+      "at": [
+        "ok"
+      ],
+      "value": true,
+      "refused_at": "reply.ok"
+    },
+    {
+      "why": "a stale list with where the project is",
+      "step": "Another tab still has the first list",
+      "of": "reply",
+      "at": [
+        "reason"
+      ],
+      "value": "moved",
+      "refused_at": "reply.reason"
+    },
+    {
+      "why": "an accepted feature with no id",
+      "step": "The operator accepts it",
+      "of": "reply",
+      "at": [
+        "features",
+        0,
+        "id"
+      ],
+      "value": "new-1",
+      "refused_at": "reply.features.0.id"
+    },
+    {
+      "why": "a receipt that is none",
+      "step": "The operator accepts it",
+      "of": "reply",
+      "at": [
+        "ok"
+      ],
+      "value": false,
+      "refused_at": "reply.ok"
+    },
+    {
+      "why": "a stale list without what there is",
+      "step": "Another tab still has the first list",
+      "of": "reply",
+      "at": [
+        "current"
+      ],
+      "absent": true,
+      "refused_at": "reply.current"
+    },
+    {
+      "why": "what there is as an idea",
+      "step": "Another tab still has the first list",
+      "of": "reply",
+      "at": [
+        "current",
+        "kind"
+      ],
+      "value": "idea",
+      "refused_at": "reply.current.kind"
+    }
+  ]
+}
