@@ -25,6 +25,7 @@ Who owns what here:
 - `catch_up.py`: changes between two revisions and the history of each run. `catch_up_routes.py`: the twin of `schemas/src/map-catch-up.ts`.
 - `questions.py`: which open question could change what the operator does, and what is left out. `question_routes.py`: its op, and the
   Python twin of `schemas/src/map-questions.ts`.
+- `hints.py`: suggested relationships and operator corrections. `hint_routes.py`: the twin of `schemas/src/map-links.ts`.
 - `near.py`: evidence for one repository path. `near_routes.py`: the twin of `schemas/src/map-near.ts`. `cli.py`: `tldrack map`.
 - `trial.py`: the trial of the map in one project, and the finished work that it is judged by. `metrics.py`: what the operator's reading in
   it comes to. `reply_sample.py`: what was typed after a turn, with a consent of its own. `comparison.py`: the aggregate evidence.

@@ -26,6 +26,7 @@ import * as playbooks from '../src/playbooks.ts';
 import * as map_digest from '../src/map-digest.ts';
 import * as map_features from '../src/map-features.ts';
 import * as map_goals from '../src/map-goals.ts';
+import * as map_links from '../src/map-links.ts';
 import * as map_near from '../src/map-near.ts';
 import * as map_questions from '../src/map-questions.ts';
 import * as map_return from '../src/map-return.ts';
@@ -672,6 +673,20 @@ describe('the Python twins', () => {
       Current: map_goals.map_goals_current_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+  });
+
+  it('operator link inspection and correction agree with the bridge', () => {
+    const rules = python('bridge/tldrack/project_map/hints.py');
+    const wire = python('bridge/tldrack/project_map/hint_routes.py');
+    assert.deepEqual(table(wire, 'MAP_LINK_OPS'), map_links.MAP_LINK_OPS);
+    assert.equal(pattern(wire, 'MAP_LINK_RE'), map_links.MAP_LINK_RE.source);
+    assert.equal(integer(rules, 'MAP_LINK_TERMS_MAX'), map_links.MAP_LINK_TERMS_MAX);
+    for (const name of ['MAP_LINK_ACTIONS', 'MAP_LINK_STATES'] as const) assert.deepEqual(tuple(rules, name), map_links[name]);
+    assert.deepEqual(fields(rules, 'Link'), Object.keys(map_links.map_link_schema.shape));
+    assert.deepEqual(fields(rules, 'Correction'), Object.keys(map_links.map_correction_schema.shape));
+    assert.deepEqual(fields(wire, 'LinksRequest'), Object.keys(map_links.map_links_request_schema.shape));
+    assert.deepEqual(fields(wire, 'LinksReply'), Object.keys(map_links.map_links_reply_schema.shape));
+    assert.deepEqual(fields(wire, 'Receipt'), Object.keys(map_links.map_correction_reply_schema.shape));
   });
 
   it('a path on the worker map has the same bounds, op and fields', () => {

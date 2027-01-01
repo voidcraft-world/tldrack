@@ -34,6 +34,7 @@ from tldrack.project_map import (
     enrollment,
     feature_routes,
     goal_routes,
+    hint_routes,
     idea_routes,
     near_routes,
     question_routes,
@@ -84,6 +85,8 @@ MODULES: Mapping[str, Mapping[str, Op]] = MappingProxyType(
         "trial": trial_routes.OPS,
         # The features of a project, and what belongs to each (features.py).
         "features": feature_routes.OPS,
+        # Which records might be related, and what the operator made of each link.
+        "links": hint_routes.OPS,
         # What a project's work was, over all its runs.
         "history": _NONE,
         # The same by time.

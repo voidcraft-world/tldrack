@@ -101,9 +101,9 @@ class Visible:
     cut: bool
 
 
-def visible_records(view: MapView, ref: str | None, *, limit: int, before: int | None) -> Visible:
+def visible_records(view: MapView, ref: str | None, *, limit: int, before: int | None, known_only: bool = False) -> Visible:
     """One page of the records that `ref` shows, or of all of them, with every source and link that belongs to it."""
-    near = _Near(view)
+    near = _Near(view, known_only)
     if ref is None:
         records, next_before = view.records(limit=limit, before=before)
         near.add(record["id"] for record in records)
@@ -152,7 +152,8 @@ def _cites(record: Record) -> list[str]:
 class _Near:
     """The ids that a selection shows, in the order they were found, and never more than a reply can hold."""
 
-    def __init__(self, view: MapView) -> None:
+    def __init__(self, view: MapView, known_only: bool) -> None:
+        self.known_only = known_only
         self.view = view
         self.ids: dict[str, None] = {}
         self.cut = False
@@ -166,7 +167,7 @@ class _Near:
         return new[:room]
 
     def edges(self, refs: Collection[str]) -> list[Edge]:
-        found, more = self.view.edges(refs) if refs else ([], False)
+        found, more = self.view.edges(refs, known_only=self.known_only) if refs else ([], False)
         self.cut = self.cut or more
         return found
 
