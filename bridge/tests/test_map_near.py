@@ -116,15 +116,56 @@ def test_real_merge_folded_scope_root_file_and_no_hit(world, boats):
     tried, decided = lookup(world, "NOTICE")["rows"]
     assert tried["why"] == "exact path" and tried["text"].startswith("merge")
     assert decided["kind"] == "decided" and "Thick" in decided["text"]
-    assert lookup(world, "harbour/unrelated.txt")["rows"][0]["why"] == "hint, change under harbour/"
-    empty = cli.render(lookup(world, "unknown.py"))
-    assert "No matching evidence" in empty and "Active work unknown" in empty
+    empty = lookup(world, "harbour/unrelated.txt")
+    assert empty["rows"] == []
+    rendered = cli.render(empty)
+    assert "No matching evidence found." in rendered and "Active work unknown" in rendered
+    assert lookup(world, "harbour/fold.txt")["rows"][0]["why"] == "hint, shared terms fold"
+
+
+def test_only_rare_words_in_the_project_give_hints(world, boats):
+    scope = {**COLD, "paths": ["front/app/deck/panel.py"]}
+    rudder = world.write(boats, "Rudder", None, scope=scope, outcome="Rudder " * 5 + "brass hinge")
+    for i in range(1, 100):
+        outcome = "Brass hinge" if i < 5 else "Hinge" if i == 5 else "Done"
+        world.write(boats, f"Panel {i}", None, scope=scope, outcome=outcome)
+
+    assert lookup(world, "front/app/unknown.py")["rows"] == []
+    (row,) = lookup(world, "front/app/rudder.py")["rows"]
+    assert (row["ref"], row["why"]) == (rudder, "hint, shared terms rudder")
+    assert lookup(world, "brass.py")["rows"]
+    assert lookup(world, "hinge.py")["rows"] == []
+
+
+def test_a_hidden_fourth_record_cannot_silence_a_small_project_hint(world, boats):
+    for i in range(3):
+        world.write(boats, f"Anchor {i}", None)
+    before = lookup(world, "anchor.py")
+    assert before["rows"][0]["why"] == "hint, shared terms anchor"
+    report = world.read_report(boats, "S1")
+    world.write(boats, "Anchor behind a missing report", None, evidence=[report])
+    assert lookup(world, "anchor.py") == before
+    world.write(boats, "Anchor in view", None)
+    assert lookup(world, "anchor.py")["rows"] == []
+
+
+def test_deepest_directory_first_across_folds_and_siblings(world, boats):
+    path = "harbour/deck/rails/port.py"
+    deep = world.write(boats, "Rail", None, scope={**COLD, "paths": ["harbour/deck/rails"]})
+    shallow = world.write(boats, "Deck", None, scope={**COLD, "paths": ["harbour/deck"]})
+    first, second = lookup(world, path)["rows"]
+    assert (first["ref"], first["why"]) == (deep, "hint, change under harbour/deck/rails/")
+    assert second["ref"] == shallow
+    sibling = world.write(boats, "Starboard", None, scope={**COLD, "paths": ["harbour/deck/rails/starboard.py"]})
+    world.write(boats, "Newer deck", None, scope={**COLD, "paths": ["harbour/deck"]})
+    assert [row["ref"] for row in lookup(world, path)["rows"]] == [sibling, deep]
+    exact = world.write(boats, "Port", None, scope={**COLD, "paths": [path]})
+    assert [row["ref"] for row in lookup(world, path)["rows"]] == [exact, sibling]
 
 
 def test_exact_then_directory_then_terms_and_concurrent_assignments(world, boats):
     exact = world.write(boats, "Wet", None, scope=COLD)
     sibling = world.write(boats, "Dry", None, scope={**COLD, "paths": ["src/float.py"]})
-    world.write(boats, "Fold in half", None)
     world.step("S1", "Fold the hull", session="one")
     world.step("S2", "Fold the sail", session="two")
     world.step("S3", "Elsewhere", session="three")
@@ -138,6 +179,8 @@ def test_exact_then_directory_then_terms_and_concurrent_assignments(world, boats
     )
     world.close("S1")
     assert len([row for row in lookup(world)["rows"] if row["kind"] == "active"]) == 1
+    world.write(boats, "Fold in half", None)
+    assert [row["ref"] for row in lookup(world)["rows"] if row["kind"] == "tried"] == [exact, sibling]
 
 
 def test_questions_use_only_visible_sources_and_never_follow_focus(world, boats, monkeypatch):

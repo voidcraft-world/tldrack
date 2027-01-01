@@ -1,11 +1,17 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi, type Mock } from 'vitest';
-import { map_projects_reply_schema, map_select_reply_schema, type MapRecord, type SourceRef } from '@tldrack/schemas/project-map.ts';
+import { MAP_PAGE_MAX, map_projects_reply_schema, map_select_reply_schema, type MapRecord, type SourceRef } from '@tldrack/schemas/project-map.ts';
 import { FEATURE_SWITCH_POLL_MS } from '../../src/agent-rack/feature-switch.ts';
 import { DECISION_SECRET_HEADER } from '@tldrack/schemas/decision-secret.ts';
 import { map_tried_reply_schema } from '@tldrack/schemas/map-tried.ts';
+import catch_up from '../../../schemas/tests/fixtures/map-catch-up.json';
+import questions from '../../../schemas/tests/fixtures/map-questions.json';
+import points from '../../../schemas/tests/fixtures/map-return.json';
+import ProjectReturn from '../../src/project-map/ProjectReturn.vue';
 import tried_fixture from '../../../schemas/tests/fixtures/map-tried.json';
 import fixture from '../../../schemas/tests/fixtures/project-map.json';
+import { decision_secret_cache } from '../../src/agent-rack/decision-secret.ts';
+import { bridge_origin } from '../../src/config/bridge-origin.ts';
 import { open_project_map } from '../../src/agent-rack/map-open.ts';
 import * as gate from '../../src/engine/terminal/local-network-gate.ts';
 import { map_hash, PICK_PROJECT, type MapAddress } from '../../src/project-map/address.ts';
@@ -52,6 +58,7 @@ function visit(address: MapAddress) {
 }
 
 afterEach(() => {
+    decision_secret_cache(path => bridge_origin() + path).invalidate();
     history.replaceState(null, '', '/');
     vi.restoreAllMocks();
 });
@@ -897,4 +904,170 @@ test('evidence about a step set aside stays beside that step even when no event 
     await page.get('.event').trigger('keydown', { key: 'ArrowRight' });
     expect(page.findAll('.tried-row')).toHaveLength(1);
     expect(page.get('.guide').text()).toContain('1 event');
+});
+
+const changed = points.exchange[8].reply;
+const overnight = questions.exchange[1].reply;
+const morning = { ...catch_up.reply, project: overnight.project, rev: 52, since: 29, reviewed_rev: 2,
+    changes: [], total: 0, next_after: null };
+
+function return_page(...replies: unknown[]) {
+    const sent: Array<{ op: string; since?: number }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+        if (String(url).endsWith('/decision-secret')) return Response.json({ secret });
+        expect(new Headers(init?.headers).get(DECISION_SECRET_HEADER)).toBe(secret);
+        sent.push(JSON.parse(String(init?.body)));
+        return Response.json(replies.shift());
+    });
+    return { sent, page: mount(ProjectReturn, { props: { project: overnight.project!.id } }) };
+}
+
+test('recap separates the old question from its answer, explains the ranking and checks for later answers', async () => {
+    const { page, sent } = return_page(morning, changed, { ...overnight, rev: 53 }, morning, changed,
+        { ...questions.exchange[2].reply, rev: 54 });
+    await flushPromises();
+    expect(sent.map(r => r.op)).toEqual(['changes_since', 'return_point', 'next_questions']);
+    expect(sent.at(-1)?.since).toBe(52);
+    expect(page.get('.facts').text()).toContain('Fold it once more.');
+    expect(page.text()).toContain('No dated investigation recorded');
+    expect(page.text()).toContain('Closer to your last inspection');
+    expect(page.text()).toContain('Below zero');
+    expect(page.text()).toContain('It folds in two.');
+    expect(page.text()).toContain('It was dry');
+    await page.get('.facts button').trigger('click');
+    expect(page.emitted('select')?.[0]).toEqual([changed.focus!.point!.ref, expect.anything(), 9, 1000310]);
+    await page.get('.compare').trigger('click');
+    await page.get('.questions details button').trigger('click');
+    await page.get('.bar button').trigger('click');
+    await flushPromises();
+    expect(sent.at(-1)?.since).toBe(53);
+    expect(page.text()).toContain('Answered since the last read');
+    expect(page.text()).toContain('1 parked');
+});
+
+test('an incomplete read reports its gaps and a wrong-project reply clears the batch', async () => {
+    const partial = { ...morning, gap: true, total: 1, changes: [{ ...catch_up.reply.changes[0], rev: 52,
+        item: { ...catch_up.reply.changes[0].item, project: overnight.project!.id } }] };
+    const { page, sent } = return_page(partial, changed, { ...questions.exchange[0].reply, rev: 52 }, catch_up.reply);
+    await flushPromises();
+    expect(page.text()).toContain('Unread runs · 1');
+    expect(page.text()).not.toContain('No next question');
+    expect(page.get('[aria-describedby="review-coverage"]').attributes('disabled')).toBeUndefined();
+    await page.get('.facts details button').trigger('click');
+    expect(page.get('.detail').text()).toContain('Which paper?');
+    await page.get('.detail button').trigger('click');
+    expect(page.emitted('inspect')?.[0][0]).toBe(partial.changes[0].item.id);
+    await page.get('.bar button').trigger('click');
+    await flushPromises();
+    expect(page.text()).toContain('Could not finish reading');
+    expect(page.text()).not.toContain('Which paper?');
+    expect(sent.map(row => row.op)).not.toContain('acknowledge_through');
+});
+
+test('the first cutoff needs only the first page, even with thousands of changes still unloaded', async () => {
+    const changes = Array.from({ length: MAP_PAGE_MAX }, (_, i) => ({
+        ...catch_up.reply.changes[0], id: 'lead-' + (i + 1), rev: 20_000 - i,
+        item: { ...catch_up.reply.changes[0].item, project: overnight.project!.id },
+    }));
+    const first = { ...morning, since: 0, rev: 20_000, reviewed_rev: 0, total: 20_000, changes, next_after: changes.at(-1)!.id };
+    const start = { ...points.exchange[0].reply, rev: 20_001 };
+    const receipt = { ok: true, point: 'reviewed', rev: 1, can_undo: true, replayed: false };
+    const { page, sent } = return_page(first, start, { ...overnight, rev: start.rev }, receipt,
+        { ...start, reviewed: { rev: 1, can_undo: true, point: { through: first.rev, at: 1001200 } } });
+    await flushPromises();
+    expect(sent[0]).toMatchObject({ op: 'changes_since', limit: MAP_PAGE_MAX });
+    const button = page.get('[aria-describedby="review-coverage"]');
+    expect(button.text()).toBe('Start from here · r20000');
+    expect(page.get('#review-coverage').text()).toBe(MAP_PAGE_MAX + ' of ' + first.total.toLocaleString() + ' changes loaded.');
+    await button.trigger('click');
+    await flushPromises();
+    expect(sent[3]).toEqual({ op: 'acknowledge_through', project: overnight.project!.id, through: 20_000, if_rev: 0 });
+    expect(page.text()).toContain('Undo review');
+});
+
+test('a gap stays visible beside an actionable review cutoff', async () => {
+    const receipt = { ok: true, point: 'reviewed', rev: 3, can_undo: true, replayed: false };
+    const { page, sent } = return_page({ ...morning, gap: true }, changed, { ...overnight, rev: 52 }, receipt,
+        { ...changed, reviewed: { rev: 3, can_undo: true, point: { through: 52, at: 1001200 } } });
+    await flushPromises();
+    const button = page.get('[aria-describedby="review-coverage"]');
+    expect(button.text()).toBe('Mark reviewed through r52');
+    expect(page.get('#review-coverage').text()).toContain('Some history is missing.');
+    await button.trigger('click');
+    await flushPromises();
+    expect(sent[3]).toEqual({ op: 'acknowledge_through', project: overnight.project!.id, through: 52, if_rev: 2 });
+    expect(page.text()).toContain('Reviewed through r52');
+});
+
+test('a review uses the original cutoff and undo uses its own receipt even with later work', async () => {
+    const moved = { ok: true, point: 'reviewed', rev: 3, can_undo: true, replayed: false };
+    const later = { ...changed, rev: 55, reviewed: { rev: 3, can_undo: true, point: { through: 52, at: 1001200 } } };
+    const { page, sent } = return_page(morning, changed, { ...overnight, rev: 52 },
+        moved, later, { ...moved, rev: 4 }, { ...changed, reviewed: { ...changed.reviewed, rev: 4 } });
+    await flushPromises();
+    const action = (word: string) => page.findAll('.bar button').find(b => b.text().startsWith(word))!;
+    await action('Mark reviewed').trigger('click');
+    await flushPromises();
+    expect(sent[3]).toEqual({ op: 'acknowledge_through', project: overnight.project!.id, through: 52, if_rev: 2 });
+    expect(page.text()).toContain('Later changes stay pending');
+    await action('Undo review').trigger('click');
+    await flushPromises();
+    expect(sent[5]).toEqual({ op: 'undo_return', project: overnight.project!.id, point: 'reviewed', if_rev: 3 });
+    expect(page.text()).toContain('Reviewed through r29');
+    expect(action('Mark reviewed').attributes('disabled')).toBeDefined();
+});
+
+test('a repeated event on a later page cannot fill a batch or replace the first page', async () => {
+    const first = { ...morning, total: 2, changes: [{ ...catch_up.reply.changes[0], rev: 52,
+        item: { ...catch_up.reply.changes[0].item, project: overnight.project!.id } }], next_after: 'lead-99' };
+    const { page, sent } = return_page(first, changed, { ...overnight, rev: 52 }, { ...first, next_after: null });
+    await flushPromises();
+    await page.get('.facts > button:last-child').trigger('click');
+    await flushPromises();
+    expect(sent.at(-1)).toMatchObject({ op: 'changes_since', since: 29, rev: 52, after: 'lead-99', limit: MAP_PAGE_MAX });
+    expect(page.text()).toContain('Could not load more changes');
+    expect(page.text()).toContain('1 of 2');
+    expect(page.get('[aria-describedby="review-coverage"]').attributes('disabled')).toBeUndefined();
+});
+
+test('only a press reads the recap, including after a new link in the same window or a restored tab', async () => {
+    const project = overnight.project!;
+    const selection = { project: project.id, ref: null, known_at: null };
+    const ops: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+        if (String(url).endsWith('/decision-secret')) return Response.json({ secret });
+        const { op } = JSON.parse(String(init?.body));
+        ops.push(op);
+        if (op === 'changes_since') return Response.json(morning);
+        if (op === 'return_point') return Response.json(changed);
+        return Response.json({ ...overnight, rev: 52 });
+    });
+    visit(selection);
+    const page = mount(ProjectMapPage, { props: { load: async (selection: MapAddress) =>
+        ({ selection, projects: [project], runs: [], record: null }) } });
+    await flushPromises();
+    const press = async () => {
+        const button = page.get('.map-flat > button');
+        expect(button.text()).toBe('Open project recap');
+        await button.trigger('click');
+        await vi.dynamicImportSettled();
+        await flushPromises();
+        expect(page.find('.recap').exists()).toBe(true);
+        expect(ops.splice(0)).toEqual(['changes_since', 'return_point', 'next_questions']);
+    };
+    expect(ops).toEqual([]);
+    await press();
+    visit({ ...selection, known_at: 1000510 });
+    await flushPromises();
+    expect(ops).toEqual([]);
+    await press();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(page.find('.recap').exists()).toBe(false);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(ops).toEqual([]);
+    await press();
 });
