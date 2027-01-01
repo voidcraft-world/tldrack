@@ -281,15 +281,17 @@ def _investigation(row: Row) -> bool:
 
 
 def _digest(rows: list[Row]) -> list[Row]:
-    """One representative per group. Lead with evidence, including a loss of proof, ahead of routine activity."""
+    """Scan newest first within each priority so a retry cannot set the position of an older result."""
     groups: dict[str | None, Row] = {}
-    for row in rows:
-        kind, group = row["kind"], row["group"]
-        if kind in ("source", "link", "activity"):
-            continue
-        if group not in groups or (groups[group]["kind"] in ("attempt", "active") and kind not in ("attempt", "active")):
-            groups[group] = row
-    return list(groups.values())[:DIGEST_LIMIT]
+    for attempts_only in (False, True):
+        for row in rows:
+            kind = row["kind"]
+            if kind in ("source", "link", "activity") or (kind in ("attempt", "active")) != attempts_only:
+                continue
+            groups.setdefault(row["group"], row)
+            if len(groups) == DIGEST_LIMIT:
+                return list(groups.values())
+    return list(groups.values())
 
 
 def changes_since(call: MapCall, asked: Mapping[str, Any]) -> Row:

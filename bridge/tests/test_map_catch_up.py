@@ -223,6 +223,27 @@ def test_partial_index_and_two_versions_of_the_same_decision(world, monkeypatch)
     world.refused("unknown_ref", {"op": "changes_since", "project": project}, headers=OPERATOR)
 
 
+def test_digest_ranks_groups_by_evidence_then_by_the_representatives_time(world):
+    for number in range(1, 4):
+        world.report(f"S{number}", title=f"Check {number}")
+    verified = ask(world)
+    for number in range(4, 8):
+        world.step(f"S{number}", title=f"Try {number}")
+    attempts = ask(world, since=verified["rev"], rev=ask(world)["rev"])
+    assert [(row["kind"], row["item"]["title"]) for row in attempts["digest"]] == [
+        ("attempt", "Try 7"),
+        ("attempt", "Try 6"),
+        ("attempt", "Try 5"),
+    ]
+    # A retry on the oldest report cannot move its evidence ahead of the newer reports.
+    world.runs.event(world.run_id, "spawned", "S1")
+    assert [(row["kind"], row["item"]["title"]) for row in ask(world)["digest"]] == [
+        ("verified", "Check 3"),
+        ("verified", "Check 2"),
+        ("verified", "Check 1"),
+    ]
+
+
 def test_digest_prefers_report_to_ready_and_drops_superseded_proof(world):
     path = world.report("S1")
     before = ask(world)

@@ -85,7 +85,11 @@ export const map_change_schema = z
   .refine(({ kind, item }) => (kind === 'verified') === ('proof' in item && item.proof.kind !== 'claim'));
 export type MapChange = z.infer<typeof map_change_schema>;
 
-/** The digest samples different groups. Both latest rows consider the whole project through rev, even on an empty page. */
+/**
+ * The digest shows one row per group. Evidence, decisions, ideas and open questions come first, followed by
+ * groups with only attempts or active work. Within each tier the newest representative comes first.
+ * Both latest rows consider the whole project through rev, even on an empty page.
+ */
 export const map_changes_reply_schema = z
   .strictObject({
     project: map_project_schema,
