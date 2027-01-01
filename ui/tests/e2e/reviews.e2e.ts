@@ -4,7 +4,7 @@
  * checkout meanwhile, a third delivers a report and no code, and a fourth has a branch of its own: a big turn, then a small one.
  *
  * REVIEW is reached by the keyboard on a desk and by a finger on a phone, and opens the findings page; the scope, the model and the extra usage are read
- * before START; two quick presses start one review; one is cancelled, one answers, one is cut off by a restart and one finds
+ * before START; two quick presses start one review; one is cancelled, one answers, one is cut off by a stop and one finds
  * its work moved. The report tells the two defects apart, is drawn as text, saves its defects once Shared memory is on, and
  * is still there once its session is closed. Through all of it nothing was typed into a terminal, and no byte of the
  * checkout or the transcript moved.
@@ -27,9 +27,9 @@ import { review_answer_schema, review_packet_schema, type ReviewPacket, type Rev
 import { report_hash } from '../../src/agent-rack/findings-window.ts';
 import { FINDINGS_PAGE, RACK_PAGE } from '../../src/config/pages.ts';
 import {
-    UI_TIMEOUT_MS, agent_session, capture_pane, close_session, come_back, current_rack, digests_of, eventually, git_in, open_phone, open_page, open_rack,
-    read_findings, read_reviews, restart_bridge, review_double, run_in_pane, session_row, set_feature, snapshot, spawn_shell, start_rack,
-    stop_rack, watch, type AgentSession,
+    UI_TIMEOUT_MS, agent_session, capture_pane, close_session, come_back, current_rack, digests_of, eventually, git_in, held_restart, open_phone, open_page,
+    open_rack, read_findings, read_reviews, restart_bridge, review_double, run_in_pane, session_row, set_feature, snapshot, spawn_shell, start_rack,
+    stop_and_start_bridge, stop_rack, watch, type AgentSession,
 } from './harness.ts';
 
 const SESSION = 'labels';
@@ -352,7 +352,7 @@ describe('a finished change is challenged', () => {
         assert.deepEqual(await read_findings({}), held, 'a clean review adds no finding and settles none');
     });
 
-    test('a restart cuts a review off, and nothing sends it again', async () => {
+    test('a restart waits for a review that was sent; a bridge that is stopped cuts it off, and nothing sends it again', async () => {
         review_double.hold(true);
         const section = await reviews_by(desk, () => row_line(desk, WRITER).getByRole('button', { name: 'REPORT' }).click({ timeout: UI_TIMEOUT_MS }));
         await open_more(section);
@@ -360,7 +360,8 @@ describe('a finished change is challenged', () => {
         await sent(4);
         assert.deepEqual(await typed_now(), typed, 'nothing was typed into a terminal');
         assert.deepEqual(source_now(), source, 'no byte of the reviewed work moved');
-        await restart_bridge();
+        assert.match(await held_restart(), /because it is busy: reviewing/);
+        stop_and_start_bridge();
         await row_says(desk, WRITER, 'Incomplete: the bridge stopped while it ran');
         review_double.hold(false);
         assert.deepEqual((await reviews()).map(({ state, reason }) => reason ?? state), ['interrupted', 'complete', 'complete', 'cancelled']);

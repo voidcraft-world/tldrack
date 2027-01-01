@@ -279,6 +279,25 @@ export async function restart_bridge(): Promise<void> {
     );
 }
 
+/** The same press while something is busy: the bridge goes on, and this is its sentence. */
+export async function held_restart(): Promise<string> {
+    await bridge_json('/update', await operator_json({ action: 'restart' }), [202]);
+    let waiting: string | null = null;
+    await eventually('the restart is held', async () => {
+        ({ waiting } = await bridge_json<{ waiting: string | null }>('/update'));
+        return Boolean(waiting);
+    });
+    return waiting ?? '';
+}
+
+/** Stop the bridge and start it, whatever it is busy with, as `tldrack kill` and `tldrack up` do. The sessions stay. */
+export function stop_and_start_bridge(): void {
+    ran_ok(
+        'scripts/dev_rack.py again',
+        spawnSync('python3', [DEV_RACK, 'again', '--root', current_rack().root], { cwd: REPO_DIR, encoding: 'utf8', timeout: 180_000 }),
+    );
+}
+
 /** What a page that stays open meets while the bridge restarts: a read while nothing listens. */
 export const NOBODY_THERE = /net::ERR_(CONNECTION|EMPTY_RESPONSE|INCOMPLETE_CHUNKED|SOCKET)|\[ttyd\] fetch \S+\/token:/;
 
