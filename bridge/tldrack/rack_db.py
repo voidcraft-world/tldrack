@@ -1494,6 +1494,29 @@ CREATE TABLE map_digest_receipts (
 CREATE UNIQUE INDEX map_digest_receipts_slot ON map_digest_receipts(day, slot) WHERE slot IS NOT NULL;
 """
 
+#: The trial of the map in a project: owned by project_map/trial.py — see the note there. `rules` and `batch` are fixed once they are
+#: there, and go together when it is withdrawn. `begun` outlives them, so a trial that was begun again shows that.
+_SCHEMA_V43 = """
+CREATE TABLE map_pilots (
+    project TEXT PRIMARY KEY REFERENCES map_projects(id),
+    begun INTEGER NOT NULL CHECK (begun > 0),
+    began_rev INTEGER,
+    rules TEXT,
+    batch TEXT,
+    CHECK ((began_rev IS NULL) = (rules IS NULL)),
+    CHECK (batch IS NULL OR rules IS NOT NULL)
+) WITHOUT ROWID;
+CREATE TRIGGER map_pilots_never_removed BEFORE DELETE ON map_pilots
+BEGIN SELECT RAISE(ABORT, 'a trial is withdrawn, never removed'); END;
+CREATE TRIGGER map_pilots_never_edited BEFORE UPDATE ON map_pilots
+WHEN NEW.project <> OLD.project
+  OR NEW.begun <> OLD.begun + (OLD.rules IS NULL AND NEW.rules IS NOT NULL)
+  OR (OLD.rules IS NOT NULL AND NEW.rules IS NOT NULL AND (
+    NEW.rules <> OLD.rules OR NEW.began_rev <> OLD.began_rev OR (OLD.batch IS NOT NULL AND NEW.batch IS NOT OLD.batch)
+  ))
+BEGIN SELECT RAISE(ABORT, 'the rules and the batch of a trial are never edited'); END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1537,6 +1560,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V40,
     _SCHEMA_V41,
     _SCHEMA_V42,
+    _SCHEMA_V43,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

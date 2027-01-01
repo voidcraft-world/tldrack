@@ -1,0 +1,123 @@
+# The project map's trial
+
+Does the map help the operator decide what to do next? This page says which finished work can answer that, how it is read, and what the answer is worth. The rules are fixed before anybody compares anything. The mechanism, and why it is as it is: owned by `bridge/tldrack/project_map/trial.py` — see the note there.
+
+No page or route starts a trial yet. Nothing is collected until the operator starts one, in one project at a time.
+
+## What counts
+
+A **decision** counts when the record has all three of these, each reached from the decision by a stored id or a link the operator confirmed:
+
+| It needs | What is accepted | What is not |
+|---|---|---|
+| A real choice | A question in the operator's inbox, answered or still waiting. An idea that waits, or that the operator parked, declined or settled | A question that was withdrawn or dismissed. A next step that only a card mentions |
+| An investigation before it | A report, or the card of a turn. It was there before the choice, or the choice still waits | A change. A report that came after the answer |
+| An outcome that can be checked | A saved report whose bytes are the recorded ones, or a verified merge | A close with no verified merge. What a session says of its own work |
+
+One report can be both the investigation and the outcome.
+
+A **quiet case** is finished work that asks nothing: no question, no idea and no card's next step is on it. It is a verified result, or the settled card of an ordinary turn that nobody flagged. A view that urges something there fails the case.
+
+A **batch** is the first inventory with at least:
+
+- **3 decisions**, one for each of the three views below;
+- **1 quiet case**.
+
+Every decision that counts is in the batch, so a second worker is in it wherever there is one with a decision that counts. The inventory gives two numbers, the workers behind the counted decisions and all that the record has. Work of a single worker can be a batch, and the verdict then says so.
+
+**Time is no rule.** One busy night can be a batch. A year with two decisions is not. Nothing counts days or runs down.
+
+### Repeats count once
+
+- Nine reports on one question are one decision.
+- Nine questions about one report are one decision: an outcome speaks for one of them.
+- The same bytes saved twice, the same pull request in two steps, and a result that replaces another are one outcome.
+- A question in the same words as another, or that replaces it, is the same decision.
+
+Two different questions in the same words are also counted once. The count can be too low for that, and the inventory names the decision that each repeat was taken for.
+
+## What the inventory says
+
+An inventory holds ids, revisions and numbers. It has no title, answer or name. This one is of an invented project that is not there yet:
+
+```json
+{
+  "ready": false,
+  "inventory": {
+    "rev": 41,
+    "gap": false,
+    "found": {"decisions": 1, "quiet": 0},
+    "missing": [
+      {"what": "decisions", "have": 1, "need": 3},
+      {"what": "quiet", "have": 0, "need": 1}
+    ],
+    "workers": {"counted": 1, "recorded": 2},
+    "decisions": [
+      {"id": "decision-00000000000a", "rev": 38, "counts": true, "choice": "waiting",
+       "investigations": [["result-00000000000b", 30]], "outcomes": [["result-00000000000b", 30]],
+       "missing": [], "same_as": null},
+      {"id": "decision-00000000000c", "rev": 22, "counts": false, "choice": "answered",
+       "investigations": [], "outcomes": [],
+       "missing": ["investigation", "outcome"], "same_as": null}
+    ],
+    "left_out": 0,
+    "quiet": []
+  }
+}
+```
+
+| A decision lacks | That means |
+|---|---|
+| `choice` | It was withdrawn or dismissed |
+| `investigation` | No report or card was there before the answer |
+| `outcome` | Nothing it led to can be checked |
+| `own_outcome` | What can be checked already speaks for a newer decision |
+
+`gap` says that some history of the project is missing. It stops nothing, and the verdict has to mention it.
+
+## What is fixed, and when
+
+1. **At the start**: the rules, and the project's revision. What is older than that revision was done before the trial, so reading it is a replay and not fresh use. Report the two apart.
+2. **At the first inventory that meets the rules**: the batch, each record at the revision that was read, and the order of reading. Until then every look takes the inventory anew, so proof that comes in late counts.
+
+After that nothing changes the batch. What becomes of its records is listed beside it: `decided`, `changed`, `contradicted`, `replaced`, `gone`, or `asked` for a quiet case that has a question now. Whoever reads the verdict has to see that list.
+
+Each project has its own trial. One that is sparse, off or withdrawn says nothing about another, and their numbers are never added up.
+
+Withdrawing removes the rules and the batch at once. Only the number of times that a trial was begun stays. A second start after a batch was seen shows as a second start.
+
+## How the cases are read
+
+Each case is read once, in one of three views:
+
+| View | What the reader has |
+|---|---|
+| `close` | The ordinary close of the work, as the rack shows it without the map |
+| `card` | The result's card |
+| `return` | The project's return view |
+
+- **One reading per case.** Who has read a case knows how it ends, so a second reading measures memory.
+- **The same time for each**: at most 5 minutes, in every view.
+- **Random order.** Cases go in blocks of three, the newest first. Each view gets one case of a block, by chance, and the block is shuffled. Stop after any whole block and each view has as many.
+- **Quiet cases** are mixed into the first block.
+- **Turns that nobody flagged** are sampled too. Else the trial only sees what the rack already pointed at.
+
+For each case the reader says what to do next, pursue, defer or stop, and why. "Nothing" is a good answer. Then the record is opened and compared.
+
+| Measure | How it is taken |
+|---|---|
+| Missed decisions | Choices that are in the record and that the reader did not name |
+| Rework | Work done again, or a choice taken back, because something on record was not seen |
+| Reading cost | Seconds from opening the case to the answer, and how many sources were opened |
+| Time to a justified next choice | Seconds to the first answer whose reason cites something on record. None, when there was no such answer |
+
+Give the counts themselves, with how many cases each rests on. A case that was skipped is a skipped case, not a zero.
+
+## What a batch cannot show
+
+- **It is feedback on the product.** Three decisions and a quiet case can show that the map helped once, or where it misled. They do not show how large the effect is.
+- **No difference between views is a finding** at this size. With one case for each view, the case and the view cannot be told apart. Write "inconclusive".
+- **Cases are matched by kind and by age**, and not by how hard they are.
+- **The operator reads their own project** and may remember a case. Say which ones.
+- **Whether a question mattered is a person's judgement.** The rules see that there was a choice, not that it was worth making. They do not read where an answer leads.
+- **Long-term benefits need more evidence**: later batches, and use over time.
