@@ -1,19 +1,22 @@
 """The worker's actual HTTP brief. All projects, decisions and sources here are invented."""
 
 import json
+import sqlite3
 
 import pytest
 from test_map_assignment import FITS, FITS_NOT, Field
 from test_map_near import lookup
 from test_map_questions import COLD
-from test_map_routes import PAGE
+from test_map_routes import KITES, PAGE
+from test_map_store import read as event_read, source
 from test_memory_routes import LINEAGES, PANE_OF
 
+from tldrack import rack_db
 from tldrack.features import PROJECT_MAP
 from tldrack.lead import brief
 from tldrack.lead.runs import MAX_BRIEF
 from tldrack.project_map import assignment, near, trial
-from tldrack.project_map.brief import HEAD
+from tldrack.project_map.brief import HEAD, Delivered, delivered_in
 
 WORKER = "rs-dev-a"
 
@@ -49,6 +52,11 @@ def counted(field):
     return field.sql("SELECT kind, at FROM map_brief_exposures ORDER BY kind")
 
 
+def deliveries(field, project=None):
+    with field.db.read() as conn:
+        return delivered_in(conn, project or field.project)
+
+
 def test_exposure_is_once_per_step_and_cli_lookups_stay_available(field):
     start(field)
     assert field.side() == "excerpt" and counted(field) == []
@@ -64,8 +72,11 @@ def test_exposure_is_once_per_step_and_cli_lookups_stay_available(field):
     field.clock.now += 10
     assert read(field) == text and lookup(field)["rows"]
     assert counted(field) == [("delivery", when), ("lookup", when + 10)]
+    size = len(text.encode()) - len(before.encode())
+    assert field.sql("SELECT kind, bytes FROM map_brief_exposures ORDER BY kind") == [("delivery", size), ("lookup", None)]
+    assert deliveries(field) == [Delivered(field.run_id, "S1", size, True)]
     trial.withdraw_pilot(field.map.store, field.project)
-    assert counted(field) == [] and read(field) == before
+    assert counted(field) == deliveries(field) == [] and read(field) == before
 
 
 @pytest.mark.parametrize("arm", ["brief", "no_match", "failed", None])
@@ -84,6 +95,9 @@ def test_other_briefs_never_load_the_map_or_change_a_byte(field, monkeypatch, ar
         assert lookup(field, "../refused", status=400)["code"] == "invalid" and counted(field) == []
         assert lookup(field)["rows"] and lookup(field)["rows"]
         assert counted(field) == [("lookup", int(field.clock.now))] and read(field) == expected
+        assert deliveries(field) == [Delivered(field.run_id, "S1", None, True)]
+    else:
+        assert deliveries(field) == []
 
 
 def test_fresh_read_each_time_even_when_the_revision_stays_put(field):
@@ -94,7 +108,8 @@ def test_fresh_read_each_time_even_when_the_revision_stays_put(field):
     assert card in read(field)
     report.write_text("Different proof.")
     assert field.map.store.read_as_of(field.project).rev == field.given().rev
-    assert read(field) == read(field, pane=False)
+    after = read(field)
+    assert field.card in after and card not in after
     assert len(counted(field)) == 1
 
 
@@ -103,6 +118,7 @@ def test_removed_in_full_without_a_trace(field, why, monkeypatch, capsys):
     start(field)
     if why == "stale":
         field.write(field.project, "Rain", None, scope=COLD)
+        field.write(field.project, "Ice", None, scope=COLD)
     if why == "stopped":
         assignment.stop_comparing(field.map.store, field.project)
     if why == "map off":
@@ -237,15 +253,118 @@ def test_never_pass_a_malformed_or_unplaced_row(field, monkeypatch, damage):
     assert read(field) == read(field, pane=False) and counted(field) == []
 
 
-@pytest.mark.parametrize("cap", [0, 1])
-def test_when_the_draw_loses_the_contrary_boundary_nothing_is_shown(field, monkeypatch, cap):
-    settled = field.keep(field.project, "Use wax?", state="settled", scope=COLD, reason="Dry", evidence=[field.card])
-    field.contradicts(field.project, "Wax cracks", settled, reason="Below freezing?")
+def test_a_change_to_another_file_does_not_cost_a_delivery(field):
+    start(field)
+    elsewhere = field.write(field.project, "Sails", None, scope={**COLD, "paths": ["docs/sail.md"]})
+    assert field.map.store.read_as_of(field.project).rev > field.given().rev
+    text = read(field)
+    assert field.card in text and elsewhere not in text
+
+
+def test_new_boundary_is_included_and_the_first_delivery_size_stays(field):
+    start(field)
+    first = read(field)
+    size = len(first.encode()) - len(read(field, pane=False).encode())
+    adverse = field.contradicts(field.project, "Wax cracks", field.card, reason="Below freezing?")
+    text = read(field)
+    assert f"contrary [{adverse} " in text and f"question [{adverse} " in text
+    assert "Below freezing?" in text and field.card in text
+    assert len(text.encode()) > len(first.encode())
+    assert deliveries(field) == [Delivered(field.run_id, "S1", size, False)]
+
+
+def test_keep_the_drawn_row_that_still_matches_without_substituting_a_new_claim(field):
+    kept = field.write(field.project, "Wax melts", None, scope=COLD)
+    start(field)
+    newer = field.write(field.project, "Wax floats", None, scope=COLD)
+    text = read(field)
+    assert kept in text and field.card not in text and newer not in text
+
+
+def test_withdrawing_a_drawn_contrary_source_removes_the_whole_block(field):
+    adverse = field.contradicts(field.project, "Wax cracks", field.card, reason="Below freezing?")
+    start(field)
+    contrary = next(item for item in field.given().evidence if item["kind"] == "contrary")
+    assert contrary["ref"] == adverse
+    store = field.map.store
+    locator = store.read_as_of(field.project).items([contrary["source"]])[contrary["source"]]["locator"]
+    lost = source(field.project, locator, coverage={"state": "missing", "reason": "removed"})
+    store.append_event(field.project, event_read("source", lost))
+    assert read(field) == read(field, pane=False) and counted(field) == []
+    assert field.card in {row["ref"] for row in lookup(field)["rows"]}
+
+
+def test_losing_a_drawn_question_also_withholds_the_remaining_claim(field):
+    idea = field.keep(field.project, "Try glue?", test="Glue one hull", scope=COLD, evidence=[field.card])
+    start(field)
+    assert any(item["kind"] == "question" and item["ref"] == idea for item in field.given().evidence)
+    field.changes(field.project, idea, state="settled", reason="Dry")
+    assert read(field) == read(field, pane=False) and counted(field) == []
+    assert field.card in {row["ref"] for row in lookup(field)["rows"]}
+
+
+def test_boundary_beyond_the_draw_limit_still_comes_with_the_result(field, monkeypatch):
+    adverse = field.contradicts(field.project, "Wax cracks", field.card, reason="Below freezing?")
     monkeypatch.setattr(assignment, "EVIDENCE_MAX", 1)
     start(field)
-    assert field.side() == "excerpt"
-    monkeypatch.setattr(assignment, "EVIDENCE_MAX", cap)
-    assert read(field) == read(field, pane=False) and counted(field) == []
+    assert len(field.given().evidence) == 1
+    text = read(field)
+    assert f"contrary [{adverse} " in text and f"question [{adverse} " in text
+    monkeypatch.setattr(assignment, "EVIDENCE_MAX", 0)
+    assert read(field) == read(field, pane=False)
+
+
+def test_deliveries_list_only_the_projects_drawn_steps_including_unread_ones(field):
+    start(field)
+    field.spawn(field.pending("S2", FITS_NOT))
+    field.spawn(field.pending("S3"))
+    assert field.side("S3") == "brief"
+    other = field.enroll(KITES, "Kites")["id"]
+    field.write(other, "Wings", None, by="rs-dev-b", scope=COLD)
+    field.consent(other)
+    run = field.start("Fold the kites", repo=KITES)
+    field.spawn(field.pending("S1", run=run), run=run)
+    assert deliveries(field) == [Delivered(field.run_id, step, None, False) for step in ("S1", "S3")]
+    assert deliveries(field, other) == [Delivered(run, "S1", None, False)]
+
+
+def test_only_a_delivery_has_a_size_and_it_must_fit(field):
+    start(field)
+    for kind, size in (("lookup", 1), ("delivery", None), ("delivery", 0), ("delivery", 1.5), ("delivery", 801)):
+        with pytest.raises(sqlite3.IntegrityError):
+            field.sql(
+                "INSERT INTO map_brief_exposures (assignment, kind, at, bytes) SELECT seq, ?, 1, ? FROM map_brief_assignments",
+                kind,
+                size,
+            )
+    assert counted(field) == []
+    assert HEAD in read(field)
+    with pytest.raises(sqlite3.IntegrityError):
+        field.sql("UPDATE map_brief_exposures SET bytes = NULL")
+
+
+def test_v46_exposures_keep_their_times_without_inventing_a_size(request, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(rack_db, "SCHEMA_VERSION", 46)
+        field = request.getfixturevalue("field")
+        start(field)
+        assert field.sql("PRAGMA user_version") == [(46,)]
+        for kind, when in (("delivery", 10), ("lookup", 20)):
+            field.sql("INSERT INTO map_brief_exposures SELECT seq, ?, ? FROM map_brief_assignments", kind, when)
+
+    with rack_db.RackDb(field.db.path).read() as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == rack_db.SCHEMA_VERSION >= 47
+    assert counted(field) == [("delivery", 10), ("lookup", 20)]
+    assert HEAD in read(field)
+    assert deliveries(field) == [Delivered(field.run_id, "S1", None, True)]
+    field.spawn(field.pending("S2"))
+    with pytest.raises(sqlite3.IntegrityError, match="a delivery needs its size"):
+        field.sql(
+            "INSERT INTO map_brief_exposures (assignment, kind, at) "
+            "SELECT seq, 'delivery', 30 FROM map_brief_assignments WHERE step_id = 'S2'"
+        )
+    trial.withdraw_pilot(field.map.store, field.project)
+    assert counted(field) == deliveries(field) == []
 
 
 def test_lookup_before_a_draw_does_not_count(field):

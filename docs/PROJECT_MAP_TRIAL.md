@@ -168,7 +168,7 @@ A second question of the same trial: does a short excerpt of the map in a worker
 - **It has a switch of its own**, off until the operator turns it on for one project whose trial is on.
 - **Who is in it**: a change step, at its first spawn, when the map has something on the files that its brief names. Of every two such steps one gets the ordinary brief and one the excerpt, by chance.
 - **Beside the two sides** the record counts the steps with no match, and those for which the map could not be asked in time. Report both with every result: a comparison in which most steps had no match says little of the project.
-- **Count delivery separately from the draw.** A selected worker may get the ordinary brief if the evidence changes or there is too little room. Count the first brief that carries the excerpt and the first successful `tldrack map near` lookup separately for each step. A lookup on the ordinary side is a crossover. See [brief.py](../bridge/tldrack/project_map/brief.py).
+- **Count delivery separately from the draw.** The bridge records the UTF-8 byte size of the first excerpt delivered and whether the worker used `tldrack map near` successfully. A step has no size if it received no excerpt or its first delivery predates size tracking. A lookup on the ordinary side is a crossover. See [brief.py](../bridge/tldrack/project_map/brief.py).
 - **Nobody who works on a step is told its side**, and the lead is not either.
 - **A lesson is drawn apart.** A step can have a lesson, an excerpt, both or neither, and neither draw looks at the other.
 - **Withdrawing the trial removes the switch and every side.** Turning only the switch off ends the draws and keeps what was drawn.
