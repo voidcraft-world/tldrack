@@ -386,7 +386,7 @@ Run `python3 scripts/verify.py --list` to inspect the commands without running t
 | `python3 scripts/verify.py` | All local checks, including unit tests, types, coverage, install, browser journeys, packaging and size |
 | `python3 scripts/verify.py --quick` | Purity, Ruff lint and layout, standard Oxlint |
 | `python3 scripts/verify.py --lint` | All source checks plus the workflow audit |
-| `python3 scripts/verify.py --source` | The lint job in CI. Ruff, both Oxlint passes, Vue ESLint, Prettier, duplication, repository scans and the context budget |
+| `python3 scripts/verify.py --source` | The lint job in CI. Ruff, both Oxlint passes, Vue ESLint, Prettier, duplication, repository scans, the context budget and hosts looked for inside a URL (`scripts/url_checks.py`) |
 | `python3 scripts/verify.py --scans` | Gitleaks, Knip, documentation, Python, history and Deptry |
 | `python3 scripts/verify.py --architecture` | Python imports, shared contracts, schema declarations and release contents |
 | `python3 scripts/verify.py --maintenance` | Documentation drift, aging code, unused assets, tests, exceptions, suppressions, spelling and Markdown |
