@@ -56,7 +56,7 @@ test('the page claims nothing before an answer, says when none came, and keeps i
     on = ALL;
     document.dispatchEvent(new Event('visibilitychange')); // back from Settings: read at once
     await flushPromises();
-    expect(names()).toEqual(['FINDINGS', 'IDEAS', 'LESSONS', 'MEMORY', 'SCRIPT RUNS']);
+    expect(names()).toEqual(['FINDINGS', 'IDEAS', 'LESSONS', 'MEMORY', 'SCRIPT RUNS', 'MESSAGES']);
     expect(section()).toBe('FINDINGS');
     on = null;
     await next_read();
@@ -84,7 +84,7 @@ test('a hash opens its tab, a press and a new hash move to another, and each tab
         expect([selected(), section()]).toEqual([[tab.text()], tab.text()]);
         expect(page.get('[role=tabpanel]').attributes('aria-labelledby')).toBe(tab.attributes('id'));
     }
-    expect(location.hash).toBe('#script-runs');
+    expect(location.hash).toBe('#messages');
     for (const [hash, label] of [['#memory', 'MEMORY'], ['#trial', 'FINDINGS'], ['#nope', 'FINDINGS']] as const) {
         window.history.replaceState(null, '', hash);
         window.dispatchEvent(new Event('hashchange'));

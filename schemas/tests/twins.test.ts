@@ -27,6 +27,7 @@ import * as map_digest from '../src/map-digest.ts';
 import * as map_timeline from '../src/map-timeline.ts';
 import * as map_direction from '../src/map-direction.ts';
 import * as map_features from '../src/map-features.ts';
+import * as map_cases from '../src/map-cases.ts';
 import * as map_goals from '../src/map-goals.ts';
 import * as idea_links from '../src/map-idea-links.ts';
 import * as map_links from '../src/map-links.ts';
@@ -38,6 +39,7 @@ import * as map_tried from '../src/map-tried.ts';
 import * as project_map from '../src/project-map.ts';
 import { CHANGE_DOMAINS } from '../src/rack-events.ts';
 import * as reviews from '../src/reviews.ts';
+import * as tells from '../src/session-tells.ts';
 import * as settings from '../src/settings.ts';
 import * as memory from '../src/shared-memory.ts';
 
@@ -688,6 +690,31 @@ describe('the Python twins', () => {
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
   });
 
+  it('what shows the cases of a goal: bridge/tldrack/project_map/case_routes.py and coverage.py bounds, words, ops and fields', () => {
+    const wire = python('bridge/tldrack/project_map/case_routes.py');
+    const rules = python('bridge/tldrack/project_map/coverage.py');
+    assert.equal(integer(rules, 'MAP_CASE_READ_MAX'), map_cases.MAP_CASE_READ_MAX);
+    assert.equal(integer(wire, 'MAP_CASE_NEAR_MAX'), map_cases.MAP_CASE_NEAR_MAX);
+    assert.equal(pattern(wire, 'MAP_REVIEWED_RE'), map_cases.MAP_REVIEWED_RE.source);
+    for (const name of ['MAP_CASE_KINDS', 'MAP_CASE_STATES', 'MAP_CASE_VERDICTS', 'MAP_CASE_GROUPS', 'MAP_CASE_STALE', 'MAP_CASE_NEAR'] as const) assert.deepEqual(tuple(rules, name), [...map_cases[name]], name);
+    assert.deepEqual(table(wire, 'MAP_CASE_OPS'), map_cases.MAP_CASE_OPS);
+    const in_rules = { CaseWords: map_cases.map_case_words_schema, Reading: map_cases.map_case_reading_schema, CaseRow: map_cases.map_case_row_schema };
+    for (const [name, { shape }] of Object.entries(in_rules)) assert.deepEqual(fields(rules, name), Object.keys(shape), name);
+    const shapes = {
+      CasesRequest: map_cases.map_cases_request_schema,
+      EvidenceRequest: map_cases.map_case_evidence_request_schema,
+      ReadRequest: map_cases.map_read_case_request_schema,
+      CaseArea: map_cases.map_case_area_schema,
+      GoalRow: map_cases.map_case_goal_schema,
+      CaseEvidence: map_cases.map_case_evidence_schema,
+      CasesReply: map_cases.map_cases_reply_schema,
+      EvidenceReply: map_cases.map_case_evidence_reply_schema,
+      Receipt: map_cases.map_case_receipt_schema,
+      Current: map_cases.map_cases_current_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+  });
+
   it('operator link inspection and correction agree with the bridge', () => {
     const rules = python('bridge/tldrack/project_map/hints.py');
     const wire = python('bridge/tldrack/project_map/hint_routes.py');
@@ -951,6 +978,20 @@ describe('the Python twins', () => {
     const again = /^Again = TypedDict\("Again", \{([^}]*)\}\)$/m.exec(wire);
     assert.ok(again, 'Again is not a TypedDict call any more: update this pin');
     assert.deepEqual([...again[1]!.matchAll(/"(\w+)": /g)].map((m) => m[1]), Object.keys(playbooks.playbook_again_schema.shape));
+  });
+});
+
+describe('session-tells.ts and the bridge that sends it', () => {
+  const source = python('bridge/tldrack/session_tell.py');
+
+  it('share their route, their words and their bounds', () => {
+    assert.equal(string(source, 'SESSION_TELLS_ROUTE'), tells.SESSION_TELLS_ROUTE);
+    for (const name of ['TELL_STATES', 'TELL_LIMITS'] as const) assert.deepEqual(tuple(source, name), [...tells[name]], name);
+    for (const name of ['TELL_TEXT_MAX', 'TELL_TARGET_MAX', 'TELL_BODY_MAX_BYTES', 'TELLS_SHOWN_MAX', 'TELL_TEXT_SHOWN_MAX'] as const) {
+      assert.equal(integer(source, name), tells[name], name);
+    }
+    for (const name of ['TELL_ID_RE', 'TELL_PRESS_RE'] as const) assert.equal(pattern(source, name), tells[name].source, name);
+    assert.deepEqual(numbers(source, 'TELL_REFUSALS'), tells.TELL_REFUSALS);
   });
 });
 

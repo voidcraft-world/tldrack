@@ -251,6 +251,24 @@ def make_ledger(tmp_path: Path) -> Path:
     return ledger
 
 
+def test_a_message_from_another_session_makes_nobody_a_lead_or_a_worker(tmp_path: Path):
+    told = [
+        entry("user", "m1", 20, '<session-message from="rs-dev-b" id="5f2c"/> the port moved', session="s-told"),
+        entry("assistant", "m2", 21, [bash("m3", "tldrack status")], session="s-told"),
+        entry("user", "m4", 22, [result("m3", "B" * 50)], session="s-told"),
+    ]
+    root = tmp_path / ".claude"
+    write(root / "projects" / "-repo" / "s-told.jsonl", told)
+    ledger = tmp_path / "agent-ledger"
+    ingest(ledger, roots=[Root("claude", "claude", root, ("projects",))], side=[])
+    conn = connect(ledger, readonly=True)
+    try:
+        cohorts = measure(conn, sample=50)["cohorts"]
+    finally:
+        conn.close()
+    assert [cohorts[name]["conversations"] for name in ("lead", "worker", "plain")] == [0, 0, 1]
+
+
 def test_conversations_fall_into_cohorts_and_a_resume_joins_its_thread(tmp_path: Path):
     ledger = make_ledger(tmp_path)
     conn = connect(ledger, readonly=True)

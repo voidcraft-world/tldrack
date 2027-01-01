@@ -20,15 +20,18 @@ import { MapFailure, send_map, map_call } from './client.ts';
 import DirectionPreview from './DirectionPreview.vue';
 import NextQuestions from './NextQuestions.vue';
 import { record_words } from './record-words.ts';
+import type { MapCell } from './address.ts';
 import { same_selection } from './selection.ts';
 
 const DirectionGrid = defineAsyncComponent(() => import('./DirectionGrid.vue'));
-const { project, reading } = defineProps<{ project: string; reading?: boolean }>();
+const { project, reading, cell = undefined } = defineProps<{ project: string; reading?: boolean; cell?: MapCell }>();
 const emit = defineEmits<{
     select: [id: string, event: MouseEvent, rev?: number, known_at?: number];
     inspect: [id: string, event: MouseEvent, cited?: SourceRef];
     failed: [error: unknown];
     digest: [];
+    cell: [cell?: MapCell];
+    feature: [id: string | null];
 }>();
 const controller = new AbortController();
 const { signal } = controller;
@@ -364,7 +367,15 @@ onUnmounted(() => controller.abort());
                 </button>
             </template>
         </div>
-        <DirectionGrid v-if="!reading && visible" :project="project" @inspect="open" @failed="emit('failed', $event)" />
+        <DirectionGrid
+            v-if="!reading && visible"
+            :project="project"
+            :cell="cell"
+            @cell="emit('cell', $event)"
+            @feature="emit('feature', $event)"
+            @inspect="open"
+            @failed="emit('failed', $event)"
+        />
         <DirectionPreview v-if="reading && batch?.total" :batch="batch" :selected="selected?.id ?? null" @select="choose" />
     </section>
 </template>

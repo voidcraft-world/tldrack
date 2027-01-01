@@ -31,6 +31,9 @@ BRIEF = '<pasted_content id="7e89">\n<lead-message from="lead-x" run="R1" step="
         ("  <rack-wake run=R1/>", "<rack-wake"),
         ('<pasted_content id="942b">\n<lead-message from=x/> long brief', "<lead-message"),
         ("<pasted_content id='1'><rack-wake/>", "<rack-wake"),
+        ('<session-message from="rs-dev-b" id="5f2c"/> the port moved', "<session-message"),
+        ('<pasted_content id="7">\n<session-message from="rs-dev-b" id="5f2c"/> a long one', "<session-message"),
+        ('why did I get <session-message from="rs-dev-b" id="5f2c"/>?', None),
         ('<pasted_content id="1">\nplease read <lead-message from=x/> in this log', None),  # quoted, not typed
         ("an operator prompt about <lead-message tags", None),
         (None, None),

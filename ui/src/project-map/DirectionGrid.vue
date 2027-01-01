@@ -6,6 +6,7 @@ import { MAP_RECORD_ID_RE } from '@tldrack/schemas/project-map-ids.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { use_section_switches } from '../findings-page/section-switches.ts';
 import { is_local_access_blocked, on_local_access_change } from '../engine/terminal/local-network-gate.ts';
+import type { MapCell } from './address.ts';
 import { MapFailure } from './client.ts';
 import {
     cell_entries,
@@ -20,13 +21,18 @@ import {
 } from './direction.ts';
 
 const FeatureEditor = defineAsyncComponent(() => import('./FeatureEditor.vue'));
-const { project } = defineProps<{ project: string }>();
-const emit = defineEmits<{ inspect: [id: string, event: MouseEvent]; failed: [error: unknown] }>();
+const { project, cell = undefined } = defineProps<{ project: string; cell?: MapCell }>();
+const emit = defineEmits<{
+    cell: [cell?: MapCell];
+    feature: [id: string | null];
+    inspect: [id: string, event: MouseEvent];
+    failed: [error: unknown];
+}>();
 const windows = ['prior', 'current'] as const;
 const labels = { both: 'Both periods', prior: 'Prior', current: 'Current', depth: 'Depth' };
 const page = shallowRef<MapDirectionReply>();
 const history = shallowRef<MapFeatureHistoryReply>();
-const days = ref(MAP_DIRECTION_DAYS_DEFAULT);
+const days = ref(cell?.days ?? MAP_DIRECTION_DAYS_DEFAULT);
 const sort = ref<'order' | 'name' | 'recent'>('order');
 const loose = ref(false);
 const editing = ref(false);
@@ -36,7 +42,7 @@ const loading = ref(false);
 const reading = ref(false);
 const table = ref<HTMLTableElement>();
 const focus = ref<string | null>();
-const selected = ref<{ id: string | null; column: Column }>();
+const selected = computed(() => cell);
 const rows = computed(() => (page.value ? direction_rows(page.value, sort.value, loose.value) : []));
 const active = computed(() => rows.value.find((row) => row.id === selected.value?.id));
 const index = computed(() => new Map(page.value?.entries.map((e) => [e.id, e])));
@@ -62,20 +68,32 @@ const stop = on_local_access_change((state) => {
 let pending: AbortController | undefined;
 let detail: AbortController | undefined;
 
-function close() {
+function reset_detail() {
     detail?.abort();
     reading.value = false;
     history.value = undefined;
-    selected.value = undefined;
     group.value = 'All entries';
 }
+
+function close() {
+    reset_detail();
+    emit('cell');
+}
+
+watch(selected, (next) => {
+    reset_detail();
+    if (next) {
+        days.value = next.days;
+        focus.value = next.id;
+    }
+});
 
 function clear() {
     pending?.abort();
     editing.value = false;
     loading.value = false;
     page.value = undefined;
-    close();
+    reset_detail();
 }
 
 function failed(error: unknown) {
@@ -132,9 +150,9 @@ onBeforeUnmount(() => {
 
 function select_cell(row: DirectionRow, column: Column, toggle = true) {
     const same = active.value === row && selected.value?.column === column && !history.value;
-    close();
+    reset_detail();
     focus.value = row.id;
-    if (!toggle || !same) selected.value = { id: row.id, column };
+    emit('cell', toggle && same ? undefined : { id: row.id, column, days: days.value });
     if (!toggle) void nextTick(() => table.value?.querySelector<HTMLButtonElement>('button[aria-current="true"]')?.focus());
 }
 
@@ -225,7 +243,7 @@ const strips = computed(() => {
             <h3>Direction</h3>
             <label
                 >Period
-                <select v-model="days">
+                <select v-model="days" @change="close">
                     <option v-for="n in [1, 7, 14, 30, 90, 180, 365]" :key="n" :value="n">{{ n }} {{ n === 1 ? 'day' : 'days' }}</option>
                 </select></label
             >
@@ -374,6 +392,7 @@ const strips = computed(() => {
                             <td colspan="4">
                                 <div class="direction-bar">
                                     <b>{{ row.name }} · {{ history ? 'All history' : labels[selected.column] }}</b>
+                                    <button @click="emit('feature', row.id)">Open timeline · {{ row.name }}</button>
                                     <button v-if="!history || history.next_after" :disabled="reading" @click="load_history">
                                         {{ reading ? 'Reading…' : history ? 'Load older entries' : 'Include earlier and excluded work' }}
                                     </button>
@@ -408,7 +427,7 @@ const strips = computed(() => {
                                     <p v-if="!entries.length">
                                         {{ !row.mapped ? 'Outside scope' : 'No matching entries in the available evidence.' }}
                                     </p>
-                                    <details v-for="item in entries" :key="item.id" class="evidence-entry">
+                                    <details v-for="item in entries" :key="item.id" :data-shown="item.id" class="evidence-entry">
                                         <summary>
                                             <span>{{ when(item.at) }} · {{ item.window ?? 'Undated' }}</span>
                                             <b>{{ item.kind }} · {{ item.title }}</b>

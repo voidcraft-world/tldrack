@@ -28,7 +28,16 @@ export const SHARED_MEMORY: SectionSwitch = { key: 'shared_memory', title: 'Shar
 const LEAD_LESSONS: SectionSwitch = { key: 'lead_lessons', title: 'LEAD lessons' };
 export const ADVERSARIAL_REVIEW: SectionSwitch = { key: 'adversarial_review', title: 'Adversarial review' };
 const SCRIPT_RUNNER: SectionSwitch = { key: 'script_runner', title: 'Script runner' };
-export const SECTION_SWITCHES: readonly SectionSwitch[] = [SHARED_MEMORY, PROJECT_MAP, LEAD_LESSONS, ADVERSARIAL_REVIEW, SCRIPT_RUNNER];
+const SESSION_TELL: SectionSwitch = { key: 'session_tell', title: 'Session messages' };
+/** Shared memory stays the first: `agent-rack/review-counts.ts` takes its key from there. */
+export const SECTION_SWITCHES: readonly SectionSwitch[] = [
+    SHARED_MEMORY,
+    PROJECT_MAP,
+    LEAD_LESSONS,
+    ADVERSARIAL_REVIEW,
+    SCRIPT_RUNNER,
+    SESSION_TELL,
+];
 
 /** A tab is there while any of the switches it `needs` is on. */
 export const PAGE_TABS = [
@@ -52,6 +61,7 @@ export const PAGE_TABS = [
     },
     { id: 'memory', label: 'MEMORY', needs: [SHARED_MEMORY], about: 'The notes that the rack’s agents share.' },
     { id: 'script-runs', label: 'SCRIPT RUNS', needs: [SCRIPT_RUNNER], about: 'The scripts that coordinators ran lately.' },
+    { id: 'messages', label: 'MESSAGES', needs: [SESSION_TELL], about: 'What your sessions told each other.' },
 ] as const;
 
 export type PageTab = (typeof PAGE_TABS)[number];

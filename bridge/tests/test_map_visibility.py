@@ -180,6 +180,7 @@ class Rack(Ideas):
             {"op": "feature_history", **of, "feature": None},
             {"op": "timeline_at", **of, "feature": None, "cutoff": None, "known_at": None, "ref": None, "file": None},
             {"op": "goals", **of},
+            {"op": "cases_at", **of},
         ]
         headers = {} if session else PAGE
         said = []

@@ -459,6 +459,13 @@ class FixStore:
     # ── What a job's session says ──
     # That it says anything proves that it is up, whether or not the engine has seen it and whatever becomes of the verb.
 
+    def lineages(self) -> set[str]:
+        """Every session that ever worked on a job, by its lineage: a job keeps its last one only, and its moves have them all."""
+        with self.db.read() as conn:
+            return {
+                row["lineage"] for row in conn.execute("SELECT DISTINCT lineage FROM fix_job_moves WHERE lineage IS NOT NULL")
+            }
+
     def of_session(self, lineage: str | None) -> StoredJob:
         """The job of the session that asks for its brief."""
         self.up(lineage)

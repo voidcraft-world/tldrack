@@ -36,8 +36,12 @@ BOATS, KITES = "boats-0a0a0a0a", "kites-0b0b0b0b"
 SECRET_WORDS = "walrus-ledger"
 FIXTURES = Path(__file__).resolve().parents[2] / "schemas/tests/fixtures"
 EXCHANGE = json.loads((FIXTURES / "project-map.json").read_text(encoding="utf-8"))["exchange"]
-#: One request for each op of the goals (`test_map_goals.py`).
-_GOALS = json.loads((FIXTURES / "map-goals.json").read_text(encoding="utf-8"))["exchange"]
+#: One request for each op of the goals (`test_map_goals.py`), and of what shows their cases (`test_map_coverage.py`).
+_GOALS = [
+    step
+    for name in ("map-goals", "map-cases")
+    for step in json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))["exchange"]
+]
 GOAL_REQUESTS = list({step["request"]["op"]: step["request"] for step in _GOALS}.values())
 
 

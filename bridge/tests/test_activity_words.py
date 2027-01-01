@@ -64,6 +64,25 @@ def test_a_command_that_comes_as_a_list_is_read_too():
     assert activity["detail"] == NAME
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "tldrack tell vc-2 'Walrus kites'",
+        "tldrack tell --json vc-2 'Walrus kites'",
+        "tldrack --port=7781 tell vc-2 'Walrus kites'",
+        "echo 'Walrus kites' | tldrack tell vc-2 -",
+        "tldrack tell vc-2 - <<'EOF'\nWalrus; kites\nEOF",
+        "cd bridge && uv run tldrack tell \"Marzipan title\" 'turn result of the walrus'",
+        "bash -lc \"tldrack tell vc-2 'Walrus kites'\"",
+        "for s in vc-2 vc-3; do tldrack tell $s 'Walrus kites'; done",
+        "tldrack tell vc-2 'Walrus kites",
+    ],
+)
+def test_a_message_to_another_session_keeps_its_name_alone(command):
+    """A verb of one word: no group stands before it (`WORDED_VERBS`)."""
+    assert classify_activity("Bash", {"command": command})["detail"] == "bash: tldrack tell"
+
+
 @pytest.mark.parametrize("pair", WORDED_COMMANDS, ids=" ".join)
 def test_every_listed_command_keeps_its_name_alone(pair):
     name = " ".join(("tldrack", *pair))
@@ -80,6 +99,7 @@ def test_a_line_with_two_of_them_names_both_once():
     [
         (f"curl -s -X POST http://127.0.0.1:7682/turn/result -d '{CARD}'", "POST /turn/result"),
         ('curl -d \'{"op": "propose", "title": "Walrus"}\' "http://localhost:$PORT/map"', "POST /map"),
+        ('curl http://127.0.0.1:7682/tells -d \'{"op": "send", "text": "Walrus"}\'', "POST /tells"),
         ('B=http://127.0.0.1:7682; curl "$B/map" -d \'{"op": "propose", "title": "Walrus"}\'', "POST /map"),
     ],
 )
@@ -96,6 +116,11 @@ def test_the_routes_that_take_the_same_words(command, name):
         "tldrack lead ready --title 'Fold the kites' --body-file /tmp/body.md",
         "tldrack plan note 2.1 'the kites are folded'",
         "tldrack map near src/kites.py",
+        "tldrack lead tell S2 'fold the kites'",
+        "tldrack plan note 2.1 'tell the walrus'",
+        "mytldrack tell vc-2 kites",
+        "tldrack tells kites",
+        "grep -rn 'tldrack tell' docs",
         "mytldrack turn result kites",
         "tldrack turn results kites",
         # These name one and do not run it.

@@ -154,8 +154,8 @@ def race(service, after_flush):
     `lead drop` landing at that moment would do."""
     flush = service.typist.flush
 
-    def raced(rows, cli_of):
-        typed = flush(rows, cli_of)
+    def raced(rows, cli_of, **more):
+        typed = flush(rows, cli_of, **more)
         after_flush(rows)
         return typed
 
@@ -195,9 +195,9 @@ def test_a_name_reused_during_the_flush_refuses_the_tell(rack):
     qid = ask(service, run_id, worker)
     flush = service.typist.flush
 
-    def reused(rows, cli_of):
+    def reused(rows, cli_of, **more):
         rows[worker] = {**rows[worker], "lineage": {"id": "someone-else"}}
-        return flush(rows, cli_of)
+        return flush(rows, cli_of, **more)
 
     service.typist.flush = reused
     status, body = told(service, lead, {"step": "S1", "text": "use 410", "question": qid})

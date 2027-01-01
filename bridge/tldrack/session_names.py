@@ -12,7 +12,7 @@ session is about. An explicit rename suppresses the label, even when the chosen
 name also looks generated. Empty values record that choice.
 
 A prompt the RACK typed (`pane_typist.RACK_TAGS`: a lead's launch line, every
-wake, a lead's message to its worker) is not the operator's and names nothing: no
+wake, a lead's message to its worker, a message from another session) is not the operator's and names nothing: no
 placeholder, no topic call, no attempt spent. A lead's first prompt is always
 one, so the operator's first real prompt is what labels it.
 
@@ -42,7 +42,7 @@ from pathlib import Path
 
 from tldrack import paths
 from tldrack.lead.names import LEAD_NAME_RE
-from tldrack.pane_typist import RACK_TAGS
+from tldrack.ledger.relay import rack_tag
 from tldrack.session_state_file import SessionStateFile
 from tldrack.snapshot import SESSION_NAME_RE
 
@@ -86,8 +86,9 @@ def is_generated(name: object) -> bool:
 
 
 def rack_typed(prompt: object) -> bool:
-    """Did the rack type this prompt (`pane_typist.py` marks every line it types)?"""
-    return isinstance(prompt, str) and prompt.lstrip().startswith(RACK_TAGS)
+    """Did the rack type this prompt (`pane_typist.py` marks every line it types)? Through the wrapper of a long
+    paste, as the ledger reads it (`ledger/relay.py` `rack_tag`)."""
+    return isinstance(prompt, str) and rack_tag(prompt) is not None
 
 
 def valid_title(title: object) -> bool:

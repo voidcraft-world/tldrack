@@ -22,6 +22,7 @@ const { list: RING, trace: TRACE } = fixture('script-run-trace');
 const audit = audits.partly_saved;
 const { lineage } = audit.review.target;
 const RUN = TRACE.run;
+const TELLS = fixture('session-tells-exchange').steps.find((step: { get?: true; status: number }) => step.get && step.status === 200).reply;
 const KEY = 'claims/rs-dev-b';
 const NOTE = 'observations/k3f9q2';
 const record = (key: string, value: string, rev: number) => ({
@@ -75,6 +76,7 @@ beforeEach(() => {
         '/findings/counts': () => ({ open: 0, deferred: 0, resolved: 0, dismissed: 0 }),
         '/script-runs': () => RING,
         '/script-runs/trace': () => TRACE,
+        '/tells': () => TELLS,
     };
     vi.mocked(local_fetch).mockImplementation(async (input, init) => {
         const url = new URL(String(input));
@@ -95,6 +97,7 @@ beforeAll(async () => {
     await import('../../src/findings-page/SectionTab.vue');
     await import('../../src/findings-page/LessonsTab.vue');
     await import('../../src/findings-page/IdeasTab.vue');
+    await import('../../src/findings-page/MessagesTab.vue');
     await import('../../src/findings-page/ReviewDesk.vue');
     await import('../../src/findings-page/AutoReviewsStrip.vue');
     await import('../../src/findings-page/ProblemsTab.vue');
@@ -129,6 +132,7 @@ const SECTIONS: [PageTabId, string, string[]][] = [
     ['lessons', '.card', ['/fixes', '/fixes/counts', '/lessons', '/lessons/counts', '/snapshot']],
     ['memory', '[data-key]', ['/findings/counts', '/memory']],
     ['script-runs', '.run', ['/script-runs', '/snapshot']],
+    ['messages', '[data-tell]', ['/tells']],
 ];
 test.each(SECTIONS)('%s opens by itself, asks its own routes alone, and stops when another tab is shown', async (id, selector, own) => {
     await open(id, selector);

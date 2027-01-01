@@ -24,6 +24,7 @@
   "schemas/src/reviews.ts": "fc3b25da783238c54c1765383d2b79e7eaf87a488a01769bedc68a6d34c37175",
   "schemas/src/script-runs.ts": "5e18f18d434233c1f659344fe2b28a3d1de5cdf600bb5f736b43b5a46a7d5a4e",
   "schemas/src/session-lineage.ts": "e2cb462d7ec42221e137bdc845e95781920cd9e3e84c2aeb6618eddf68491490",
+  "schemas/src/session-tells.ts": "3f9df766780fcf064657d68013d1c4ddbd741d62a501b2fa659a1a15fd32bda3",
   "schemas/src/shared-memory.ts": "c46cb0680e61c57cac0eec7a447570a1a2110ed1d9853afe851071b18d683306",
   "schemas/src/study-results.ts": "ef3dcbdc8296e03b16c7bf7f566c73e098d5a32718ad7a14a13117af8dbb9042",
   "schemas/src/task-groups.ts": "a12dd89a8ca279da7f5ec9e22c979de9440066c2d5c457cff1ed3db10de2870f",

@@ -31,6 +31,7 @@ and on-disk rows are strict. `project-map` is strict in its replies too: its hea
 | `map-timeline` | Operator-only feature history at a date, with a decision tree and dated file references |
 | `map-direction` | How wide and how deep the work of a project of the map went, over two windows of the same length: the features that it touched of all that there are, the decisions and checks of each in their order, what does not count with why, and what only a moved border changed. Ops of `/map`, for the operator alone |
 | `map-features` | The features of a project of the map: the operator's list with its versions, the path globs and overrides of each, what belongs to them and what to none, what another list would move, and the acceptance of one. Ops of `/map`: a session may look and try, and only the operator accepts |
+| `map-cases` | Which cases of a goal of the map something shows, which nothing does and which cannot be told: each record beside a case with what the operator made of it, when and how it was measured, and where it is, and what is near a case and was not read against it. Ops of `/map`, for the operator alone |
 | `map-goals` | What a project of the map is for: the operator's goals with their cases, what each leaves out, whom it is with and what it links, in the order that is their priority, as they are or as they were when a decision was made, and how each is written down, revised, split, ordered and undone. Ops of `/map`, for the operator alone |
 | `map-idea-links` | Operator-only links from questions to goals and findings. Each link can be removed without changing either record. |
 | `map-links` | Inspect visible evidence for a link and record or undo an operator correction |
@@ -51,6 +52,7 @@ and on-disk rows are strict. `project-map` is strict in its replies too: its hea
 | `missions` | Missions and their members |
 | `rack-metrics` | Local interaction measurements |
 | `session-lineage` | Spawn identity |
+| `session-tells` | Messages between the rack's sessions (`/tells`): a send and its receipt, whom a session can reach, and the operator's log |
 | `settings` | The rack's settings as a list, an agent's request to change some, and the operator's decision (`/settings`): what each setting takes, does and costs, a request and what became of each line, and a browser's report of its own settings |
 | `shared-memory` | Scoped, revisioned values the rack's sessions share (`/memory`), and how the browser pages them |
 | `code-map` | The Code page's repositories, files and file text (`/plugin/code-map`) |

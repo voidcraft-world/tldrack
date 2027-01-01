@@ -111,6 +111,7 @@ quota floors still take precedence over AUTO.
 | Session inspector | live explanations and execution chains are hidden | at once |
 | Incident capture | collection stops and retained incidents are cleared | at once |
 | Shared memory | no MEMORY on the findings page, and FINDINGS only for the reports of reviews while Adversarial review is on. Agents can record nothing, and no fix job starts or answers. What is stored stays | at once |
+| Session messages | no session can send another a message, and no MESSAGES on the findings page. What still waits is taken back. Stored messages stay | at once |
 | Adversarial review | no REVIEW, and no review can start, automatic or pressed; one that is running is cancelled. Stored reports stay | at once |
 | Automatic reviews | paused: no pull request is reviewed by itself, and a review that was sent finishes. REVIEW works as before, and a LEAD run still gets the reviews you chose for it | at once |
 | LEAD lessons | no LESSONS on the findings page, no lesson in a worker's brief, and no reflection can start; one that is running is cancelled, and its session stays open. Stored lessons stay | at once |
@@ -121,7 +122,7 @@ quota floors still take precedence over AUTO.
 | 3D office, office quality, motion | this browser stops drawing them | at once, per browser |
 
 The bridge stores changes to built-in and plugin switches in `features.json` in the config directory. They
-apply across devices. Update check, Auto-update, Shared memory, Incident capture, Script runner,
+apply across devices. Update check, Auto-update, Shared memory, Session messages, Incident capture, Script runner,
 Adversarial review, Automatic reviews, LEAD lessons, Playbooks and Project map start off. The [plugin list](../plugins/README.md) shows which plugins mount on a fresh checkout.
 Each browser keeps its own display preferences. Rack metrics start on and store their recording
 preference in the [metrics database](#individual-path-overrides).
@@ -158,6 +159,35 @@ alone start unticked. After your press each line says how it went.
 A setting that one browser keeps for itself, such as the density or the terminal's look, says `THIS BROWSER` and is applied in
 the browser where you press. In another browser the line says where to accept it.
 
+### Messages between sessions
+
+Switch on **Session messages** in Settings → Features. A Claude or Codex session can then tell another session of the rack
+something:
+
+```bash
+tldrack tell --list                                     # the sessions this one can message
+tldrack tell atlas 'The dev server moved to port 5180.' # to a tmux name, an auto_name or a title, whole. - reads stdin
+tldrack tell --receipt M-41                             # what became of a message this session sent
+```
+
+The rack types the message into the other session once that one is free. It says which session it is from, and that it is
+information and not your approval. An answer comes back the same way, as a message. A session that may send is told of the
+command once per conversation.
+
+- **Who may.** Most sessions send and receive, a LEAD too. A LEAD's worker and the sessions of a fix job, a lesson or a
+  playbook step do neither, nor does anything they started. The session that writes a playbook can once its draft is in. A
+  session you paused and a LEAD whose run is on hold can send, and receive nothing until you end that.
+- **Limits.** 12 messages an hour between two sessions, both ways counted together. 30 an hour from one session, and 200 a day on
+  the whole rack. One message from each sender, and three in all, can wait for a session. A refused message counts toward none.
+- **Waiting.** A message that could not be typed within 2 hours is dropped. Its receipt says why it waits or was dropped.
+- **Sent once.** The same words to the same session within 10 minutes are one message, so a command that said NOT CONFIRMED
+  is safe to run again.
+
+The **MESSAGES** tab of the findings page shows the newest 100. The [rack's database](#individual-path-overrides) keeps the newest
+1,000 whole, in the table `session_tells`. A message can have 20,000 characters. One that is too long to type, or has line breaks,
+is kept as a [file](#where-files-go), and the session is given its path. Switching Session messages off takes back what
+waits, except a message that is in a session's input already.
+
 ### Playbooks
 
 The [Playbooks diagram](../ui/src/agent-rack-diagram/rack-architecture.md#playbooks) traces the routes
@@ -182,7 +212,7 @@ commands: when an agent's client denies one, the finding is not saved, and the a
 
 **TO REVIEW** in the rack counts what waits for you: problems that came back, fixes to confirm, problems to review and, with
 LEAD lessons on, runs and lesson drafts. Each count opens its tab of the findings page (`/findings.html`), and **OPEN** opens
-the page. Its tabs are FINDINGS, IDEAS, LESSONS, MEMORY and SCRIPT RUNS; a part that is switched off has none.
+the page. Its tabs are FINDINGS, IDEAS, LESSONS, MEMORY, SCRIPT RUNS and MESSAGES; a part that is switched off has none.
 FINDINGS is there with Shared memory or with Adversarial review on. Above the problems, one line has the switch and the numbers of
 the [automatic reviews](#automatic-reviews), and opens to every recent review.
 
@@ -566,7 +596,7 @@ the names `ledger`, `decisions`, `rack` and `laya`.
 | `TLDRACK_WORK_TREES_PATH` | `state/session-work-trees.json` | Evidence of the worktree each session is using |
 | `TLDRACK_DECISIONS_DIR` | `data/decisions/` | Decision records |
 | `TLDRACK_LEDGER_DIR` | `data/agent-ledger/` | Session ledger and ingest progress |
-| `TLDRACK_RACK_DB` | `data/agent-rack/rack.sqlite` | Rack database |
+| `TLDRACK_RACK_DB` | `data/agent-rack/rack.sqlite` | Rack database. The folder `session-tells/` beside it has the [messages](#messages-between-sessions) too long to type, each until its message is no longer kept |
 | `TLDRACK_TOPIC_LABELS_PATH` | `data/agent-rack/topic-labels.jsonl` | Feedback on automatic session names |
 
 The [worktree plugin](../plugins/worktree/README.md#environment) keeps its own per-repository

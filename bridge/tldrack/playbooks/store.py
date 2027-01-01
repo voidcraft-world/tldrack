@@ -985,6 +985,15 @@ class PlaybookStore:
                 return Claimed(run_id, step["step"], attempt, lineage, directory)
             return None
 
+    def lineages(self) -> set[str]:
+        """Every session that holds a step or passed a round of one, by its lineage."""
+        with self.db.read() as conn:
+            rows = conn.execute(
+                "SELECT lineage FROM playbook_run_steps WHERE lineage IS NOT NULL "
+                "UNION SELECT lineage FROM playbook_rounds WHERE lineage IS NOT NULL"
+            )
+            return {row["lineage"] for row in rows}
+
     def up(self, lineage: str) -> Arrived | None:
         """The session of this lineage is there. None: no step holds it."""
         with self.db.write() as conn:

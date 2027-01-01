@@ -20,7 +20,7 @@ flowchart LR
         codex["Codex panes<br/>--no-daemon"]
         agy["Antigravity panes (agy)"]
         subgraph plugins["plugins/"]
-            rp["worktree · laya · agent-canvas<br/>coordinator · claude-skills · devices"]
+            rp["worktree · laya · agent-canvas<br/>coordinator · claude-skills · devices · code-map"]
             pl["phone-link :7683<br/>signed nonces · allow-listed routes"]
         end
     end
@@ -189,7 +189,8 @@ flowchart TD
 ## Missions
 
 A mission is agents assigned to one task. The bridge tells each member who else is on it and where they are
-working, through its hooks. Nothing is typed into a pane, and no LLM runs.
+working, through its hooks. Nothing is typed into a pane, and no LLM runs. Apart from missions, one session can send another a
+message, off until the operator switches it on: the rack types it once the other is free, as information and never as approval.
 
 ```mermaid
 flowchart TD
@@ -208,6 +209,13 @@ flowchart TD
     store --> prompt --> agent
     store --> tool --> agent
     store -->|"GET /missions poll"| rack
+    tell["tldrack tell<br/>an agent in its own pane"]
+    tells["/tells (bridge)<br/>off by default: 503<br/>X-VC-Pane says who sends · who may · limits"]
+    queue["The one typist's queue (rack.sqlite)<br/>waits until the pane is free<br/>never ahead of a coordinator's line"]
+    other["Another session<br/>reads whose message it is"]
+    messages["Findings page › MESSAGES<br/>the newest 100"]
+    tell -->|"POST /tells"| tells --> queue -->|"one typed line"| other
+    messages -->|"GET /tells, no pane"| tells
 ```
 
 ## Shared memory

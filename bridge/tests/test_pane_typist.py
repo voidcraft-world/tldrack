@@ -16,7 +16,7 @@ from tldrack import main as main_module
 from tldrack.decision_secret import DecisionSecret
 from tldrack.icons import SessionIconStore
 
-from tldrack.ledger.claude_fold import origin_of
+from tldrack.ledger.claude_fold import PEER_TAGS, origin_of
 from tldrack.pane_typist import (
     COMPOSER,
     DRAFT_HOLDS,
@@ -24,6 +24,7 @@ from tldrack.pane_typist import (
     LINE_MAX,
     MAX_AGE_SECONDS,
     ORPHANED,
+    RACK_TAGS,
     STALE,
     STALE_SECONDS,
     SUBMIT_TRIES,
@@ -119,7 +120,14 @@ def test_flush_types_once_and_drops_a_line_meant_for_another_agent(tmp_path):
 def test_rack_lines_are_never_read_as_the_operator():
     assert origin_of({}, '<rack-wake run="R1104-aaaa" n="2"/> S1 ready. Run: tldrack lead status', "main") == "peer"
     assert origin_of({}, '<lead-message from="lead-one" run="R" step="S1"/> use 410', "main") == "peer"
+    assert origin_of({}, '<session-message from="rs-dev-b" id="5f2c"/> Did the port move?', "main") == "peer"
     assert origin_of({}, "please fix the nav", "main") == "human"
+
+
+def test_every_marker_the_rack_types_is_known_to_the_ledger_and_has_its_place():
+    assert set(RACK_TAGS) <= set(PEER_TAGS)
+    assert RACK_TAGS[:2] == ("<rack-wake", "<lead-message"), "ledger/rack_calls.py takes these two by position"
+    assert RACK_TAGS[-1] == "<session-message"
 
 
 # ── a worker's first brief on `unknown` (§ WHEN IT IS SAFE) ─────────────────────
@@ -176,7 +184,7 @@ def test_a_first_brief_may_go_on_unknown_only_into_an_idle_empty_input(cli, stat
     ],
 )
 def test_background_tell_requires_a_current_idle_composer(cli, pane, ready):
-    assert (decide_typing(cli, "background", pane, tell=True) is None) is ready
+    assert (decide_typing(cli, "background", pane, on_background=True) is None) is ready
 
 
 def test_background_state_alone_does_not_confirm_submission(tmp_path):
@@ -258,7 +266,7 @@ def test_drop_pending_by_kind_and_unpinned(tmp_path):
     typist = PaneTypist(RackDb(tmp_path / "rack.sqlite"), capture=lambda s: None, send=lambda *a: None)
     typist.queue("wt-c", None, "brief", "old brief")
     typist.queue("wt-c", "id-c", "tell", "a tell")
-    assert typist.drop_pending("wt-c", "superseded", kind="brief") == 1
+    assert typist.drop_pending("wt-c", "superseded", kinds=("brief",)) == 1
     assert typist.drop_pending("wt-c", "gone", unpinned_only=True) == 0
     assert [p["kind"] for p in typist.pending()] == ["tell"]
 
@@ -324,7 +332,7 @@ def test_a_bound_line_goes_with_the_line_it_follows_and_its_owner_hears(tmp_path
     typist, typed, _ = _bound_typist(tmp_path)
     brief = typist.queue("wt-c", None, "brief", "<lead-message/> brief")
     note = typist.queue("wt-c", None, "tell", "<lead-message/> note", after=brief, keep=True)
-    typist.drop_pending("wt-c", "superseded", kind="brief")
+    typist.drop_pending("wt-c", "superseded", kinds=("brief",))
     typist.pin("wt-c", "id-c")
     _flush(typist)
     assert typed == [] and typist.pending() == [], "kept or not, a note whose brief never arrived never goes"
@@ -361,7 +369,7 @@ def test_a_kept_tell_still_never_reaches_a_reused_name_and_its_owner_still_drops
     taken = typist.queue("wt-c", "id-c", "tell", "<lead-message/> kept too", keep=True)
     superseded = typist.queue("wt-c", "id-c", "tell", "<lead-message/> and this", keep=True)
     assert typist.drop(taken, "dropped by the lead") is not None
-    assert typist.drop_pending("wt-c", "superseded", kind="tell") == 1
+    assert typist.drop_pending("wt-c", "superseded", kinds=("tell",)) == 1
     assert typist.line(superseded)["dropped"] == "superseded" and typist.pending() == []
 
 
@@ -479,14 +487,14 @@ def test_a_scrolled_box_is_a_box_and_our_line_in_it_is_ours(shape):
     assert claude_ready(plain(pane)), "a scrolled box is still a box"
     assert still_drafted("claude", S3_LINE, pane), "our line, read by its end"
     assert claude_draft(pane) and decide_typing("claude", "free", pane) == "a draft is in the input box"
-    assert decide_typing("claude", "free", pane, tell=True) == "a draft is in the input box"
+    assert decide_typing("claude", "free", pane, on_background=True) == "a draft is in the input box"
     assert not submitted("claude", pane)
 
 
 @pytest.mark.parametrize("shape", S3_SHAPES)
 def test_a_scrolled_draft_that_is_not_ours_holds_and_is_never_entered(shape):
     pane = scrolled_box(OTHER_LINE, **shape)
-    assert decide_typing("claude", "free", pane, tell=True) == "a draft is in the input box"
+    assert decide_typing("claude", "free", pane, on_background=True) == "a draft is in the input box"
     assert not still_drafted("claude", S3_LINE, pane)
     middle = one_line(S3_LINE[:-60])  # our line's start, scrolled to an end that is not the line's
     assert not still_drafted("claude", S3_LINE, scrolled_box(middle, **shape)), "scrolled: matched by its end"
@@ -866,7 +874,7 @@ def test_a_titled_rule_is_a_box_only_with_its_caret_and_its_columns(pane):
 
 def test_a_titled_box_is_a_current_composer_for_a_background_tell():
     pane = plain(TITLED_EMPTY) + "1 background task\n"
-    assert decide_typing("claude", "background", pane, tell=True) is None
+    assert decide_typing("claude", "background", pane, on_background=True) is None
 
 
 # ── a held tell goes stale ────────────────────────────────────────────────────
@@ -1120,7 +1128,7 @@ def test_no_drop_takes_a_line_while_a_flush_is_typing_it(tmp_path):
     def send(session, cli, text):
         line_id = typist.pending(session)[0]["id"]
         attempts.append(typist.drop(line_id, "dropped by the lead"))
-        attempts.append(typist.drop_pending(session, "superseded", kind="tell"))
+        attempts.append(typist.drop_pending(session, "superseded", kinds=("tell",)))
 
     typist = PaneTypist(RackDb(tmp_path / "rack.sqlite"), capture=lambda s: BOX, send=send)
     line_id = typist.queue("wt-a", "L1", "tell", "<lead-message/> use 410")
@@ -1135,7 +1143,7 @@ def test_superseding_never_drops_a_line_already_in_the_input(tmp_path):
     typed = typist.queue("wt-a", "L1", "tell", "<lead-message/> use 410")
     waiting = typist.queue("wt-a", "L1", "tell", "<lead-message/> and say so")
     typist.flush({"wt-a": {"live": True, "state": "free", "lineage": {"id": "L1"}}}, lambda row: "claude")
-    assert typist.drop_pending("wt-a", "superseded", kind="tell") == 1, "only the line nobody has typed yet"
+    assert typist.drop_pending("wt-a", "superseded", kinds=("tell",)) == 1, "only the line nobody has typed yet"
     assert [item["id"] for item in typist.pending()] == [typed] and typist.line(waiting)["dropped"] == "superseded"
 
 
@@ -1162,7 +1170,7 @@ def test_superseding_skips_a_line_typed_before_a_restart(tmp_path):
     typed = before.queue("wt-a", "L1", "tell", "<lead-message/> use 410")
     before.flush({"wt-a": {"live": True, "state": "free", "lineage": {"id": "L1"}}}, lambda row: "claude")
     after = PaneTypist(RackDb(tmp_path / "rack.sqlite"), capture=lambda s: BOX)  # nothing in memory; the row says typed
-    assert after.drop_pending("wt-a", "superseded", kind="tell") == 0
+    assert after.drop_pending("wt-a", "superseded", kinds=("tell",)) == 0
     assert [item["id"] for item in after.pending()] == [typed]
 
 
