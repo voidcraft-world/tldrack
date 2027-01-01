@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { map_select_reply_schema, map_tree_reply_schema, type MapTreeReply } from '@tldrack/schemas/project-map.ts';
+import { map_select_reply_schema, map_tree_reply_schema, type MapTreeReply, type SourceRef } from '@tldrack/schemas/project-map.ts';
 import fixture from '../../../schemas/tests/fixtures/project-map.json' with { type: 'json' };
+import { path_evidence, unread_answers } from '../../src/project-map/evidence.ts';
 import { layout_branches, source_label, summary } from '../../src/project-map/tree-layout.ts';
 
 const sample = map_select_reply_schema.parse(fixture.exchange.find(({ request }) => request.op === 'select')!.reply);
@@ -94,4 +95,37 @@ test('a hundred repeated undated questions with long names have distinct positio
     assert.equal(new Set(rows.map((r) => r.column + '-' + r.row)).size, 131);
     assert.equal(rows.at(-1)?.record.rev, 224);
     assert.equal(rows.at(-1)?.record.title.length, 200);
+});
+
+test('a draft reads as IDEAS has it, and a step the lead gave up is beside the path with its reason', () => {
+    const draft = { ...idea, id: 'idea-0000000000a2', rev: 1, state: 'proposed' as const };
+    const given_up = page.sources.map((source) =>
+        source.locator.kind === 'step' ? { ...source, abandoned: { at: source.observed_at, reason: 'Stuck ' + source.locator.step } } : source
+    );
+    const tree = map_tree_reply_schema.parse({
+        page: { ...page, records: [...page.records, draft], sources: given_up },
+        branches: [...branches, { id: draft.id, status: 'proposed', grounds: [] }],
+    });
+    const { rows, aside } = layout_branches(tree);
+    assert.deepEqual(
+        rows.filter((r) => r.record.kind === 'idea').map((r) => [r.column, r.label]).sort(),
+        [[3, 'Draft'], [3, 'unknown']]
+    );
+    assert.deepEqual(aside.map(({ reason }) => reason), ['Stuck S1', 'Stuck S2', 'Stuck S3']);
+    assert.ok(aside.some(({ linked }) => linked), 'a record here names it');
+    assert.equal(rows.length, page.records.length + 1, 'a step is no event');
+    assert.deepEqual(layout_branches(checked).aside, []);
+    assert.equal(map_tree_reply_schema.safeParse({ ...tree, branches: [...branches, { id: draft.id, status: 'open', grounds: [] }] }).success, false);
+});
+
+test('a path counts its own sources and not the run’s, and the unread places are said apart', () => {
+    const [a, b] = page.sources.filter((source) => source.locator.kind === 'report');
+    const now = (source: SourceRef) => source;
+    const gone = { ...a, latest: null, coverage: { state: 'missing', reason: 'removed' } } as SourceRef;
+    assert.deepEqual(path_evidence([{ ...a, latest: a.revision }, { ...b, ...gone, id: b.id }], now), ['report · 1 covered, 1 missing removed']);
+    assert.deepEqual(path_evidence([{ ...a, latest: null }], now), ['report · revision unconfirmed']);
+    assert.deepEqual(path_evidence([a], () => ({ ...a, latest: 'sha256:' + '9'.repeat(64) })), ['report · revision changed']);
+    assert.deepEqual(path_evidence([], now), []);
+    assert.deepEqual(unread_answers(page), ['decision · partial · older unread']);
+    assert.deepEqual(unread_answers({ ...page, coverage: page.coverage.map(({ kind }) => ({ kind, state: 'covered', reason: null })) }), []);
 });

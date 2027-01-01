@@ -444,6 +444,7 @@ describe('the Python twins', () => {
       Scope: project_map.map_scope_schema,
       SessionActor: project_map.map_session_actor_schema,
       Coverage: project_map.map_coverage_schema,
+      Abandoned: project_map.map_abandoned_schema,
       SourceRef: project_map.map_source_schema,
       ReportProof: project_map.map_report_proof_schema,
       MergeProof: project_map.map_merge_proof_schema,

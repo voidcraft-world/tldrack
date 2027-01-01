@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi, type Mock } from 'vitest';
-import { map_projects_reply_schema, map_select_reply_schema } from '@tldrack/schemas/project-map.ts';
+import { map_projects_reply_schema, map_select_reply_schema, type MapRecord, type SourceRef } from '@tldrack/schemas/project-map.ts';
 import fixture from '../../../schemas/tests/fixtures/project-map.json';
 import { open_project_map } from '../../src/agent-rack/map-open.ts';
 import { LocalAccessBlocked } from '../../src/engine/terminal/local-network-gate.ts';
@@ -440,7 +440,10 @@ test('the path keeps the card revision, distinguishes incomplete coverage and re
     await flushPromises();
     expect(JSON.parse(String(fetches.mock.calls.at(-1)![1]?.body))).toEqual({ op: 'tree', ...selection, rev: sample.rev });
     const path = page.get('.trace');
-    expect(path.get('.coverage').text()).toContain('decision · partial older unread');
+    const [own, beyond] = path.findAll('.coverage').map((strip) => strip.text());
+    for (const words of ['report · 1 covered, 1 missing removed', 'merge · covered', 'file · revision changed']) expect(own).toContain(words);
+    expect(beyond).toContain('not read in full');
+    expect(beyond).toContain('decision · partial · older unread');
     expect(path.get('.selected').text()).toContain(report.title);
     expect(path.get('.lane-3').text()).toContain('Status unknown');
     const rows = path.findAll('.event');
@@ -464,6 +467,115 @@ test('the path keeps the card revision, distinguishes incomplete coverage and re
     expect(scroll).toHaveBeenCalledWith(0, 0);
     expect(document.activeElement).toBe(page.get('[aria-label=Selection] > button').element);
     expect(location.hash).toBe(map_hash(selection));
+});
+
+/** The path of `anchor` alone, as the bridge answers a pinned read: it never says what a source is at now. */
+async function open_path(anchor: typeof report, change: { sources: SourceRef[]; records?: MapRecord[]; known_at?: number }) {
+    const { sources, records = [anchor], known_at = null } = change;
+    const page = await open_card(anchor);
+    const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
+    const whole = { ...sample, records, sources, edges: [], absent: [], next_before: null };
+    const cited = new Set(records.flatMap((r) => [...r.evidence, ...(r.kind === 'idea' && r.origin ? [r.origin] : [])]));
+    const absent = [...cited].filter((id) => !sources.some((s) => s.id === id)).map((id) => ({ id, state: 'elsewhere', reason: null }));
+    vi.mocked(globalThis.fetch).mockImplementation(async (url, init) => {
+        const body = JSON.parse(String(init?.body));
+        const selection = { project, ref: body.ref, known_at: body.known_at };
+        if (body.op === 'select') {
+            const then = known_at === null ? sources : sources.map((s) => ({ ...s, latest: null }));
+            return Response.json({ ...whole, selection, absent, sources: then });
+        }
+        if (body.op === 'source') return Response.json({ project: sample.project, source: sources.find((s) => s.id === body.source), excerpt: null });
+        if (body.op !== 'tree') return answer(url, init);
+        const branches = records.flatMap((r) => (r.kind === 'idea' ? [{ id: r.id, status: r.state === 'open' ? 'unknown' : r.state, grounds: [] }] : []));
+        return Response.json({ page: { ...whole, selection, absent, sources: sources.map((s) => ({ ...s, latest: null })) }, branches });
+    });
+    visit({ project, ref: anchor.id, known_at });
+    await flushPromises();
+    await page.get('[aria-label=Selection] > button').trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    return page;
+}
+
+const of_kind = (kind: string, step = 'S1') => sample.sources.find(({ locator }) => locator.kind === kind && (!('step' in locator) || locator.step === step))!;
+const proof = { ...of_kind('report'), latest: of_kind('report').revision };
+const other_bytes = 'sha256:' + '9'.repeat(64);
+
+test('the path says of its own proof what the card says, whatever the rest of the run has', async () => {
+    const head = sample.sources.find(({ locator }) => locator.kind === 'merge')!;
+    for (const [anchor, source, strip, line] of [
+        [report, proof, 'report · covered', 'Check source'],
+        [report, { ...proof, latest: other_bytes }, 'report · revision changed', 'Stale · revision changed'],
+        [report, { ...proof, latest: null, coverage: { state: 'missing', reason: 'removed' } }, 'report · missing removed', 'missing · removed'],
+        [merge, { ...head, latest: '9'.repeat(40) }, 'merge · revision changed', 'Stale · revision changed'],
+        [merge, { ...head, revision: null, latest: null, coverage: { state: 'missing', reason: 'none_recorded' } }, 'merge · missing none recorded', 'missing · none recorded'],
+    ] as const) {
+        const page = await open_path(anchor, { sources: [source as SourceRef] });
+        expect(page.get('.trace .coverage').text()).toBe('Sources on this path' + strip);
+        await page.get('.trace .fold').trigger('click');
+        expect(page.get('.trace .details').text()).toContain(line);
+        page.unmount();
+    }
+});
+
+test('a check made now says nothing of a view of the past, on the path or on its card', async () => {
+    const page = await open_path(report, { sources: [{ ...proof, latest: other_bytes }], known_at: 1001000 });
+    const strip = () => page.get('.trace .coverage').text();
+    expect(strip()).toContain('report · revision unconfirmed');
+    await page.get('.trace .event').trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(page.get('dialog').text()).toContain('Stale · revision changed');
+    await page.get('dialog').trigger('cancel');
+    await vi.waitFor(() => expect(page.find('dialog').exists()).toBe(false));
+    expect(strip()).toContain('report · revision unconfirmed');
+    await page.get('.trace .fold').trigger('click');
+    expect(page.get('.trace .details').text()).not.toContain('Stale');
+    await page.get('header button').trigger('click');
+    await vi.waitFor(() => expect(page.get('article').text()).toContain('Revision unconfirmed'));
+    expect(page.get('article').text()).not.toContain('Stale');
+});
+
+test('a draft and a step the lead gave up are not the operator’s question or decision', async () => {
+    const step = { ...of_kind('step', 'S2'), title: 'Fold a year at once', abandoned: { at: 1000020, reason: hostile } };
+    const idea = sample.records.find((r) => r.kind === 'idea')!;
+    const origin = report.evidence[0];
+    const mine = { ...idea, id: 'idea-0000000000a1', rev: 2, title: 'Fold at night?', state: 'open' as const, actor: { kind: 'operator' as const }, reason: null, evidence: [origin], origin };
+    const draft = { ...mine, id: 'idea-0000000000a2', rev: 1, title: 'Fold by machine?', state: 'proposed' as const, actor: report.actor };
+    const page = await open_path(report, { sources: [proof, step], records: [report, mine, draft] as MapRecord[] });
+    const event = (title: string) => page.findAll('.event').find((item) => item.text().includes(title))!.get('strong').text();
+    expect(event('Fold at night?')).toBe('idea · Status unknown');
+    expect(event('Fold by machine?')).toBe('idea · Draft');
+    expect(page.get('.trace .coverage').text()).not.toContain('step');
+    const aside = page.get('[aria-label="Set aside by the lead"]');
+    for (const words of [step.title, 'Reason · ' + hostile, 'no recorded link', 'operator did not decide']) expect(aside.text()).toContain(words);
+    expect(aside.find('img, a').exists()).toBe(false);
+    await page.get('.jump').trigger('click');
+    expect(document.activeElement).toBe(aside.element);
+    await aside.get('button').trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(page.get('dialog').text()).toContain('Set aside by the lead');
+    expect(page.get('dialog').text()).toContain(hostile);
+    await page.get('dialog').trigger('cancel');
+    await vi.waitFor(() => expect(page.find('dialog').exists()).toBe(false));
+    await page.get('header button').trigger('click');
+    await vi.waitFor(() => expect(page.findAll('.related')).toHaveLength(2));
+    const related = page.findAll('.related').map((item) => item.text());
+    expect(related).toEqual(expect.arrayContaining(['idea · open · Fold at night?', 'idea · Draft · Fold by machine?']));
+});
+
+test('a run has its own title, and says where it opens', async () => {
+    visit(first);
+    const named = async (selection: MapAddress) => {
+        const view = await load(selection);
+        return { ...view, runs: view.runs.map((row) => ({ ...row, title: 'The paper boat run' })) };
+    };
+    const page = mount(ProjectMapPage, { props: { load: named } });
+    await flushPromises();
+    const row = page.get('.map-run');
+    expect(row.get('strong').text()).toMatch(/^The paper boat run/);
+    expect(row.get('small').text()).toBe('Opens · ' + records[0].title);
 });
 
 test('a different time or revision cannot replace a card with an unrelated path', async () => {

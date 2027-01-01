@@ -81,6 +81,11 @@ onUnmounted(() => pending.abort());
             <strong>{{ current.locator.kind.replace('_', ' ') }} · {{ current.title }}</strong>
             <p>{{ Object.values(current.locator).slice(1).join(' · ') }}</p>
             <p>{{ revision_status(cited, current) }}</p>
+            <p v-if="current.abandoned">
+                Set aside by the lead
+                {{ current.abandoned.at === null ? '' : new Date(current.abandoned.at * 1000).toLocaleString() }} · Reason ·
+                {{ current.abandoned.reason ?? 'None recorded' }}
+            </p>
             <div class="versions">
                 <div>
                     Cited revision <code>{{ cited.revision ?? 'Unknown' }}</code> Observed

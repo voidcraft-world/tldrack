@@ -133,6 +133,11 @@
         600 15px/1.4 system-ui,
         sans-serif;
 }
+.map-run small {
+    display: block;
+    color: var(--rack-muted);
+    font-weight: 400;
+}
 .map-run[aria-current='true'] {
     border-left: 4px solid var(--fui-accent);
     padding-left: 10px;
