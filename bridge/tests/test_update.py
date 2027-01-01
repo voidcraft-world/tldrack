@@ -766,10 +766,12 @@ def test_the_view_says_which_kind_of_run_its_verdict_is_about(rack, switches):
     assert view["error"].startswith("the code on disk does not start") and view["last_run"] == "restart"
 
 
-def test_a_restart_never_goes_into_a_settings_file_the_next_start_would_refuse(rack, switches):
+def test_a_restart_never_goes_into_a_settings_file_the_next_start_would_refuse(rack, switches, tmp_path, monkeypatch):
     # The PLUGINS tab tells the operator to edit settings.json and then restart: a slip there must
     # leave the running bridge up, not a bridge that stops at its first line with nobody watching.
-    settings_file = paths.config_file("settings.json")
+    settings_file = tmp_path / "restart-config" / "settings.json"
+    monkeypatch.setenv("TLDRACK_CONFIG_DIR", str(settings_file.parent))
+    assert paths.config_file("settings.json") == settings_file
     write(settings_file, '{"plugins": {"devices": {"enabled": true}')  # one brace short
     updater = rack.updater(switches)
     updater.restart()
