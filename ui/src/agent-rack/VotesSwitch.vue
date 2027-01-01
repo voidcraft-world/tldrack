@@ -12,6 +12,7 @@
  */
 import { computed, ref } from 'vue';
 
+import { mdiAccountMultipleOutline } from '../config/icons.ts';
 import { open_laya_review } from '../laya-review/open.ts';
 import SettingSwitch from '../settings/SettingSwitch.vue';
 import { VOTES_READ, votes_press, type VotesView } from './votes-client.ts';
@@ -43,10 +44,12 @@ function close(): void {
             :class="['fui-btn', 'votes__button', `votes__button--${button.tone}`]"
             :aria-expanded="is_open"
             aria-controls="rack-votes"
-            :title="button.title"
+            :aria-label="button.label"
+            :title="`${button.label} · ${button.title}`"
             @click="toggle"
         >
-            <i class="votes__lamp" aria-hidden="true"></i>{{ button.label }}
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiAccountMultipleOutline" /></svg
+            ><i class="votes__lamp" aria-hidden="true"></i>
         </button>
         <button
             v-if="button.count"
@@ -87,36 +90,26 @@ function close(): void {
     display: inline-flex;
     flex: 0 0 auto;
 }
-/* Set like the Settings button beside it (`AgentRackComponent.vue` `.rack__settings-button`), and tighter, so that the longest
-   label and `99+` leave the header one line at 390 px. `[role]` and `.fui-btn` outrank that file's `.rack .fui-btn:not(.row__btn)`,
-   whose chunk may load before or after this one. */
+.votes__button svg {
+    width: 20px;
+    height: 20px;
+    fill: currentColor;
+}
 .votes[role] .votes__button.fui-btn,
 .votes[role] .votes__count.fui-btn {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     min-height: 32px;
-    padding-inline: 6px;
-    border-radius: 7px;
-    color: var(--rack-text);
-    font: 600 12px/1.25 system-ui;
-    text-transform: none;
+    position: relative;
+    padding-inline: 5px;
+    border-color: transparent;
+    border-radius: 6px;
+    color: var(--rack-muted);
+    font: 650 14px/1.25 system-ui;
+    font-variant-numeric: tabular-nums;
     letter-spacing: normal;
     white-space: nowrap;
-}
-.votes[role] .votes__button.fui-btn:not(:last-child) {
-    border-top-right-radius: 0;
-    border-bottom-right-radius: 0;
-}
-.votes[role] .votes__count.fui-btn {
-    margin-left: -1px;
-    padding-inline: 4px;
-    border-top-left-radius: 0;
-    border-bottom-left-radius: 0;
-    font-variant-numeric: tabular-nums;
-}
-.votes[role] .votes__button--off.fui-btn {
-    color: var(--rack-muted);
 }
 .votes[role] .votes__button.fui-btn[aria-expanded='true'] {
     border-color: var(--rack-text);
@@ -125,6 +118,9 @@ function close(): void {
 }
 /* A ring is off, a disc is on, a square has stopped: the shape says it too. */
 .votes__lamp {
+    position: absolute;
+    right: 0;
+    top: 2px;
     width: 8px;
     height: 8px;
     border: 1.5px solid currentColor;

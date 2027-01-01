@@ -145,6 +145,8 @@ test('pause removes only the active account from launch and a refused resume lea
     });
     await flushPromises();
     const [active, missing] = page.findAll('.st-account');
+    expect(active.get('strong').text()).toBe('P1 · Code');
+    expect(missing.get('strong').text()).toContain('P2 · ');
     expect(active.text()).toContain('32% used this week');
     expect(missing.text()).toContain('CLI missing');
     expect(missing.text()).toContain('Account unavailable');

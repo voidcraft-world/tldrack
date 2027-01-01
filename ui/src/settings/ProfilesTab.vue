@@ -5,7 +5,9 @@
     <section v-else class="fui-panel st-card">
         <div v-for="profile in profiles" :key="profile.id" class="st-account">
             <div class="st-info">
-                <strong>{{ profile.label }}</strong>
+                <strong
+                    ><span v-if="codes.has(profile.id)">{{ codes.get(profile.id) }} · </span>{{ profile.label }}</strong
+                >
                 <span class="st-badge">{{ paused(profile) ? 'Paused' : !profile.cli_found ? 'CLI missing' : 'Active' }}</span>
                 <p>
                     {{ profile.kind }} · {{ weekly(profile) }} <span v-if="profile.model_label">· {{ profile.model_label }}</span>
@@ -34,6 +36,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { profile_codes } from '../engine/terminal/profile-codes.ts';
 import { z } from 'zod';
 import { profile_availability_schema } from '../agent-rack/profile-availability-client.ts';
 import { bridge_read, bridge_write } from './bridge-call.ts';
@@ -53,6 +56,7 @@ type ProfileInfo = z.infer<typeof account>;
 
 const emit = defineEmits<{ models: [id: string] }>();
 const profiles = ref<ProfileInfo[]>([]);
+const codes = computed(() => profile_codes(profiles.value));
 const availability = ref<z.infer<typeof profile_availability_schema>>();
 const loading = ref(false);
 const error = ref('');

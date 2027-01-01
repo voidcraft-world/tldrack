@@ -33,9 +33,9 @@ const board = (): OfficeBoardData => ({ accounts: office_accounts(profiles()), m
 describe('what the rack projects', () => {
     test('an account is a line when it reported usage or is out; a shell is not', () => {
         assert.deepEqual(office_accounts(profiles()), [
-            { label: 'ONE', five_hour: 12, week: 67, out: null },
-            { label: 'TWO', five_hour: null, week: 91, out: null },
-            { label: 'THREE', five_hour: null, week: 41, out: 'plan ended' },
+            { label: 'P1', five_hour: 12, week: 67, out: null },
+            { label: 'P2', five_hour: null, week: 91, out: null },
+            { label: 'P3', five_hour: null, week: 41, out: 'plan ended' },
         ]);
     });
 
@@ -72,9 +72,9 @@ describe('the lines', () => {
         const lines = board_lines(layout(), board());
         const at = lines.findIndex((line) => line.text === 'ACCOUNTS');
         assert.deepEqual(lines.slice(at + 1, at + 4), [
-            { text: 'ONE    5H  12%  WK  67%', color: BOARD_COLORS.text },
-            { text: 'TWO             WK  91%', color: BOARD_COLORS.warn },
-            { text: 'THREE  OUT · PLAN ENDED', color: BOARD_COLORS.bad },
+            { text: 'P1  5H  12%  WK  67%', color: BOARD_COLORS.text },
+            { text: 'P2           WK  91%', color: BOARD_COLORS.warn },
+            { text: 'P3  OUT · PLAN ENDED', color: BOARD_COLORS.bad },
         ]);
     });
 
