@@ -131,6 +131,7 @@ def test_the_racks_config_builds_its_pages():
         "findings",
         "decisions",
         "stats",
+        "code_map",
     ]
 
 

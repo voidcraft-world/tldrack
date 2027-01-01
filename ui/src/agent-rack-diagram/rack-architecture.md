@@ -20,7 +20,7 @@ flowchart LR
         codex["Codex panes<br/>--no-daemon"]
         agy["Antigravity panes (agy)"]
         subgraph plugins["plugins/"]
-            rp["worktree · laya · agent-canvas<br/>coordinator · claude-skills · devices"]
+            rp["worktree · laya · agent-canvas<br/>coordinator · claude-skills · devices · code-map"]
             pl["phone-link :7683<br/>signed nonces · allow-listed routes"]
         end
     end
