@@ -83,3 +83,13 @@ def audience_projection(traced: Iterable[Traced], audience: Audience) -> list[Tr
         if len(kept) == len(left):
             return kept
         left = kept
+
+
+def history_audience(caller: Caller, on: Callable[[str], bool]) -> Audience:
+    """History imports can include a lesson's fix, a procedure taught by it or words from its session. Only the
+    operator gets the additional owners, even when there is no lesson id on a row. A fix also needs its subject."""
+    audience = audience_of(caller, on)
+    if not audience.operator:
+        return audience
+    extra = {kind for kind in ("pr", "plan", "ledger", "playbook", "coordinator") if on(kind)}
+    return Audience(True, audience.kinds | extra)
