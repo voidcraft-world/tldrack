@@ -202,3 +202,37 @@ def test_delivery_is_measured_separately_from_assignment_and_lookup(rack):
     assert result["brief"]["lookup"] == 1 and result["brief"]["delivery"] == 0
     assert result["excerpt"]["assigned"] == 2 and result["excerpt"]["delivery"] == 1
     assert result["excerpt"]["bytes"] == 327 and result["excerpt"]["sized"] == 1
+
+
+def test_a_switch_changed_during_summary_refuses_all_of_it(rack, monkeypatch):
+    from tldrack.features import ADVERSARIAL_REVIEW
+
+    rack.asks("begin_trial")
+    rack.rack.switches.save({"set": {ADVERSARIAL_REVIEW: True}})
+    collect = comparison._workers
+
+    def switch_off(call, conn):
+        results = collect(call, conn)
+        rack.rack.switches.save({"set": {ADVERSARIAL_REVIEW: False}})
+        return results
+
+    monkeypatch.setattr(comparison, "_workers", switch_off)
+    rack.refuses("off", "pilot_summary", begun=1)
+
+
+def test_a_different_verified_head_is_not_the_reported_outcome():
+    from tldrack.lessons import outcome
+
+    step = {
+        "step_id": "S1",
+        "kind": "change",
+        "state": "closed",
+        "spawned_at": 10,
+        "closed_at": 100,
+        "merged": {"head": "a" * 40, "at": 90},
+        "close_facts": {"claim": "b" * 40},
+    }
+    ready = {"step_id": "S1", "id": 1, "kind": "ready", "at": 50, "detail": {"head": "a" * 40}}
+    arm = Counter()
+    assert comparison._measure(outcome.RunRecord([step], [ready], []), step, arm) == outcome.UNKNOWN
+    assert arm["timed"] == arm["known"] == 0

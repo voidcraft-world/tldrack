@@ -914,6 +914,112 @@
         "findings_on": false,
         "reviews_on": false
       }
+    },
+    {
+      "note": "Equal rates from two small groups",
+      "request": {
+        "op": "pilot_summary",
+        "project": "prj-0a0a0a0a0a0a",
+        "begun": 1
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "begun": 1,
+        "reviewed": 1,
+        "repeats": 0,
+        "other": 0,
+        "over": 0,
+        "views": [
+          {
+            "view": "card",
+            "replay": true,
+            "quiet": false,
+            "assigned": 1,
+            "read": 1,
+            "seconds": 20,
+            "opens": 1,
+            "chosen": 1,
+            "choice_seconds": 15,
+            "matched": 0,
+            "matched_seconds": 0,
+            "matched_choices": 0
+          }
+        ],
+        "ratings": {
+          "useful": 0,
+          "already_answered": 0,
+          "too_vague": 0,
+          "missed": 0,
+          "unrated": 0,
+          "changed": 0,
+          "answered": 0
+        },
+        "replies": {
+          "continuation": 0,
+          "doubt": 0,
+          "correction": 0,
+          "direction": 0,
+          "unknown": 0,
+          "missing": 0
+        },
+        "no_match": 0,
+        "failed": 0,
+        "brief": {
+          "assigned": 2,
+          "observed": 2,
+          "questions": 0,
+          "known": 2,
+          "corrected": 1,
+          "checked": 0,
+          "repeated": 0,
+          "timed": 0,
+          "seconds": 0,
+          "reviews": 0,
+          "priced": 0,
+          "micro_usd": 0,
+          "missing": 0,
+          "problems": 0,
+          "delivery": 0,
+          "lookup": 0,
+          "sized": 0,
+          "bytes": 0
+        },
+        "excerpt": {
+          "assigned": 2,
+          "observed": 2,
+          "questions": 0,
+          "known": 2,
+          "corrected": 1,
+          "checked": 0,
+          "repeated": 0,
+          "timed": 0,
+          "seconds": 0,
+          "reviews": 0,
+          "priced": 0,
+          "micro_usd": 0,
+          "missing": 0,
+          "problems": 0,
+          "delivery": 0,
+          "lookup": 0,
+          "sized": 0,
+          "bytes": 0
+        },
+        "difference": {
+          "points": 0,
+          "low": -5734,
+          "high": 5734,
+          "runs": 2,
+          "usable": 2,
+          "least": -10000,
+          "most": 10000
+        },
+        "findings_on": false,
+        "reviews_on": false
+      }
     }
   ],
   "accepted": [
@@ -1394,6 +1500,39 @@
         "most": null
       },
       "refused_at": "reply.difference"
+    },
+    {
+      "why": "more readings than assigned",
+      "step": "Equal rates from two small groups",
+      "of": "reply",
+      "at": [
+        "views",
+        0,
+        "read"
+      ],
+      "value": 2,
+      "refused_at": "reply.views.0.read"
+    },
+    {
+      "why": "interval omits the estimate",
+      "step": "Equal rates from two small groups",
+      "of": "reply",
+      "at": [
+        "difference",
+        "low"
+      ],
+      "value": 1,
+      "refused_at": "reply.difference"
+    },
+    {
+      "why": "a trial needs a positive start count",
+      "step": "What is kept so far",
+      "of": "reply",
+      "at": [
+        "begun"
+      ],
+      "value": 0,
+      "refused_at": "reply.begun"
     }
   ]
 }
