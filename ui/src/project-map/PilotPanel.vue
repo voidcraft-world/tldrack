@@ -83,6 +83,10 @@ function short_place(where: MapTrialPlace | undefined) {
     return name.length > 15 ? name.slice(0, 7) + '…' + name.slice(-7) : name;
 }
 
+function counted(n: number, one: string, many = one + 's') {
+    return n + ' ' + (n === 1 ? one : many);
+}
+
 function average_time(total: number, count: number, unit: string) {
     const mean = total / count;
     const seconds = Math.round(mean);
@@ -90,7 +94,7 @@ function average_time(total: number, count: number, unit: string) {
     const hours = Math.floor(minutes / 60);
     let time = seconds < 60 ? `${seconds} s` : `${minutes} min`;
     if (hours) time = `${hours} h` + (minutes % 60 ? ` ${minutes % 60} min` : '');
-    return `${time} average across ${count} ${unit}${count === 1 ? '' : 's'}`;
+    return `${time} average across ${counted(count, unit)}`;
 }
 
 function context() {
@@ -160,7 +164,7 @@ function sample() {
     return run('Sampling eligible turns…', async () => {
         const result = await pilot_call({ op: 'sample_followup', ...context() }, signal);
         await load();
-        notice.value = `Ledger ${result.coverage.state}. Drew ${result.drawn} turns and found ${result.new_replies} new replies.`;
+        notice.value = `Ledger ${result.coverage.state}. Drew ${counted(result.drawn, 'turn')} and found ${counted(result.new_replies, 'new reply', 'new replies')}.`;
     });
 }
 
@@ -295,21 +299,23 @@ onUnmounted(() => controller.abort());
             </fieldset>
             <template v-if="state.rules">
                 <p>
-                    {{ state.kept.readings }} readings · {{ state.kept.ratings }} feedback entries · {{ state.kept.replied }} replies to
-                    {{ state.kept.drawn }} sampled turns
+                    {{ counted(state.kept.readings, 'reading') }} ·
+                    {{ counted(state.kept.ratings, 'feedback entry', 'feedback entries') }} ·
+                    {{ counted(state.kept.replied, 'reply', 'replies') }} to
+                    {{ counted(state.kept.drawn, 'sampled turn') }}
                 </p>
                 <p v-if="!batch">Check evidence to refresh the inventory and see comparisons.</p>
                 <section v-if="inventory" aria-label="Decision evidence">
                     <h3>{{ inventory.reading.length ? 'Fixed batch' : 'More evidence needed' }} · revision {{ inventory.rev }}</h3>
                     <p>
-                        {{ inventory.found.decisions }} distinct decisions · {{ inventory.found.quiet }} quiet cases ·
-                        {{ inventory.workers.counted }} of {{ inventory.workers.recorded }} workers represented
+                        {{ counted(inventory.found.decisions, 'distinct decision') }} · {{ counted(inventory.found.quiet, 'quiet case') }} ·
+                        {{ inventory.workers.counted }} of {{ counted(inventory.workers.recorded, 'worker') }} represented
                     </p>
                     <p v-for="lack in inventory.missing" :key="lack.what">
                         {{ lack.what === 'quiet' ? 'Quiet cases' : 'Decisions' }} · {{ lack.have }} of {{ lack.need }} needed
                     </p>
                     <p v-if="inventory.gap">Some project history is missing.</p>
-                    <p v-if="inventory.left_out">{{ inventory.left_out }} decisions omitted from the list.</p>
+                    <p v-if="inventory.left_out">{{ counted(inventory.left_out, 'decision') }} omitted from the list.</p>
                     <p v-if="repeated">Duplicate decisions counted with an earlier case · {{ repeated }}</p>
                     <p v-for="item in show_results ? omissions : []" :key="item.label">{{ item.count }} · {{ item.label }}</p>
                     <p v-if="!inventory.reading.length || omissions.some((item) => item.label === lacks.investigation)">
@@ -429,10 +435,10 @@ onUnmounted(() => controller.abort());
                 </template>
                 <template v-if="summary && show_results">
                     <section aria-label="Reading comparison">
-                        <h3>{{ summary.reviewed }} distinct decisions reviewed</h3>
+                        <h3>{{ counted(summary.reviewed, 'distinct decision') }} reviewed</h3>
                         <p>
-                            {{ summary.repeats }} repeat visits · {{ summary.other }} other visits · {{ summary.over }} over the reading
-                            limit. All three are excluded.
+                            {{ counted(summary.repeats, 'repeat visit') }} · {{ counted(summary.other, 'other visit') }} ·
+                            {{ summary.over }} over the reading limit. All three are excluded.
                         </p>
                         <p>
                             Only first readings in the assigned view count. Matched decisions come from complete sets of three of similar
@@ -446,12 +452,12 @@ onUnmounted(() => controller.abort());
                                 >
                                 <p>{{ row.read }} of {{ row.assigned }} read · {{ row.assigned - row.read }} missing</p>
                                 <template v-if="row.read">
-                                    <p>{{ average_time(row.seconds, row.read, 'reading') }} · {{ row.opens }} sources opened</p>
+                                    <p>{{ average_time(row.seconds, row.read, 'reading') }} · {{ counted(row.opens, 'source') }} opened</p>
                                     <p v-if="row.chosen">{{ average_time(row.choice_seconds, row.chosen, 'justified choice') }}</p>
                                     <p v-else>0 justified choices</p>
                                     <p v-if="row.matched">
                                         {{ average_time(row.matched_seconds, row.matched, 'matched reading') }} ·
-                                        {{ row.matched_choices }} justified choices
+                                        {{ counted(row.matched_choices, 'justified choice') }}
                                     </p>
                                 </template>
                             </div>
@@ -460,18 +466,19 @@ onUnmounted(() => controller.abort());
                         <p>
                             {{ summary.ratings.useful }} useful (including useful stops) · {{ summary.ratings.already_answered }} already
                             answered · {{ summary.ratings.too_vague }} too vague · {{ summary.ratings.missed }} missed ·
-                            {{ summary.ratings.unrated }} readings without a rating
+                            {{ counted(summary.ratings.unrated, 'reading') }} without a rating
                         </p>
                         <p v-if="summary.ratings.answered">
-                            {{ summary.ratings.changed }} of {{ summary.ratings.answered }} checks changed a choice.
+                            {{ summary.ratings.changed }} of {{ counted(summary.ratings.answered, 'check') }} changed a choice.
                         </p>
                         <p v-else>No answers about changed choices.</p>
                         <template v-if="state.replies_since !== null">
                             <h3>Later replies · clues only</h3>
                             <p>
-                                {{ summary.replies.continuation }} continuation · {{ summary.replies.doubt }} doubt ·
-                                {{ summary.replies.correction }} correction · {{ summary.replies.direction }} direction ·
-                                {{ summary.replies.unknown }} unclear · {{ summary.replies.missing }} no reply yet
+                                {{ counted(summary.replies.continuation, 'continuation') }} ·
+                                {{ counted(summary.replies.doubt, 'doubt') }} · {{ counted(summary.replies.correction, 'correction') }} ·
+                                {{ counted(summary.replies.direction, 'direction') }} · {{ summary.replies.unknown }} unclear ·
+                                {{ summary.replies.missing }} no reply yet
                             </p>
                             <p>These guesses can be wrong. Silence carries no verdict.</p>
                         </template>
@@ -479,8 +486,8 @@ onUnmounted(() => controller.abort());
                     <section aria-label="Worker comparison">
                         <h3>Worker briefs</h3>
                         <p>
-                            {{ summary.no_match }} without a match, including unopened projects · {{ summary.failed }} failed or slow
-                            lookups. Both are outside the comparison.
+                            {{ summary.no_match }} without a match, including unopened projects ·
+                            {{ counted(summary.failed, 'failed or slow lookup') }}. Both are outside the comparison.
                         </p>
                         <div class="grid">
                             <div v-for="(label, arm) in arms" :key="arm">
@@ -493,30 +500,37 @@ onUnmounted(() => controller.abort());
                                     </p>
                                     <p v-if="summary[arm].exposure.sized">
                                         Measured first deliveries · {{ summary[arm].exposure.sized }} ·
-                                        {{ summary[arm].exposure.bytes }} UTF-8 bytes total
+                                        {{ counted(summary[arm].exposure.bytes, 'UTF-8 byte') }} total
                                     </p>
                                     <p v-if="arm === 'excerpt' && summary[arm].assigned > summary[arm].exposure.sized">
                                         Delivery unconfirmed for {{ summary[arm].assigned - summary[arm].exposure.sized }} of
-                                        {{ summary[arm].assigned }} assignments without a recorded size.
+                                        {{ counted(summary[arm].assigned, 'assignment') }} without a recorded size.
                                     </p>
                                 </template>
-                                <p>{{ summary[arm].questions }} questions in {{ summary[arm].observed }} observed steps</p>
-                                <p>{{ summary[arm].missing }} missing outcomes</p>
+                                <p>
+                                    {{ counted(summary[arm].questions, 'question') }} in
+                                    {{ counted(summary[arm].observed, 'observed step') }}
+                                </p>
+                                <p>{{ counted(summary[arm].missing, 'missing outcome') }}</p>
                                 <p v-if="summary[arm].known">
-                                    {{ summary[arm].corrected }} corrections after first ready in {{ summary[arm].known }} known outcomes
+                                    {{ counted(summary[arm].corrected, 'correction') }} after first ready in
+                                    {{ counted(summary[arm].known, 'known outcome') }}
                                 </p>
                                 <p>
-                                    {{ summary[arm].checked }} steps with CI results · {{ summary[arm].repeated }} failed on multiple
-                                    commits
+                                    {{ counted(summary[arm].checked, 'step') }} with CI results · {{ summary[arm].repeated }} failed on
+                                    multiple commits
                                 </p>
                                 <p v-if="summary[arm].timed">
                                     Spawn to verification · {{ average_time(summary[arm].seconds, summary[arm].timed, 'step') }}
                                 </p>
                                 <p v-else>No verified times</p>
-                                <p v-if="summary.findings_on">{{ summary[arm].problems }} repeated problems reported across steps</p>
+                                <p v-if="summary.findings_on">
+                                    {{ counted(summary[arm].problems, 'repeated problem') }} reported across steps
+                                </p>
                                 <p v-if="summary.reviews_on">
                                     {{ summary[arm].priced ? '$' + (summary[arm].micro_usd / 1e6).toFixed(4) : 'Unknown cost' }} · list
-                                    price available for {{ summary[arm].priced }} of {{ summary[arm].reviews }} visible step reviews
+                                    price available for {{ summary[arm].priced }} of
+                                    {{ counted(summary[arm].reviews, 'visible step review') }}
                                 </p>
                             </div>
                         </div>
@@ -533,7 +547,7 @@ onUnmounted(() => controller.abort());
                             <p v-if="summary.difference.least !== null && summary.difference.most !== null">
                                 Leaving out one run at a time gives {{ points(summary.difference.least) }} to
                                 {{ points(summary.difference.most) }} points across {{ summary.difference.usable }} of
-                                {{ summary.difference.runs }} omissions.
+                                {{ counted(summary.difference.runs, 'omission') }}.
                             </p>
                             <p v-else>Too few runs to check sensitivity.</p>
                             <p v-if="summary.difference.low <= 0 && summary.difference.high >= 0">

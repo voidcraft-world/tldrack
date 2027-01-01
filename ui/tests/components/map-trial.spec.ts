@@ -83,6 +83,8 @@ test('only deliberate feedback from this comparison is recorded, with blanks lef
 test('each view names the work without revealing the answer, including two cases on one step', async () => {
     const { view, press } = await panel();
     await press('Check evidence');
+    expect(view.text()).toContain('3 distinct decisions · 1 quiet case · 2 of 2 workers represented');
+    expect(view.text()).toContain('2 readings · 1 feedback entry · 1 reply to 2 sampled turns');
     const select = view.get('select');
     expect(select.findAll('option').map((option) => option.text())).toEqual([
         '1 · Project recap · R0101-ab12 S12',
@@ -114,6 +116,7 @@ test('comparison includes losses, later changes and uncertainty alongside the po
     const side = { ...summary.brief, assigned: 3, observed: 3, known: 2, corrected: 1, missing: 1 };
     const { view, press } = await panel({
         ...summary,
+        reviewed: 1,
         no_match: 6,
         failed: 2,
         brief: { ...side, timed: 2, seconds: 15000 },
@@ -142,6 +145,8 @@ test('comparison includes losses, later changes and uncertainty alongside the po
         'Excerpt delivery and map lookups are unknown',
         '6 without a match',
         '2 failed',
+        '1 distinct decision reviewed',
+        '10 s average across 1 reading · 1 source opened',
         '1 missing outcome',
         'Spawn to verification · 2 h 5 min average across 2 steps',
         'no longer visible',
@@ -153,6 +158,7 @@ test('comparison includes losses, later changes and uncertainty alongside the po
     ]) {
         expect(view.text()).toContain(text);
     }
+    expect(view.text()).not.toMatch(/\b1 (?:missing outcomes|sources|readings|distinct decisions)\b/);
     await press('Sample turns');
     expect(view.text()).not.toContain('includes zero');
     await press('Compare worker briefs');
