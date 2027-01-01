@@ -4,7 +4,7 @@ FOUR KINDS OF ROWS, KEPT APART (rack_db.py V40):
 
 - `map_projects` and `map_bindings` are the operator's private settings: the label, the switch, and which repository a project
   is and was. They have a revision of their own.
-- `map_events` is what was said: one row for each version of a source, a record or an edge. Nothing edits or removes one. What
+- `map_events` is what was said: one row for each version of a source, a record, an edge or a run cursor. Nothing edits or removes one. What
   the operator said is an event like any other, that only the operator can follow with another.
 - `map_quotes` is the part of an event that only quotes its source (QUOTED, DRAFTED). `purge_quotes` removes it, and the event stands
   with that field null. No rule of the wire rests on a quoted field, so nothing else changes.
@@ -348,6 +348,32 @@ class MapStore:
             append.finish()
             return kept
 
+    def observe_run(self, project: str, source: str, cursor: Mapping[str, Any]) -> None:
+        """Pin a run's history to a project revision. Only catch_up.py supplies these internal cursors. They take space like any
+        other observation but never become records, quotes, or changes to a source that the operator inspected."""
+        self.opened(project)
+        with self._writing() as conn:
+            _switched_on(_known(conn, project))
+            _indexed(conn, project)
+            subject = f"history-{source}"
+            previous = conn.execute(
+                "SELECT said FROM map_events WHERE project = ? AND subject = ? ORDER BY rev DESC LIMIT 1", (project, subject)
+            ).fetchone()
+            digest = _digest(cursor)
+            if previous is None or previous["said"] != digest:
+                append = _Append(conn, project, self._now(), self.new_id)
+                append.insert(
+                    "history",
+                    subject,
+                    _BRIDGE,
+                    None,
+                    None,
+                    digest,
+                    compact_json({**cursor, "source": source, "observed_at": append.at}),
+                    None,
+                )
+                append.finish()
+
     def purge_quotes(self, project: str, source: str | None = None) -> int:
         """Remove what the events of a project quote, or only those that cite `source`. How many had a quote. A draft goes at every
         version, when any of them rests on `source`, by way of other records too. It works in a project that is off or that
@@ -434,6 +460,18 @@ class MapView:
     rev: int
     known_at: int | None
     read_at: int
+
+    def observations(self) -> Iterator[tuple[int, str, dict[str, Any]]]:
+        """Every version in this view, including run cursors, with only the quotes still held."""
+        with self.db.read() as conn:
+            rows = conn.execute(
+                "SELECT e.rev, e.kind, e.body, q.quotes FROM map_events e"
+                " LEFT JOIN map_quotes q ON q.project = e.project AND q.rev = e.rev"
+                " WHERE e.project = ? AND e.rev <= ? ORDER BY e.rev",
+                (self.project["id"], self.rev),
+            )
+            for row in rows:
+                yield row["rev"], row["kind"], cast("dict[str, Any]", _item(row))
 
     def records(self, *, limit: int = MAP_PAGE_DEFAULT, before: int | None = None) -> tuple[list[Record], int | None]:
         """Its records, newest first, and the cursor of the next page."""
@@ -651,6 +689,8 @@ def _index_is_of(conn: sqlite3.Connection, project: str, rev: int) -> None:
 
 def _index(conn: sqlite3.Connection, project: str, rev: int, subject: str, kind: str, body: Mapping[str, Any]) -> None:
     """Index one event. What it adds follows from the event and those before it, and from nothing else."""
+    if kind == "history":
+        return
     conn.execute("UPDATE map_index SET until = ? WHERE project = ? AND subject = ? AND until IS NULL", (rev, project, subject))
     known = int(body["standing"] != "suggested") if kind == "edge" else None
     conn.execute(
@@ -854,22 +894,35 @@ class _Append:
         quotes = {name: body[name] for name in _quoted(event.kind, producer, body, current) if body.get(name) is not None}
         body.update(dict.fromkeys(quotes))
         text, quoted = compact_json(body), compact_json(quotes) if quotes else None
+        self.insert(event.kind, item["id"], producer, event.press, asked, digest, text, quoted)
+        _index(self.conn, self.project, self.rev, item["id"], event.kind, body)
+        return Kept(cast(Item, item), self.rev, replayed=False)
+
+    def insert(
+        self,
+        kind: str,
+        subject: str,
+        producer: str,
+        press: str | None,
+        asked: str | None,
+        digest: str,
+        text: str,
+        quoted: str | None,
+    ) -> None:
         size, quoted_size = utf8_bytes(text), utf8_bytes(quoted) if quoted is not None else 0
         self._make_room(producer, size + quoted_size)
         rev = self.rev + 1
         self.conn.execute(
             "INSERT INTO map_events (project, rev, subject, kind, observed_at, producer, press, asked, said, bytes, body)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (self.project, rev, item["id"], event.kind, self.at, producer, event.press, asked, digest, size, text),
+            (self.project, rev, subject, kind, self.at, producer, press, asked, digest, size, text),
         )
         if quoted is not None:
             self.conn.execute(
                 "INSERT INTO map_quotes (project, rev, bytes, quotes) VALUES (?, ?, ?, ?)",
                 (self.project, rev, quoted_size, quoted),
             )
-        _index(self.conn, self.project, rev, item["id"], event.kind, body)
         self.rev = rev
-        return Kept(cast(Item, item), rev, replayed=False)
 
     def _make_room(self, producer: str, size: int) -> None:
         """Count one more event of `size` bytes, or refuse it."""

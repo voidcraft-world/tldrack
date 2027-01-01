@@ -508,6 +508,7 @@ def test_while_it_is_off_nothing_is_opened_for_any_op(world, boats, monkeypatch)
         {"op": "cards", "project": boats, "title": None, "evidence": None, "since": None, "until": None},
         search(boats, "way"),
         {"op": "return_point", "project": boats},
+        {"op": "changes_since", "project": boats},
         {"op": "remember_focus", "project": boats, "if_rev": 0, "ref": world.run_ref(boats), "rev": 1, "known_at": None},
         {"op": "acknowledge_through", "project": boats, "if_rev": 0, "through": 1},
         *({"op": f"{name}_return", "project": boats, "point": "focus", "if_rev": 0} for name in ("undo", "clear", "forget")),

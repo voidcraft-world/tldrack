@@ -439,6 +439,39 @@ def test_a_run_that_is_no_longer_the_projects_is_not_shown(world, boats):
     world.refused("unknown_ref", {"op": "mark_seen", "project": boats, "card": card, "rev": 1}, headers=OPERATOR)
 
 
+def test_the_cursors_that_a_catch_up_keeps_make_nothing_new_and_take_nothing_away(world, boats):
+    """`catch_up.py` keeps them as events of kind `history`, which are in no index."""
+    world.step("S1", "Fold the hulls")
+    world.select(boats, world.run_ref(boats))
+    step = wire.source_id(boats, {"kind": "step", "run": world.run_id, "step": "S1"})
+    card = world.write(boats, "Which hull", evidence=[step])
+    shown = world.press(boats)
+    assert ids(shown) == [card]
+    store = world.map.store
+
+    def catches_up(said):
+        """One more event of the run that is no evidence, and the operator looks at what changed."""
+        world.runs.event(world.run_id, said, "S1")
+        before = store.read_as_of(boats).rev
+        response, text = world.rack.call("POST", "/map", {"op": "changes_since", "project": boats}, headers=OPERATOR)
+        assert response.status == 200, text
+        with store.db.read() as conn:
+            kinds = conn.execute("SELECT kind FROM map_events WHERE project = ? AND rev > ?", (boats, before)).fetchall()
+        assert [row["kind"] for row in kinds] == ["history"]
+
+    catches_up("spawned")
+    after = world.press(boats)
+    assert after == {**shown, "rev": after["rev"]} and after["rev"] > shown["rev"] and world.used() == 1
+    world.sees(boats, card, after["rev"])
+    world.clock.now += digest.WAIT_SECONDS + 1
+    since = int(world.clock.now)
+    catches_up("failed")  # the first event of the week
+    assert store.read_as_of(boats).results_touched(since) == []
+    late = world.write(boats, "Which sail", "Another", evidence=[step])
+    assert store.read_as_of(boats).results_touched(since) == [late]
+    assert ids(world.press(boats)) == [late]
+
+
 # ── Seen ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 

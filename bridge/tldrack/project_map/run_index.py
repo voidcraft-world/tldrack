@@ -66,7 +66,7 @@ class RunIndex:
         whole = next((run for run in runs.values() if run.source == ref), None)
         if whole is not None:
             return whole
-        return next((runs[run_id] for run_id, held in self._ids(project, list(runs), node_kind(ref)) if held == ref), None)
+        return next((runs[run_id] for run_id, held in self.ids(project, list(runs), node_kind(ref)) if held == ref), None)
 
     def landing(self, project: str, run: IndexedRun) -> RunRecord | None:
         """The record a reader of the run starts at: the result of the step that closed last, else the newest decision."""
@@ -84,7 +84,7 @@ class RunIndex:
         key = asked[0]["key"]
         return {"id": record_id("decision", project, key), "project": project, "title": shown_line(asked[0]["title"], key)}
 
-    def _ids(self, project: str, runs: Sequence[str], kind: str) -> Iterator[tuple[str, str]]:
+    def ids(self, project: str, runs: Sequence[str], kind: str) -> Iterator[tuple[str, str]]:
         """Each id of this kind that these runs can have, but for their own, with the run it is of."""
         listed = compact_json(runs)
         among = "WHERE run_id IN (SELECT value FROM json_each(?))"

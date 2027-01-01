@@ -1,0 +1,56 @@
+{
+  "request": { "op": "changes_since", "project": "prj-0123456789ab", "since": 2, "rev": 8, "limit": 1, "after": "map-7" },
+  "reply": {
+    "project": { "id": "prj-0123456789ab", "label": "Boats" },
+    "since": 2,
+    "rev": 8,
+    "read_at": 500,
+    "reviewed_rev": 1,
+    "gap": false,
+    "total": 4,
+    "digest": [],
+    "latest_investigation": null,
+    "latest_recorded": null,
+    "changes": [
+      {
+        "id": "lead-99",
+        "rev": 8,
+        "previous": null,
+        "group": "decision-0123456789ab",
+        "line": "src-5b978b1f3e13673f",
+        "state": "working",
+        "kind": "question",
+        "activity": "asked",
+        "question": "Which paper?",
+        "effective_at": 410,
+        "observed_at": 490,
+        "item": {
+          "id": "src-5b978b1f3e13673f",
+          "project": "prj-0123456789ab",
+          "locator": { "kind": "step", "run": "R0101-ab12", "step": "S1" },
+          "title": "Try another fold",
+          "revision": null,
+          "latest": null,
+          "observed_at": 405,
+          "effective_at": null,
+          "coverage": { "state": "covered", "reason": null }
+        }
+      }
+    ],
+    "next_after": "lead-99"
+  },
+  "invalid": [
+    ["since", 9],
+    ["next_after", "lead-1"],
+    ["changes.0.rev", 2],
+    ["changes.0.previous", 8],
+    ["changes.0.effective_at", 491],
+    ["changes.0.observed_at", 501],
+    ["changes.0.kind", "verified"],
+    ["changes.0.state", "finished"],
+    ["changes.0.group", "unknown"],
+    ["changes.0.item.latest", "unread"],
+    ["changes.0.item.project", "prj-111111111111"],
+    ["changes.0.extra", true]
+  ]
+}

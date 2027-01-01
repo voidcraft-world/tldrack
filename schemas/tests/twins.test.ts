@@ -17,6 +17,7 @@ import { DEFAULT_CARD_REPO, GITHUB_REPO, KEV_FINALIST_NAME, KEV_FINGERPRINT, KEV
 import * as lead from '../src/lead.ts';
 import * as fixes from '../src/fixes.ts';
 import * as lessons from '../src/lessons.ts';
+import * as catch_up from '../src/map-catch-up.ts';
 import * as map_cards from '../src/map-cards.ts';
 import { NEXT_STEP_ACTIONS } from '../src/next-step.ts';
 import { PLAN_ASK_ABOUT_MAX, PLAN_ID, PLAN_KEY } from '../src/plan.ts';
@@ -516,6 +517,21 @@ describe('the Python twins', () => {
       DigestReply: map_digest.map_digest_reply_schema,
       SeenReply: map_digest.map_seen_reply_schema,
       LimitReply: map_digest.map_digest_limit_reply_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+  });
+
+  it('project changes through a fixed revision', () => {
+    const wire = python('bridge/tldrack/project_map/catch_up_routes.py');
+    assert.deepEqual(table(wire, 'MAP_CATCH_UP_OPS'), catch_up.MAP_CATCH_UP_OPS);
+    assert.deepEqual(tuple(wire, 'MAP_CHANGE_KINDS'), [...catch_up.MAP_CHANGE_KINDS]);
+    assert.deepEqual(tuple(python('bridge/tldrack/lead/runs.py'), 'STATES'), [...lead.LEAD_STEP_STATES]);
+    assert.equal(pattern(wire, 'MAP_CHANGE_ID_RE'), catch_up.MAP_CHANGE_ID_RE.source);
+    assert.equal(integer(python('bridge/tldrack/project_map/catch_up.py'), 'DIGEST_LIMIT'), catch_up.DIGEST_LIMIT);
+    const shapes = {
+      ChangesRequest: catch_up.map_changes_request_schema,
+      Change: catch_up.map_change_schema,
+      ChangesReply: catch_up.map_changes_reply_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
   });

@@ -1,6 +1,6 @@
 """What a reader sees of one project: its runs, what a selection shows, one source, the history of a record, and a search.
 
-A RUN IS READ WHEN SOMEBODY OPENS IT, and by nothing else: no timer, no poll and no end of a run leads here. The first page of a
+A RUN IS READ WHEN SOMEBODY OPENS IT OR ASKS WHAT CHANGED: no timer, no poll and no end of a run leads here. The first page of a
 `select` or `tree`, and a `source`, read the run that the selected thing is of, as it is now, and put what is new in the project's store.
 A run that was read before and has not changed adds nothing. A further page, a view of the past, a history and a search read what
 the store holds. So does everything about a thing that no run holds. An idea is of no run, but where it was found is: that one is read,
@@ -71,19 +71,25 @@ def open_run(call: MapCall, ref: str) -> Opened | None:
     if run is None:
         return None
     with rack.reading:
-        call.check_on()
-        read = run_records(rack.runs, rack.plans, project=project, repo=run.repo, run_id=run.id, clock=rack.store.clock)
-        if read is None:
-            return None
-        links = exact_links(read)
-        call.check_on()
-        try:
-            for part in in_batches(to_store(read, links)):
-                rack.store.append_events(project, [what_was_read(item) for item in part])
-        except MapRefused as refused:
-            if refused.code != "full":
-                raise
-            return Opened(read, links, refused)
+        return read_indexed(call, run)
+
+
+def read_indexed(call: MapCall, run: IndexedRun) -> Opened | None:
+    """Open one run already located in this project's index. Caller holds rack.reading."""
+    rack, project = call.rack, call.project.id
+    call.check_on()
+    read = run_records(rack.runs, rack.plans, project=project, repo=run.repo, run_id=run.id, clock=rack.store.clock)
+    if read is None:
+        return None
+    links = exact_links(read)
+    call.check_on()
+    try:
+        for part in in_batches(to_store(read, links)):
+            rack.store.append_events(project, [what_was_read(item) for item in part])
+    except MapRefused as refused:
+        if refused.code != "full":
+            raise
+        return Opened(read, links, refused)
     return Opened(read, links, None)
 
 
