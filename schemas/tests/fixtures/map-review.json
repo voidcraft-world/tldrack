@@ -1,0 +1,11 @@
+{
+  "request": {"op": "review"},
+  "reply": {
+    "project": "prj-aaaaaaaaaaaa",
+    "open": 2,
+    "rows": [
+      {"kind": "duplicate", "ref": "idea-aaaaaaaaaaaa", "related": "idea-bbbbbbbbbbbb", "source": "src-aaaaaaaaaaaaaaaa", "text": "Try thicker paper?"},
+      {"kind": "check", "ref": "idea-aaaaaaaaaaaa", "related": null, "source": "src-aaaaaaaaaaaaaaaa", "text": "test · Fold twice."}
+    ]
+  }
+}

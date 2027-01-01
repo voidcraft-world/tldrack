@@ -6,7 +6,7 @@
 import { z } from 'zod';
 
 import { finding_text_schema } from './finding-parts.ts';
-import { MAP_TEXT_RE, map_project_id_schema, map_ref_schema, map_scope_schema, map_source_id_schema } from './project-map.ts';
+import { MAP_SEARCH_LOOK_MAX, MAP_TEXT_RE, map_project_id_schema, map_record_id_schema, map_ref_schema, map_scope_schema, map_source_id_schema } from './project-map.ts';
 
 export const MAP_NEAR_OPS = { near: 'reader' } as const;
 export const MAP_NEAR_LIMITS = { tried: 2, contrary: 1, decided: 1, open: 1, active: 2, question: 1, check: 2 } as const;
@@ -29,14 +29,36 @@ export const map_near_row_schema = z.strictObject({
 });
 export type MapNearRow = z.infer<typeof map_near_row_schema>;
 
-const total = Object.values(MAP_NEAR_LIMITS).reduce<number>((count, n) => count + n, 0);
+function bounded_rows<T extends z.ZodType<{ kind: string }>>(row: T, limits: Record<string, number>) {
+  const total = Object.values(limits).reduce((count, n) => count + n, 0);
+  return z.array(row).max(total).superRefine((rows, ctx) => {
+    const left = { ...limits };
+    rows.forEach(({ kind }, i) => {
+      if (--left[kind]! < 0) ctx.addIssue({ code: 'custom', path: [i], message: 'too many rows of this kind' });
+    });
+  });
+}
+
 export const map_near_reply_schema = z.strictObject({
   project: map_project_id_schema,
-  rows: z.array(map_near_row_schema).max(total).superRefine((rows, ctx) => {
-    const left = { ...MAP_NEAR_LIMITS };
-    rows.forEach(({ kind }, i) => {
-      if (--left[kind] < 0) ctx.addIssue({ code: 'custom', path: [i], message: 'too many rows of this kind' });
-    });
-  }),
+  rows: bounded_rows(map_near_row_schema, MAP_NEAR_LIMITS),
 });
 export type MapNearReply = z.infer<typeof map_near_reply_schema>;
+
+/** The pane's on-demand review (bridge/tldrack/project_map/review.py). Only the open count in the visible window. */
+export const MAP_REVIEW_OPS = { review: 'reader' } as const;
+export const MAP_REVIEW_LIMITS = { result: 2, decision: 1, duplicate: 2, stale: 1, changed: 2, check: 3, open: 1 } as const;
+export const map_review_request_schema = z.strictObject({ op: z.literal('review') });
+export const map_review_row_schema = z.strictObject({
+  kind: z.enum(Object.keys(MAP_REVIEW_LIMITS) as (keyof typeof MAP_REVIEW_LIMITS)[]),
+  ref: map_record_id_schema,
+  source: map_source_id_schema,
+  related: map_record_id_schema.nullable(),
+  text: line(MAP_NEAR_TEXT_BYTES),
+});
+export const map_review_reply_schema = z.strictObject({
+  project: map_project_id_schema,
+  open: z.int().min(0).max(MAP_SEARCH_LOOK_MAX),
+  rows: bounded_rows(map_review_row_schema, MAP_REVIEW_LIMITS),
+});
+export type MapReviewReply = z.infer<typeof map_review_reply_schema>;

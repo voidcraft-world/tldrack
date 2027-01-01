@@ -6,7 +6,7 @@ import { PLAYBOOK_STEPS_MAX, type PlaybookStep } from '@tldrack/schemas/playbook
 import { SETTINGS_PAGE } from '../config/pages.ts';
 import { tab_hash } from '../settings/settings-tabs.ts';
 import type { Skills } from './playbooks-client.ts';
-import { STARTERS, starter_steps, type Starter } from './starters.ts';
+import { MAP_REVIEW, STARTERS, starter_steps, type Starter } from './starters.ts';
 
 const props = defineProps<{
     directories: readonly string[];
@@ -16,26 +16,30 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ make: [starter: Starter, steps: PlaybookStep[]] }>();
 const settings = new URL(SETTINGS_PAGE + tab_hash('directories'), window.location.href).href;
+const mode = new URLSearchParams(window.location.search);
+const offers = mode.get('reading') === '1' || mode.get('pilot') === '1' ? STARTERS : [...STARTERS, MAP_REVIEW];
 const id = useId();
 const root = ref<HTMLElement>();
 const starter = shallowRef<Starter | null>(null);
 const picked = ref<string[]>([]);
+const project = ref<string | null>(null);
 const making = ref(false);
 
 /** The button that was pressed goes away, so the keyboard goes on at what takes its place. */
 async function turn_to(next: Starter | null) {
     starter.value = next;
     picked.value = props.directories.filter((path) => path === props.marked);
+    project.value = picked.value[0] ?? null;
     await nextTick();
     root.value?.querySelector<HTMLElement>('input, button')?.focus();
 }
 
 async function make(chosen: Starter) {
     // As they are saved, whatever the order of the presses. One may have been removed since.
-    const directories = props.directories.filter((path) => picked.value.includes(path));
+    const directories = props.directories.filter((path) => (chosen.single_project ? path === project.value : picked.value.includes(path)));
     if (making.value || !directories.length) return;
     making.value = true;
-    const skills = await Promise.all(directories.map(async (path) => [path, await props.look_up(path)] as const));
+    const skills = !chosen.skill ? [] : await Promise.all(directories.map(async (path) => [path, await props.look_up(path)] as const));
     making.value = false;
     // Nothing is sent once this is off the board: another playbook was opened, or a step added by hand.
     emit('make', chosen, starter_steps(chosen, directories, new Map(skills)));
@@ -46,9 +50,12 @@ async function make(chosen: Starter) {
     <div ref="root" class="offer">
         <form v-if="starter" :aria-label="starter.title" @submit.prevent="make(starter)">
             <fieldset :disabled="making">
-                <legend>{{ starter.title }}: which directories does it cover?</legend>
+                <legend v-if="starter.single_project">MAP REVIEW · Choose one directory in an enabled project.</legend>
+                <legend v-else>{{ starter.title }}: which directories does it cover?</legend>
                 <div v-for="(path, at) in directories" :key="path" class="pick">
+                    <input v-if="starter.single_project" :id="`${id}-${at}`" v-model="project" type="radio" :name="id" :value="path" />
                     <input
+                        v-else
                         :id="`${id}-${at}`"
                         v-model="picked"
                         type="checkbox"
@@ -58,13 +65,15 @@ async function make(chosen: Starter) {
                     <label :for="`${id}-${at}`">{{ path }}</label>
                     <span v-if="path === marked" class="your-pane">Your pane</span>
                 </div>
-                <button class="board-btn" type="submit" :disabled="!picked.length">{{ making ? 'Making…' : 'Make the playbook' }}</button>
+                <button class="board-btn" type="submit" :disabled="starter.single_project ? !project : !picked.length">
+                    {{ making ? 'Making…' : 'Make the playbook' }}
+                </button>
                 <button class="board-btn" type="button" @click="turn_to(null)">Back</button>
             </fieldset>
         </form>
         <template v-else>
             <p><slot /></p>
-            <button v-for="one in STARTERS" :key="one.title" class="starter" :disabled="!directories.length" @click="turn_to(one)">
+            <button v-for="one in offers" :key="one.title" class="starter" :disabled="!directories.length" @click="turn_to(one)">
                 <strong>{{ one.title }}</strong>
                 <span>{{ one.about }}</span>
             </button>
@@ -152,11 +161,12 @@ legend {
 .pick label {
     flex: 1;
     min-width: 0;
-    padding: 7px 0;
+    padding: 13px 0;
     overflow-wrap: anywhere;
     cursor: pointer;
 }
 .board-btn {
+    min-height: 44px;
     margin: 12px 8px 0 0;
     padding: 7px 10px;
 }

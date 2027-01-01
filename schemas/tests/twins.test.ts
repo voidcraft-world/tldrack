@@ -747,6 +747,15 @@ describe('the Python twins', () => {
     assert.deepEqual(fields(rules, 'NearRow'), Object.keys(map_near.map_near_row_schema.shape));
   });
 
+  it('the worker review agrees on its op, fields and limits', () => {
+    const wire = python('bridge/tldrack/project_map/review.py');
+    assert.deepEqual(table(wire, 'MAP_REVIEW_OPS'), map_near.MAP_REVIEW_OPS);
+    assert.deepEqual(table(wire, 'LIMITS'), map_near.MAP_REVIEW_LIMITS);
+    assert.deepEqual(fields(wire, 'Request'), Object.keys(map_near.map_review_request_schema.shape));
+    assert.deepEqual(fields(wire, 'Reply'), Object.keys(map_near.map_review_reply_schema.shape));
+    assert.deepEqual(fields(wire, 'Row'), Object.keys(map_near.map_review_row_schema.shape));
+  });
+
   it('the next question of a project: bridge/tldrack/project_map/questions.py words, question_routes.py op and fields', () => {
     const rules = python('bridge/tldrack/project_map/questions.py');
     for (const name of ['MAP_GOAL_CHECKS', 'MAP_QUESTION_KINDS', 'MAP_CHECK_KINDS', 'MAP_LEADS_TO', 'MAP_NEWER_BY', 'MAP_LEFT_OUT'] as const) {
