@@ -48,6 +48,7 @@ export default defineConfig({
                 findings: page('findings.html'),
                 decisions: page('decisions.html'),
                 stats: page('stats.html'),
+                code_map: page('code-map.html'),
             },
         },
     },

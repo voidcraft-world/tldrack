@@ -1,0 +1,287 @@
+/** The Code page's skin: the board (`styles/native-view-board.css`) with the drawing filling what is left of the window. */
+.cm {
+    --cm-line: #3a4552;
+    --cm-pressed: rgba(var(--fui-slate-rgb), 0.18);
+    height: 100vh;
+    height: 100dvh;
+}
+.cm-title {
+    margin: 0;
+    font-size: 0.95rem;
+    color: var(--fui-text);
+}
+.cm-grow {
+    flex: 1 1 auto;
+}
+.cm a.board-btn {
+    text-decoration: none;
+}
+.cm-line {
+    margin: 0;
+    font-size: 1rem;
+}
+.cm-line a {
+    color: var(--color-accent-green);
+}
+.cm-dim {
+    color: var(--fui-text-dim);
+    font-size: 0.875rem;
+}
+.cm button:focus-visible,
+.cm a:focus-visible,
+.cm .cm-field:focus-visible,
+.cm .cm-text:focus-visible {
+    outline: 2px solid var(--fui-slate);
+    outline-offset: -2px;
+}
+.cm-field {
+    min-height: 32px;
+    padding: 4px 10px;
+    border: 1px solid var(--cm-line);
+    border-radius: 3px;
+    background: #0b0b11;
+    color: var(--fui-text);
+    font: inherit;
+    font-size: 0.9375rem;
+}
+.cm-search {
+    flex: 0 1 260px;
+    min-width: 140px;
+}
+.cm-groups {
+    display: inline-flex;
+    border: 1px solid var(--cm-line);
+    border-radius: 3px;
+    overflow: hidden;
+}
+.cm-groups button {
+    min-height: 30px;
+    padding: 4px 12px;
+    border: 0;
+    background: transparent;
+    color: var(--fui-text-dim);
+    font: inherit;
+    font-size: 0.875rem;
+    cursor: pointer;
+}
+.cm-groups button + button {
+    border-left: 1px solid var(--cm-line);
+}
+.cm-groups button[aria-pressed='true'] {
+    background: var(--cm-pressed);
+    color: var(--fui-text);
+}
+
+.cm-sum {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 18px;
+    font-size: 0.9375rem;
+    color: var(--fui-text-dim);
+}
+.cm-sum strong {
+    font-size: 1.5rem;
+    color: var(--fui-text);
+    font-variant-numeric: tabular-nums;
+}
+.cm-sum em {
+    font-style: normal;
+    color: #ffb454;
+}
+.cm-sum nav button {
+    padding: 2px 4px;
+    border: 0;
+    background: transparent;
+    color: var(--fui-slate);
+    font: inherit;
+    font-size: 1rem;
+    cursor: pointer;
+}
+.cm-sum nav button[aria-current] {
+    color: var(--fui-text);
+    font-weight: 600;
+}
+
+.cm-main {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.cm-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: 14px;
+}
+.cm-stage {
+    position: relative;
+    min-height: 0;
+}
+.cm-map {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+}
+.cm-map canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: pointer;
+}
+.cm-tip {
+    position: absolute;
+    max-width: 48%;
+    padding: 8px 11px;
+    border: 1px solid var(--cm-line);
+    border-radius: 3px;
+    background: #10141b;
+    font-size: 0.875rem;
+    pointer-events: none;
+}
+.cm-tip b,
+.cm-tip span {
+    display: block;
+    overflow-wrap: anywhere;
+}
+.cm-tip em {
+    font-style: normal;
+    color: #ffb454;
+}
+
+.cm-body aside {
+    min-height: 0;
+    overflow-y: auto;
+}
+.cm-body aside h2 {
+    margin: 0 0 6px;
+    font-size: 0.9375rem;
+    color: var(--fui-text);
+}
+.cm-body aside ul {
+    margin: 0 0 18px;
+    padding: 0;
+    list-style: none;
+}
+.cm-body aside li button {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 28px;
+    padding: 3px 8px;
+    border: 0;
+    border-radius: 3px;
+    background: transparent;
+    color: var(--fui-text);
+    font: inherit;
+    font-size: 0.875rem;
+    text-align: left;
+    cursor: pointer;
+}
+.cm-body aside li button:hover,
+.cm-body aside li button[aria-pressed='true'] {
+    background: var(--cm-pressed);
+}
+.cm-body aside li span {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.cm-body aside li b {
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+}
+.cm-body aside li small {
+    width: 4ch;
+    font-size: 0.8125rem;
+    text-align: right;
+    color: var(--fui-text-dim);
+}
+.cm-langs i {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+}
+.cm-rows i {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 2px;
+    background: rgba(var(--fui-slate-rgb), 0.45);
+}
+
+.cm-reader {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--cm-line);
+    border-radius: 3px;
+    background: #0b0b11;
+}
+.cm-reader header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--cm-line);
+    color: var(--fui-text-dim);
+    font-size: 0.875rem;
+}
+.cm-reader h2 {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+    font-size: 1rem;
+    color: var(--fui-text);
+}
+.cm-text {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding: 10px 12px;
+}
+.cm-text ol {
+    width: max-content;
+    margin: 0 0 12px;
+    padding: 0;
+    list-style: none;
+    counter-reset: line;
+    font-family: var(--fui-mono);
+    font-size: 0.875rem;
+    line-height: 1.5;
+}
+.cm-text li {
+    white-space: pre;
+    counter-increment: line;
+}
+.cm-text li::before {
+    content: counter(line);
+    display: inline-block;
+    width: calc(var(--cm-digits) * 1ch);
+    margin-right: 2ch;
+    text-align: right;
+    color: #7f8a99;
+    user-select: none;
+}
+
+@media (max-width: 860px) {
+    .cm {
+        height: auto;
+    }
+    .cm-body {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .cm-stage {
+        height: 65vh;
+    }
+}

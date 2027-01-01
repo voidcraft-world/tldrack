@@ -7580,6 +7580,7 @@ def load_rack_plugins(
         feature_on=features.on if features is not None else lambda _key: False,
         tree_use=tree_use,
         operator_refusal=operator_refusal,
+        saved_directories=LaunchDirectories(start_dir).folders,
         changed=changed if changed is not None else ChangeRelay(),
         subscription_calls=subscription_calls,
         offer_settings=(setting_offers if setting_offers is not None else SettingOffers()).offer,
