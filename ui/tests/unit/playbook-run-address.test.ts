@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { directory_holding, parse_address } from '../../src/playbooks/run-address.ts';
+import { directory_holding, open_group_board, parse_address, take_address } from '../../src/playbooks/run-address.ts';
 
 test('an address names one run, or a playbook and a directory, and any other hash is left alone', () => {
     assert.deepEqual(parse_address('#run=RUN-0a1b2c3d'), { run: 'RUN-0a1b2c3d' });
@@ -21,4 +21,41 @@ test('a pane works in the nearest directory above it, by whole names', () => {
     assert.equal(directory_holding('/shed', saved), null);
     assert.equal(directory_holding('/shed', ['/']), '/');
     assert.equal(directory_holding(null, saved), null);
+});
+
+test('a group opens the named board and consumes a recognized address without dropping the search or history state', (t) => {
+    const location = new URL('https://rack.test/sub/index.html?theme=dim#unrelated');
+    const calls: string[][] = [];
+    let focused = 0;
+    const state = { page: 2 };
+    const changes: unknown[][] = [];
+    const prior = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: {
+            location,
+            history: { state, replaceState: (...args: unknown[]) => changes.push(args) },
+            open: (...args: string[]) => {
+                calls.push(args);
+                return calls.length === 1 ? { focus: () => focused++ } : null;
+            },
+        },
+    });
+    t.after(() => {
+        if (prior) Object.defineProperty(globalThis, 'window', prior);
+        else Reflect.deleteProperty(globalThis, 'window');
+    });
+    const playbook = 'P-00000002', run = 'RUN-0a1b2c3d';
+    open_group_board({ playbook, run });
+    open_group_board({ playbook });
+    assert.deepEqual(calls, [
+        ['https://rack.test/sub/playbooks.html#run=' + run, 'tldrack-playbooks'],
+        ['https://rack.test/sub/playbooks.html#playbook=' + playbook, 'tldrack-playbooks'],
+    ]);
+    assert.equal(focused, 1, 'the blocked second window has no focus');
+    assert.equal(take_address(), null);
+    assert.deepEqual(changes, []);
+    location.hash = '#run=' + run;
+    assert.deepEqual(take_address(), { run });
+    assert.deepEqual(changes, [[state, '', '/sub/index.html?theme=dim']]);
 });

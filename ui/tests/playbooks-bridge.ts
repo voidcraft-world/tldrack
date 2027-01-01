@@ -91,6 +91,8 @@ export function playbooks_bridge() {
         lose_answer: false,
         /** What the next action gets in place of its answer. */
         refuse: null as Answer | null,
+        /** A draft can disappear, or its read fail, between the list and the detail request. */
+        draft_answer: null as Answer | null,
         /** Holds every answer to an action back until it resolves. */
         hold: null as Promise<void> | null,
         /** Keeps the answer to each read of a run, which is what the bridge had when it was asked. */
@@ -303,7 +305,7 @@ export function playbooks_bridge() {
 
     function read(query: Record<string, string>): Answer {
         if (query.run) return { status: 200, body: { run: runs.find(({ id }) => id === query.run) ?? null } };
-        if (query.draft) return { status: 200, body: { draft: drafts.find(({ id }) => id === query.draft) ?? null } };
+        if (query.draft) return state.draft_answer ?? { status: 200, body: { draft: drafts.find(({ id }) => id === query.draft) ?? null } };
         if (query.id && query.rev) {
             const [body, rev] = [bodies.get(`${query.id}/${query.rev}`), Number(query.rev)];
             const version = {
