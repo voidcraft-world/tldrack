@@ -321,8 +321,8 @@
     white-space: normal;
 }
 /* On a dense row the track says on or off, and the word beside it would say it a second time.
-   The checkbox keeps its accessible name and its state. */
-.nv-board.lr .sd-cells .st-switch__word {
+   The checkbox keeps its accessible name and its state. Words of its own say more than that, and stay. */
+.nv-board.lr .sd-cells .st-switch__word:not(.st-switch__word--own) {
     display: none;
 }
 .nv-board.lr .sd-cell {

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi } from 'vitest';
 import { h, type Component } from 'vue';
@@ -334,6 +336,47 @@ test('the automatic cleanup shows its wait, saves a new one and puts back a refu
     expect(writes).toEqual([
         ['/plugin/worktree/auto-cleanup', { wait_hours: 48 }],
         ['/plugin/worktree/auto-cleanup', { wait_hours: 0 }],
+    ]);
+});
+
+test('automatic reviews: RUN turns on what they need in one press, and the row has today’s numbers and the limit', async () => {
+    const { views } = JSON.parse(readFileSync('../schemas/tests/fixtures/reviews-auto.json', 'utf8')) as { views: { reply: { limit: number } }[] };
+    const [unused, , , , busy] = views.map(({ reply }) => reply);
+    const on = { auto_reviews: false, adversarial_review: true, shared_memory: false };
+    const rows = () => Object.entries(on).map(([key, value]) => ({ ...watch, key, title: key, on: value, default: false }));
+    let limit = 40;
+    const { page, writes } = open_tab(FeaturesTab, {
+        'GET /features': () => Response.json({ features: rows() }),
+        'GET /reviews/auto': () => Response.json(on.auto_reviews ? { ...busy, limit } : { ...unused, needs: ['shared_memory'], limit }),
+        'POST /features': () => {
+            Object.assign(on, (writes.at(-1)![1] as { set: object }).set);
+            return Response.json({ features: rows() });
+        },
+        'POST /reviews/action': () => {
+            limit = 60;
+            return Response.json({ ok: true, limit });
+        },
+    });
+    await flushPromises();
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    const row = page.get('.auto-setting');
+    expect(row.text()).toContain('RUN also turns on Shared memory.');
+    expect(row.get('a').attributes('href')).toMatch(/findings\.html#reviews$/);
+    const lamp = page.get<HTMLInputElement>('input[aria-label="auto_reviews"]');
+    expect(page.findAll('.st-switch__word--own').map((one) => one.text())).toEqual(['PAUSED']);
+    await lamp.setValue(true);
+    await flushPromises();
+    await vi.waitFor(() => expect(row.text()).toContain('4/40 today'));
+    expect(page.get('.st-switch__word--own').text()).toBe('RUNNING');
+    await row.get('[data-setting=auto_review_limit]').setValue('60');
+    await vi.waitFor(() => expect(row.text()).toContain('4/60 today'));
+    await lamp.setValue(false);
+    await flushPromises();
+    expect(writes).toEqual([
+        ['/features', { set: { auto_reviews: true, shared_memory: true } }],
+        ['/reviews/action', { action: 'auto_limit', limit: 60 }],
+        ['/features', { set: { auto_reviews: false } }],
     ]);
 });
 
