@@ -22,6 +22,8 @@ import type { TracePosition } from './tree-layout.ts';
 import { record_words } from './record-words.ts';
 
 provide_idea_drafts();
+const PilotPanel = defineAsyncComponent(() => import('./PilotPanel.vue'));
+const pilot_open = ref(false);
 const ProjectReturn = defineAsyncComponent(() => import('./ProjectReturn.vue'));
 const recap = ref<InstanceType<typeof ProjectReturn>>();
 const recap_project = ref<string>();
@@ -331,6 +333,7 @@ async function refresh(): Promise<void> {
             place = undefined;
             folded.value = false;
             digest_open.value = false;
+            pilot_open.value = false;
             cards_open.value = false;
             card_filter.value = { ...NO_FILTER };
             scroll = 0;
@@ -605,6 +608,14 @@ onUnmounted(() => {
                             </button>
                         </div>
                         <button v-if="!folded && view.more" :disabled="!!status" @click="more_runs">More runs</button>
+                    </section>
+                    <section v-if="address.known_at === null && !status" aria-label="Local pilot">
+                        <button :aria-expanded="pilot_open" aria-controls="map-pilot" @click="pilot_open = !pilot_open">
+                            {{ pilot_open ? '▾' : '▸' }} LOCAL PILOT · settings and evidence
+                        </button>
+                        <div id="map-pilot">
+                            <PilotPanel v-if="pilot_open" :key="address.project" :project="address.project" :selected="view.record" />
+                        </div>
                     </section>
                     <section v-if="address.known_at === null" aria-label="Reading digest">
                         <button ref="digest_button" :aria-expanded="digest_open" aria-controls="map-digest" @click="toggle_digest">

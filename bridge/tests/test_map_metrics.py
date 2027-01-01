@@ -707,8 +707,9 @@ def importers(part):
 
 
 def test_only_the_trial_itself_imports_what_is_collected_or_names_its_tables():
-    assert importers("metrics") == {"reply_sample.py", "trial_routes.py"}
-    assert importers("reply_sample") == {"trial_routes.py"}
+    assert importers("metrics") == {"reply_sample.py", "trial_routes.py", "comparison.py"}
+    assert importers("reply_sample") == {"trial_routes.py", "comparison.py"}
+    assert importers("comparison") == {"trial_routes.py"}
     assert importers("trial_routes") == {"routes.py"}
     assert {path.name for path, source in MODULES.items() if "map_trial_" in source} == {
         "rack_db.py",
