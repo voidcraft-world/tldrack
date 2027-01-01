@@ -4,6 +4,8 @@ import { VueFlow, Handle, Position, type Node } from '@vue-flow/core';
 import '@vue-flow/core/dist/style.css';
 import type { MapRecord, MapSelectReply, MapTreeReply, SourceRef } from '@tldrack/schemas/project-map.ts';
 import { layout_branches, source_label, summary, type TracePosition } from './tree-layout.ts';
+import TriedRows from './TriedRows.vue';
+import { tried_coverage, use_tried } from './tried.ts';
 import IdeaActions from './IdeaActions.vue';
 import { map_call, MapFailure } from './client.ts';
 import { same_selection } from './selection.ts';
@@ -14,6 +16,13 @@ const emit = defineEmits<{ refresh: []; failed: [error: unknown]; inspect: [sour
 const pending = new AbortController();
 const tree = shallowRef<MapTreeReply>();
 const model = computed(() => tree.value && layout_branches(tree.value));
+const tried = use_tried(tree);
+const other_sources = computed(() => {
+    const answer = tried.value;
+    if (!model.value || !answer) return [];
+    const shown = new Set(model.value.rows.flatMap((item) => item.citations.map((source) => source.id)));
+    return [...answer.sources.values()].filter((source) => !source.abandoned && !shown.has(source.id) && answer.by_source.has(source.id));
+});
 const board = ref<HTMLElement>();
 const set_aside = ref<HTMLElement>();
 // The path is pinned to the revision of its card, and the bridge does not say of a pinned view what a source is at now. The card's own
@@ -151,6 +160,11 @@ function show_record(id: string) {
             <strong>Beyond this path · not read in full</strong>
             <span v-for="line in unread" :key="line">{{ line }}</span>
         </div>
+        <div v-if="tried" class="coverage" role="group" aria-label="What was tried">
+            <strong>What was tried</strong>
+            <span v-for="area in tried.coverage" :key="area.kind">{{ tried_coverage(area) }}</span>
+            <span v-if="tried.cut">Only the newest entries are shown.</span>
+        </div>
         <button v-if="model.aside.length" class="jump" @click="set_aside?.focus()">
             {{ model.aside.length }} {{ model.aside.length === 1 ? 'step' : 'steps' }} set aside by the lead ↓
         </button>
@@ -248,6 +262,7 @@ function show_record(id: string) {
                         @click="toggle(item.id)"
                     >
                         {{ expanded.has(item.id) ? '▾' : '▸' }} Reasons &amp; sources
+                        <span v-if="item.citations.some((source) => tried?.by_source.has(source.id))"> · What was tried</span>
                     </button>
                     <div v-if="expanded.has(item.id)" class="details">
                         <p>Observed {{ new Date(item.record.observed_at * 1000).toLocaleString() }}</p>
@@ -277,9 +292,16 @@ function show_record(id: string) {
                             <p v-if="link.reason">{{ link.reason }}</p>
                         </template>
                         <p v-for="gap in item.gaps" :key="gap.id">Citation {{ gap.state }} {{ gap.reason?.replaceAll('_', ' ') }}</p>
-                        <button v-for="source in item.citations" :key="source.id" @click="emit('inspect', source, $event, item.record)">
-                            {{ source_label(source) }} · {{ revision_status(source, current(source)) || 'Check source' }}
-                        </button>
+                        <template v-for="source in item.citations" :key="source.id">
+                            <button @click="emit('inspect', source, $event, item.record)">
+                                {{ source_label(source) }} · {{ revision_status(source, current(source)) || 'Check source' }}
+                            </button>
+                            <TriedRows
+                                v-if="tried?.by_source.has(source.id)"
+                                :rows="tried.by_source.get(source.id)!"
+                                :sources="tried.sources"
+                            />
+                        </template>
                         <IdeaActions
                             v-if="item.record.kind === 'idea' && page.selection.known_at === null"
                             :project="item.record.project"
@@ -291,6 +313,18 @@ function show_record(id: string) {
                 </li>
             </ol>
         </div>
+        <section v-if="tried && other_sources.length" class="aside" aria-label="Run and step evidence">
+            <h3>Run and step evidence</h3>
+            <ul>
+                <li v-for="source in other_sources" :key="source.id">
+                    <b>
+                        <template v-if="source.locator.kind === 'run'">{{ source.locator.run }} · </template>
+                        {{ source_label(source) }}
+                    </b>
+                    <TriedRows :rows="tried.by_source.get(source.id)!" :sources="tried.sources" />
+                </li>
+            </ul>
+        </section>
         <section v-if="model.aside.length" ref="set_aside" class="aside" tabindex="-1" aria-label="Set aside by the lead">
             <h3>Set aside by the lead</h3>
             <p>Steps the lead abandoned in this run. They have no result, and this is not recorded as the operator's decision.</p>
@@ -301,6 +335,11 @@ function show_record(id: string) {
                     <p>Reason · {{ item.reason ?? 'None recorded' }}</p>
                     <p>{{ item.linked ? 'Named by a record on this path' : 'Same run · no recorded link to this result' }}</p>
                     <button @click="emit('inspect', item.source, $event, card)">Inspect step ↗</button>
+                    <TriedRows
+                        v-if="!item.linked && tried?.by_source.has(item.source.id)"
+                        :rows="tried.by_source.get(item.source.id)!"
+                        :sources="tried.sources"
+                    />
                 </li>
             </ul>
         </section>

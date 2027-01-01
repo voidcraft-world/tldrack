@@ -1,9 +1,13 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi, type Mock } from 'vitest';
 import { map_projects_reply_schema, map_select_reply_schema, type MapRecord, type SourceRef } from '@tldrack/schemas/project-map.ts';
+import { FEATURE_SWITCH_POLL_MS } from '../../src/agent-rack/feature-switch.ts';
+import { DECISION_SECRET_HEADER } from '@tldrack/schemas/decision-secret.ts';
+import { map_tried_reply_schema } from '@tldrack/schemas/map-tried.ts';
+import tried_fixture from '../../../schemas/tests/fixtures/map-tried.json';
 import fixture from '../../../schemas/tests/fixtures/project-map.json';
 import { open_project_map } from '../../src/agent-rack/map-open.ts';
-import { LocalAccessBlocked } from '../../src/engine/terminal/local-network-gate.ts';
+import * as gate from '../../src/engine/terminal/local-network-gate.ts';
 import { map_hash, PICK_PROJECT, type MapAddress } from '../../src/project-map/address.ts';
 import ResultCard from '../../src/project-map/ResultCard.vue';
 import ProjectMapPage from '../../src/project-map/ProjectMapPage.vue';
@@ -129,7 +133,7 @@ test('discard labels, records and slot content on offline, denied, removed or mi
     await flushPromises();
     expect(page.text()).toContain('Bridge offline');
     for (const word of [projects[0].label, 'Scene', 'Proof', records[0].title]) expect(page.text()).not.toContain(word);
-    read.mockRejectedValueOnce(new LocalAccessBlocked('denied'));
+    read.mockRejectedValueOnce(new gate.LocalAccessBlocked('denied'));
     await page.get('.map-notice button').trigger('click');
     await flushPromises();
     expect(page.text()).toContain('Local access denied');
@@ -261,12 +265,23 @@ test('a turn card distinguishes no next decision from an unknown one and keeps i
     expect(view.text()).not.toContain('Nothing left to decide');
 });
 
-async function open_card(record: typeof report) {
+const secret = 'x'.repeat(32);
+const switches = ['project_map', 'shared_memory', 'adversarial_review', 'lead_lessons'];
+
+async function open_card(
+    record: typeof report,
+    tried = () => Promise.resolve(new Response(null, { status: 501 })),
+    enabled = switches,
+    known_at: number | null = null
+) {
     HTMLDialogElement.prototype.showModal = vi.fn();
-    const selection = { project, ref: record.id, known_at: null };
+    const selection = { project, ref: record.id, known_at };
     visit(selection);
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+        if (String(url).endsWith('/features')) return Response.json({ features: enabled.map((key) => ({ key, on: true })) });
+        if (String(url).endsWith('/decision-secret')) return Response.json({ secret });
         const body = JSON.parse(String(init?.body));
+        if (body.op === 'tried') return tried();
         if (body.op === 'projects') return Response.json({ projects });
         if (body.op === 'runs') return Response.json({ project: projects.find((p) => p.id === body.project), runs: [], next_before: null });
         const page = { ...sample, selection: { ...selection, ref: body.ref }, next_before: null };
@@ -414,7 +429,7 @@ test.each([
 ] as const)('source access lost (%s) clears the entire project even on Retry', async (code, status, message) => {
     const page = await open_card(report);
     const fetches = vi.mocked(globalThis.fetch).mockRejectedValueOnce(new TypeError(hostile));
-    if (code === 'denied') fetches.mockRejectedValueOnce(new LocalAccessBlocked('denied'));
+    if (code === 'denied') fetches.mockRejectedValueOnce(new gate.LocalAccessBlocked('denied'));
     else
         fetches.mockResolvedValueOnce(
             Response.json({ ok: false, code, error: hostile, ...(code === 'unplaced' && { reason: 'moved' }) }, { status })
@@ -430,15 +445,18 @@ test.each([
     for (const word of [report.title, projects[0].label, hostile]) expect(page.text()).not.toContain(word);
 });
 
+function map_posts() {
+    return vi.mocked(fetch).mock.calls.flatMap(([, init]) => init?.body ? [JSON.parse(String(init.body)) as { op: string }] : []);
+}
+
 test('the path keeps the card revision, distinguishes incomplete coverage and restores focus through both Back actions', async () => {
     const page = await open_card(report);
     const selection = { project, ref: report.id, known_at: null };
-    const fetches = vi.mocked(globalThis.fetch);
     const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
     await page.get('[aria-label=Selection] > button').trigger('click');
     await vi.dynamicImportSettled();
     await flushPromises();
-    expect(JSON.parse(String(fetches.mock.calls.at(-1)![1]?.body))).toEqual({ op: 'tree', ...selection, rev: sample.rev });
+    expect(map_posts().slice(-2)).toEqual(['tree', 'tried'].map((op) => ({ op, ...selection, rev: sample.rev })));
     const path = page.get('.trace');
     const [own, beyond] = path.findAll('.coverage').map((strip) => strip.text());
     for (const words of ['report · 1 covered, 1 missing removed', 'merge · covered', 'file · revision changed']) expect(own).toContain(words);
@@ -470,15 +488,16 @@ test('the path keeps the card revision, distinguishes incomplete coverage and re
 });
 
 /** The path of `anchor` alone, as the bridge answers a pinned read: it never says what a source is at now. */
-async function open_path(anchor: typeof report, change: { sources: SourceRef[]; records?: MapRecord[]; known_at?: number }) {
+async function open_path(anchor: typeof report, change: { sources: SourceRef[]; records?: MapRecord[]; known_at?: number; tried?: () => Promise<Response> }) {
     const { sources, records = [anchor], known_at = null } = change;
-    const page = await open_card(anchor);
+    const page = await open_card(anchor, change.tried);
     const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
     const whole = { ...sample, records, sources, edges: [], absent: [], next_before: null };
     const cited = new Set(records.flatMap((r) => [...r.evidence, ...(r.kind === 'idea' && r.origin ? [r.origin] : [])]));
     const absent = [...cited].filter((id) => !sources.some((s) => s.id === id)).map((id) => ({ id, state: 'elsewhere', reason: null }));
     vi.mocked(globalThis.fetch).mockImplementation(async (url, init) => {
-        const body = JSON.parse(String(init?.body));
+        if (!init?.body) return answer(url, init);
+        const body = JSON.parse(String(init.body));
         const selection = { project, ref: body.ref, known_at: body.known_at };
         if (body.op === 'select') {
             const then = known_at === null ? sources : sources.map((s) => ({ ...s, latest: null }));
@@ -581,11 +600,13 @@ test('a run has its own title, and says where it opens', async () => {
 test('a different time or revision cannot replace a card with an unrelated path', async () => {
     const page = await open_card(report);
     const fetches = vi.mocked(globalThis.fetch);
-    fetches.mockResolvedValueOnce(Response.json(replies('tree')[0]));
+    const answer = fetches.getMockImplementation()!;
+    fetches.mockImplementation((url, init) => init?.body ? Promise.resolve(Response.json(replies('tree')[0])) : answer(url, init));
     await page.get('[aria-label=Selection] > button').trigger('click');
     await vi.dynamicImportSettled();
     await flushPromises();
     expect(page.text()).toContain('Cannot read the map');
+    expect(map_posts().some(({ op }) => op === 'tried')).toBe(false);
     expect(page.find('.trace, article, #map-runs').exists()).toBe(false);
 });
 
@@ -627,7 +648,8 @@ test('a run opened from the rack over an open path shows its own card, and each 
     const record = { id: merge.id, project, title: merge.title };
     const row = { source: merge.evidence[0], run, title: merge.title, started_at: 1, ended_at: null, read: true, record };
     const fetches = vi.mocked(globalThis.fetch).mockClear().mockImplementation(async (url, init) => {
-        const { op } = JSON.parse(String(init?.body));
+        if (!init?.body) return answer(url, init);
+        const { op } = JSON.parse(String(init.body));
         if (op === 'projects') return Response.json({ projects: projects.slice(0, 1) });
         return op === 'runs' ? Response.json({ project: projects[0], runs: [row], next_before: null }) : answer(url, init);
     });
@@ -688,7 +710,7 @@ test.each([false, true])('return restores a checked path and one Back reaches th
         expect(history.state.proof).toBeUndefined();
         expect(document.activeElement).toBe(page.findAll('.event')[2].element);
     });
-    expect(fetches.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).op)).toEqual(['projects', 'runs', 'select', 'tree']);
+    expect(map_posts().map(({ op }) => op)).toEqual(['projects', 'runs', 'select', 'tree', 'tried']);
     expect(page.find('dialog').exists()).toBe(false);
     await page.get('header button').trigger('click');
     await vi.waitFor(() => expect(page.get('article').text()).toContain(report.title));
@@ -716,4 +738,163 @@ test('losing project access on return discards the trace and never reads it agai
     await flushPromises();
     expect(page.get('article').text()).toContain(report.title);
     expect(fetches.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).op)).toEqual(['projects', 'projects', 'runs', 'select']);
+});
+
+const present = map_tried_reply_schema.parse(tried_fixture.exchange[0].reply);
+const [lesson, review, finding] = present.rows;
+const tried_reply = {
+    ...present,
+    cut: true,
+    rows: [
+        { ...lesson, about: of_kind('run').id },
+        { ...review, about: of_kind('step', 'S2').id },
+        { ...finding, reason: hostile },
+    ],
+};
+
+async function trace_with(tried: () => Promise<Response>, enabled = switches, known_at: number | null = null) {
+    const page = await open_card(report, tried, enabled, known_at);
+    expect(map_posts().some(({ op }) => op === 'tried')).toBe(false);
+    await page.get('[aria-label=Selection] > button').trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    const posts = vi.mocked(fetch).mock.calls.flatMap(([, init]) => init?.body ? [init] : []);
+    const path = posts.find((init) => JSON.parse(String(init.body)).op === 'tree')!;
+    const read = posts.at(-1)!;
+    expect(JSON.parse(String(read.body))).toEqual({ op: 'tried', project, ref: report.id, known_at, rev: sample.rev });
+    expect(new Headers(read.headers).get(DECISION_SECRET_HEADER)).toBe(secret);
+    expect(new Headers(path.headers).has(DECISION_SECRET_HEADER)).toBe(false);
+    return page;
+}
+
+test('late evidence belongs to its own source, leaving the tree, labels, counts and focus intact', async () => {
+    let finish!: (reply: Response) => void;
+    const page = await trace_with(() => new Promise((resolve) => { finish = resolve; }));
+    const path = page.get('.trace');
+    const labels = () => path.findAll('.guide, .lanes, .event, .coverage:not([aria-label])').map((item) => item.text());
+    const before = labels();
+    const [first, , changed] = path.findAll('.event');
+    await first.trigger('keydown', { key: 'ArrowRight' });
+    await changed.trigger('keydown', { key: 'ArrowRight' });
+    const places = () => JSON.stringify([location.href, history.state, sessionStorage, localStorage]);
+    const address = places();
+    const requests = map_posts();
+    expect(path.find('.tried-row').exists()).toBe(false);
+    finish(Response.json(tried_reply));
+    await flushPromises();
+    expect(labels()).toEqual(before);
+    expect(document.activeElement).toBe(first.element);
+    expect(places()).toBe(address);
+    expect(map_posts()).toEqual(requests);
+    expect(path.get('[aria-label="What was tried"]').text()).toContain('Only the newest entries');
+    const [one, two] = path.findAll('.details');
+    const held = one.get('.tried-row');
+    expect(held.element.previousElementSibling?.textContent).toContain(of_kind('step').title);
+    for (const word of ['finding · dismissed', 'Delivered revision', finding.what, hostile, finding.citations[0].text, finding.citations[0].link])
+        expect(held.text()).toContain(word);
+    expect(held.find('img, a').exists()).toBe(false);
+    const stale = two.get('.tried-row');
+    expect(stale.element.previousElementSibling?.textContent).toContain(of_kind('step', 'S2').title);
+    for (const word of ['review · refuted', 'Earlier revision only', review.revision, review.what, review.reason, review.citations[0].label, review.citations[0].text])
+        expect(stale.text()).toContain(word);
+    const run = path.get('.aside');
+    for (const word of [of_kind('run').title, 'lesson · hurt', 'Revision match unknown', lesson.what, lesson.reason, of_kind('step').title, 'Excerpt shortened'])
+        expect(run.text()).toContain(word);
+    expect(path.findAll('.tried-row')).toHaveLength(3);
+});
+
+test('a past path asks at that time and distinguishes no entries, unchecked and switched off', async () => {
+    const known_at = sample.read_at;
+    const then = map_tried_reply_schema.parse(tried_fixture.exchange[1].reply);
+    const page = await trace_with(async () => Response.json({ ...then, selection: { ...then.selection, known_at } }), switches, known_at);
+    const line = page.get('[aria-label="What was tried"]').text();
+    for (const words of ['findings · none recorded', 'reviews · not checked', 'lessons · off']) expect(line).toContain(words);
+    expect(page.find('.tried-row').exists()).toBe(false);
+});
+
+test.each([
+    ['refused', tried_fixture.exchange[2].reply, 403],
+    ['older bridge', null, 501],
+    ['other revision', { ...tried_reply, rev: sample.rev + 1 }, 200],
+    ['other time', { ...tried_reply, selection: { ...present.selection, known_at: sample.read_at } }, 200],
+    ['unrelated source', present, 200],
+    ['invalid reply', { ...tried_reply, extra: hostile }, 200],
+] as const)('the path still works without operator evidence (%s)', async (_, body, status) => {
+    const page = await trace_with(async () => Response.json(body, { status }));
+    await page.get('.trace .event').trigger('keydown', { key: 'ArrowRight' });
+    expect(page.get('.details').text()).toContain(report.reason);
+    expect(page.text()).not.toContain('What was tried');
+    expect(page.text()).not.toContain(hostile);
+});
+
+test('a switch discards the entire answer and hiding aborts its replacement before rechecking access', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+        const enabled = [...switches];
+        let finish!: (reply: Response) => void;
+        const tried = vi.fn<() => Promise<Response>>()
+            .mockResolvedValueOnce(Response.json(tried_reply))
+            .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+            .mockResolvedValue(new Response(null, { status: 501 }));
+        const page = await trace_with(tried, enabled);
+        await page.get('.event').trigger('keydown', { key: 'ArrowRight' });
+        expect(page.text()).toContain(hostile);
+        enabled.pop();
+        await vi.advanceTimersByTimeAsync(FEATURE_SWITCH_POLL_MS);
+        await vi.dynamicImportSettled();
+        expect(tried).toHaveBeenCalledTimes(2);
+        expect(page.text()).not.toContain(hostile);
+        expect(page.find('.tried-row').exists()).toBe(false);
+        const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+        document.dispatchEvent(new Event('visibilitychange'));
+        await flushPromises();
+        expect(page.find('.trace').exists()).toBe(false);
+        hidden.mockReturnValue(false);
+        document.dispatchEvent(new Event('visibilitychange'));
+        await vi.dynamicImportSettled();
+        await flushPromises();
+        finish(Response.json(tried_reply));
+        await flushPromises();
+        expect(tried).toHaveBeenCalledTimes(3);
+        expect(page.get('.trace .details').text()).toContain(report.reason);
+        expect(page.text()).not.toContain(hostile);
+        expect(page.find('.tried-row').exists()).toBe(false);
+    } finally {
+        vi.useRealTimers();
+    }
+});
+
+test('closing local access clears displayed evidence while the path stays usable', async () => {
+    const access = vi.spyOn(gate, 'on_local_access_change');
+    const page = await trace_with(async () => Response.json(tried_reply));
+    await page.get('.event').trigger('keydown', { key: 'ArrowRight' });
+    expect(page.text()).toContain(hostile);
+    access.mock.calls[0][0]('denied');
+    await flushPromises();
+    expect(page.text()).not.toContain(hostile);
+    expect(page.find('.tried-row').exists()).toBe(false);
+    expect(page.get('.details').text()).toContain(report.reason);
+});
+
+test('evidence about a step set aside stays beside that step even when no event cites it', async () => {
+    const step = { ...of_kind('step', 'S2'), abandoned: { at: 1000020, reason: 'Too slow' } };
+    const page = await open_path(report, {
+        sources: [proof, step],
+        tried: async () => Response.json({
+            ...present,
+            coverage: [
+                { kind: 'finding', state: 'partial', reason: 'limit' },
+                { kind: 'review', state: 'unavailable', reason: 'off' },
+                { kind: 'lesson', state: 'missing', reason: 'none_recorded' },
+            ],
+            rows: [{ ...finding, about: step.id, reason: null, citations: [] }],
+        }),
+    });
+    expect(page.get('[aria-label="What was tried"]').text()).toContain('findings · partial · limit reached');
+    const aside = page.get('[aria-label="Set aside by the lead"]');
+    expect(aside.get('.tried-row').text()).toContain(finding.what);
+    expect(aside.text()).toContain('No citations recorded');
+    await page.get('.event').trigger('keydown', { key: 'ArrowRight' });
+    expect(page.findAll('.tried-row')).toHaveLength(1);
+    expect(page.get('.guide').text()).toContain('1 event');
 });
