@@ -178,6 +178,7 @@ class Rack(Ideas):
             {"op": "preview_features", **of, "if_version": 0, "features": [], "overrides": []},
             {"op": "project_direction", **of},
             {"op": "feature_history", **of, "feature": None},
+            {"op": "timeline_at", **of, "feature": None, "cutoff": None, "known_at": None, "ref": None, "file": None},
             {"op": "goals", **of},
         ]
         headers = {} if session else PAGE

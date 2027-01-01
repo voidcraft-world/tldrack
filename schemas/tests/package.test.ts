@@ -33,6 +33,7 @@ const LEAVES = [
   'map-near',
   'map-questions',
   'map-return',
+  'map-timeline',
   'map-trial',
   'map-tried',
   'missions',
