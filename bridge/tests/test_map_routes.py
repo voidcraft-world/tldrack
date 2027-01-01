@@ -533,6 +533,7 @@ def test_while_it_is_off_nothing_is_opened_for_any_op(world, boats, monkeypatch)
         {"op": "digest_limit", "limit": 3},
         {"op": "next_questions", "project": boats},
         {"op": "near", "path": "fold.py"},
+        {"op": "review"},
         {"op": "links", "project": boats, "record": "result-" + "0" * 12, "dismissed": False},
         {
             "op": "correct_link",
