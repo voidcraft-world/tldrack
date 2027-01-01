@@ -545,6 +545,32 @@ def test_while_it_is_off_nothing_is_opened_for_any_op(world, boats, monkeypatch)
         {"op": "timeline_at", "project": boats, "feature": None, "cutoff": None, "known_at": None, "ref": None, "file": None},
         {"op": "commit_features", "press": "press-01", "project": boats, "if_version": 0, "features": [], "overrides": []},
         *GOAL_REQUESTS,
+        {
+            "op": "remove_idea_link",
+            "project": boats,
+            "idea": "idea-" + "1" * 12,
+            "if_rev": 1,
+            "press": "press-01",
+            "link": "sha256:" + "1" * 64,
+        },
+        {"op": "idea_links", "project": boats, "idea": "idea-" + "1" * 12},
+        {
+            "op": "link_idea",
+            "project": boats,
+            "idea": "idea-" + "1" * 12,
+            "if_rev": 1,
+            "press": "press-01",
+            "goal": "goal-" + "2" * 12,
+            "goal_rev": 2,
+        },
+        {
+            "op": "attach_finding",
+            "project": boats,
+            "idea": "idea-" + "1" * 12,
+            "if_rev": 1,
+            "press": "press-01",
+            "finding": "f-" + "3" * 12,
+        },
         *(step["request"] for step in EXCHANGE if step["request"]["op"] in ("pin", "propose", "decide", "edit")),
     ]
     assert {asked["op"] for asked in every} == set(routes.OPS)
