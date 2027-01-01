@@ -1,0 +1,189 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { map_direction_reply_schema, map_feature_history_reply_schema, type MapEntry } from '@tldrack/schemas/map-direction.ts';
+import fixture from '../../../schemas/tests/fixtures/map-direction.json' with { type: 'json' };
+import { place_features, plotted_history } from '../../src/project-map/space-layout.ts';
+import { space_legend } from '../../src/project-map/space-legend.ts';
+
+const direction = map_direction_reply_schema.parse(fixture.exchange[1].reply);
+const [hull, sail, flag] = direction.features;
+const [report, merge, , decision, , verification] = direction.entries;
+const page = map_feature_history_reply_schema.parse(fixture.exchange[4].reply);
+const older = map_feature_history_reply_schema.parse(fixture.exchange[5].reply);
+
+test('slots survive a reorder, a filter, a new feature beyond a hole and a fresh read', () => {
+    const before = plotted_history(direction);
+    const extra = { ...flag, id: 'feature-000000000099', name: 'Mast', slot: 18 };
+    const features = [extra, ...direction.features.toReversed()];
+    assert.deepEqual(place_features([extra]), [{ id: extra.id, name: 'Mast', slot: 18, x: 1, z: 2 }]);
+    const reload = map_direction_reply_schema.parse(JSON.parse(JSON.stringify(direction)));
+    const after = plotted_history({ ...reload, features, entries: reload.entries.toReversed() });
+    assert.deepEqual(after.places.slice(0, -1), before.places);
+    assert.deepEqual(after.paths, before.paths);
+    const single = plotted_history({ ...direction, features: [sail] });
+    assert.deepEqual(single.places, [before.places[1]]);
+    assert.deepEqual(single.paths, []);
+});
+
+test('the cutoff includes its last second, keeps the same source ids and never invents evidence for an empty place', () => {
+    const full = plotted_history(direction);
+    const through = decision.at!;
+    const then = plotted_history(direction, { through });
+    assert.deepEqual(then.places[1].marks, full.places[1].marks.slice(0, 4));
+    assert.deepEqual(then.places[1].marks.at(-1)?.sources, decision.records);
+    assert.equal(full.places[1].marks.at(-1)?.kind, 'verification');
+    assert.deepEqual(full.places[2].marks, []);
+    assert.deepEqual(plotted_history(direction, { through: Infinity }), full);
+    const empty = plotted_history(direction, { through: report.at! - 1 });
+    assert.deepEqual(
+        empty.places.flatMap((place) => place.marks),
+        []
+    );
+    assert.deepEqual(empty.paths, []);
+    const quiet = plotted_history(map_direction_reply_schema.parse(fixture.exchange[0].reply));
+    assert.deepEqual(
+        quiet.places.map(({ id, marks }) => [id, marks]),
+        direction.features.map(({ id }) => [id, []])
+    );
+    assert.equal(space_legend(quiet).unknown, null);
+    assert.deepEqual(plotted_history(map_direction_reply_schema.parse(fixture.exchange[3].reply)).places, []);
+});
+
+test('a dated crossing names only the records that cite the same run at each end', () => {
+    const left = { ...report, features: [report.features[0]] };
+    const right = { ...merge, features: [merge.features[1]] };
+    const plot = plotted_history({ ...direction, entries: [right, left] });
+    const legend = space_legend(plot);
+    assert.equal(plot.paths.length, 1);
+    assert.equal(plot.paths[0].run, report.records[0].locator.run);
+    assert.deepEqual(legend.paths[0].stops, [
+        { feature: hull.id, entry: left.id, at: left.at, refs: left.records.map((row) => row.ref) },
+        { feature: sail.id, entry: right.id, at: right.at, refs: right.records.slice(0, 2).map((row) => row.ref) },
+    ]);
+    assert.equal(plot.paths[0].stops[1].mark, plot.places[1].marks[0]);
+    const reroute = (run: string) => ({
+        ...right,
+        title: left.title,
+        records: right.records.map((row) => ({ ...row, locator: { ...row.locator, run } })),
+    });
+    for (const other of [reroute('R0101-ffff'), reroute('bad'), decision, { ...right, records: [right.records[2]] }]) {
+        assert.deepEqual(plotted_history({ ...direction, entries: [left, other] }).paths, []);
+    }
+    assert.deepEqual(plotted_history({ ...direction, entries: [left, right] }, { through: left.at! }).paths, []);
+});
+
+test('the flat key counts each entry once and preserves every date, state and citation for inspection', () => {
+    const plot = plotted_history(direction);
+    const flat = space_legend(plot);
+    assert.deepEqual(flat.counts, { change: 2, decision: 1, experiment: 2, verification: 1, issue: 0 });
+    for (const [index, place] of plot.places.entries()) {
+        const row = flat.rows[index];
+        assert.equal(row.name, place.name);
+        assert.deepEqual(
+            row.entries.map(({ glyph, label, ...item }) => {
+                assert.ok(glyph && label);
+                return item;
+            }),
+            place.marks.map(({ entry, at, kind, title, state, sources }) => ({ entry, at, kind, title, state, sources }))
+        );
+    }
+    assert.deepEqual(
+        flat.unknown?.coverage,
+        direction.coverage.filter((area) => area.reason === 'off')
+    );
+    assert.deepEqual(flat.rows[2].unknown?.gaps, ['No mapping rules']);
+});
+
+test('history pages add older dates once and never blend projects, versions or cutoffs', () => {
+    const plot = plotted_history(direction, { history: [page, older, older] });
+    const marks = plot.places[0].marks;
+    assert.equal(marks.length, 5);
+    assert.equal(marks[0].entry, older.entries.at(-1)?.id);
+    assert.ok(!marks.some((mark) => mark.entry === page.entries[0].id));
+    assert.deepEqual(plot.places[0].gaps, ['History not fully loaded']);
+    const stale = [
+        { project: { ...older.project, id: 'prj-000000000000' } },
+        { rev: 10 },
+        { version: 12 },
+        { cutoff: 1 },
+        { days: 1 },
+        { feature: null },
+    ];
+    const history = stale.map((change) => ({ ...older, ...change }));
+    assert.deepEqual(plotted_history(direction, { history }), plotted_history(direction));
+});
+
+function issue(id: string, state: string, finding: boolean): MapEntry {
+    const source = decision.records[0];
+    return {
+        ...decision,
+        id,
+        state,
+        features: [decision.features[0]],
+        kind: finding ? 'activity' : 'decision',
+        exception: finding ? 'observation' : 'unsettled',
+        questions: decision.questions.map(({ ref }) => ({ ref, place: null })),
+        records: [
+            {
+                ...source,
+                state,
+                ref: 'src-' + id,
+                kind: finding ? 'finding' : 'decision',
+                locator: finding ? { finding: id } : source.locator,
+            },
+        ],
+    };
+}
+
+test('open findings and unanswered questions are separate from settled work and unknown coverage', () => {
+    const entries = [
+        issue('entry-000000000001', 'asked', false),
+        issue('entry-000000000002', 'open', true),
+        issue('entry-000000000003', 'withdrawn', false),
+        issue('entry-000000000004', 'resolved', true),
+    ];
+    const questions = page.questions.filter((q) => decision.questions.some(({ ref }) => q.ref === ref));
+    const history = [map_feature_history_reply_schema.parse({ ...page, entries, questions, counted: 0, total: 4, next_after: null })];
+    const flat = space_legend(plotted_history(direction, { history }));
+    const open = flat.rows[0].entries.filter((entry) => entry.kind === 'issue');
+    assert.deepEqual(
+        open.map((mark) => mark.sources[0].ref),
+        entries.slice(0, 2).map((entry) => entry.records[0].ref)
+    );
+    assert.equal(flat.counts.decision, 1);
+    assert.equal(flat.counts.issue, 2);
+    assert.equal(flat.rows[0].unknown, null);
+    assert.equal(open[0].label, 'Open issue');
+    assert.equal(flat.unknown?.label, 'Unknown coverage');
+    assert.notEqual(open[0].glyph, flat.unknown?.glyph);
+});
+
+test('hundreds of coincident dates get distinct, deterministic heights without a time for undated or stale evidence', () => {
+    const entries = Array.from({ length: 500 }, (_, i) => ({
+        ...(i % 2 ? decision : verification),
+        features: verification.features,
+        at: decision.at,
+        id: 'entry-' + i.toString(16).padStart(12, '0'),
+    }));
+    const undated: MapEntry = { ...verification, at: null, exception: 'undated' };
+    const stale: MapEntry = { ...verification, exception: 'stale' };
+    const plot = plotted_history({ ...direction, entries: [undated, stale, ...entries.toReversed()] });
+    assert.deepEqual(
+        plot.places[1].marks.map(({ entry, y }) => [entry, y]),
+        entries.map(({ id }, i) => [id, i + 1])
+    );
+    assert.deepEqual(plot.paths, []);
+});
+
+test('a later citation cannot supply a run or a source before it appears', () => {
+    const later = { ...merge.records[0], at: verification.at };
+    const early = { ...merge, records: [later, merge.records[2]] };
+    const preview = plotted_history({ ...direction, entries: [early] }, { through: merge.at! });
+    assert.deepEqual(preview.paths, []);
+    assert.deepEqual(preview.places[0].marks[0].sources, [merge.records[2]]);
+    const full = plotted_history({ ...direction, entries: [early] });
+    assert.deepEqual(
+        full.paths[0].stops.map(({ refs }) => refs),
+        [[later.ref], [later.ref]]
+    );
+});
