@@ -536,6 +536,15 @@ describe('the Python twins', () => {
     assert.deepEqual(table(wire, 'MAP_TRIAL_OPS'), map_trial.MAP_TRIAL_OPS);
     const { shape: inventory } = map_trial.map_trial_inventory_schema;
     const shapes = {
+      CompareReply: map_trial.map_compare_reply_schema,
+      ViewTotals: map_trial.map_view_totals_schema,
+      RatingTotals: map_trial.map_rating_totals_schema,
+      ReplyTotals: map_trial.map_reply_totals_schema,
+      ArmTotals: map_trial.map_arm_totals_schema,
+      Difference: map_trial.map_difference_schema,
+      SummaryReply: map_trial.map_summary_reply_schema,
+      SettingsRequest: map_trial.map_trial_settings_request_schema,
+      CompareRequest: map_trial.map_trial_compare_request_schema,
       TrialRequest: map_trial.map_trial_request_schema,
       AllowRequest: map_trial.map_trial_allow_request_schema,
       ExposureRequest: map_trial.map_trial_exposure_request_schema,

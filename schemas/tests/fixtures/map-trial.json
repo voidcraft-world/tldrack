@@ -28,7 +28,8 @@
           "ratings": 0,
           "drawn": 0,
           "replied": 0
-        }
+        },
+        "comparing": false
       }
     },
     {
@@ -571,7 +572,8 @@
           "ratings": 1,
           "drawn": 2,
           "replied": 1
-        }
+        },
+        "comparing": false
       }
     },
     {
@@ -800,7 +802,8 @@
           "ratings": 0,
           "drawn": 0,
           "replied": 0
-        }
+        },
+        "comparing": false
       }
     },
     {
@@ -814,6 +817,103 @@
         "ok": false,
         "code": "not_operator",
         "error": "the trial of a project is the operator's: no session's pane is told"
+      }
+    },
+    {
+      "note": "Compare future briefs",
+      "request": {
+        "op": "compare_briefs",
+        "project": "prj-0a0a0a0a0a0a",
+        "begun": 1,
+        "on": true
+      },
+      "status": 200,
+      "reply": {
+        "ok": true
+      }
+    },
+    {
+      "note": "No measured outcomes",
+      "request": {
+        "op": "pilot_summary",
+        "project": "prj-0a0a0a0a0a0a",
+        "begun": 1
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "begun": 1,
+        "reviewed": 0,
+        "repeats": 0,
+        "other": 0,
+        "over": 0,
+        "views": [],
+        "ratings": {
+          "useful": 0,
+          "already_answered": 0,
+          "too_vague": 0,
+          "missed": 0,
+          "unrated": 0,
+          "changed": 0,
+          "answered": 0
+        },
+        "replies": {
+          "continuation": 0,
+          "doubt": 0,
+          "correction": 0,
+          "direction": 0,
+          "unknown": 0,
+          "missing": 0
+        },
+        "no_match": 0,
+        "failed": 0,
+        "brief": {
+          "assigned": 0,
+          "observed": 0,
+          "questions": 0,
+          "known": 0,
+          "corrected": 0,
+          "checked": 0,
+          "repeated": 0,
+          "timed": 0,
+          "seconds": 0,
+          "reviews": 0,
+          "priced": 0,
+          "micro_usd": 0,
+          "missing": 0,
+          "problems": 0,
+          "delivery": 0,
+          "lookup": 0,
+          "sized": 0,
+          "bytes": 0
+        },
+        "excerpt": {
+          "assigned": 0,
+          "observed": 0,
+          "questions": 0,
+          "known": 0,
+          "corrected": 0,
+          "checked": 0,
+          "repeated": 0,
+          "timed": 0,
+          "seconds": 0,
+          "reviews": 0,
+          "priced": 0,
+          "micro_usd": 0,
+          "missing": 0,
+          "problems": 0,
+          "delivery": 0,
+          "lookup": 0,
+          "sized": 0,
+          "bytes": 0
+        },
+        "difference": null,
+        "findings_on": false,
+        "reviews_on": false,
+        "delivery_known": false
       }
     }
   ],
@@ -1223,6 +1323,38 @@
       ],
       "value": null,
       "refused_at": "reply.coverage.reason"
+    },
+    {
+      "why": "a step is never identified",
+      "step": "No measured outcomes",
+      "of": "reply",
+      "at": [
+        "brief",
+        "step"
+      ],
+      "value": "S1",
+      "refused_at": "reply.brief"
+    },
+    {
+      "why": "comparison needs a trial",
+      "step": "Compare future briefs",
+      "of": "request",
+      "at": [
+        "begun"
+      ],
+      "value": 0,
+      "refused_at": "request.begun"
+    },
+    {
+      "why": "a negative missing count",
+      "step": "No measured outcomes",
+      "of": "reply",
+      "at": [
+        "excerpt",
+        "missing"
+      ],
+      "value": -1,
+      "refused_at": "reply.excerpt.missing"
     }
   ]
 }

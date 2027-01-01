@@ -5,7 +5,7 @@ Why nobody may: owned by `bridge/tldrack/project_map/metrics.py` — see the not
 on every change to any of them, and the root's tests always run.
 
 It reads every tracked file but the documents, which may say what the tables are. A hit is a table's name, or an import of one of the
-three modules that hold and answer the samples.
+four modules that hold and answer the samples.
 
     uvx --from pytest==9.2.0 pytest -q tests/test_map_trial_readers.py
 """
@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-PARTS = "(?:metrics|reply_sample|trial_routes)"
+PARTS = "(?:metrics|reply_sample|trial_routes|comparison)"
 READS = re.compile(
     r"\bmap_trial_(?:readings|ratings|consents|followups)\b"
     rf"|\bproject_map\.{PARTS}\b"

@@ -49,7 +49,7 @@ from tldrack.project_map.metrics import trial_that_is_on
 from tldrack.project_map.ops import MapCall
 from tldrack.project_map.run_sources import COVERED, NOT_CHECKED, UNREADABLE
 from tldrack.project_map.store import MapRefused, MapStore, MapView, in_batches, switched_on_in, writing
-from tldrack.project_map.trial import NO_TRIAL, pilot_in
+from tldrack.project_map.trial import NO_TRIAL, expect_begun, pilot_in
 
 KINDS = ("continuation", "doubt", "correction", "direction", "unknown")
 SAMPLES_MAX = 200
@@ -92,9 +92,10 @@ class Looked:
 # ── The consent ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 
-def allow_replies(store: MapStore, project: str) -> Consent:
+def allow_replies(store: MapStore, project: str, *, begun: int | None = None) -> Consent:
     """The operator agrees, from now on. Said twice, it holds from the first time."""
     with writing(store.db) as conn:
+        expect_begun(conn, project, begun)
         if pilot_in(conn, project) is None:
             raise MapRefused("off", NO_TRIAL)
         conn.execute(
@@ -104,10 +105,11 @@ def allow_replies(store: MapStore, project: str) -> Consent:
         return cast(Consent, consent_in(conn, project))
 
 
-def forbid_replies(store: MapStore, project: str) -> None:
+def forbid_replies(store: MapStore, project: str, *, begun: int | None = None) -> None:
     """Withdraw that, with every row that came of it. It works in a project that is off or that moved."""
     store.known(project)
     with writing(store.db) as conn:
+        expect_begun(conn, project, begun)
         conn.execute("DELETE FROM map_trial_consents WHERE project = ?", (project,))
 
 

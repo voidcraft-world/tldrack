@@ -1,0 +1,145 @@
+import { flushPromises, mount } from '@vue/test-utils';
+import { afterEach, expect, test, vi } from 'vitest';
+import { map_trial_reply_schema, map_summary_reply_schema } from '@tldrack/schemas/map-trial.ts';
+import { DECISION_SECRET_HEADER } from '@tldrack/schemas/decision-secret.ts';
+import fixture from '../../../schemas/tests/fixtures/map-trial.json';
+import PilotPanel from '../../src/project-map/PilotPanel.vue';
+
+const reply = (note: string) => fixture.exchange.find((item) => item.note === note)!.reply;
+const trial = map_trial_reply_schema.parse(reply('What is kept so far'));
+const summary = map_summary_reply_schema.parse(reply('No measured outcomes'));
+const project = trial.project.id;
+
+async function panel(results: unknown = summary) {
+    const requests: Record<string, unknown>[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+        if (!init?.body) return Response.json({ secret: 'a'.repeat(32) });
+        expect(new Headers(init.headers).has(DECISION_SECRET_HEADER)).toBe(true);
+        const body = JSON.parse(String(init.body));
+        requests.push(body);
+        switch (body.op) {
+            case 'trial':
+                return Response.json(requests.at(-2)?.op === 'withdraw_trial' ? reply('Nothing is left but that there was one') : trial);
+            case 'trial_batch':
+                return Response.json(reply('A question was answered since'));
+            case 'pilot_summary':
+                return Response.json(results);
+            case 'record_exposure':
+                return Response.json({ ok: true, case: body.case, sampled: true, place: 1, replayed: false });
+            case 'rate_result':
+                return Response.json({ ok: true, record: body.record, replayed: false });
+            case 'sample_followup':
+                return Response.json(reply('What was typed after the turns since'));
+            case 'compare_briefs':
+                return Response.json({ ok: true });
+            case 'allow_replies':
+                return Response.json({ ok: true, since: null });
+            case 'withdraw_trial':
+                return Response.json({ ok: true, begun: 1 });
+            default:
+                throw new Error('unexpected operation');
+        }
+    });
+    const view = mount(PilotPanel, { props: { project }, attachTo: document.body });
+    await flushPromises();
+    const press = async (label: string) => {
+        await view
+            .findAll('button')
+            .find((node) => node.text().includes(label))!
+            .trigger('click');
+        await flushPromises();
+    };
+    return { view, requests, press };
+}
+
+afterEach(() => {
+    vi.restoreAllMocks();
+});
+
+test('only deliberate feedback from this comparison is recorded, with blanks left unanswered', async () => {
+    const { view, requests } = await panel();
+    expect(requests).toEqual([{ op: 'trial', project }]);
+    await view.get('details').trigger('click');
+    const [reading, rating] = view.findAll('form');
+    await reading!.trigger('submit');
+    expect(requests).toHaveLength(1);
+    const [time, opens] = reading!.findAll('input');
+    await time!.setValue(32);
+    await opens!.setValue(0);
+    await reading!.trigger('submit');
+    await flushPromises();
+    const first = trial.batch!.reading[0]!;
+    expect(requests[1]).toMatchObject({ op: 'record_exposure', ...first, seconds: 32, opens: 0, chosen_after: null, begun: 1 });
+    expect(view.text()).toContain('Reading counted');
+    await rating!.get('select').setValue('useful');
+    await rating!.trigger('submit');
+    await flushPromises();
+    expect(requests[3]).toMatchObject({ op: 'rate_result', record: first.case, rating: 'useful', changed: null, begun: 1 });
+    expect(requests[3]!.press).not.toBe(requests[1]!.press);
+});
+
+test('comparison includes losses, later changes and uncertainty alongside the point estimate', async () => {
+    const side = { ...summary.brief, assigned: 3, observed: 3, known: 2, corrected: 1, missing: 1 };
+    const { view, press } = await panel({
+        ...summary,
+        no_match: 6,
+        failed: 2,
+        brief: side,
+        excerpt: side,
+        difference: { points: 0, low: -5734, high: 5734, least: -10000, most: 10000, runs: 2, usable: 2 },
+        views: [
+            {
+                view: 'card',
+                replay: true,
+                quiet: false,
+                assigned: 1,
+                read: 1,
+                chosen: 1,
+                seconds: 10,
+                opens: 1,
+                choice_seconds: 8,
+                matched: 0,
+                matched_seconds: 0,
+                matched_choices: 0,
+            },
+        ],
+    });
+    await press('Check evidence');
+    for (const text of [
+        '6 without a match',
+        '2 failed',
+        '1 missing outcome',
+        'no longer visible',
+        'decided',
+        'Replay',
+        'includes zero',
+        '-57.34',
+        '2 of 2 omissions',
+    ]) {
+        expect(view.text()).toContain(text);
+    }
+    await press('Sample turns');
+    expect(view.text()).not.toContain('includes zero');
+    await press('Compare worker briefs');
+    await press('Look at later replies');
+    await press('Withdraw pilot');
+    await press('Confirm withdrawal');
+    expect(view.text()).toContain('Pilot withdrawn');
+});
+
+test('an answer from another project or a malformed aggregate clears the evidence', async () => {
+    for (const answer of [
+        { ...summary, project: { ...trial.project, id: 'prj-123456789abc' } },
+        { ...summary, rating: 'private' },
+    ]) {
+        const { view, press } = await panel(answer);
+        await press('Check evidence');
+        expect(view.get('[role=alert]').text()).toContain('Could not confirm');
+        expect(view.text()).not.toContain('Fixed batch');
+        expect(view.text()).not.toContain('private');
+        await press('Reload pilot');
+        expect(view.text()).toContain('Fixed batch');
+        view.unmount();
+        vi.restoreAllMocks();
+    }
+});

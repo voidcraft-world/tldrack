@@ -1,0 +1,568 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import {
+    MAP_TRIAL_OPENS_MAX,
+    type MapPilotSummary,
+    type MapTrialBatchReply,
+    type MapTrialRating,
+    type MapTrialReply,
+    type MapTrialRequest,
+} from '@tldrack/schemas/map-trial.ts';
+import type { MapRecord } from '@tldrack/schemas/project-map.ts';
+import { new_press } from '../utils/new-press.ts';
+import { MapFailure } from './client.ts';
+import { map_hash } from './address.ts';
+import { pilot_call } from './pilot-client.ts';
+
+const props = defineProps<{ project: string; selected?: MapRecord | null }>();
+const { project } = props;
+const controller = new AbortController();
+const { signal } = controller;
+const state = shallowRef<MapTrialReply>();
+const batch = shallowRef<MapTrialBatchReply>();
+const summary = shallowRef<MapPilotSummary>();
+const inventory = computed(() => batch.value?.inventory ?? state.value?.batch);
+const busy = ref('');
+const notice = ref('');
+const error = ref('');
+const confirm = ref(false);
+const heading = ref<HTMLElement>();
+const position = ref(0);
+const turn = computed(() => inventory.value?.reading[position.value]);
+const case_info = computed(() => inventory.value?.decisions.find((item) => item.id === turn.value?.case));
+const seconds = ref<number | ''>('');
+const opens = ref<number | ''>('');
+const chosen = ref<number | ''>('');
+const rating = ref<MapTrialRating | ''>('');
+const changed = ref('');
+const rate_selection = ref(false);
+const target = computed(() => (rate_selection.value || !turn.value ? props.selected?.id : turn.value?.case));
+const views = { close: 'Ordinary close', card: 'Result card', return: 'Project recap' };
+const arms = { brief: 'Ordinary brief', excerpt: 'Assigned excerpt' };
+const lacks = {
+    choice: 'withdrawn or dismissed',
+    investigation: 'no prior investigation',
+    outcome: 'no verifiable outcome',
+    own_outcome: 'outcome already counted',
+};
+const later = {
+    gone: 'no longer visible',
+    decided: 'decided',
+    changed: 'changed',
+    asked: 'now has a question',
+    contradicted: 'contradicted',
+    replaced: 'replaced',
+};
+const omissions = computed(() => {
+    const rows = inventory.value?.decisions ?? [];
+    return Object.entries(lacks)
+        .map(([key, label]) => ({
+            label,
+            count: rows.filter((row) => row.missing.some((missing) => missing === key)).length,
+        }))
+        .filter((item) => item.count);
+});
+const repeated = computed(() => inventory.value?.decisions.filter((row) => row.same_as !== null).length);
+const points = (value: number) => (value / 100).toFixed(2);
+const context = () => ({ project, begun: state.value!.begun });
+
+async function run(wait: string, action: () => Promise<void>, focus = false) {
+    if (busy.value) return;
+    const opener = document.activeElement;
+    busy.value = wait;
+    error.value = notice.value = '';
+    confirm.value = false;
+    summary.value = undefined;
+    try {
+        await action();
+    } catch (failure) {
+        if (signal.aborted) return;
+        batch.value = state.value = undefined;
+        error.value =
+            failure instanceof MapFailure && failure.code === 'full'
+                ? 'Collection is full. No older entries were removed.'
+                : 'Could not confirm the pilot settings or results. Check access and reload before trying again.';
+    } finally {
+        busy.value = '';
+        await nextTick();
+        if (!signal.aborted && (focus || error.value)) heading.value?.focus();
+        else if (!signal.aborted && opener instanceof HTMLButtonElement && opener.isConnected && document.activeElement === document.body)
+            opener.focus({ preventScroll: true });
+    }
+}
+
+let previous_start: number | undefined;
+async function load() {
+    const current = await pilot_call({ op: 'trial', project }, signal);
+    if (current.begun !== previous_start || !current.rules) {
+        reset_inputs();
+        pending = undefined;
+        position.value = 0;
+    }
+    previous_start = current.begun;
+    if (current.begun !== batch.value?.begun || !current.rules) batch.value = undefined;
+    state.value = current;
+}
+
+function review(start: boolean) {
+    return run(
+        'Checking every run in this project…',
+        async () => {
+            batch.value = await pilot_call({ op: start ? 'begin_trial' : 'trial_batch', ...context() }, signal);
+            await load();
+            if (batch.value) summary.value = await pilot_call({ op: 'pilot_summary', ...context() }, signal);
+        },
+        start
+    );
+}
+
+function toggle(op: 'allow_replies' | 'compare_briefs', on: boolean) {
+    return run('Saving the choice…', async () => {
+        await pilot_call({ op, on, ...context() }, signal);
+        await load();
+        notice.value = 'Settings updated. Check evidence for current results.';
+    });
+}
+
+function sample() {
+    return run('Sampling eligible turns…', async () => {
+        const result = await pilot_call({ op: 'sample_followup', ...context() }, signal);
+        await load();
+        notice.value = `Ledger ${result.coverage.state}. Drew ${result.drawn} turns and found ${result.new_replies} new replies.`;
+    });
+}
+
+function withdraw() {
+    return run(
+        'Removing pilot data…',
+        async () => {
+            await pilot_call({ op: 'withdraw_trial', ...context() }, signal);
+            await load();
+            notice.value = state.value?.rules
+                ? 'Another pilot has started. Review its settings.'
+                : 'Pilot withdrawn. Only the start count remains.';
+        },
+        true
+    );
+}
+
+function reset_inputs() {
+    seconds.value = opens.value = chosen.value = rating.value = changed.value = '';
+    rate_selection.value = false;
+}
+
+// A retry after a lost receipt must reuse the same press.
+let pending: MapTrialRequest | undefined;
+function save(request: Extract<MapTrialRequest, { op: 'record_exposure' | 'rate_result' }>) {
+    return run('Saving locally…', async () => {
+        if (pending && 'press' in pending && JSON.stringify({ ...pending, press: request.press }) === JSON.stringify(request))
+            request.press = pending.press;
+        pending = request;
+        const result = await pilot_call(request, signal);
+        if ('sampled' in result) {
+            notice.value = result.sampled ? 'Reading counted.' : 'Visit saved outside the comparison.';
+            seconds.value = opens.value = chosen.value = '';
+        } else {
+            notice.value = 'Rating updated.';
+            rating.value = changed.value = '';
+        }
+        await load();
+        pending = undefined;
+    });
+}
+
+function record() {
+    if (!turn.value || seconds.value === '' || opens.value === '') return;
+    void save({
+        op: 'record_exposure',
+        ...context(),
+        press: new_press(),
+        ...turn.value,
+        seconds: seconds.value,
+        opens: opens.value,
+        chosen_after: chosen.value === '' ? null : chosen.value,
+    });
+}
+function rate() {
+    if (!target.value) return;
+    void save({
+        op: 'rate_result',
+        ...context(),
+        press: new_press(),
+        record: target.value,
+        rating: rating.value || null,
+        changed: changed.value === '' ? null : changed.value === 'yes',
+    });
+}
+
+onMounted(() => run('Reading pilot settings…', load));
+onUnmounted(() => controller.abort());
+</script>
+
+<template>
+    <div class="pilot">
+        <h2 ref="heading" tabindex="-1">
+            {{ state?.project.label ?? 'Local pilot' }} · {{ state ? (state.rules ? 'On' : 'Off') : 'Settings' }}
+        </h2>
+        <p role="status">{{ busy || notice }}</p>
+        <template v-if="error">
+            <p role="alert">{{ error }}</p>
+            <button :disabled="!!busy" @click="run('Reading pilot settings…', load, true)">Reload pilot</button>
+        </template>
+        <template v-if="state">
+            <p>
+                Only this project on this machine. The rack keeps case IDs, reading times, source counts and your optional ratings. Only you
+                see the comparison.
+            </p>
+            <p>Starts so far · {{ state.begun }}. Withdrawing erases the batch and all pilot data except this count.</p>
+            <fieldset :disabled="!!busy">
+                <legend>Collection</legend>
+                <button v-if="!state.rules" @click="review(true)">Start local pilot</button>
+                <template v-else>
+                    <button @click="review(false)">Check evidence</button>
+                    <button v-if="!confirm" @click="confirm = true">Withdraw pilot</button>
+                    <template v-else>
+                        <button @click="withdraw">Confirm withdrawal and erase data</button>
+                        <button @click="confirm = false">Cancel</button>
+                    </template>
+                </template>
+                <p>Starting or checking reads all project runs. Both options below start off.</p>
+                <div class="grid">
+                    <div>
+                        <button
+                            role="switch"
+                            :aria-checked="state.comparing"
+                            :disabled="!state.rules"
+                            @click="toggle('compare_briefs', !state.comparing)"
+                        >
+                            Compare worker briefs · {{ state.comparing ? 'On' : 'Off' }}
+                        </button>
+                        <p>
+                            For eligible changes, randomly assign ordinary briefs or a short map excerpt. Switching off stops new draws and
+                            keeps earlier ones.
+                        </p>
+                    </div>
+                    <div>
+                        <button
+                            role="switch"
+                            :aria-checked="state.replies_since !== null"
+                            :disabled="!state.rules"
+                            @click="toggle('allow_replies', state.replies_since === null)"
+                        >
+                            Look at later replies · {{ state.replies_since !== null ? 'On' : 'Off' }}
+                        </button>
+                        <p>
+                            On a sample press, draw about half of eligible turns since consent, flagged or not. Classify your next prompt
+                            locally from the ledger. Keep a category and turn gap, never its words. Switching off erases these samples.
+                        </p>
+                        <button v-if="state.replies_since !== null" @click="sample">Sample turns</button>
+                    </div>
+                </div>
+            </fieldset>
+            <template v-if="state.rules">
+                <p>
+                    {{ state.kept.readings }} readings · {{ state.kept.ratings }} records rated · {{ state.kept.replied }} replies to
+                    {{ state.kept.drawn }} sampled turns
+                </p>
+                <p v-if="!batch">Check evidence to refresh the inventory and see comparisons.</p>
+                <section v-if="inventory" aria-label="Decision evidence">
+                    <h3>{{ inventory.reading.length ? 'Fixed batch' : 'More evidence needed' }} · revision {{ inventory.rev }}</h3>
+                    <p>
+                        {{ inventory.found.decisions }} distinct decisions · {{ inventory.found.quiet }} quiet cases ·
+                        {{ inventory.workers.counted }} of {{ inventory.workers.recorded }} workers represented
+                    </p>
+                    <p v-for="lack in inventory.missing" :key="lack.what">
+                        {{ lack.what === 'quiet' ? 'Quiet cases' : 'Decisions' }} · {{ lack.have }} of {{ lack.need }} needed
+                    </p>
+                    <p v-if="inventory.gap">Some project history is missing.</p>
+                    <p v-if="inventory.left_out">{{ inventory.left_out }} decisions omitted from the list.</p>
+                    <p v-if="repeated">{{ repeated }} duplicate decisions counted with an earlier case.</p>
+                    <p v-for="item in omissions" :key="item.label">{{ item.count }} · {{ item.label }}</p>
+                    <p v-if="!inventory.reading.length || omissions.some((item) => item.label === lacks.investigation)">
+                        Work before the map was enabled has no turn cards. If little work has happened since, decisions may lack an earlier
+                        investigation.
+                    </p>
+                    <template v-if="batch">
+                        <p v-if="!batch.later.length">No later changes recorded.</p>
+                        <p v-for="(change, index) in batch.later" :key="index">
+                            {{ change.id }} · {{ later[change.what] }} {{ change.rev === null ? '' : '· revision ' + change.rev }}
+                        </p>
+                    </template>
+                </section>
+                <details v-if="turn || props.selected">
+                    <summary>Record a comparison reading or rate a next question</summary>
+                    <fieldset :disabled="!!busy">
+                        <legend>Manual feedback</legend>
+                        <template v-if="turn && inventory">
+                            <p>
+                                Read cases in order in the assigned view. Decide whether to pursue, defer or stop and why. Log only readings
+                                made for this comparison. Leave a skipped case blank.
+                            </p>
+                            <label
+                                >Case and view
+                                <select v-model="position" @change="reset_inputs">
+                                    <option v-for="(item, i) in inventory.reading" :key="item.case" :value="i">
+                                        {{ i + 1 }} · {{ views[item.view] }} · {{ item.case }}
+                                    </option>
+                                </select>
+                            </label>
+                            <p v-if="turn.view === 'close'">Read the ordinary close in the rack. Open the evidence only after deciding.</p>
+                            <p v-else-if="turn.view === 'return'">Use the project recap above. Open the evidence only after deciding.</p>
+                            <p v-else>Read the result card for this case before checking the decision.</p>
+                            <p class="links">
+                                <a
+                                    v-for="[id] in case_info?.outcomes"
+                                    :key="id"
+                                    target="_blank"
+                                    rel="noopener"
+                                    :href="map_hash({ project, ref: id, known_at: null })"
+                                    >Result · {{ id }}</a
+                                >
+                                <a target="_blank" rel="noopener" :href="map_hash({ project, ref: turn.case, known_at: null })"
+                                    >Check case · {{ turn.case }}</a
+                                >
+                            </p>
+                            <form @submit.prevent="record">
+                                <label
+                                    >Reading seconds (up to {{ state.rules.seconds }})
+                                    <input v-model.number="seconds" type="number" required min="0" :max="state.rules.seconds"
+                                /></label>
+                                <label
+                                    >Sources opened <input v-model.number="opens" type="number" required min="0" :max="MAP_TRIAL_OPENS_MAX"
+                                /></label>
+                                <label
+                                    >Seconds to a justified choice, if any
+                                    <input v-model.number="chosen" type="number" min="0" :max="seconds"
+                                /></label>
+                                <button>Save reading</button>
+                            </form>
+                        </template>
+                        <label v-if="props.selected && turn"
+                            ><input v-model="rate_selection" type="checkbox" /> Rate the current selection instead</label
+                        >
+                        <form @submit.prevent="rate">
+                            <p>
+                                Rate {{ rate_selection || !turn ? props.selected?.title : turn.case }}. A new rating replaces the last one.
+                                Saving both fields blank removes it.
+                            </p>
+                            <label
+                                >Next question
+                                <select v-model="rating">
+                                    <option value="">No rating</option>
+                                    <option value="useful">Useful, including a reason to stop</option>
+                                    <option value="already_answered">Already answered</option>
+                                    <option value="too_vague">Too vague</option>
+                                    <option value="missed">Missed something important</option>
+                                </select>
+                            </label>
+                            <label
+                                >Did the proposed check change your choice?
+                                <select v-model="changed">
+                                    <option value="">No answer</option>
+                                    <option value="yes">Yes</option>
+                                    <option value="no">No</option>
+                                </select>
+                            </label>
+                            <button>Save rating</button>
+                        </form>
+                    </fieldset>
+                </details>
+                <template v-if="summary">
+                    <section aria-label="Reading comparison">
+                        <h3>{{ summary.reviewed }} distinct decisions reviewed</h3>
+                        <p>
+                            {{ summary.repeats }} repeat visits · {{ summary.other }} other visits · {{ summary.over }} over the reading
+                            limit. All three are excluded.
+                        </p>
+                        <p>
+                            Only first readings in the assigned view count. Matched decisions come from complete sets of three of similar
+                            age, one per view. Difficulty may differ. Small batches are inconclusive.
+                        </p>
+                        <div class="grid">
+                            <div v-for="row in summary.views" :key="row.view + row.quiet + row.replay">
+                                <strong
+                                    >{{ views[row.view] }} · {{ row.replay ? 'Replay' : 'Fresh' }} ·
+                                    {{ row.quiet ? 'Quiet' : 'Decision' }}</strong
+                                >
+                                <p>{{ row.read }} of {{ row.assigned }} read · {{ row.assigned - row.read }} missing</p>
+                                <template v-if="row.read">
+                                    <p>{{ row.seconds }} s total · {{ row.opens }} sources opened</p>
+                                    <p>
+                                        {{ row.chosen }} justified choices<span v-if="row.chosen">
+                                            in {{ row.choice_seconds }} s total</span
+                                        >
+                                    </p>
+                                    <p v-if="row.matched">
+                                        {{ row.matched }} matched · {{ row.matched_seconds }} s · {{ row.matched_choices }} justified
+                                        choices
+                                    </p>
+                                </template>
+                            </div>
+                        </div>
+                        <h3>Next questions</h3>
+                        <p>
+                            {{ summary.ratings.useful }} useful (including useful stops) · {{ summary.ratings.already_answered }} already
+                            answered · {{ summary.ratings.too_vague }} too vague · {{ summary.ratings.missed }} missed ·
+                            {{ summary.ratings.unrated }} readings without a rating
+                        </p>
+                        <p v-if="summary.ratings.answered">
+                            {{ summary.ratings.changed }} of {{ summary.ratings.answered }} checks changed a choice.
+                        </p>
+                        <p v-else>No answers about changed choices.</p>
+                        <template v-if="state.replies_since !== null">
+                            <h3>Later replies · clues only</h3>
+                            <p>
+                                {{ summary.replies.continuation }} continuation · {{ summary.replies.doubt }} doubt ·
+                                {{ summary.replies.correction }} correction · {{ summary.replies.direction }} direction ·
+                                {{ summary.replies.unknown }} unclear · {{ summary.replies.missing }} no reply yet
+                            </p>
+                            <p>These guesses can be wrong. Silence carries no verdict.</p>
+                        </template>
+                    </section>
+                    <section aria-label="Worker comparison">
+                        <h3>Worker briefs</h3>
+                        <p>
+                            {{ summary.no_match }} without a match, including unopened projects · {{ summary.failed }} failed or slow
+                            lookups. Both are outside the comparison.
+                        </p>
+                        <div class="grid">
+                            <div v-for="(label, arm) in arms" :key="arm">
+                                <strong>{{ label }} · {{ summary[arm].assigned }} assigned</strong>
+                                <template v-if="summary.delivery_known">
+                                    <p>
+                                        {{ summary[arm].delivery }} excerpts delivered · {{ summary[arm].lookup }} steps with a map lookup{{
+                                            arm === 'brief' ? ' (crossover)' : ''
+                                        }}
+                                    </p>
+                                    <p v-if="summary[arm].sized">
+                                        {{ summary[arm].bytes }} UTF-8 bytes across {{ summary[arm].sized }} first deliveries
+                                    </p>
+                                    <p v-if="summary[arm].delivery > summary[arm].sized">
+                                        {{ summary[arm].delivery - summary[arm].sized }} excerpt sizes unknown
+                                    </p>
+                                </template>
+                                <p>{{ summary[arm].questions }} questions in {{ summary[arm].observed }} observed steps</p>
+                                <p>{{ summary[arm].missing }} missing outcomes</p>
+                                <p v-if="summary[arm].known">
+                                    {{ summary[arm].corrected }} corrections after first ready in {{ summary[arm].known }} known outcomes
+                                </p>
+                                <p>
+                                    {{ summary[arm].checked }} steps with CI results · {{ summary[arm].repeated }} failed on multiple
+                                    commits
+                                </p>
+                                <p>
+                                    {{
+                                        summary[arm].timed
+                                            ? summary[arm].seconds +
+                                              ' s total from spawn to verification across ' +
+                                              summary[arm].timed +
+                                              ' steps'
+                                            : 'No verified times'
+                                    }}
+                                </p>
+                                <p v-if="summary.findings_on">{{ summary[arm].problems }} repeated problems reported across steps</p>
+                                <p v-if="summary.reviews_on">
+                                    {{ summary[arm].priced ? '$' + (summary[arm].micro_usd / 1e6).toFixed(4) : 'Unknown cost' }} · list
+                                    price available for {{ summary[arm].priced }} of {{ summary[arm].reviews }} visible step reviews
+                                </p>
+                            </div>
+                        </div>
+                        <p v-if="!summary.findings_on">Repeat reports unavailable while shared memory is off.</p>
+                        <p v-if="!summary.reviews_on">Review costs unavailable while reviews are off.</p>
+                        <p v-if="!summary.delivery_known">
+                            Delivery, excerpt size and lookup counts unavailable. Assignment alone cannot prove delivery.
+                        </p>
+                        <p>Worker session costs are unknown. Unequal check coverage can hide problems.</p>
+                        <p v-if="!summary.difference">Inconclusive. A correction rate needs known outcomes on both sides.</p>
+                        <template v-else>
+                            <p>
+                                Correction rate difference (excerpt minus ordinary) · {{ points(summary.difference.points) }} percentage
+                                points. Approximate 95% interval from {{ points(summary.difference.low) }} to
+                                {{ points(summary.difference.high) }} points, treating steps as independent.
+                            </p>
+                            <p v-if="summary.difference.least !== null && summary.difference.most !== null">
+                                Leaving out one run at a time gives {{ points(summary.difference.least) }} to
+                                {{ points(summary.difference.most) }} points across {{ summary.difference.usable }} of
+                                {{ summary.difference.runs }} omissions.
+                            </p>
+                            <p v-else>Too few runs to check sensitivity.</p>
+                            <p v-if="summary.difference.low <= 0 && summary.difference.high >= 0">
+                                Inconclusive. The interval includes zero. That does not establish no effect.
+                            </p>
+                            <p v-else>Exploratory difference only. Missing outcomes and shared runs can change this result.</p>
+                        </template>
+                    </section>
+                </template>
+            </template>
+        </template>
+    </div>
+</template>
+
+<style scoped>
+.pilot {
+    margin: 8px 14px;
+    padding: 16px;
+    border: 1px solid var(--line);
+    background: var(--rack-base);
+}
+.pilot p {
+    max-width: 80ch;
+}
+.grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+    gap: 10px;
+}
+.grid > div {
+    padding: 12px;
+    background: var(--rack-surface);
+    border-left: 2px solid var(--line);
+}
+fieldset {
+    margin: 12px 0;
+    padding: 10px;
+    border: 1px solid var(--line);
+    min-width: 0;
+}
+h3,
+legend {
+    color: var(--fui-accent);
+    font-weight: 700;
+    margin: 12px 0 4px;
+}
+button,
+summary,
+select,
+input {
+    min-height: 44px;
+    margin: 4px 6px 4px 0;
+    max-width: 100%;
+}
+summary {
+    cursor: pointer;
+    padding: 10px 0;
+}
+button[aria-checked='true'] {
+    background: var(--lit);
+    border-color: var(--fui-accent);
+}
+button:disabled,
+fieldset:disabled button {
+    cursor: default;
+    opacity: 0.7;
+}
+label {
+    display: block;
+}
+.links a {
+    display: block;
+    color: var(--fui-accent);
+    padding: 8px 0;
+}
+input {
+    color: inherit;
+    background: var(--rack-surface);
+    border: 1px solid var(--line);
+    vertical-align: middle;
+}
+</style>

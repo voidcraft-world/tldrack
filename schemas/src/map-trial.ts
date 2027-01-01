@@ -6,8 +6,7 @@
  * - **Nothing is collected before `begin_trial`, and nothing after `withdraw_trial`**, which removes all that was. A page asks the operator
  *   first, and never begins one by itself.
  * - **Later replies have a consent of their own**, `allow_replies`, which starts off. With it, `sample_followup` looks at what the operator
- *   typed next after some turns that ended since. That is a cue for what to look at again. It is no verdict on the turn, and no reply of
- *   these ops says what a reply looked like.
+ *   typed next after some turns that ended since. That is a cue for what to look at again. It is no verdict on the turn, and only pilot_summary gives aggregate counts of these guesses.
  * - **`begin_trial` and `trial_batch` read every run of the project**, so a page sends them on a press. `trial` reads none.
  * - **`begun` is that of the `trial` reply that the page was drawn from.** What belongs to a trial that is over is refused as `off`.
  * - **`press` is new for each press and the same when one is sent again.**
@@ -49,9 +48,13 @@ const ok_schema = z.literal(true);
  * `trial`: what is on and how much was kept. `begin_trial`: the operator starts one, or goes on with the one that is on. `trial_batch`: the
  * inventory anew, until there is a batch. `withdraw_trial`: end it and remove all that it kept.
  */
-export const map_trial_request_schema = z.strictObject({ op: z.enum(['trial', 'begin_trial', 'trial_batch', 'withdraw_trial']), project: map_project_id_schema });
+export const map_trial_request_schema = z.strictObject({ op: z.literal('trial'), project: map_project_id_schema });
+// Older callers omit begun. The panel sends the start count with every write.
+export const map_trial_settings_request_schema = z.strictObject({ op: z.enum(['begin_trial', 'trial_batch', 'withdraw_trial']), project: map_project_id_schema, begun: count_schema.optional() })
+  .refine(({op, begun}) => op === 'begin_trial' || begun !== 0, {path: ['begun']});
+export const map_trial_compare_request_schema = z.strictObject({ op: z.literal('compare_briefs'), project: map_project_id_schema, begun: least_one_schema, on: z.boolean() });
 /** `on: false` removes all that came of looking at replies. */
-export const map_trial_allow_request_schema = z.strictObject({ op: z.literal('allow_replies'), project: map_project_id_schema, on: z.boolean() });
+export const map_trial_allow_request_schema = z.strictObject({ op: z.literal('allow_replies'), project: map_project_id_schema, begun: least_one_schema.optional(), on: z.boolean() });
 /**
  * The operator has read `case` in `view`. `seconds`: from opening it to the answer. `opens`: how many of its sources were opened.
  * `chosen_after`: the seconds until the first choice whose reason cites something on record, and null when there was none.
@@ -80,10 +83,12 @@ export const map_trial_rating_request_schema = z.strictObject({
   changed: z.boolean().nullable(),
 });
 /** Draw from the turns that ended since the consent, and look for what was typed after each. The bridge draws, and a page names none. */
-export const map_trial_sample_request_schema = z.strictObject({ op: z.literal('sample_followup'), project: map_project_id_schema, begun: least_one_schema });
+export const map_trial_sample_request_schema = z.strictObject({ op: z.enum(['sample_followup', 'pilot_summary']), project: map_project_id_schema, begun: least_one_schema });
 
 /** Who may ask each: see `MAP_OPS`. */
 export const MAP_TRIAL_OPS = {
+  pilot_summary: 'operator',
+  compare_briefs: 'operator',
   trial: 'operator',
   begin_trial: 'operator',
   trial_batch: 'operator',
@@ -96,6 +101,8 @@ export const MAP_TRIAL_OPS = {
 export type MapTrialOp = keyof typeof MAP_TRIAL_OPS;
 export const map_trial_any_request_schema = z.discriminatedUnion('op', [
   map_trial_request_schema,
+  map_trial_settings_request_schema,
+  map_trial_compare_request_schema,
   map_trial_allow_request_schema,
   map_trial_exposure_request_schema,
   map_trial_rating_request_schema,
@@ -161,13 +168,14 @@ export const map_trial_reply_schema = z
     rules: map_trial_rules_schema.nullable(),
     batch: map_trial_inventory_schema.nullable(),
     replies_since: count_schema.nullable(),
+    comparing: z.boolean(),
     kept: map_trial_kept_schema,
   })
-  .superRefine(({ begun, began_rev, rules, batch, replies_since, kept }, ctx) => {
+  .superRefine(({ begun, began_rev, rules, batch, replies_since, comparing, kept }, ctx) => {
     const issue = (path: string[], message: string) => ctx.addIssue({ code: 'custom', path, message });
     if ((rules === null) !== (began_rev === null)) return issue(['began_rev'], 'there while a trial is on');
     if (rules !== null && begun === 0) return issue(['begun'], 'counts the trial that is on');
-    if (rules === null && (batch !== null || replies_since !== null || Object.values(kept).some(Boolean))) return issue(['rules'], 'there when anything is kept');
+    if (rules === null && (comparing || batch !== null || replies_since !== null || Object.values(kept).some(Boolean))) return issue(['rules'], 'there when anything is kept');
     if (kept.sampled > kept.readings) return issue(['kept', 'sampled'], 'some of the readings');
     if (kept.replied > kept.drawn) return issue(['kept', 'replied'], 'some of those that were drawn');
   });
@@ -209,7 +217,95 @@ export type MapTrialRatingReply = z.infer<typeof map_trial_rating_reply_schema>;
 export const map_trial_sample_reply_schema = z.strictObject({ ok: ok_schema, coverage: map_coverage_schema, drawn: count_schema, new_replies: count_schema });
 export type MapTrialSampleReply = z.infer<typeof map_trial_sample_reply_schema>;
 
+/** Counts and sums only. Seconds to choice use chosen as denominator. Difference and leave-one-run-out limits are in basis points. */
+const points_schema = z.int().min(-10000).max(10000);
+export const map_compare_reply_schema = z.strictObject({
+  ok: ok_schema,
+});
+export const map_view_totals_schema = z.strictObject({
+  view: view_schema,
+  replay: z.boolean(),
+  quiet: z.boolean(),
+  assigned: count_schema,
+  read: count_schema,
+  seconds: count_schema,
+  opens: count_schema,
+  chosen: count_schema,
+  choice_seconds: count_schema,
+  matched: count_schema,
+  matched_seconds: count_schema,
+  matched_choices: count_schema,
+});
+export const map_rating_totals_schema = z.strictObject({
+  useful: count_schema,
+  already_answered: count_schema,
+  too_vague: count_schema,
+  missed: count_schema,
+  unrated: count_schema,
+  changed: count_schema,
+  answered: count_schema,
+});
+export const map_reply_totals_schema = z.strictObject({
+  continuation: count_schema,
+  doubt: count_schema,
+  correction: count_schema,
+  direction: count_schema,
+  unknown: count_schema,
+  missing: count_schema,
+});
+export const map_arm_totals_schema = z.strictObject({
+  assigned: count_schema,
+  observed: count_schema,
+  questions: count_schema,
+  known: count_schema,
+  corrected: count_schema,
+  checked: count_schema,
+  repeated: count_schema,
+  timed: count_schema,
+  seconds: count_schema,
+  reviews: count_schema,
+  priced: count_schema,
+  micro_usd: count_schema,
+  problems: count_schema,
+  delivery: count_schema,
+  lookup: count_schema,
+  sized: count_schema,
+  bytes: count_schema,
+  missing: count_schema,
+});
+export const map_difference_schema = z.strictObject({
+  points: points_schema,
+  low: points_schema,
+  high: points_schema,
+  runs: count_schema,
+  usable: count_schema,
+  least: points_schema.nullable(),
+  most: points_schema.nullable(),
+});
+export const map_summary_reply_schema = z.strictObject({
+  project: map_project_schema,
+  begun: least_one_schema,
+  reviewed: count_schema,
+  repeats: count_schema,
+  other: count_schema,
+  over: count_schema,
+  views: z.array(map_view_totals_schema).max(MAP_TRIAL_VIEWS.length * 4),
+  ratings: map_rating_totals_schema,
+  replies: map_reply_totals_schema,
+  delivery_known: z.boolean(),
+  findings_on: z.boolean(),
+  reviews_on: z.boolean(),
+  no_match: count_schema,
+  failed: count_schema,
+  brief: map_arm_totals_schema,
+  excerpt: map_arm_totals_schema,
+  difference: map_difference_schema.nullable(),
+});
+export type MapPilotSummary = z.infer<typeof map_summary_reply_schema>;
+
 export const map_trial_reply_schemas = {
+  compare_briefs: map_compare_reply_schema,
+  pilot_summary: map_summary_reply_schema,
   trial: map_trial_reply_schema,
   begin_trial: map_trial_batch_reply_schema,
   trial_batch: map_trial_batch_reply_schema,
