@@ -15,7 +15,7 @@ from test_map_run_sources import MERGED, PR
 from test_map_store import git, make_repository
 
 from tldrack.project_map import merge_scope, wire
-from tldrack.project_map.merge_scope import changed_paths, fold_paths
+from tldrack.project_map.merge_scope import Landing, changed_paths, fold_paths, landing_commits
 from tldrack.short_commands import read_bounded
 
 
@@ -81,6 +81,64 @@ class Repo:
         else:
             git("merge", "-q", "--no-ff", "-m", "merged", branch, cwd=self.path)
         return self.head()
+
+
+def landings(repo, *pulls):
+    """What is found of pull requests that were merged into main, once main was fetched."""
+    git("update-ref", "refs/remotes/origin/main", "main", cwd=repo.path)
+    return landing_commits(repo.path, [Landing(*pull) for pull in pulls])
+
+
+def when(repo, commit):
+    return int(said(repo, "show", "-s", "--format=%ct", commit))
+
+
+def said(repo, *asked):
+    return subprocess.run(["git", *asked], cwd=repo.path, check=True, capture_output=True, text=True, timeout=30).stdout.strip()
+
+
+def test_a_pull_request_is_what_landed_and_not_its_last_commit(boats):
+    """Its last commit caught up with main, so against its own first parent it lists what others did."""
+
+    git("checkout", "-q", "-b", "work", cwd=boats.path)
+    boats.write("hull/mine.txt")
+    git("add", "-A", cwd=boats.path)
+    git("commit", "-q", "-m", "the work", cwd=boats.path)
+    git("checkout", "-q", "main", cwd=boats.path)
+    boats.write("others/theirs.txt")
+    git("add", "-A", cwd=boats.path)
+    git("commit", "-q", "-m", "others", cwd=boats.path)
+    git("checkout", "-q", "work", cwd=boats.path)
+    git("merge", "-q", "--no-ff", "-m", "catch up", "main", cwd=boats.path)
+    head = boats.head()
+    git("checkout", "-q", "main", cwd=boats.path)
+    git("merge", "-q", "--no-ff", "-m", "merged", "work", cwd=boats.path)
+    commit = boats.head()
+    assert changed_paths(boats.path, [head])[head] == ["others/theirs.txt"]
+    found = landings(boats, (7, head, "main", when(boats, commit)))
+    assert found == {7: commit} and changed_paths(boats.path, found.values())[commit] == ["hull/mine.txt"]
+
+
+def test_a_squash_is_known_by_its_number_at_the_time_of_the_merge_and_only_when_it_is_the_one(boats):
+    boats.merge("hull/a.txt", squash=True)
+    git("commit", "-q", "--amend", "-m", "Fold a hull (#7)", cwd=boats.path)
+    first, at = boats.head(), when(boats, "HEAD")
+    gone = "a" * 40
+    assert landings(boats, (7, gone, "main", at)) == {7: first}
+    assert landings(boats, (7, gone, "main", at + 3600)) == {}, "something else at another time says that number"
+    assert landings(boats, (8, gone, "main", at)) == {}
+    git("commit", "-q", "--allow-empty", "-m", "Again (#7)", cwd=boats.path)
+    assert landings(boats, (7, gone, "main", when(boats, "HEAD"))) == {}
+
+
+def test_a_merge_that_was_not_fetched_or_a_branch_with_another_name_is_not_known(boats, tmp_path):
+    commit = boats.merge("hull/a.txt")
+    pull = Landing(7, said(boats, "rev-parse", f"{commit}^2"), "main", when(boats, commit))
+    assert landing_commits(boats.path, [pull]) == {}
+    assert landings(boats, pull) == {7: commit}
+    for base in ("other", "*", "ma?n", "", "main\x00"):
+        assert landing_commits(boats.path, [pull._replace(base=base)]) == {}
+    assert landing_commits(str(tmp_path / "nothing"), [pull]) == {}
 
 
 def merged_step(world, step_id, commit, **more):

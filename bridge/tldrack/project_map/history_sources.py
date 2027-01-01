@@ -2,8 +2,9 @@
 
 A row keeps its own locator, even when several rows cite the same delivery. A verified run result or confirmed landing has
 `proof`. A PR index says what was last seen, and a link on a finding says which change was named. Neither a
-claim, a saved recommendation nor a plan's list of files proves a delivery. `paths` are from the local commit,
-`planned` from a mirror. No paths means unknown, never grounds for dropping the row.
+claim, a saved recommendation nor a plan's list of files proves a delivery. `paths` are from the local commit, for
+a merged pull request the one that landed it (merge_scope.py), and `planned` from a mirror. No paths means unknown,
+never grounds for dropping the row.
 
 Times are seconds. `effective_at` is the time of the named event, if known. `observed_at` for a fresh read is
 provisional as in run_sources.py. An owner whose records live outside the map is asked afresh, never cached in
@@ -166,6 +167,7 @@ class _Reader:
         self.plans: set[str] = set()
         self.sources: dict[str, wire.SourceRef] = {}
         self.repos: dict[str, str] = {}
+        self.merged: dict[str, merge_scope.Landing | None] = {}
 
     def on(self, kind: str) -> bool:
         self.call.check_on()
@@ -419,16 +421,21 @@ class _Reader:
                 url = _pull(row.get("url"))
                 if url and url.rsplit("/", 1)[1] != str(number):
                     url = None
-                self.add(
+                head, base = _commit(row.get("head_oid")), row.get("base_ref")
+                ref = self.add(
                     "pr",
                     {"number": number},
                     f"Pull request {number}",
                     state,
                     at,
                     link=url,
-                    revision=_commit(row.get("head_oid")),
+                    revision=head,
                     coverage=COVERED if url else UNREADABLE,
                 )
+                if state == "merged":
+                    self.merged[ref] = None
+                    if head is not None and isinstance(base, str) and at is not None:
+                        self.merged[ref] = merge_scope.Landing(number, head, base, at)
 
     def fixes(self) -> None:
         """A job has its own repository. A hand-attached fix has only the finding that named it.
@@ -599,7 +606,7 @@ class _Reader:
         records = tuple(
             replace(
                 row,
-                paths=paths.get((row.repo, row.revision), ()) if row.kind in PATH_KINDS else (),
+                paths=paths.get(row.id, ()),
                 about=links.get(row.id, row.about),
             )
             for row in sorted(visible, key=lambda item: item.id)
@@ -622,18 +629,21 @@ class _Reader:
             raise MapRefused("off", "the available sources changed during the read")
         return History(self.project, self.now, records, areas)
 
-    def paths(self, rows: list[HistoryRecord]) -> dict[tuple[str, str], tuple[str, ...]]:
-        commits = {
-            row.revision
-            for row in rows
-            if row.repo == self.repository.key and row.revision and _commit(row.revision) and row.kind in PATH_KINDS
-        }
-        if not commits:
-            return {}
+    def paths(self, rows: list[HistoryRecord]) -> dict[str, tuple[str, ...]]:
+        """What the commit of each row changed, by the id of the row."""
+        root = self.repository.root
+        here = [row for row in rows if row.repo == self.repository.key and row.kind in PATH_KINDS]
+        merged = [landing for row in here if (landing := self.merged.get(row.id)) is not None]
         self.call.check_on()
-        changed = merge_scope.changed_paths(self.repository.root, commits)
-        return {
-            (self.repository.key, commit): tuple(sorted({path for path in paths if merge_scope._can_be_said(path)}))
-            for commit, paths in changed.items()
-            if commit in commits
+        landed = merge_scope.landing_commits(root, merged)
+        commits = {
+            row.id: landed.get(int(row.locator["number"])) if row.id in self.merged else _commit(row.revision) for row in here
         }
+        asked = {commit for commit in commits.values() if commit is not None}
+        if not asked:
+            return {}
+        changed = {
+            commit: tuple(sorted({path for path in paths if merge_scope._can_be_said(path)}))
+            for commit, paths in merge_scope.changed_paths(root, asked).items()
+        }
+        return {ref: changed[commit] for ref, commit in commits.items() if commit in changed}
