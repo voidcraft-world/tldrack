@@ -548,7 +548,7 @@ test('a draft and a step the lead gave up are not the operator’s question or d
     expect(event('Fold by machine?')).toBe('idea · Draft');
     expect(page.get('.trace .coverage').text()).not.toContain('step');
     const aside = page.get('[aria-label="Set aside by the lead"]');
-    for (const words of [step.title, 'Reason · ' + hostile, 'no recorded link', 'operator did not decide']) expect(aside.text()).toContain(words);
+    for (const words of [step.title, 'Reason · ' + hostile, 'no recorded link', "not recorded as the operator's decision"]) expect(aside.text()).toContain(words);
     expect(aside.find('img, a').exists()).toBe(false);
     await page.get('.jump').trigger('click');
     expect(document.activeElement).toBe(aside.element);

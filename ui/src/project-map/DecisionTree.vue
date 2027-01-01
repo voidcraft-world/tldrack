@@ -293,7 +293,7 @@ function show_record(id: string) {
         </div>
         <section v-if="model.aside.length" ref="set_aside" class="aside" tabindex="-1" aria-label="Set aside by the lead">
             <h3>Set aside by the lead</h3>
-            <p>Steps the lead abandoned in this run. They have no result, and the operator did not decide this.</p>
+            <p>Steps the lead abandoned in this run. They have no result, and this is not recorded as the operator's decision.</p>
             <ul>
                 <li v-for="item in model.aside" :key="item.source.id">
                     <span class="stamp">{{ item.at === null ? 'Undated' : new Date(item.at * 1000).toLocaleString() }}</span>
