@@ -81,7 +81,10 @@ THE BLOCK
     summary         two or three sentences: the pain, what is true today, what changes
     run             { "base": "main", "parallel": 2 }, what a LEAD run starts with: the branch on origin
                     its steps branch from and its pull requests open against, and the most workers at
-                    once, 1 to 8. Left out: main, the operator's limit. Words in rules set neither
+                    once, 1 to 8. Left out: main, the operator's limit. Words in rules set neither.
+                    If the repository deletes head branches on merge, keep the plan branch on
+                    origin until the run ends. Merging it into the default branch early can
+                    delete the base the next worker needs.
     models          the only models a step may name, in legend order:
                     [{ "id": "opus", "label": "Opus", "use": "follows a written contract" }]
     rules           Markdown, printed in every step's brief: branch, tests, what stops a step

@@ -25,6 +25,7 @@ from typing import TypeVar
 import click
 
 from tldrack import checklists, plan_doc, plan_file, plan_page
+from tldrack.lead.base import DEFAULT_BASE
 from tldrack.mission_cli import call as bridge_call
 from tldrack.mission_cli import own_session
 from tldrack.plan_doc import PlanError
@@ -157,6 +158,13 @@ def check(plan_arg: str | None) -> None:
     problems = plan_doc.validate(loaded)
     if problems:
         raise click.ClickException(f"{path}: {len(problems)} problem(s)\n" + "\n".join(f"  {problem}" for problem in problems))
+    base = plan_doc.run_settings(loaded).get("base")
+    if base and base != DEFAULT_BASE:
+        click.echo(
+            f"Keep origin/{base} available until the run ends. If this repository deletes head branches on merge, "
+            f"merging {base} into another branch can leave later workers without a base.",
+            err=True,
+        )
     click.echo(
         f"ok: {len(loaded['steps'])} steps in {len(loaded['phases'])} phases, {max(plan_doc.waves(loaded).values())} waves"
     )

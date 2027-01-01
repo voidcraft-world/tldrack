@@ -103,6 +103,21 @@ def test_check_says_ok_or_lists_every_problem(plan_path, rack):
     assert 'steps[2].after: unknown step "9.9"' in result.output and 'steps[3].model: unknown model "haiku"' in result.output
 
 
+@pytest.mark.parametrize("base", ["main", "feat/collect"])
+def test_check_warns_about_losing_a_custom_base_without_contacting_the_host(plan_path, rack, base):
+    plan = on_disk(plan_path)
+    plan["run"] = {"base": base}
+    plan_path.write_text(plan_page.new_page(plan), encoding="utf-8")
+    result = run("check", "--plan", plan_path)
+    assert result.exit_code == 0 and result.stdout == "ok: 4 steps in 2 phases, 3 waves\n"
+    if base == "main":
+        assert result.stderr == ""
+    else:
+        assert f"origin/{base}" in result.stderr
+        assert "deletes head branches on merge" in result.stderr and "deletes head branches on merge" in GUIDE
+    assert rack.calls == [] and on_disk(plan_path) == plan
+
+
 def test_draw_adopts_a_page_that_has_only_the_block_and_tells_the_rack(tmp_path, rack):
     path = tmp_path / "bare.html"
     block = json.dumps(VECTORS["base"])
