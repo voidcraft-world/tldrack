@@ -28,11 +28,21 @@ import { ordered_profiles, profile_codes } from './profile-codes.ts';
 import { host_label } from './local-host.ts';
 import { standing_reason, type ProfileInfo } from './terminal-status-logic.ts';
 
-/** One line of the monitor: monospace text in one colour. */
+/** A weekly reading and the smaller five-hour reading or reason the account is out. */
+interface WeeklyReading {
+    label: string;
+    value: string;
+    color: string;
+    detail: string;
+    detail_color: string;
+}
+
+/** A row of the monitor. The weekly heading carries the profiles shown below it. */
 export interface BoardLine {
     text: string;
     color: string;
     metric?: { value: number; label: string };
+    weekly?: WeeklyReading[];
 }
 
 /** An account, as the monitor reads it. */
@@ -297,19 +307,17 @@ export function board_lines(layout: OfficeLayout, board: OfficeBoardData | undef
     ];
     const aged = (color: string): string => (stale ? BOARD_COLORS.dim : color);
     if (board?.accounts.length) {
-        const wide = Math.max(...board.accounts.map((account) => account.label.length));
-        lines.push({ text: `ACCOUNTS${stale ? ' · STALE' : ''}`, color: BOARD_COLORS.head });
-        for (const account of board.accounts) {
-            const name = account.label.padEnd(wide);
-            lines.push(
-                account.out
-                    ? { text: `${name}  OUT · ${account.out.toUpperCase()}`, color: aged(BOARD_COLORS.bad) }
-                    : {
-                          text: `${name}  ${cell('5H', account.five_hour)}  ${cell('WK', account.week)}`.trimEnd(),
-                          color: aged(level_color(account.five_hour, account.week)),
-                      }
-            );
-        }
+        lines.push({
+            text: `WEEKLY USAGE${stale ? ' · STALE' : ''}`,
+            color: BOARD_COLORS.head,
+            weekly: board.accounts.map(({ label, week, five_hour, out }) => ({
+                label,
+                value: out ? 'OUT' : week === null ? '—' : `${week}%`,
+                color: aged(out ? BOARD_COLORS.bad : week === null ? BOARD_COLORS.dim : level_color(week)),
+                detail: out ? out.toUpperCase() : five_hour === null ? '' : `5H ${five_hour}%`,
+                detail_color: aged(out ? BOARD_COLORS.bad : level_color(five_hour)),
+            })),
+        });
     }
     if (board?.machines.length) {
         const wide = Math.max(...board.machines.map((machine) => machine.label.length));

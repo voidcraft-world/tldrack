@@ -78,10 +78,17 @@ export function office_texture<T extends HTMLCanvasElement | HTMLImageElement>(c
 export function board_texture(lines: readonly BoardLine[]) {
     const [title, ...rows] = lines;
     const counters = rows.filter((line) => line.metric);
-    const details = rows.filter((line) => !line.metric);
+    const heading = rows.find((line) => line.weekly);
+    const profiles = heading?.weekly ?? [];
+    const details = rows.filter((line) => !line.metric && !line.weekly);
+    const columns = Math.min(4, Math.max(1, profiles.length));
+    const profile_rows = Math.ceil(profiles.length / columns);
     const canvas = document.createElement('canvas');
     const width = 1120;
-    const height = 460 + 50 * details.length;
+    const profile_height = 298;
+    const profile_top = 362;
+    const detail_top = profile_rows ? profile_top + profile_rows * profile_height : 460;
+    const height = detail_top + 50 * details.length;
     const density = Math.min(2, 4096 / height);
     canvas.width = Math.round(width * density);
     canvas.height = Math.round(height * density);
@@ -99,22 +106,38 @@ export function board_texture(lines: readonly BoardLine[]) {
         ctx.fillText(value, x, y, limit);
     };
     rect('#081629', 0, 0, width, height);
-    rect('#18344b', 0, 0, width, 105);
-    for (let i = 0; i < 3; i++) rect(title.color, 36 + 19 * i, 57 - i * 12, 12, 20 + i * 12);
-    text(title.text, '#effaff', 52, 116, 56, width - 152);
+    const header = heading ? 68 : 105;
+    rect('#18344b', 0, 0, width, header);
+    for (let i = 0; i < 3; i++) rect(title.color, 36 + 19 * i, header / 2 - i * 12, 12, 20 + i * 12);
+    text(title.text, '#effaff', heading ? 44 : 52, 116, header / 2 + 3, width - 152);
     const column = (width - 48) / 3;
+    const top = heading ? 80 : 133;
+    const counter_height = heading ? 214 : 294;
+    ctx.textAlign = 'center';
     counters.forEach(({ metric, color }, i) => {
         if (!metric) return;
         const x = 24 + i * column;
-        rect('#122b40', x + 8, 133, column - 16, 294);
-        rect(color, x + 8, 133, column - 16, 9);
-        ctx.textAlign = 'center';
-        text(String(metric.value), metric.value ? '#f3faff' : '#8199ad', 170, x + column / 2, 253, column - 44);
-        text(metric.label, color, 48, x + column / 2, 376, column - 42);
+        rect('#122b40', x + 8, top, column - 16, counter_height);
+        rect(color, x + 8, top, column - 16, 9);
+        text(String(metric.value), metric.value ? '#f3faff' : '#8199ad', 170, x + column / 2, top + (heading ? 98 : 120), column - 44);
+        text(metric.label, color, 48, x + column / 2, top + counter_height - (heading ? 27 : 51), column - 42);
     });
+    if (heading) {
+        text(heading.text, heading.color, 46, width / 2, 330, width - 64);
+        const cell = (width - 48) / columns;
+        profiles.forEach(({ label, value, color, detail, detail_color }, i) => {
+            const x = 24 + (i % columns) * cell;
+            const y = profile_top + Math.floor(i / columns) * profile_height;
+            const centre = x + cell / 2;
+            rect('#103239', x + 8, y, cell - 16, profile_height - 16);
+            text(label, '#a2efd9', 72, centre, y + 41, cell - 40);
+            text(value, color === BOARD_COLORS.text ? '#f3faff' : color, 196, centre, y + 165, cell - 36);
+            if (detail) text(detail, detail_color, 38, centre, y + 260, cell - 40);
+        });
+    }
     ctx.textAlign = 'left';
     details.forEach(({ text: value, color }, i) => {
-        const y = 452 + 50 * i;
+        const y = detail_top - 8 + 50 * i;
         if (color === BOARD_COLORS.head) rect('#18344b', 32, y, width - 64, 46);
         text(value, color, 35, 46, y + 25, width - 92);
     });

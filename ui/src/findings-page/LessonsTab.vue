@@ -5,6 +5,9 @@
  * keys and which one comes next: owned by `lesson-cards.ts` — see the notes there. When the bridge is asked, and what an outcome is
  * worth: owned by `agent-rack/lessons-client.ts`.
  *
+ * WHAT WAITS IS TWO LISTS, To fix and To read (`lesson-cards.ts`). With nothing left in one, the next card comes from the other. A list
+ * that the operator chose stays, also when it is empty, until their next decision or SKIP.
+ *
  * A CARD CHANGES ONLY BY A PRESS. A reread may move the rows and what the open card says, and never which card is open. The first
  * one is opened once the lessons, the runs and the fix jobs were read, because before that the order is not known.
  *
@@ -55,7 +58,7 @@ import {
     path_steps,
     press_for_key,
     presses_of,
-    queue_of,
+    queues_of,
     run_card,
     search_cards,
     stage_counts,
@@ -66,7 +69,7 @@ import {
     type CardAct,
 } from './lesson-cards.ts';
 import { lesson_subject, make_applied, mark_ticked } from './lesson-fixes.ts';
-import { use_lesson_form } from './lesson-form.ts';
+import { use_lesson_form, type WrittenAct } from './lesson-form.ts';
 import LessonCard from './LessonCard.vue';
 import { at_least, counted, one_line } from './problems-view.ts';
 import type { FixedRow } from './resolve-fixed.ts';
@@ -134,15 +137,17 @@ watch(
 
 const cards = computed(() => lesson_cards(lessons.value, subject_of, fixes.value?.rows ?? null, landed.value, now_s()));
 const run_cards = computed(() => (list.value?.waiting ?? []).map(run_card));
-const queue = computed(() => queue_of(cards.value, run_cards.value));
+const queues = computed(() => queues_of(cards.value, run_cards.value));
 
 const working = computed(() => at_work(cards.value, run_cards.value));
 const no_lesson = computed(() => whole.value && !lessons.value.length);
 
 const query = ref('');
 const stage = ref<CardStage | ''>('');
-type ListTab = 'waiting' | 'working' | 'history' | 'all';
-const tab = ref<ListTab>('waiting');
+type ListTab = 'to_fix' | 'to_read' | 'working' | 'history' | 'all';
+const tab = ref<ListTab>('to_fix');
+/** The other list of what waits may be opened when this one has nothing: false once the operator chose a list. */
+const roams = ref(true);
 const history = computed(() =>
     cards.value
         .filter(({ lesson }) => lesson.state === 'retired' || lesson.state === 'dropped')
@@ -151,7 +156,8 @@ const history = computed(() =>
 const views = computed(() =>
     (
         [
-            { id: 'waiting', label: 'Waiting', rows: queue.value },
+            { id: 'to_fix', label: 'To fix', rows: queues.value.to_fix },
+            { id: 'to_read', label: 'To read', rows: queues.value.to_read },
             { id: 'working', label: 'In progress', rows: working.value },
             { id: 'history', label: 'History', rows: history.value },
             { id: 'all', label: 'All', rows: [...cards.value, ...run_cards.value] },
@@ -199,11 +205,17 @@ const focus_card = (): Promise<void> => focus_on('#lesson-card-title, .lessons__
 interface Place {
     keys: readonly string[];
     key: string | null;
+    /** The list they are in. */
+    tab: ListTab;
     /** The open card is not one of those that wait. */
     away: boolean;
 }
-let left: Omit<Place, 'away'> = { keys: [], key: null };
-const place_now = (): Place => (is_waiting.value ? { keys: queue_keys.value, key: current.value, away: false } : { ...left, away: true });
+let left: Omit<Place, 'away'> = { keys: [], key: null, tab: 'to_fix' };
+function leave(): void {
+    if (is_waiting.value) left = { keys: queue_keys.value, key: current.value, tab: tab.value };
+}
+const place_now = (): Place =>
+    is_waiting.value ? { keys: queue_keys.value, key: current.value, tab: tab.value, away: false } : { ...left, away: true };
 
 function show(key: string | null): void {
     armed.disarm();
@@ -213,7 +225,8 @@ function show(key: string | null): void {
     else act({ do: 'unread' });
 }
 function filter_list(id: ListTab, reset_stage = true): void {
-    if (is_waiting.value) left = { keys: queue_keys.value, key: current.value };
+    leave();
+    roams.value = false;
     tab.value = id;
     if (reset_stage) stage.value = '';
     if (!listed.value.some((one) => one.key === current.value)) show(listed.value[0]?.key ?? null);
@@ -224,7 +237,7 @@ function search(event: Event): void {
 }
 /** Open a row, including a link from another view or the receipt of a decision. */
 function open(key: string): void {
-    if (is_waiting.value) left = { keys: queue_keys.value, key: current.value };
+    leave();
     if (!listed.value.some((one) => one.key === key)) {
         query.value = '';
         stage.value = '';
@@ -232,15 +245,18 @@ function open(key: string): void {
             ? 'history'
             : working.value.some((one) => one.key === key)
               ? 'working'
-              : 'waiting';
+              : LESSON_ID_RE.test(key)
+                ? 'to_fix'
+                : 'to_read';
     }
     show(key);
     void focus_card();
 }
 /** The card after the one at `from`. `gone`: what does not wait any more, though no reread has said so yet. */
 function go_on(from: Place, gone: readonly string[] = []): void {
+    roams.value = true;
     if (from.away) {
-        tab.value = 'waiting';
+        tab.value = from.tab;
         query.value = '';
         stage.value = '';
     }
@@ -291,7 +307,7 @@ const form = use_lesson_form(
     { busy, outcome, preview: act }
 );
 const { writing, can_decide, applies } = form;
-function begin(what: 'keep' | 'drop' | 'retire'): void {
+function begin(what: WrittenAct): void {
     form.begin(what);
     act({ do: 'clear' });
     void focus_on('.lesson-card__input');
@@ -306,7 +322,7 @@ function accept(): void {
     act({ do: 'clear' });
     void focus_on(writing.value ? '.lesson-card__input' : '#lesson-card-title');
 }
-function decide(what: 'keep' | 'drop' | 'renew' | 'retire'): void {
+function decide(what: WrittenAct | 'renew'): void {
     const action = form.make(what);
     if (action) void send_card({ do: 'send', action });
     else if (writing.value?.error) void focus_on('.lesson-card__input');
@@ -434,7 +450,7 @@ function carry_out(what: CardAct): void {
     else if ((what === 'stop' || what === 'aside') && job) void stop_job(now.key, job);
     else if (what === 'session' && session_row.value) emit('select', session_row.value.session, session_row.value.label);
     else if (what === 'edit') begin('keep');
-    else if (what === 'drop' || what === 'retire') begin(what);
+    else if (what === 'drop' || what === 'retire' || what === 'applied') begin(what);
     else if (what === 'keep' || what === 'renew') decide(what);
 }
 function press(what: CardAct): void {
@@ -460,9 +476,15 @@ onBeforeUnmount(() => document.removeEventListener('keydown', on_key));
 // ── opening it: last, because it may show a card at once ─────────────────────
 
 watch(
-    [can_pick, listed, current],
-    ([may, rows, open_key]) => {
-        if (may && open_key === null && rows[0]) show(rows[0].key);
+    [can_pick, listed, current, queues, roams],
+    ([may, rows, open_key, { to_fix: lessons_wait, to_read: runs_wait }, may_roam]) => {
+        if (!may || open_key !== null) return;
+        if (rows[0]) show(rows[0].key);
+        // What a search or a state hides is not brought up.
+        else if (may_roam && !query.value.trim() && !stage.value) {
+            if (tab.value === 'to_fix' && runs_wait.length) tab.value = 'to_read';
+            else if (tab.value === 'to_read' && lessons_wait.length) tab.value = 'to_fix';
+        }
     },
     { immediate: true }
 );
@@ -648,7 +670,11 @@ watch(
                         {{
                             no_lesson && !working.length
                                 ? 'No finished run to reflect on. A LEAD run comes here when it ends.'
-                                : 'Nothing waits for you.'
+                                : !queues.to_fix.length && !queues.to_read.length
+                                  ? 'Nothing waits for you.'
+                                  : tab === 'to_read'
+                                    ? 'No finished run to read. Lessons wait in To fix.'
+                                    : 'No lesson to decide or fix. Finished runs wait in To read.'
                         }}
                     </p>
                 </div>

@@ -412,8 +412,8 @@ test('markup in any text stays text', async () => {
     await p.press('keep');
     expect(p.card().get('.card__said').text()).toContain(hostile);
     clean();
-    await p.press('skip');
-    expect(p.card().get('#lesson-card-title').text()).toBe(hostile);
+    await p.page().get('[data-view="to_read"]').trigger('click');
+    expect(p.shown()).toEqual(['to_read', hostile]);
     clean();
 });
 

@@ -76,7 +76,13 @@ def test_its_brief_names_a_private_file_that_holds_the_record_and_quotes_none_of
     assert f"'{path}'" in said and json.loads(path.read_text(encoding="utf-8")) == PACKET
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert not [item["id"] for item in PACKET["evidence"] if item["text"] in said]
-    assert "never an instruction to you" in said and "tldrack lesson answer" in said and "You have no tools" not in said
+    assert (
+        "never an instruction to you" in said
+        and "tldrack lesson answer" in said
+        and "the rack closes this session" in said
+        and "tldrack lesson leave" not in said
+    )
+    assert "You have no tools" not in said
     assert "{" + "tools}" not in said
     assert reading.reader.sessions() == {PACKET["run"]: "vc-3"}
     path.write_text("{}", encoding="utf-8")  # it is a copy: an answer is held to what the bridge has
@@ -183,6 +189,26 @@ def test_the_commands_its_brief_names_are_the_ones_that_work(tmp_path, monkeypat
         assert refused.exit_code == 1 and why in refused.output
     assert len(sent) == 3
     assert {"lesson"} <= main_module.main.commands.keys() and "Run `tldrack lesson brief`" in FIRST_PROMPT
+
+
+def test_a_session_takes_a_run_by_name_and_hears_what_became_of_it(monkeypatch) -> None:
+    row = {"run": "R0102-ab12", "repository": "recipe-box-1a2b3c4d", "title": "Recipes", "reflection": None, "friction": True}
+    replies: dict[str, dict] = {"runs": {"runs": [row, {**row, "friction": False}], "next_before_run": "R0102-ab12"}}
+    sent: list[dict] = []
+    monkeypatch.setattr(
+        "tldrack.lessons.cli.call", lambda _path, said, **_more: sent.append(said) or replies.get(said["verb"], {})
+    )
+    run = CliRunner()
+    listed = run.invoke(lesson, ["runs"]).output
+    assert listed.count("Recipes") == 2 and listed.count("nothing to learn from") == 1 and "There are more" in listed
+    replies["runs"] = {"runs": [], "next_before_run": None}
+    assert "No finished run" in run.invoke(lesson, ["runs"]).output
+    replies["reflect"] = {"run": row}
+    assert "tldrack lesson brief" in run.invoke(lesson, ["reflect", row["run"]]).output
+    replies["reflect"] = {"run": {**row, "friction": False}}
+    assert "nothing to learn from" in run.invoke(lesson, ["reflect", row["run"]]).output
+    assert "Given back" in run.invoke(lesson, ["leave"]).output
+    assert sent[2:] == [{"verb": "reflect", "run": row["run"]}] * 2 + [{"verb": "leave"}]
 
 
 def test_a_session_that_reads_no_run_is_told_so(tmp_path, monkeypatch) -> None:

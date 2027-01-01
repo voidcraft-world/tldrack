@@ -210,3 +210,52 @@ test('one project history restores the exact cell, cutoff, decision and links, n
     nav.restore();
     assert.equal(nav.inspecting.value, false);
 });
+
+test('scene picks reuse the grid cell and timeline read, never push duplicate entries or carry evidence', () => {
+    const states: unknown[] = [];
+    const nav = map_navigation(() => ({ project: project.id, ref: null, known_at: null }), {
+        get state() {
+            return states.at(-1);
+        },
+        pushState(state) {
+            states.push(structuredClone(state));
+        },
+        replaceState(state) {
+            states[states.length - 1] = structuredClone(state);
+        },
+        back() {
+            states.pop();
+        },
+    });
+    const pick = { feature: 'feature-000000000001', entry: 'entry-000000000001' };
+    nav.pick_scene(pick, 7);
+    const cell = nav.cell.value;
+    nav.pick_scene({ ...pick }, 7);
+    assert.equal(states.length, 1);
+    assert.deepEqual(cell, { id: pick.feature, days: 7, column: 'both' });
+    nav.select_feature(pick.feature);
+    assert.deepEqual(nav.scene.value, pick);
+    nav.scrub({ feature: pick.feature, cutoff: 42, known_only: false });
+    const read = nav.timeline.value;
+    nav.pick_scene(pick, 7);
+    assert.equal(nav.timeline.value, read);
+    nav.pick_scene({ feature: 'feature-000000000002' }, 7);
+    assert.equal(nav.timeline.value?.cutoff, 42);
+    assert.equal(states.length, 2);
+    nav.reset();
+    nav.restore();
+    assert.equal(nav.scene.value?.feature, 'feature-000000000002');
+    nav.focus_tree();
+    assert.equal(nav.scene.value, undefined);
+    nav.select_cell();
+    nav.restore();
+    assert.deepEqual(nav.scene.value, pick);
+    const detail = map_navigation(() => ({ project: project.id, ref: report.id, known_at: null }), {
+        state: null,
+        back: assert.fail,
+        pushState: () => assert.fail(),
+        replaceState: (state) => assert.deepEqual(state.panels.scene, pick),
+    });
+    detail.pick_scene(pick, 7);
+    assert.equal(detail.cell.value, undefined);
+});

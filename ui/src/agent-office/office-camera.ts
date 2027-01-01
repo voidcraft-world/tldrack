@@ -26,8 +26,8 @@
  * other in stripes. So both planes follow the stage: as far out as the nearest thing drawn,
  * as far back as the furthest.
  */
-import { FACE_HEIGHT } from '../engine/terminal/floating-agents.ts';
-import { OFFICE_GEOMETRY, type OfficeDesk } from '../engine/terminal/agent-office-logic.ts';
+import { FACE_HEIGHT, OFFICE_GEOMETRY } from '../engine/terminal/office-dimensions.ts';
+import type { OfficeDesk } from '../engine/terminal/agent-office-logic.ts';
 
 export interface Point3 {
     x: number;

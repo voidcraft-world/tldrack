@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { inject, computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { MAP_DIRECTION_DAYS_DEFAULT, type MapDirectionReply, type MapFeatureHistoryReply } from '@tldrack/schemas/map-direction.ts';
 import { MAP_SOURCE_ID_RE } from '@tldrack/schemas/project-map.ts';
 import { MAP_RECORD_ID_RE } from '@tldrack/schemas/project-map-ids.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { use_section_switches } from '../findings-page/section-switches.ts';
 import { is_local_access_blocked, on_local_access_change } from '../engine/terminal/local-network-gate.ts';
+import { SPACE_LINK } from './space-link.ts';
 import type { MapCell } from './address.ts';
 import { MapFailure } from './client.ts';
 import {
     cell_entries,
     depth_strip,
     direction_rows,
+    DIRECTION_SWITCHES,
     evidence_groups,
     feature_names,
     load_direction,
@@ -32,6 +34,12 @@ const windows = ['prior', 'current'] as const;
 const labels = { both: 'Both periods', prior: 'Prior', current: 'Current', depth: 'Depth' };
 const page = shallowRef<MapDirectionReply>();
 const history = shallowRef<MapFeatureHistoryReply>();
+const link = inject(SPACE_LINK, null);
+if (link) {
+    watch([page, history], () => (link.grid.value = { page: page.value, history: history.value }), { immediate: true });
+    onBeforeUnmount(() => (link.grid.value = undefined));
+}
+const highlighted = computed(() => link?.scene.value?.selection?.entry);
 const days = ref(cell?.days ?? MAP_DIRECTION_DAYS_DEFAULT);
 const sort = ref<'order' | 'name' | 'recent'>('order');
 const loose = ref(false);
@@ -58,10 +66,7 @@ const entries = computed(() => groups.value[group.value]);
 const gaps = computed(() => page.value?.coverage.filter((c) => c.state !== 'covered') ?? []);
 const on_row = computed(() => (rows.value.some((r) => r.id === focus.value) ? focus.value : rows.value[0]?.id));
 const access = ref(true);
-const { on, asked, reread } = use_section_switches(
-    (path) => bridge_origin() + path,
-    ['project_map', 'shared_memory', 'adversarial_review', 'lead_lessons', 'playbooks', 'code_watch', 'ledger_ingest', 'coordinator']
-);
+const { on, asked, reread } = use_section_switches((path) => bridge_origin() + path, DIRECTION_SWITCHES);
 const stop = on_local_access_change((state) => {
     access.value = state === 'open';
 });
@@ -80,9 +85,14 @@ function close() {
     emit('cell');
 }
 
+watch(highlighted, (entry) => {
+    if (!entry) return;
+    if (!entries.value.some((item) => item.id === entry)) group.value = 'All entries';
+});
 watch(selected, (next) => {
     reset_detail();
     if (next) {
+        if (next.id !== null) loose.value = false;
         days.value = next.days;
         focus.value = next.id;
     }
@@ -427,8 +437,15 @@ const strips = computed(() => {
                                     <p v-if="!entries.length">
                                         {{ !row.mapped ? 'Outside scope' : 'No matching entries in the available evidence.' }}
                                     </p>
-                                    <details v-for="item in entries" :key="item.id" :data-shown="item.id" class="evidence-entry">
-                                        <summary>
+                                    <details
+                                        v-for="item in entries"
+                                        :key="item.id"
+                                        :data-shown="item.id"
+                                        class="evidence-entry"
+                                        :aria-current="highlighted === item.id"
+                                        :open="highlighted === item.id"
+                                    >
+                                        <summary @click="row.id && link?.scene.value?.pick({ feature: row.id, entry: item.id }, true)">
                                             <span>{{ when(item.at) }} · {{ item.window ?? 'Undated' }}</span>
                                             <b>{{ item.kind }} · {{ item.title }}</b>
                                             <span>{{ item.state }} · {{ count(item.record_count, 'record') }}</span>
@@ -508,6 +525,10 @@ const strips = computed(() => {
 </template>
 
 <style scoped>
+.evidence-entry[aria-current='true'] {
+    border-inline-start: 3px solid var(--fui-accent);
+    padding-inline-start: 8px;
+}
 .direction-grid {
     padding: 16px;
     font-size: 14px;

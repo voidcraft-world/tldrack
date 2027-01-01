@@ -435,7 +435,8 @@ A lesson you retire leaves every brief at once. One that is paused or expired st
 **GIVEN TO** on its card names the steps that got it and those that went without, what matched, whether the brief was read, and who
 reported it wrong.
 
-**LESSONS** opens on **Waiting**. Search by words, repository or pull request and filter by state.
+**LESSONS** has two lists of what waits for you. **To fix** holds the lessons: drafts to decide about, and kept advice that is not
+code yet. **To read** holds the finished runs that no session has read. When one list is done, the next item comes from the other. Search by words, repository or pull request and filter by state.
 Choose a row to read the evidence beside the list, or below it on a phone. The arrow keys move through rows and Enter
 opens one. After a decision the next matching item opens. **BACK TO IT** returns to the item you just handled.
 A kept draft stays available for FIX. Keeping advice starts no job.
@@ -446,6 +447,7 @@ A kept draft stays available for FIX. Keeping advice starts no job.
 | N · T | **RENEW** · **RETIRE** | Keep it for longer, or take it out of every later brief |
 | F | **FIX** | Opens the box that shows what would start. No key starts an agent |
 | M | **MARK FIXED** | Press it twice: code took its place |
+| A | **ALREADY FIXED** | A change that no fix job made took its place: asks for the link of its pull request |
 | R | **REFLECT** | Has a session read the finished run on the card |
 | S | **SKIP** | The next card. Nothing is stored |
 
@@ -472,7 +474,7 @@ the change yourself. **MARK FIXED** and **MARK ALL FIXED** remain available for 
 If a later run or report brings the lesson back, **FIX AGAIN** starts a new job. The lesson stays out of briefs
 and its history keeps both changes.
 
-Switch on **LEAD lessons** in Settings → Features. It needs no login of its own. Nothing starts until you press **REFLECT**
+Switch on **LEAD lessons** in Settings → Features. It needs no login of its own. No session starts until you press **REFLECT**
 on a run:
 
 - One press starts one session in the rack, on the account AUTO picks and in the run's repository. It has no cap of its own:
@@ -485,6 +487,11 @@ on a run:
 - A run with no question, correction or failing check starts no session: it says there is nothing to learn from.
 - A reflection that fails says why on its card, and you can press again. A restart ends one that was running or queued and starts nothing.
 - Runs that ended before you first switched this on are not offered.
+
+**Or ask a session that is open to do it**: "reflect on 5 of the finished runs". It lists them with `tldrack lesson runs` and takes
+one at a time: `reflect R…`, `brief`, `answer`. It waits its turn in the same queue, its answers pass the same check, and what it
+drafts waits for your **KEEP** like any draft. It cannot read a run that it led or worked in. It has 30 minutes for each run, and
+`tldrack lesson leave` gives one back unread. The rack does not close this session when it has answered.
 
 **MAKE A LESSON** does the same with a problem under FINDINGS that has three reports or more, also once it is resolved. It needs
 **Shared memory** too. The session gets the reports, the fix, your decisions and the lessons of the repository that you choose

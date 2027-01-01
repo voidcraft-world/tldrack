@@ -905,10 +905,11 @@ function build_room(room: OfficeRoom, chrome: LineBasicMaterial, icon?: HTMLImag
 /** The wall monitor's place and size, office units. Tall enough to read from the overlook
  *  camera, capped so a huge rack does not raise a billboard; `gap` clears the back row's
  *  desk readouts and an island's pool. */
-const BOARD = { min_height: 3.2, max_height: 7, clearance: 1.1, gap: 2.6 } as const;
+const BOARD = { scale: 2.3, min_height: 3.2, max_height: 7, min_width: 7.2, clearance: 1.1, gap: 2.6 } as const;
 
-function board_height(layout: OfficeLayout): number {
-    return Math.min(BOARD.max_height, Math.max(BOARD.min_height, layout.depth * 0.45));
+function board_height(layout: OfficeLayout, aspect: number): number {
+    const height = Math.max(BOARD.min_height, layout.depth * 0.45, BOARD.min_width / aspect);
+    return BOARD.scale * Math.min(BOARD.max_height, height);
 }
 
 /** Clear ground between the wall monitor's right edge and the device bench, office units. */
@@ -961,7 +962,7 @@ class OfficeBoard {
     update(lines: readonly BoardLine[], layout: OfficeLayout, offset: number, gap: number): void {
         this.group.visible = lines.length > 0;
         if (!lines.length) return;
-        const key = lines.map((line) => `${line.color}|${line.text}`).join('\n');
+        const key = JSON.stringify(lines);
         if (key !== this.key) {
             this.key = key;
             this.screen_material.map?.dispose();
@@ -970,7 +971,7 @@ class OfficeBoard {
             this.screen_material.needsUpdate = true;
             this.aspect = text.aspect;
         }
-        const height = Math.min(BOARD.max_height, Math.max(board_height(layout), 7.2 / this.aspect));
+        const height = board_height(layout, this.aspect);
         const width = height * this.aspect;
         const centre_y = BOARD.clearance + height / 2;
         this.screen.scale.set(width, height, 1);
@@ -1094,6 +1095,15 @@ export class AgentOfficeScene {
         this.board.update(shown ? lines : [], layout, offset, gap);
         const edge = lines.length ? this.board.right_edge() : { x: 0, z: -layout.depth / 2 - gap };
         this.bench.update(shown ? machines : [], stale, edge.x + BENCH_GAP, edge.z + BENCH_GAP);
+        if (!this.bots) this.fit_ground(layout);
+    }
+
+    /** FIT backs away to include the displays. Keep ground under them for the camera to grab. */
+    private fit_ground(layout: OfficeLayout): void {
+        const { width, depth, height } = this.stage_size(layout);
+        const margin = 6;
+        this.ground.scale.set(Math.max(width, 1) + margin * 2, Math.max(depth, 1) + margin * 2 + height, 1);
+        this.ground.position.z = -height / 2;
     }
 
     /** The display row extends past the hexes. Keep its lids inside the room even on a one-agent rack. */
@@ -1122,8 +1132,7 @@ export class AgentOfficeScene {
                 return this.bots ? island_floor(room, this.bots, layout, icon) : build_room(room, this.shared.chrome, icon);
             });
             for (const room of this.rooms) this.rooms_group.add(room.group);
-            const margin = 6;
-            this.ground.scale.set(Math.max(layout.width, 1) + margin * 2, Math.max(layout.depth, 1) + margin * 2, 1);
+            if (!this.bots) this.fit_ground(layout);
         }
 
         const seen = new Set<string>();

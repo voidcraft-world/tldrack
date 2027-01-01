@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { inject, computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import { VueFlow, Handle, Position, type Node } from '@vue-flow/core';
 import '@vue-flow/core/dist/style.css';
 import type { MapRecord, MapSelectReply, MapTreeReply, SourceRef } from '@tldrack/schemas/project-map.ts';
@@ -8,6 +8,7 @@ import TriedRows from './TriedRows.vue';
 import { tried_coverage, use_tried } from './tried.ts';
 import IdeaActions from './IdeaActions.vue';
 import { map_call, MapFailure } from './client.ts';
+import { SPACE_LINK } from './space-link.ts';
 import { same_selection } from './selection.ts';
 import { path_evidence, revision_status, unread_answers } from './evidence.ts';
 
@@ -44,7 +45,16 @@ const evidence = computed(() => {
     );
 });
 const unread = computed(() => (tree.value ? unread_answers(tree.value.page) : []));
+const space = inject(SPACE_LINK, null);
 const focus_id = ref<string>();
+function focus_row(id: string, citations: SourceRef[]) {
+    focus_id.value = id;
+    if (space) {
+        space.tree.value = [id, ...citations.map((source) => source.id)];
+        space.scene.value?.focus_tree();
+    }
+}
+
 const expanded = ref(new Set<string>());
 const nodes = shallowRef<Node[]>([]);
 const edges = computed(() =>
@@ -119,6 +129,7 @@ onMounted(async () => {
 onUnmounted(() => {
     pending.abort();
     observer.disconnect();
+    if (space) space.tree.value = undefined;
 });
 
 function toggle(id: string) {
@@ -213,9 +224,17 @@ function show_record(id: string) {
                     v-for="(item, index) in model.rows"
                     :key="item.id"
                     :style="{ gridRow: item.row, gridColumn: item.column }"
-                    :class="['lane-' + item.column, { selected: item.selected }]"
-                    @focusin="focus_id = item.id"
-                    @click.capture="focus_id = item.id"
+                    :class="[
+                        'lane-' + item.column,
+                        {
+                            selected: item.selected,
+                            linked: space?.scene.value?.sources.some(
+                                (id) => id === item.id || item.citations.some((source) => source.id === id)
+                            ),
+                        },
+                    ]"
+                    @focusin="focus_row(item.id, item.citations)"
+                    @click.capture="focus_row(item.id, item.citations)"
                     @keydown="move($event, index)"
                 >
                     <button
@@ -458,6 +477,9 @@ li {
 }
 .lane-3 {
     border-top-style: dashed;
+}
+.linked {
+    outline: 2px solid var(--fui-accent);
 }
 .selected {
     border-color: var(--fui-accent);
