@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue';
+import { computed, inject, onBeforeUnmount, ref, shallowRef, watch, watchEffect } from 'vue';
+import { MAP_SOURCE_ID_RE, type MapRecord } from '@tldrack/schemas/project-map.ts';
+import { MAP_RECORD_ID_RE } from '@tldrack/schemas/project-map-ids.ts';
+import type { MapAddress } from './address.ts';
+import type { map_navigation } from './selection.ts';
+import { scene_input } from './scene-input.ts';
+import { scene_read } from './scene-read.ts';
+import { SPACE_LINK, space_link } from './space-link.ts';
 import {
     create_scene,
     dispose_scene,
@@ -10,16 +17,83 @@ import {
     type SceneSelection,
     type SceneState,
 } from './scene.ts';
-import type { SpacePlot } from './space-layout.ts';
+
 import { SPACE_KEY, space_legend } from './space-legend.ts';
 
-const { plot, selection = undefined } = defineProps<{ plot: SpacePlot; selection?: SceneSelection }>();
-const emit = defineEmits<{ select: [selection: SceneSelection] }>();
+const props = defineProps<{
+    selection: MapAddress;
+    navigation: ReturnType<typeof map_navigation>;
+    record: MapRecord | null;
+    source?: string;
+    select: (id: string) => void;
+    inspect: (id: string, event: MouseEvent) => void;
+    feature: (id: string) => void;
+    failed: (error: unknown) => void;
+    recap: () => void;
+}>();
+const link = inject(SPACE_LINK, space_link, true);
+const { timeline, cell, scene: chosen } = props.navigation;
+const restricted = computed(() => props.selection.known_at !== null || !!(timeline.value?.known_only && timeline.value.cutoff !== null));
+const { page, plot, message, retry } = scene_read(
+    props.selection.project,
+    link.grid,
+    () => timeline.value?.cutoff ?? null,
+    () => restricted.value,
+    props.failed
+);
+const places = computed(() => new Map(plot.value?.places.map((place) => [place.id, place])));
+const flat = ref(false);
+const selection = computed<SceneSelection | undefined>(() => {
+    const point = timeline.value;
+    const feature = point ? point.feature : (chosen.value?.feature ?? cell.value?.id);
+    if (!plot.value) return undefined;
+    const source = props.source ?? point?.citation;
+    const refs = source
+        ? [source]
+        : chosen.value
+          ? []
+          : (link.tree.value ?? (props.record && !point ? [props.record.id, ...props.record.evidence] : []));
+    for (const id of refs) {
+        for (const place of places.value.values()) {
+            if (feature && place.id !== feature) continue;
+            const mark = place.marks.find((item) => item.sources.some((source) => source.ref === id));
+            if (mark) return { feature: place.id, entry: mark.entry };
+        }
+    }
+    const place = feature && places.value.get(feature);
+    if (!place) return undefined;
+    const mark = place.marks.find(
+        (item) => item.entry === chosen.value?.entry || (point?.cutoff != null && !chosen.value && item.at === point.cutoff)
+    );
+    return { feature: place.id, entry: mark?.entry };
+});
+const selected_mark = computed(() => {
+    const active = selection.value;
+    return active && places.value.get(active.feature)?.marks.find((item) => item.entry === active.entry);
+});
+function pick(next: SceneSelection, from_grid = false) {
+    const place = places.value.get(next.feature);
+    if (!page.value || !place || (next.entry && !place.marks.some((mark) => mark.entry === next.entry))) return;
+    if (!timeline.value && !props.selection.ref && !link.grid.value) void props.recap();
+    const keep = from_grid || !!link.grid.value?.history;
+    props.navigation.pick_scene(next, page.value.days, keep);
+    scene?.fit(next.feature);
+}
+watchEffect(() => {
+    link.scene.value = {
+        selection: selection.value,
+        sources: selected_mark.value?.sources.map((item) => item.ref) ?? [],
+        pick,
+        focus_tree: props.navigation.focus_tree,
+    };
+});
+onBeforeUnmount(() => {
+    link.scene.value = undefined;
+});
 const canvas = ref<HTMLCanvasElement>();
 const labels = shallowRef<SceneLabels>([]);
 const state = ref<SceneState>();
-const legend = computed(() => space_legend(plot));
-const places = computed(() => new Map(plot.places.map((place) => [place.id, place])));
+const legend = computed(() => plot.value && space_legend(plot.value));
 const names = computed(() =>
     labels.value.flatMap((box) => {
         const place = places.value.get(box.session);
@@ -30,30 +104,33 @@ const names = computed(() =>
     })
 );
 let scene: MapScene | undefined;
+let input: ReturnType<typeof scene_input> | undefined;
 
 watch(canvas, (element, _, cleanup) => {
     labels.value = [];
-    if (!element) return;
+    if (!element || !plot.value) return;
     state.value = undefined;
     const current = create_scene(element, {
         labels: (next) => (labels.value = next),
-        state: (next) => (state.value = next),
+        state: (next) => {
+            if (next !== 'ready') input?.cancel();
+            state.value = next;
+        },
     });
+    input = scene_input(element, current, pick);
     scene = current;
-    update_scene(current, plot, selection);
+    update_scene(current, plot.value, selection.value);
     cleanup(() => {
+        input?.dispose();
+        input = undefined;
         dispose_scene(current);
         scene = undefined;
     });
 });
-watch([() => plot, () => selection], () => {
-    if (scene) update_scene(scene, plot, selection);
+watch([plot, flat], () => input?.cancel());
+watch([plot, selection], ([next, selected]) => {
+    if (scene && next) update_scene(scene, next, selected);
 });
-
-function focus_feature(feature: string) {
-    emit('select', { feature });
-    scene?.fit(feature);
-}
 
 function day(seconds: number) {
     return new Date(seconds * 1000).toLocaleDateString();
@@ -62,15 +139,26 @@ function day(seconds: number) {
 
 <template>
     <section class="evidence" aria-label="3D evidence">
-        <p v-if="!plot.places.length">No features to show.</p>
+        <p v-if="restricted" role="status">3D is off for historical observations. Use the dated evidence in the map.</p>
+        <p v-else-if="message" role="status">{{ message }} <button @click="retry">Retry</button></p>
+        <p v-else-if="!plot || !legend" role="status">Checking 3D evidence…</p>
+        <p v-else-if="!plot.places.length">No features to show.</p>
         <template v-else>
-            <div v-if="state !== 'unavailable'" class="controls">
+            <div class="controls">
+                <button v-if="state === 'unavailable'" @click="state = undefined">Retry 3D</button>
+                <button v-else @click="flat = !flat">{{ flat ? 'Show 3D' : 'List only' }}</button>
+                <button v-if="selection && !timeline" @click="feature(selection.feature)">Open timeline</button>
+            </div>
+            <p v-if="timeline?.cutoff != null">Loaded history through {{ new Date(plot.cutoff * 1000).toLocaleString() }}</p>
+            <div v-if="state !== 'unavailable' && !flat" class="controls">
                 <button type="button" aria-label="Turn left" @click="scene?.turn(-1)">←</button>
                 <button type="button" aria-label="Turn right" @click="scene?.turn(1)">→</button>
+                <button aria-label="Zoom in" @click="scene?.zoom(-2)">+</button>
+                <button aria-label="Zoom out" @click="scene?.zoom(2)">−</button>
                 <button type="button" @click="scene?.fit(null)">FIT</button>
                 <button type="button" @click="scene?.reset()">RESET</button>
             </div>
-            <div v-if="state !== 'unavailable'" class="stage" aria-hidden="true">
+            <div v-if="state !== 'unavailable'" v-show="!flat" class="stage" aria-hidden="true">
                 <canvas :key="plot.project" ref="canvas" />
                 <span
                     v-for="box in names"
@@ -80,6 +168,7 @@ function day(seconds: number) {
                     >{{ box.glyph }} {{ box.name }}</span
                 >
             </div>
+            <p v-if="!state && !flat" role="status">Starting 3D…</p>
             <p v-if="state === 'lost'" role="status">3D paused. Use the list while the view recovers.</p>
             <p v-if="state === 'unavailable'" role="status">3D unavailable. Evidence is listed below.</p>
             <p>{{ legend.note }} Counts cover loaded history only.</p>
@@ -98,22 +187,34 @@ function day(seconds: number) {
                 </ol>
             </details>
             <div v-for="row in legend.rows" :key="row.id" class="feature">
-                <button type="button" :aria-pressed="selection?.feature === row.id" @click="focus_feature(row.id)">
+                <button type="button" :aria-pressed="selection?.feature === row.id" @click="pick({ feature: row.id })">
                     {{ row.name }}
                 </button>
                 <span>{{ row.entries.length }} plotted · {{ row.undated_label }}</span>
                 <span v-if="row.unknown">{{ row.unknown.glyph }} {{ row.unknown.gaps.join(' · ') }}</span>
-                <details v-if="row.entries.length">
+                <details v-if="row.entries.length" :open="selection?.feature === row.id && !!selection.entry">
                     <summary>Latest · {{ day(row.entries.at(-1)!.at) }} · {{ row.entries.at(-1)!.label }}</summary>
                     <button
                         v-for="entry in row.entries"
                         :key="entry.entry"
                         type="button"
                         :aria-pressed="selection?.feature === row.id && selection.entry === entry.entry"
-                        @click="emit('select', { feature: row.id, entry: entry.entry })"
+                        @click="pick({ feature: row.id, entry: entry.entry })"
                     >
                         {{ entry.glyph }} {{ entry.label }} · {{ day(entry.at) }} · {{ entry.title }}
                     </button>
+                    <div v-if="selection?.feature === row.id && selected_mark" class="sources">
+                        <b>{{ selected_mark.title }}</b>
+                        <template v-for="item in selected_mark.sources" :key="item.ref">
+                            <button v-if="MAP_SOURCE_ID_RE.test(item.ref)" @click="inspect(item.ref, $event)">
+                                Inspect {{ timeline?.cutoff != null ? 'current ' : '' }}{{ item.kind }} · {{ item.title }}
+                            </button>
+                            <button v-else-if="MAP_RECORD_ID_RE.test(item.ref)" @click="select(item.ref)">
+                                Open {{ timeline?.cutoff != null ? 'current ' : '' }}{{ item.kind }} · {{ item.title }}
+                            </button>
+                            <p v-else>{{ item.kind }} · {{ item.title }}</p>
+                        </template>
+                    </div>
                 </details>
             </div>
         </template>
@@ -140,9 +241,14 @@ function day(seconds: number) {
     overflow: hidden;
 }
 canvas {
+    touch-action: none;
+    cursor: grab;
     width: 100%;
     height: 100%;
     display: block;
+}
+canvas:active {
+    cursor: grabbing;
 }
 .stage span {
     position: absolute;
@@ -160,6 +266,9 @@ canvas {
         600 13px/20px system-ui,
         sans-serif;
     text-align: center;
+}
+.controls + .controls {
+    margin-top: 6px;
 }
 .stage .selected,
 .feature button[aria-pressed='true'] {

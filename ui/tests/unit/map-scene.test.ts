@@ -6,6 +6,7 @@ import { map_direction_reply_schema, map_feature_history_reply_schema, type MapE
 import fixture from '../../../schemas/tests/fixtures/map-direction.json' with { type: 'json' };
 import { create_scene, dispose_scene, update_scene, type SceneLabels, type SceneState } from '../../src/project-map/scene.ts';
 import { PITCH, scene_camera, scene_labels, stack_pitch, stack_top } from '../../src/project-map/scene-camera.ts';
+import { scene_input } from '../../src/project-map/scene-input.ts';
 import { space_legend } from '../../src/project-map/space-legend.ts';
 import { plotted_history } from '../../src/project-map/space-layout.ts';
 
@@ -272,4 +273,89 @@ test('without WebGL, clean up once, leave the flat view available, never retry i
     assert.deepEqual(d.states, ['unavailable']);
     assert.equal(d.counts.created, 1);
     d.close();
+});
+
+test('labels and visible blocks pick their own feature, changing dates retires the old targets and focus retains bearing', (t) => {
+    const d = display(t);
+    d.resize(420, 420);
+    d.show(true);
+    update_scene(d.scene, plot);
+    d.scene.turn(2);
+    d.pass();
+    const label = d.labels()[0];
+    assert.deepEqual(d.scene.pick(label.left + 1, label.top + 1), { feature: label.session });
+    const direction = () => d.cameras.at(-1)!.getWorldDirection(new Vector3());
+    const before = direction();
+    update_scene(d.scene, plot, selected);
+    d.pass();
+    assert.ok(before.distanceTo(direction()) < 1e-8);
+    const top = first.marks.at(-1)!;
+    const p = new Vector3(first.x, stack_top(first, stack_pitch(plot.places)), first.z).project(d.cameras.at(-1)!);
+    const tap = () => d.scene.pick((1 + p.x) * 210, (1 - p.y) * 210);
+    assert.deepEqual(tap(), { feature: first.id, entry: top.entry });
+    d.scene.zoom(-3);
+    d.pass();
+    assert.ok(d.cameras.at(-1)!.zoom > 1);
+    update_scene(d.scene, empty);
+    assert.equal(tap(), undefined);
+    d.pass();
+    assert.equal(tap(), undefined);
+    d.close();
+});
+
+test('pinching, changing the read, canceling or losing capture cannot generate a tap', () => {
+    const canvas = Object.assign(new EventTarget(), {
+        setPointerCapture() {},
+        hasPointerCapture: () => true,
+        clientWidth: 320,
+        clientHeight: 320,
+        getBoundingClientRect: () => ({ left: 12, top: 40 }),
+    }) as unknown as HTMLCanvasElement;
+    const taps: number[][] = [];
+    const zoom: number[] = [];
+    const turns: number[] = [];
+    const input = scene_input(
+        canvas,
+        {
+            pick(x, y) {
+                taps.push([x, y]);
+                return selected;
+            },
+            turn(delta) {
+                turns.push(delta);
+            },
+            zoom(notches) {
+                zoom.push(notches);
+            },
+        },
+        (hit) => assert.deepEqual(hit, selected)
+    );
+    function send(type: string, pointer_id = 1, client_x = 90) {
+        canvas.dispatchEvent(
+            Object.assign(new Event(type), { pointerId: pointer_id, clientX: client_x, clientY: 120, button: 0, pointerType: 'touch' })
+        );
+    }
+    send('pointerdown');
+    send('pointerdown', 2, 170);
+    send('pointermove', 2, 200);
+    send('pointerup', 2, 200);
+    send('pointerup');
+    assert.ok(zoom[0] < 0);
+    assert.deepEqual(turns, []);
+    for (const event of ['pointercancel', 'lostpointercapture', 'pointermove']) {
+        send('pointerdown');
+        send(event, 1, 130);
+        send('pointerup');
+    }
+    assert.equal(turns.length, 1);
+    send('pointerdown');
+    input.cancel();
+    send('pointerup');
+    assert.deepEqual(taps, []);
+    send('pointerdown');
+    send('pointerup');
+    input.dispose();
+    send('pointerdown');
+    send('pointerup');
+    assert.deepEqual(taps, [[78, 80]]);
 });

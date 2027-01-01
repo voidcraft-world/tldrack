@@ -981,7 +981,19 @@ onUnmounted(() => {
                     </div>
                 </div>
                 <MapSplit v-if="split_open && $slots.split" v-model="split_width" :opener="split_button" @close="close_split">
-                    <slot v-if="!status" name="split" :selection="address" :select="select_record" />
+                    <slot
+                        v-if="!status"
+                        name="split"
+                        :selection="address"
+                        :select="select_record"
+                        :navigation="navigation"
+                        :record="view.record"
+                        :source="drawer?.id"
+                        :inspect="inspect"
+                        :feature="select_feature"
+                        :failed="fail"
+                        :recap="show_recap"
+                    />
                 </MapSplit>
             </div>
             <SourceDrawer

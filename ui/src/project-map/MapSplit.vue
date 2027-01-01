@@ -128,4 +128,13 @@ function finish(event: PointerEvent) {
     min-width: 0;
     flex-shrink: 0;
 }
+@media (min-width: 1000px) {
+    .map-scene {
+        position: sticky;
+        align-self: flex-start;
+        top: 68px;
+        max-height: calc(100dvh - 68px);
+        overflow: auto;
+    }
+}
 </style>

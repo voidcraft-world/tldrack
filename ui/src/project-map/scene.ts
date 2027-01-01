@@ -11,11 +11,14 @@ import {
     LineSegments,
     Matrix4,
     MeshLambertMaterial,
+    Raycaster,
     Scene,
+    Vector2,
     Vector3,
     WebGLRenderer,
 } from 'three';
 import { effectScope } from 'vue';
+import { OFFICE_PINCH } from '../agent-office/office-pinch.ts';
 import { OfficeFrames } from '../agent-office/office-frames.ts';
 import { office_pixel_ratio } from '../agent-office/office-render-quality.ts';
 import { STILL } from '../engine/terminal/scene-motion.ts';
@@ -37,10 +40,10 @@ function evidence(plot: SpacePlot) {
     const blocks = new InstancedMesh(new BoxGeometry(), new MeshLambertMaterial(), count);
     const matrix = new Matrix4();
     const color = new Color();
-    let next = 0;
+    const targets: SceneSelection[] = [];
     function layer(x: number, y: number, z: number, side: number, height: number, ink: string) {
-        blocks.setMatrixAt(next, matrix.makeScale(side, height, side).setPosition(x, y, z));
-        blocks.setColorAt(next++, color.set(ink));
+        blocks.setMatrixAt(targets.length, matrix.makeScale(side, height, side).setPosition(x, y, z));
+        blocks.setColorAt(targets.length, color.set(ink));
     }
     const heights = new Map(plot.places.map((place) => [place.id, place.marks.length]));
     function thickness(mark: SpaceMark) {
@@ -49,10 +52,12 @@ function evidence(plot: SpacePlot) {
     function center(mark: SpaceMark) {
         return (mark.y - 1) * pitch + thickness(mark) / 2;
     }
-    for (const { x, z, marks } of plot.places) {
+    for (const { id, x, z, marks } of plot.places) {
         layer(x, -0.04, z, 0.78, 0.08, '#788699');
+        targets.push({ feature: id });
         for (const mark of marks) {
             layer(x, center(mark), z, 0.53, thickness(mark) * 0.9, INK[mark.kind]);
+            targets.push({ feature: id, entry: mark.entry });
         }
     }
 
@@ -93,7 +98,7 @@ function evidence(plot: SpacePlot) {
         outline.dispose();
         world.clear();
     }
-    return { world, pitch, highlight, dispose };
+    return { world, pitch, highlight, dispose, blocks, targets };
 }
 
 type Renderer = Pick<WebGLRenderer, 'clear' | 'getContext' | 'setDrawingBufferSize' | 'render' | 'dispose' | 'forceContextLoss'>;
@@ -122,6 +127,9 @@ export function create_scene(
     let resize = true;
     let bearing = INITIAL_BEARING;
     let focus: string | null = null;
+    let zoom = 1;
+    let camera: ReturnType<typeof scene_camera> = null;
+    let labels: SceneLabels = [];
     const scope = effectScope();
     let frames: OfficeFrames;
     scope.run(() => {
@@ -164,11 +172,12 @@ export function create_scene(
             renderer.setDrawingBufferSize(width, height, ratio);
             resize = false;
         }
-        const camera = scene_camera(plot.places, stage.pitch, width / height, bearing, focus);
+        camera = scene_camera(plot.places, stage.pitch, width / height, bearing, focus, zoom);
         if (!camera) return;
         stage.highlight(selection);
         renderer.render(stage.world, camera);
-        host.labels(scene_labels(camera, plot.places, stage.pitch, width, height, selection?.feature));
+        labels = scene_labels(camera, plot.places, stage.pitch, width, height, selection?.feature);
+        host.labels(labels);
         host.state('ready');
     }
 
@@ -205,7 +214,17 @@ export function create_scene(
     intersection.observe(canvas);
     document.addEventListener('visibilitychange', sync);
 
+    function pick(x: number, y: number) {
+        if (lost || disposed || !stage || !camera || frames.pending('stage') || !width || !height) return;
+        const label = labels.find((box) => x >= box.left && x <= box.left + box.width && y >= box.top && y <= box.top + box.height);
+        if (label) return { feature: label.session };
+        const ray = new Raycaster();
+        ray.setFromCamera(new Vector2((2 * x) / width - 1, 1 - (2 * y) / height), camera);
+        const index = ray.intersectObject(stage.blocks)[0]?.instanceId;
+        return index === undefined ? undefined : stage.targets[index];
+    }
     function reset() {
+        zoom = 1;
         bearing = INITIAL_BEARING;
         focus = null;
         frames.wake();
@@ -213,6 +232,10 @@ export function create_scene(
     function update(next: SpacePlot, selected?: SceneSelection) {
         if (disposed) return;
         if (next.project !== plot?.project) reset();
+        if (selected?.feature !== selection?.feature) {
+            focus = selected?.feature ?? null;
+            zoom = 1;
+        }
         if (next !== plot) frames.wake('stage');
         else if (selected?.feature !== selection?.feature || selected?.entry !== selection?.entry) frames.wake();
         plot = next;
@@ -236,7 +259,13 @@ export function create_scene(
         update,
         dispose,
         reset,
+        pick,
+        zoom(notches: number) {
+            zoom = Math.min(5, Math.max(0.5, zoom * 2 ** (-notches / OFFICE_PINCH.notches_per_doubling)));
+            frames.wake();
+        },
         fit(feature: string | null) {
+            zoom = 1;
             focus = feature;
             frames.wake();
         },

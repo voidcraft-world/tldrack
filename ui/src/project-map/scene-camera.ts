@@ -18,7 +18,7 @@ export function stack_top(place: Place, pitch: number) {
     return place.marks.length ? PITCH + (place.marks.length - 1) * pitch : 0;
 }
 
-export function scene_camera(places: Place[], pitch: number, aspect: number, bearing: number, focus: string | null) {
+export function scene_camera(places: Place[], pitch: number, aspect: number, bearing: number, focus: string | null, zoom = 1) {
     const camera = new PerspectiveCamera(OFFICE_CAMERA.fov_deg, aspect);
     const bounds = new Box3();
     const points: Vector3[] = [];
@@ -38,6 +38,7 @@ export function scene_camera(places: Place[], pitch: number, aspect: number, bea
     camera.position.copy(view.position).applyAxisAngle(UP, bearing);
     // Leave room for a name above the highest visible layer.
     camera.position.lerp(target, -0.26);
+    camera.zoom = zoom;
     camera.lookAt(target);
     Object.assign(camera, clip_planes(camera.position, camera.getWorldDirection(new Vector3()), bounds, aspect));
     camera.updateProjectionMatrix();

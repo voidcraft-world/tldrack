@@ -36,7 +36,7 @@ export function activity_gesture(agent: OfficeAgent): Gesture {
 }
 
 export const TILE_RADIUS = 2.48;
-export const FACE_HEIGHT = 1.68;
+export { FACE_HEIGHT } from './office-dimensions.ts';
 export const SIGN_SPACE = 2.1;
 
 /** Point-up hexagons share edges. Centre the last row on the nearest valid half-step

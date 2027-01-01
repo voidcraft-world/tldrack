@@ -5,6 +5,6 @@ import '../styles/rack-palette.css';
 import './map.css';
 
 import { mount_bridge_page } from '../utils/mount-bridge-page.ts';
-import ProjectMapPage from './ProjectMapPage.vue';
+import ProjectMap from './ProjectMap.vue';
 
-mount_bridge_page(ProjectMapPage);
+mount_bridge_page(ProjectMap);
