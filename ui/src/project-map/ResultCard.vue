@@ -18,7 +18,7 @@ function can_open(source: SourceRef): boolean {
 
 const report = computed(() => {
     const result = props.record;
-    if (result.kind !== 'result') return;
+    if (result.kind !== 'result') return undefined;
     const { proof } = result;
     // A removed report leaves a claim with the report as its first citation (run_sources.py).
     const source = card.value.sources.find(({ source, id }) => {
@@ -26,7 +26,7 @@ const report = computed(() => {
         if (proof.kind === 'report') return source.revision === proof.digest;
         return proof.kind === 'claim' && id === result.evidence[0] && !can_open(source);
     })?.source;
-    if (!source && proof.kind !== 'report') return;
+    if (!source && proof.kind !== 'report') return undefined;
     const fields = [
         !result.outcome && 'outcome',
         !result.card && 'method',
