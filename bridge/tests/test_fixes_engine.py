@@ -711,6 +711,29 @@ def test_a_problem_whose_fix_was_wrong_waits_for_no_pull_request_that_has_it_too
     assert [start.job for start in world.starts] == [job]
 
 
+@pytest.mark.parametrize("grouped", ["before REOPEN", "after REOPEN"])
+def test_reopen_is_about_the_problem_as_it_was_when_it_was_pressed(world, grouped):
+    """The same bug comes as a finding of its own, from an open pull request, before REOPEN. Once it is in the problem, REOPEN takes
+    the problem up again. While it is not, REOPEN says that the fix was wrong, so the bug is where it was."""
+    store = FindingStore(RackDb(world.path), clock=world.clock)
+    found = store.capture(report("sub-label-01"), agent(lineage_of(0xA), "rs-dev-a")).id
+    resolved(world, found, 1)
+    again = store.capture(report("sub-label-02"), reviewer(OTHER_PULL, "audit-000000000691")).id
+    presses = [
+        lambda: store.link(FindingLink(again, 1, "repeat", found)),
+        lambda: store.transition(FindingDecision("reopen", found, 2, reason="Look at it again")),
+    ]
+    for press in presses if grouped == "before REOPEN" else reversed(presses):
+        press()
+    world.github = {OTHER_PULL: OPEN}
+    job = pressed(world, found)
+    looks(world)
+    if grouped == "before REOPEN":
+        assert held(world, job) == ("queued", "pull_open") and world.starts == []
+    else:
+        assert [start.job for start in world.starts] == [job]
+
+
 def test_what_was_resolved_says_nothing_of_the_finding_it_is_grouped_under(world):
     """One was seen in an open pull request only. The other was fixed after that, where it had landed."""
     store = FindingStore(RackDb(world.path), clock=world.clock)

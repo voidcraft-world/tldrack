@@ -431,6 +431,22 @@ def test_later_on_what_was_grouped_under_a_problem_that_is_put_aside_ends_its_jo
     assert one.job is not None and store.outlook(store.queue().queued).over == [one.job["id"]]
 
 
+def test_later_on_what_was_no_part_of_the_problem_yet_ends_no_job_of_it(path):
+    store, decisions = store_at(path), FindingStore(RackDb(path), clock=Clock())
+    subject = problems(path)[0]
+    decisions.transition(FindingDecision("defer", subject, 1, reason="Not now"))
+    (one,) = store.start("press-000001", [Asked(subject, 2, BOX)], [BOX]).subjects
+    decisions.clock.now += 60
+    other = decisions.capture(report("sub-member-01"), agent(lineage_of(0xA), "rs-dev-a")).id
+    decisions.transition(FindingDecision("defer", other, 1, reason="A fix waits already"))
+    decisions.link(FindingLink(other, 2, "repeat", subject))
+    queued_now = store.queue().queued
+    assert store.outlook(queued_now).over == [] and store.decided(other) == 0
+    decisions.decide_problem(FindingDecision("reopen", subject, 2, "Because", (FindingMember(other, 3),)))
+    decisions.decide_problem(FindingDecision("defer", subject, 3, "Because", (FindingMember(other, 4),)))
+    assert one.job is not None and store.outlook(queued_now).over == [one.job["id"]]
+
+
 def test_a_start_now_keeps_the_hold_that_is_of_no_pull_request_and_its_first_time(path):
     store = store_at(path)
     (job,) = queued(store, path)

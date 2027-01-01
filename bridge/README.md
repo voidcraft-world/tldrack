@@ -238,7 +238,8 @@ points at the same repository, and leaves it empty otherwise.
 **A bug in an open pull request.** A review can find a bug in a pull request that has not landed, so the default branch does not
 have it yet. FIX on such a problem is accepted, and its agent starts once the pull request is merged. The job goes on waiting, and the
 row says why, when the pull request is closed instead, or is merged into another branch and is not in the default branch yet, or
-when GitHub has not said where it stands.
+while GitHub does not answer. When the bridge cannot ask GitHub at all (`gh` is missing, is logged out or cannot read that
+repository) and never had an answer before, the agent starts at once, and its brief names the pull request.
 **START NOW** has the agent start without that pull request, as soon as there is room for it, and a restart of the bridge does not
 undo that. **LATER** and **NOT A BUG** end the job. A problem that was also reported from anywhere else waits for nothing. A report
 that was resolved does not count once the problem is reported again, unless you pressed **REOPEN** first because the fix was wrong.
