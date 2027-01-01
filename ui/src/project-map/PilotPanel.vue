@@ -16,10 +16,13 @@ import { is_valid_session_name } from '../engine/terminal/session-name.ts';
 import { new_press } from '../utils/new-press.ts';
 import { MapFailure } from './client.ts';
 import { map_hash } from './address.ts';
+import { use_visit } from './pilot-visit.ts';
 import { pilot_call } from './pilot-client.ts';
 
-const props = defineProps<{ project: string; selected?: MapRecord | null }>();
+const props = defineProps<{ project: string; standalone?: boolean; selected?: MapRecord | null }>();
+const emit = defineEmits<{ recap: [id: string, button: HTMLElement] }>();
 const { project } = props;
+const visit = use_visit(project);
 const controller = new AbortController();
 const { signal } = controller;
 const state = shallowRef<MapTrialReply>();
@@ -33,6 +36,34 @@ const confirm = ref(false);
 const heading = ref<HTMLElement>();
 const position = ref(0);
 const turn = computed(() => inventory.value?.reading[position.value]);
+function case_ids(id: string) {
+    const decision = inventory.value?.decisions.find((item) => item.id === id);
+    return decision ? [id, ...decision.investigations.map(([ref]) => ref), ...decision.outcomes.map(([ref]) => ref)] : [id];
+}
+const exposed = computed(() => new Set(inventory.value?.reading.map((item) => item.case).filter(visit.may_know)));
+// Three decisions, one in each view, and the quiet cases. The order is owned by bridge/tldrack/project_map/trial.py, see the note there.
+const first_block = computed(() => {
+    const decisions = inventory.value?.decisions.filter((item) => item.counts).length ?? 0;
+    return Math.min(decisions, state.value?.rules?.views.length ?? 0) + (inventory.value?.quiet.length ?? 0);
+});
+
+function choose_case(event: Event) {
+    position.value = (event.target as HTMLSelectElement).selectedIndex;
+    if (turn.value) visit.choose(turn.value.case);
+    reset_inputs();
+}
+
+function toggle_evidence() {
+    evidence.value = !evidence.value;
+    if (evidence.value && turn.value) visit.mark([turn.value.case]);
+}
+
+function show_later(event: Event) {
+    if (!(event.target as HTMLDetailsElement).open) return;
+    const ids = new Set(batch.value?.later.map((change) => change.id));
+    visit.mark(inventory.value?.reading.map((item) => item.case).filter((id) => case_ids(id).some((ref) => ids.has(ref))) ?? []);
+}
+
 const result_links = computed(() => {
     const id = turn.value?.case;
     const decision = inventory.value?.decisions.find((item) => item.id === id);
@@ -40,10 +71,11 @@ const result_links = computed(() => {
     const results = decision?.outcomes ?? inventory.value?.quiet.filter(([ref]) => ref === id) ?? [];
     return results
         .filter(([ref]) => !batch.value?.later.some((change) => change.id === ref && change.what === 'gone'))
-        .map(([ref]) => ({ id: ref, href: map_hash({ project, ref, known_at: null }) }));
+        .map(([ref]) => ({ id: ref, href: map_hash({ project, ref, known_at: null, reading: turn.value?.view === 'card' }) }));
 });
 const places = computed(() => state.value?.places ?? batch.value?.places ?? {});
-const place = computed(() => turn.value && places.value[turn.value.case]);
+const case_place = computed(() => turn.value && places.value[turn.value.case]);
+const place = computed(() => (case_place.value === 'multiple' ? undefined : case_place.value));
 const session_link = computed(() => {
     const session = place.value?.session;
     return session && is_valid_session_name(session) ? session_address(RACK_PAGE, session) : null;
@@ -85,7 +117,8 @@ const omissions = computed(() => {
 const repeated = computed(() => inventory.value?.decisions.filter((row) => row.same_as !== null).length);
 const points = (value: number) => (value / 100).toFixed(2);
 
-function short_place(where: MapTrialPlace | undefined) {
+function short_place(where: MapTrialPlace | 'multiple' | undefined) {
+    if (where === 'multiple') return 'Place unknown';
     const name = where?.run ? [where.run, where.step].join(' ').trim() : where?.session;
     if (!name) return 'Place unknown';
     return name.length > 15 ? name.slice(0, 7) + '…' + name.slice(-7) : name;
@@ -121,11 +154,15 @@ async function run(wait: string, action: () => Promise<void>, focus = false) {
         await action();
     } catch (failure) {
         if (signal.aborted) return;
+        // The pilot's settings could be read, so this bridge knows pilots. It is the rules that it no longer draws by.
+        const outdated = failure instanceof MapFailure && failure.code === 'unsupported' && !!state.value?.rules;
         batch.value = state.value = undefined;
         error.value =
             failure instanceof MapFailure && failure.code === 'full'
                 ? 'Collection is full. No older entries were removed.'
-                : 'Could not confirm the pilot settings or results. Check access and reload before trying again.';
+                : outdated
+                  ? 'This pilot began under earlier rules. Reload it, then withdraw it to start again.'
+                  : 'Could not confirm the pilot settings or results. Check access and reload before trying again.';
     } finally {
         busy.value = '';
         await nextTick();
@@ -138,10 +175,12 @@ async function run(wait: string, action: () => Promise<void>, focus = false) {
 let previous_start: number | undefined;
 async function load() {
     const current = await pilot_call({ op: 'trial', project }, signal);
+    if (signal.aborted) return;
+    const saved = visit.restore(current);
     if (current.begun !== previous_start || !current.rules) {
         reset_inputs();
         pending = undefined;
-        position.value = 0;
+        position.value = saved;
     }
     previous_start = current.begun;
     if (current.begun !== batch.value?.begun || !current.rules) batch.value = undefined;
@@ -208,6 +247,7 @@ function save(request: Extract<MapTrialRequest, { op: 'record_exposure' | 'rate_
         if ('sampled' in result) {
             notice.value = result.sampled ? 'Reading counted.' : 'Visit saved outside the comparison.';
             seconds.value = opens.value = chosen.value = '';
+            visit.finish(result.case);
         } else {
             notice.value = 'Rating updated.';
             rating.value = changed.value = '';
@@ -338,29 +378,41 @@ onUnmounted(() => controller.abort());
                         <template v-if="turn && inventory">
                             <p>
                                 Read cases in order in the assigned view. Decide whether to pursue, defer or stop and why. Log only readings
-                                made for this comparison. Leave a skipped case blank.
+                                made for this comparison, and save each before the next case. Leave a skipped case blank.
                             </p>
+                            <p v-if="exposed.size">• marks a case this browser may have given away.</p>
                             <label
                                 >Case and view
-                                <select v-model="position" class="cases" @change="reset_inputs">
+                                <select :value="position" class="cases" @change="choose_case">
                                     <option v-for="(item, i) in inventory.reading" :key="item.case" :value="i">
-                                        {{ i + 1 }} · {{ views[item.view] }} · {{ short_place(places[item.case]) }}
+                                        {{ exposed.has(item.case) ? '• ' : '' }}{{ i + 1 }} · {{ views[item.view] }} ·
+                                        {{ short_place(places[item.case]) }}
                                     </option>
                                 </select>
                             </label>
                             <p class="identity">{{ turn.case }}</p>
+                            <p v-if="exposed.has(turn.case)" role="note" class="warning">
+                                Maybe already shown in this browser. Skip this case if you saw how it ended before deciding.
+                            </p>
+                            <p v-if="position >= first_block - 1">
+                                The comparison is complete after case {{ first_block
+                                }}{{ inventory.reading.length > first_block ? '. Later cases may have been given away' : '' }}.
+                            </p>
                             <div v-if="place" class="place">
                                 <div v-if="place.run">
-                                    <strong>{{ place.run }}</strong> · {{ place.title ?? 'Run title unknown' }}
+                                    <strong>{{ place.run }}</strong>
+                                    <span v-if="evidence"> · {{ place.title ?? 'Run title unknown' }}</span>
                                 </div>
                                 <div v-if="place.step">
-                                    <strong>{{ place.step }}</strong> · {{ place.name }}
+                                    <strong>{{ place.step }}</strong>
+                                    <span v-if="evidence"> · {{ place.name }}</span>
                                 </div>
                                 <div v-else-if="place.run">Step unknown</div>
                                 <div v-if="place.session">Session · {{ place.session }}</div>
                                 {{ new Date(place.at * 1000).toLocaleString() }}
                             </div>
-                            <p v-else>The place and date of this case are unknown.</p>
+                            <p v-else-if="case_place === 'multiple'">Place unknown. The work spans several steps.</p>
+                            <p v-else>Place unknown. No visible step or session identifies this case.</p>
                             <p v-if="turn.view === 'close'">
                                 <template v-if="place">
                                     Read the ordinary close in the rack for
@@ -369,7 +421,15 @@ onUnmounted(() => controller.abort());
                                 </template>
                                 <template v-else>Skip this reading if you cannot locate the ordinary close in the rack.</template>
                             </p>
-                            <p v-else-if="turn.view === 'return'">Use the project recap above.</p>
+                            <p v-else-if="turn.view === 'return'">
+                                <template v-if="standalone">
+                                    <span class="recap-note">The recap may reveal other cases.</span>
+                                    <button type="button" @click="emit('recap', turn.case, $event.currentTarget as HTMLElement)">
+                                        Open project recap
+                                    </button>
+                                </template>
+                                <template v-else>Use the project recap above.</template>
+                            </p>
                             <p v-else-if="result_links.length">
                                 Read the result card for this case before checking the decision.
                                 <a v-for="{ id, href } in result_links" :key="id" target="_blank" rel="noopener" :href="href"
@@ -391,10 +451,11 @@ onUnmounted(() => controller.abort());
                                 /></label>
                                 <button>Save reading</button>
                             </form>
-                            <button :aria-expanded="evidence" @click="evidence = !evidence">
+                            <button :aria-expanded="evidence" @click="toggle_evidence">
                                 {{ evidence ? 'Hide evidence' : 'Open the evidence after deciding' }}
                             </button>
                             <p v-if="evidence">
+                                These links open the full map and may reveal other cases.
                                 <template v-if="turn.view !== 'card'">
                                     <a v-for="{ id, href } in result_links" :key="id" target="_blank" rel="noopener" :href="href"
                                         >Result · {{ id }}</a
@@ -437,7 +498,7 @@ onUnmounted(() => controller.abort());
                 </details>
                 <template v-if="batch && show_results">
                     <p v-if="!batch.later.length">No later changes recorded.</p>
-                    <details v-else :key="turn?.case">
+                    <details v-else :key="turn?.case" @toggle="show_later">
                         <summary>Later changes across all cases · {{ batch.later.length }}</summary>
                         <p v-for="(change, index) in batch.later" :key="index">
                             {{ change.id }} · {{ later[change.what] }} {{ change.rev === null ? '' : '· revision ' + change.rev }}
@@ -454,6 +515,10 @@ onUnmounted(() => controller.abort());
                         <p>
                             Only first readings in the assigned view count. Matched decisions come from complete sets of three of similar
                             age, one per view. Difficulty may differ. Small batches are inconclusive.
+                        </p>
+                        <p v-if="state.rules.version > 1">
+                            The project recap is always read last in its set, so practice or tiredness can count for or against it. No quiet
+                            case is read in it.
                         </p>
                         <div class="grid">
                             <div v-for="row in summary.views" :key="row.view + row.quiet + row.replay">
@@ -587,6 +652,14 @@ onUnmounted(() => controller.abort());
     font:
         600 15px/1.4 system-ui,
         sans-serif;
+}
+.recap-note {
+    display: block;
+}
+.warning {
+    border-left: 3px solid var(--fui-accent);
+    padding: 10px;
+    background: var(--lit);
 }
 .identity {
     margin-top: 0;

@@ -68,6 +68,8 @@ import { ask_for_review, press_review } from './findings-window.ts';
 import { SPLIT_STORAGE_KEY, TERM_MIN_PX, clamp_split_px, grip_value, parse_split_px, split_range_px } from './rack-window-geometry.ts';
 import { RACK_SWITCHES, use_rack_switches } from './use-feature-switch.ts';
 import AgentCanvasPane from './AgentCanvasPane.vue';
+// No chunk of its own: a page that outlived an update of the bridge could not load it, and would show an empty terminal.
+import AskedSession from './AskedSession.vue';
 import { office_action_allowed, office_rack, type OfficeAction } from '../engine/terminal/agent-office-link.ts';
 import {
     CANVAS_PLACEMENTS,
@@ -174,7 +176,9 @@ const remote =
 const same_origin = remote !== null && remote.bridge_origin === window.location.origin;
 // Every other client on this page (Laya's, the name card's) calls the same bridge.
 if (remote) set_bridge_origin(remote.bridge_origin);
-const http_transport = remote ? create_http_transport(remote, { visible: () => !board.value, reveal: reveal_terminal }) : null;
+const http_transport = remote
+    ? create_http_transport(remote, { visible: () => !board.value, reveal: reveal_terminal, arrive: clear_terminal })
+    : null;
 const transport: RackTransport = with_profile_availability(
     with_launch_directories(http_transport ?? create_bus_transport(), (path) => `${bridge_origin()}${path}`),
     (path) => `${bridge_origin()}${path}`
@@ -272,7 +276,8 @@ const scene_held = ref(true);
 const terminal_first = create_terminal_first({ on_due: () => (scene_held.value = false) });
 watch(payload, (data) => {
     // A payload before the bridge's first answer has no session either, and says nothing of the terminal.
-    if (data?.reachable && !data.focused) terminal_first.no_terminal();
+    // Nor does one that still looks for the session its address asks for.
+    if (data?.reachable && !data.focused && data.asked?.state !== 'looking') terminal_first.no_terminal();
 });
 const TerminalFx = defineAsyncComponent(() => import('../engine/terminal/TerminalFx.vue'));
 const browser_prefs = useRackPrefs();
@@ -621,6 +626,18 @@ function open_board(target: RackBoard): void {
 function reveal_terminal(): void {
     board.value = null;
     mobile_pane.value = 'terminal';
+}
+/** The terminal's place, with nothing over it. */
+function clear_terminal(): void {
+    reveal_terminal();
+    history_open.value = false;
+    if (wide_office.value) view.value = 'normal';
+}
+/** ↺ CLOSED is in the list, which a phone shows instead of the terminal. */
+function show_closed(): void {
+    mobile_pane.value = 'list';
+    if (view.value === 'focus') view.value = 'normal';
+    if (!payload.value?.closed?.open) rack_transport.send('closed');
 }
 function show_terminal(session: string): void {
     reveal_terminal();
@@ -1288,6 +1305,14 @@ onBeforeUnmount(() => {
                     :src="ttyd_src"
                     @load="on_term_load"
                 />
+                <AskedSession
+                    v-if="payload?.asked"
+                    :asked="payload.asked"
+                    :closed="!!payload.closed"
+                    @open="show_terminal(payload.asked.session)"
+                    @closed="show_closed"
+                    @history="open_history(payload.asked.session)"
+                />
                 <TerminalFx
                     v-if="
                         browser_prefs.effects &&
@@ -1402,7 +1427,7 @@ onBeforeUnmount(() => {
             </div>
             <!-- Only while the terminal is on screen: these type into it, and a
                  key that silently goes nowhere is worse than an absent one. -->
-            <div v-if="mobile_pane === 'terminal' && !history_open && !board" class="mobilebar__keys">
+            <div v-if="mobile_pane === 'terminal' && !history_open && !board && !payload?.asked" class="mobilebar__keys">
                 <button
                     v-for="soft in SOFT_KEYS"
                     :key="soft.key"

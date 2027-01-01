@@ -5,7 +5,7 @@ import { MAP_LINE_MAX, type MapRecord, type SourceRef } from '@tldrack/schemas/p
 import IdeaActions from './IdeaActions.vue';
 import { record_words } from './record-words.ts';
 
-const props = defineProps<{ reply: MapQuestionsReply }>();
+const props = defineProps<{ reply: MapQuestionsReply; reading?: boolean }>();
 defineEmits<{ open: [id: string, event: MouseEvent]; refresh: []; failed: [error: unknown] }>();
 const kinds = {
     contrary: 'Contrary evidence',
@@ -35,6 +35,8 @@ const ahead = {
     cost: 'Lower cost to check',
     newest: 'More recent evidence',
 };
+/** Newer results in sight before a press: the first ones and the newest. The rest open between them. */
+const NEWER_SHOWN = 5;
 const makers = { session: 'same session', step: 'same step' };
 const omitted = {
     routine: 'no decision would change',
@@ -63,18 +65,22 @@ function newer_results({ newer }: MapQuestion) {
         const item = items.value.get(id);
         return item && 'outcome' in item ? [{ id, title: item.title, outcome: item.outcome ?? item.limits ?? 'No outcome recorded' }] : [];
     });
-    const more = newer.count - newer.results.length;
+    const unlisted = newer.count - newer.results.length;
     // Whose the ones are that are not named is not said.
     const [by, ...others] = new Set(newer.results.map((result) => result.by));
     return {
         said: newer.count + (newer.count === 1 ? ' newer result' : ' newer results'),
-        whose: by && !more && !others.length ? makers[by] : 'same session or step',
+        whose: by && !unlisted && !others.length ? makers[by] : 'same session or step',
         rows,
-        more,
+        in_sight: rows.length > NEWER_SHOWN ? [...rows.slice(0, NEWER_SHOWN - 1), ...rows.slice(-1)] : rows,
+        more: Math.max(0, newer.count - NEWER_SHOWN),
+        unlisted,
     };
 }
 
 const expanded = ref(new Set<string>());
+/** The questions whose newer results are all in sight. */
+const listed = ref(new Set<string>());
 const dismissed = ref(new Set<string>());
 const choices = computed(() =>
     props.reply.questions
@@ -108,9 +114,10 @@ function suggestion(q: MapQuestion) {
             <span v-if="reply.unread">Unread runs · {{ reply.unread }}</span>
         </p>
         <p v-if="!reply.questions.length && !reply.gap && !reply.unread && !reply.left_out.length">
-            No next question yet. Older runs may have no recorded next decision. Explore the run index or search all turn cards below.
+            No next question yet. Older runs may have no recorded next decision.
+            <template v-if="!reading">Explore the run index or search all turn cards below.</template>
         </p>
-        <article v-for="({ q, key, index, record, origin, newer, evidence }, position) in choices" :key="key">
+        <article v-for="({ q, key, index, record, origin, newer, evidence }, position) in choices" :key="key" :data-shown="q.id">
             <small>
                 {{ index ? 'Alternative ' + index : 'First choice' }} · {{ kinds[q.kind]
                 }}<span v-if="newer && position && !expanded.has(key)"> · {{ newer.said }}</span>
@@ -128,13 +135,26 @@ function suggestion(q: MapQuestion) {
             <div v-show="!position || expanded.has(key)">
                 <div v-if="newer" class="newer">
                     <b>{{ newer.said }}</b> · {{ newer.whose }}{{ newer.rows.length > 1 ? ', oldest first' : '' }}
-                    <template v-for="(row, place) in newer.rows" :key="row.id">
-                        <p v-if="newer.more && place === newer.rows.length - 1">
-                            {{ newer.more }} more came in between, under TURN CARDS or INDEXED RUNS below. The newest:
+                    <template v-for="(row, place) in listed.has(key) ? newer.rows : newer.in_sight" :key="row.id">
+                        <p v-if="newer.unlisted && listed.has(key) && place === newer.rows.length - 1">
+                            {{ newer.unlisted }} more not listed here.
+                            <template v-if="!reading">Look under TURN CARDS or INDEXED RUNS below.</template>
                         </p>
-                        <button :aria-label="`Inspect · ${row.title} · ${row.outcome}`" @click="$emit('open', row.id, $event)">
+                        <button
+                            :data-shown="row.id"
+                            :aria-label="`Inspect · ${row.title} · ${row.outcome}`"
+                            @click="$emit('open', row.id, $event)"
+                        >
                             <b>{{ row.title }}</b>
                             <span>{{ row.outcome }}</span>
+                        </button>
+                        <!-- With the row before it, which stays: a press would lose the focus if this were drawn anew. -->
+                        <button
+                            v-if="newer.more && place === NEWER_SHOWN - 2"
+                            :aria-expanded="listed.has(key)"
+                            @click="listed.has(key) ? listed.delete(key) : listed.add(key)"
+                        >
+                            {{ listed.has(key) ? '−' : '+' }} {{ newer.more }} more before the newest
                         </button>
                     </template>
                 </div>
@@ -151,20 +171,22 @@ function suggestion(q: MapQuestion) {
                 </div>
                 <p v-if="!q.stop">No stop specified. Check once, then stop.</p>
                 <p v-else-if="!q.outcomes.some((item) => item.text === q.stop)"><b>Stop if</b> · {{ q.stop }}</p>
-                <button class="check" @click="$emit('open', q.check.ref, $event)">Inspect check · {{ label(q.check.ref) }} →</button>
+                <button class="check" :data-shown="q.check.ref" @click="$emit('open', q.check.ref, $event)">
+                    Inspect check · {{ label(q.check.ref) }} →
+                </button>
                 <details v-if="evidence.length">
                     <summary>More evidence · {{ evidence.length }}</summary>
-                    <button v-for="id in evidence" :key="id" @click="$emit('open', id, $event)">{{ label(id) }}</button>
+                    <button v-for="id in evidence" :key="id" :data-shown="id" @click="$emit('open', id, $event)">{{ label(id) }}</button>
                 </details>
                 <IdeaActions
-                    v-if="record?.kind === 'idea'"
+                    v-if="!reading && record?.kind === 'idea'"
                     :idea="record"
                     :project="record.project"
                     @refresh="$emit('refresh')"
                     @failed="$emit('failed', $event)"
                 />
                 <IdeaActions
-                    v-else-if="origin && record"
+                    v-else-if="!reading && origin && record"
                     :project="record.project"
                     :origin="origin"
                     :result="record.kind === 'result' ? record.id : undefined"
@@ -180,10 +202,10 @@ function suggestion(q: MapQuestion) {
         </article>
         <button v-if="dismissed.size" @click="dismissed.clear()">Restore dismissed questions · {{ dismissed.size }}</button>
         <p v-if="reply.left_out.length">Left out · {{ reply.left_out.map((row) => row.count + ' ' + omitted[row.why]).join(' · ') }}</p>
-        <p v-for="answer in reply.answered" :key="answer.question">
+        <p v-for="answer in reply.answered" :key="answer.question" :data-shown="answer.question">
             Answered since the last read ·
             {{ items.get(answer.question)?.title }}
-            <button @click="$emit('open', answer.by, $event)">Read answer · {{ label(answer.by) }}</button>
+            <button :data-shown="answer.by" @click="$emit('open', answer.by, $event)">Read answer · {{ label(answer.by) }}</button>
         </p>
     </div>
 </template>
@@ -218,6 +240,7 @@ article + article {
     display: flex;
     align-items: center;
     gap: 8px;
+    margin: 4px 0;
     width: 100%;
     font-family: inherit;
 }
@@ -262,6 +285,17 @@ summary {
     padding: 12px 0;
 }
 @container (max-width: 669px) {
+    /* Two lines in the height that one line has, so that the check stays in sight below them. */
+    .questions .newer button {
+        padding-block: 2px;
+        line-height: 1.25;
+    }
+    .newer button span {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        white-space: normal;
+    }
     .outcomes {
         grid-template-columns: 1fr;
     }

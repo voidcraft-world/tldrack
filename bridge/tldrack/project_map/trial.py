@@ -61,15 +61,19 @@ from tldrack.project_map.wire import source_id
 
 Row = dict[str, Any]
 
-#: The three ways a case is read: the ordinary close of the work, its card, and the project's return view.
+#: The view that shows how other cases ended too: the project's return view, which the page calls the recap.
+RECAP = "return"
+#: The three ways a case is read: the ordinary close of the work, its card, and the recap.
 VIEWS = ("close", "card", "return")
+#: Those that a quiet case is read in: see `reading_order`.
+QUIET_VIEWS = tuple(view for view in VIEWS if view != RECAP)
 #: What is fixed when a trial begins. Another meaning of any of it is another `version`. There is one decision for each view at least, or a view
-#: would have none. `seconds` is how long each case may be read, in every view.
-RULES: Mapping[str, Any] = MappingProxyType({"version": 1, "decisions": len(VIEWS), "quiet": 1, "views": VIEWS, "seconds": 300})
+#: would have none. `seconds` is how long each case may be read, in every view. Version 1 mixed the recap in with the other readings.
+RULES: Mapping[str, Any] = MappingProxyType({"version": 2, "decisions": len(VIEWS), "quiet": 1, "views": VIEWS, "seconds": 300})
 #: Decisions that an inventory lists, those that count first. `left_out` says how many more there are.
 LISTED_MAX = 200
-#: Quiet cases in an inventory: one for each view.
-QUIET_MAX = len(VIEWS)
+#: Quiet cases in an inventory: one for each view that they are read in.
+QUIET_MAX = len(QUIET_VIEWS)
 
 NO_TRIAL = "no trial is on for this project"
 OTHER_RULES = "this trial began under other rules: withdraw it and begin again"
@@ -451,18 +455,25 @@ def reading_order(inventory: Mapping[str, Any], views: Sequence[str], chance: ra
     """Which case is read in which view, and when. Every case once: who has read one knows how it ends.
 
     The cases go in blocks of as many as there are views, the newest first, and each view has one case of a block. So whoever stops after
-    a block has read as many in each. The quiet cases are mixed into the first block."""
+    a block has read as many in each. The quiet cases are mixed into the first block.
+
+    THE RECAP COMES LAST IN ITS BLOCK, for it shows how other cases ended, also those still to be read. Which case gets it stays chance,
+    and so does the order of the rest. So the first block is decided unseen, and a later one may have been given away by the recap before.
+    The price is an order effect: practice or tiredness can count for or against the recap, and no reading tells that from the view.
+
+    A QUIET CASE IS NEVER READ IN THE RECAP, or it would come after one or give the decisions away. What that gives up: how quiet the recap
+    itself is, is not measured by a reading."""
     counted = [row["id"] for row in inventory["decisions"] if row["counts"]]
     order: list[Row] = []
     for start in range(0, len(counted), len(views)):
-        groups = [counted[start : start + len(views)]]
+        groups = [(counted[start : start + len(views)], list(views))]
         if start == 0:
-            groups.append([ref for ref, _ in inventory["quiet"]])
+            groups.append(([ref for ref, _ in inventory["quiet"]], [view for view in views if view != RECAP]))
         block = [
             {"case": case, "view": view}
-            for cases in groups
-            for case, view in zip(cases, chance.sample(list(views), len(views)), strict=False)
+            for cases, among in groups
+            for case, view in zip(cases, chance.sample(among, len(among)), strict=False)
         ]
         chance.shuffle(block)
-        order += block
+        order += sorted(block, key=lambda turn: turn["view"] == RECAP)
     return order

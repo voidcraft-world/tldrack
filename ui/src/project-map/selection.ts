@@ -31,7 +31,7 @@ export function same_selection(a: MapAddress, b: MapAddress): boolean {
 
 // A run can land on a record beyond page one. Keep the original revision and only
 // draw a card from the page that actually holds it and its citations.
-async function read_record(selection: MapSelection, signal: AbortSignal, revision?: number) {
+export async function read_record(selection: MapSelection, signal: AbortSignal, revision?: number) {
     const request = { op: 'select', ...selection, limit: MAP_PAGE_MAX } as const;
     let page = await map_call(revision === undefined ? request : { ...request, rev: revision }, signal);
     if (revision !== undefined && page.rev !== revision) throw new MapFailure('fault');
@@ -78,11 +78,14 @@ export async function load_map(selection: MapAddress, signal: AbortSignal, pages
     const { project } = selection;
     if (!project) return view;
     if (!projects.some((p) => p.id === project)) throw new MapFailure('unknown_project');
-    for await (const reply of run_pages(project, signal, pages)) {
-        view.runs.push(...reply.runs);
-        view.more = reply.next_before !== null;
+    if (!selection.reading && !selection.pilot) {
+        for await (const reply of run_pages(project, signal, pages)) {
+            view.runs.push(...reply.runs);
+            view.more = reply.next_before !== null;
+        }
     }
-    return selection.ref ? { ...view, ...(await read_record(selection, signal, revision)) } : view;
+    const { ref, known_at } = selection;
+    return ref ? { ...view, ...(await read_record({ project, ref, known_at }, signal, revision)) } : view;
 }
 
 // A press in the rack loads this window again at an address with no project. The project it showed is kept

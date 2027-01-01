@@ -19,7 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from types import MappingProxyType
-from typing import Any, TypedDict, cast
+from typing import Any, Literal, TypedDict, cast
 
 from tldrack.findings import FINDING_SUBMISSION_ID_RE
 from tldrack.project_map import assignment, comparison, metrics, reply_sample, trial, wire
@@ -141,6 +141,10 @@ class Place(TypedDict):
     name: str | None
     session: str | None
     at: int
+
+
+CasePlace = Place | Literal["multiple"]
+Places = dict[str, CasePlace]
 
 
 class Turn(TypedDict):
@@ -266,7 +270,7 @@ class SummaryReply(TypedDict):
 
 
 class TrialReply(TypedDict):
-    places: dict[str, Place]
+    places: Places
     project: wire.ProjectRef
     begun: int
     began_rev: int | None
@@ -278,7 +282,7 @@ class TrialReply(TypedDict):
 
 
 class BatchReply(TypedDict):
-    places: dict[str, Place]
+    places: Places
     project: wire.ProjectRef
     begun: int
     began_rev: int
@@ -521,7 +525,8 @@ def _inventory(at: str, value: object) -> Inventory:
 def _places(value: object) -> None:
     for ref, item in _object("reply.places", value).items():
         _match("reply.places", ref, wire.MAP_RECORD_ID_RE)
-        _place(f"reply.places.{ref}", item)
+        if item != "multiple":
+            _place(f"reply.places.{ref}", item)
 
 
 def _place(at: str, value: object) -> None:
@@ -667,14 +672,37 @@ def _listed(inventory: Mapping[str, Any]) -> Inventory:
     return cast(Inventory, {"reading": [], **inventory})
 
 
-def _case_places(call: MapCall, inventory: Mapping[str, Any] | None) -> dict[str, Place]:
+def _case_places(call: MapCall, inventory: Mapping[str, Any] | None) -> Places:
     """Only the reply gets names. Resolve them in the current project projection even for an old draw."""
     if not inventory or not inventory.get("reading"):
         return {}
     batch = Batch(call, call.rack.store.read_as_of(call.project.id))
-    places = {turn["case"]: here for turn in inventory["reading"] if (here := _case_place(batch, turn["case"]))}
+    outcomes = {row["id"]: row["outcomes"] for row in inventory.get("decisions", [])}
+    places: Places = {}
+    for turn in inventory["reading"]:
+        ref = turn["case"]
+        here: CasePlace | None = _case_place(batch, ref)
+        if not here and ref in outcomes and ref in batch.items and not batch.items[ref].get("origin"):
+            here = _outcome_place(batch, outcomes[ref])
+        if here:
+            places[ref] = here
     call.check_on()
     return places
+
+
+def _outcome_place(batch: Batch, outcomes: list[list[Any]]) -> CasePlace | None:
+    """Every visible result pinned in the draw must lead to the same step. A later result cannot locate an old case."""
+    place = None
+    for ref, _ in outcomes:
+        if ref not in batch.items:
+            continue
+        here = _case_place(batch, ref)
+        if not here or not here["step"]:
+            return None
+        if place and (place["run"], place["step"]) != (here["run"], here["step"]):
+            return "multiple"
+        place = here
+    return place
 
 
 def _case_place(batch: Batch, ref: str) -> Place | None:

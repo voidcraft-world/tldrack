@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import fixture from '../../../schemas/tests/fixtures/map-trial.json' with { type: 'json' };
 import { MAP_PAGE } from '../../src/config/pages.ts';
-import { UI_TIMEOUT_MS, open_page, origin_repository, set_feature, start_rack, stop_rack } from './harness.ts';
+import { UI_TIMEOUT_MS, ended_run, open_page, origin_repository, set_feature, start_rack, stop_rack } from './harness.ts';
 
 before(() => start_rack({ reviewer: 'double' }));
 after(() => stop_rack());
@@ -77,7 +77,13 @@ test('consent and withdrawal stay local to the project, on a keyboard and by tou
     await t.test('the ordinary close fits at 390 pixels without revealing the answer', async () => {
         await open.tap();
         await page.setViewportSize({ width: 390, height: 844 });
-        await page.route('**/map', async (route) => {
+        const { run } = await ended_run('menu', 'Change the weekly menu?');
+        await page.reload();
+        await page.locator('.map-run', { hasText: run }).tap();
+        await page.getByText('Trace result →').waitFor();
+        const result = new URLSearchParams(new URL(page.url()).hash.slice(1)).get('record');
+        assert.match(result!, /^result-/);
+        await page.context().route('**/map', async (route) => {
             const { op, project } = route.request().postDataJSON();
             const note = new Map([
                 ['trial', 'What is kept so far'],
@@ -86,13 +92,15 @@ test('consent and withdrawal stay local to the project, on a keyboard and by tou
             ]).get(op);
             if (!note) return route.continue();
             const { reply } = fixture.exchange.find((item) => item.note === note)!;
-            await route.fulfill({ json: { ...reply, project: { id: project, label: 'Paper boats' } } });
+            // Use this rack's real result in the fixture's quiet reading.
+            const data = JSON.stringify({ ...reply, project: { id: project, label: 'Paper boats' } });
+            await route.fulfill({ contentType: 'application/json', body: data.replaceAll('result-0000000000c1', result!) });
         });
         await open.tap();
         await pilot.getByText('Check evidence', { exact: true }).tap();
         await pilot.getByText('Manual feedback', { exact: true }).tap();
         const cases = pilot.getByLabel('Case and view');
-        await cases.selectOption({ index: 2 });
+        await cases.selectOption({ index: 1 });
         await pilot.getByText(/Read the ordinary close in the rack for R0101-ab12 · S12/).waitFor();
         await pilot.getByText('decision-000000000003', { exact: true }).waitFor();
         assert.ok(
@@ -103,10 +111,92 @@ test('consent and withdrawal stay local to the project, on a keyboard and by tou
             })
         );
         assert.ok(await pilot.evaluate((el) => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth));
-        assert.doesNotMatch(await pilot.innerText(), /decided|contradicted|rating|outcome|check case/i);
+        assert.doesNotMatch(await pilot.innerText(), /decided|contradicted|rating|outcome|check case|check the folds|who reads the column/i);
         await pilot.getByText('Open the evidence after deciding').tap();
         await pilot.getByText(/Check case ·/).waitFor();
+        await pilot.getByText(/Check the folds/).waitFor();
         await cases.selectOption({ index: 0 });
-        assert.equal(await pilot.getByText(/Check case ·/).count(), 0);
+        assert.equal(await pilot.getByText(/Check case ·|Check the folds/).count(), 0);
+    });
+
+    await t.test('an assigned card stays a comparison in a new tab and on reload until the reader asks for the map', async () => {
+        await pilot.getByLabel('Case and view').selectOption({ index: 0 });
+        const [card] = await Promise.all([page.waitForEvent('popup'), pilot.getByRole('link', { name: /Result ·/ }).tap()]);
+        card.setDefaultTimeout(UI_TIMEOUT_MS);
+        for (const width of [390, 1440]) {
+            await card.setViewportSize({ width, height: 844 });
+            if (width === 1440) await card.reload();
+            await card.getByText('Open report').waitFor();
+            assert.doesNotMatch(await card.locator('body').innerText(), /The menu run|Trace result|Related records|IDEAS|weekly menu/i);
+            assert.equal(await card.locator('a').count(), 0);
+        }
+        await card.getByText('Open report').tap();
+        await card.getByRole('dialog').getByText(/The weekly menu reads it/).waitFor();
+        await card.keyboard.press('Escape');
+        await card.getByRole('dialog').waitFor({ state: 'hidden' });
+        await card.getByText('Show full map').tap();
+        await card.getByText('Trace result →').waitFor();
+        await card.locator('.map-run', { hasText: 'The menu run' }).waitFor();
+        await card.close();
+    });
+
+    await t.test('Manage projects leads straight to the comparison on first load, reload, Back and in a new tab', async () => {
+        const picker = new URL(MAP_PAGE, page.url()).href;
+        await page.goto(picker);
+        await page.evaluate(() => localStorage.clear());
+        await page.getByText('Manage projects').tap();
+        const link = page.getByRole('link', { name: 'Open local pilot' });
+        const start = sent.length;
+        await link.tap();
+        const cases = pilot.getByLabel('Case and view');
+        const closed = async (tab: typeof page) => {
+            await tab.getByText('Manual feedback').waitFor();
+            assert.match(tab.url(), /&pilot=1$/);
+            assert.doesNotMatch(await tab.locator('body').textContent() ?? '',
+                /The menu run|weekly menu|Check the folds|who reads the column|Trace result|IDEAS|INDEXED RUNS|READING DIGEST|TURN CARDS/i);
+            assert.equal(await tab.locator('.recap, .map-selection, .map-run').count(), 0);
+        };
+        await closed(page);
+        await pilot.getByText('Manual feedback').tap();
+        assert.equal(await cases.inputValue(), '0');
+        const marks = (tab: typeof page) => tab.locator('.cases option', { hasText: '•' }).count();
+        assert.equal(await marks(page), 0);
+        await cases.selectOption({ index: 2 });
+        await page.reload();
+        await closed(page);
+        await pilot.getByText('Manual feedback').tap();
+        assert.equal(await cases.inputValue(), '2');
+        const tab = await page.context().newPage();
+        await tab.goto(page.url());
+        await closed(tab);
+        await tab.close();
+        await page.goBack();
+        await page.getByText('Manage projects').waitFor();
+        await page.goForward();
+        await closed(page);
+        await pilot.getByText('Manual feedback').tap();
+        assert.equal(await cases.inputValue(), '2');
+        assert.equal(await marks(page), 0);
+
+        // The full map, in a tab that the card opened for itself, may give every case away. Each pilot tab hears of it.
+        await cases.selectOption({ index: 0 });
+        const [card] = await Promise.all([page.waitForEvent('popup'), pilot.getByRole('link', { name: /Result ·/ }).tap()]);
+        await card.getByText('Open report').waitFor();
+        assert.equal(await marks(page), 0);
+        await card.getByText('Show full map').tap();
+        await card.locator('.map-run', { hasText: 'The menu run' }).waitFor();
+        await page.locator('.cases option:nth-child(4)', { hasText: '•' }).waitFor({ state: 'attached' });
+        assert.equal(await marks(page), 4);
+        await card.close();
+        const later = await page.context().newPage();
+        await later.goto(page.url());
+        for (const tab of [later, page]) {
+            await tab.reload();
+            await closed(tab);
+            await tab.locator('.cases option:nth-child(4)', { hasText: '•' }).waitFor({ state: 'attached' });
+            assert.equal(await marks(tab), 4);
+        }
+        await later.close();
+        assert.ok(!sent.slice(start).some(op => ['runs', 'changes_since', 'next_questions', 'select'].includes(op)));
     });
 });

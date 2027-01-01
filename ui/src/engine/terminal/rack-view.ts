@@ -48,6 +48,7 @@ import {
 import type { RackRow, RackSession, SessionIsland } from './multi-terminal-layout.ts';
 import { attach_only_arg } from './session-name.ts';
 import { longest_containing_root, root_index, same_dir } from './path-containment.ts';
+import type { AskedView } from '../../agent-rack/asked-session.ts';
 import type { AccessNotice } from './local-network-gate.ts';
 import type { RenameFollower } from './rename-tracker.ts';
 import {
@@ -422,6 +423,9 @@ export function worktree_button_view(row: WorktreeButtonRow, armed: WorktreeButt
 export interface RackPayload {
     sessions: RackSession[];
     focused: string | null;
+    /** The session that the page's address asks for, while the rack does not have it: `focused` is null then, and the page says why
+     *  in the terminal's place. Absent otherwise. Owned by `agent-rack/asked-session.ts` — see the note there. */
+    asked?: AskedView;
     max_sessions: number;
     summary: string;
     reachable: boolean;
@@ -869,6 +873,7 @@ export function live_sessions(rows: readonly PortSnapshotRow[]): string[] {
 export interface RackViewInput extends Pick<
     RackPayload,
     | 'focused'
+    | 'asked'
     | 'reachable'
     | 'max_sessions'
     | 'ttyd_port'
@@ -1166,6 +1171,7 @@ export function build_rack_payload(input: RackViewInput): RackPayload {
         summary: rack_header(sessions.filter((entry) => !shows_service_mark(entry)).length),
         reachable: input.reachable,
     };
+    if (input.asked) payload.asked = input.asked;
     // Both are genuinely optional: an absent `attached` means "not applicable",
     // which is NOT the same as `false`, and writing the key unconditionally
     // would freeze every framed rack.

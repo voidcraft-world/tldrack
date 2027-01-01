@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { DECISION_SECRET_HEADER } from '@tldrack/schemas/decision-secret.ts';
-import { map_runs_reply_schema, map_select_reply_schema } from '@tldrack/schemas/project-map.ts';
+import { MAP_PAGE_MAX, map_runs_reply_schema, map_select_reply_schema } from '@tldrack/schemas/project-map.ts';
 import fixture from '../../../schemas/tests/fixtures/project-map.json' with { type: 'json' };
 import { set_bridge_origin } from '../../src/config/bridge-origin.ts';
 import { map_call, MapFailure } from '../../src/project-map/client.ts';
@@ -60,6 +60,15 @@ test('a late picker cannot start a run read and an unknown project never falls b
     await assert.rejects(pending, { name: 'AbortError' });
     await assert.rejects(load_map(first.selection, signal), { code: 'unknown_project' });
     assert.equal(calls.length, 2);
+});
+
+test('comparison links request only the ordinary selection and skip the run index', async (t) => {
+    const selection = { project: project.id, ref: report.id, known_at: null };
+    const calls = serve(t, Response.json({ projects: [project] }), Response.json({ ...first, selection, next_before: null }));
+    const view = await load_map({ ...selection, reading: true }, signal);
+    assert.equal(view.record?.id, report.id);
+    assert.deepEqual(view.runs, []);
+    assert.deepEqual(JSON.parse(String(calls[1].body)), { op: 'select', ...selection, limit: MAP_PAGE_MAX });
 });
 
 test('an older card keeps the requested time and the first revision through pagination', async (t) => {

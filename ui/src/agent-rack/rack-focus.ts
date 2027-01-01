@@ -12,10 +12,12 @@
  *
  * Free of the DOM at import: it runs under bare `node --test`.
  */
+import { session_lineage_schema } from '@tldrack/schemas/session-lineage.ts';
 import { is_valid_session_name } from '../engine/terminal/session-name.ts';
 
 export const FOCUS_CHANNEL = 'tldrack:rack-focus';
 const SESSION_HASH = '#session=';
+const LINEAGE_PART = '&lineage=';
 
 /** What a rack page says when it heard the command. `shown`: false when it has no such live session. */
 export interface FocusAnswer {
@@ -25,21 +27,42 @@ export interface FocusAnswer {
     shown: boolean;
 }
 
-export function session_address(rack: string, session: string): string {
-    return `${rack}${SESSION_HASH}${session}`;
+/** The session an address asks for. `lineage`: the bridge's own id of it, which no later session of the same name has. */
+export interface AskedAddress {
+    session: string;
+    lineage?: string;
 }
 
-/** The session an address names, or null for any other hash. */
-export function addressed_session(hash: string): string | null {
-    const name = hash.startsWith(SESSION_HASH) ? hash.slice(SESSION_HASH.length) : '';
-    return is_valid_session_name(name) ? name : null;
+/** Give the lineage wherever it is known: a name can be used again. What the rack does with each: `asked-session.ts`. */
+export function session_address(rack: string, session: string, lineage?: string): string {
+    return `${rack}${SESSION_HASH}${session}${lineage ? LINEAGE_PART + lineage : ''}`;
 }
 
-/** The session this page was opened at, once: the name leaves the address, so a reload does not go back to it. */
-export function take_addressed_session(): string | null {
-    const session = addressed_session(window.location?.hash ?? '');
-    if (session) window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
-    return session;
+/** The session an address asks for, or null for any other hash. */
+export function addressed_session(hash: string): AskedAddress | null {
+    if (!hash.startsWith(SESSION_HASH)) return null;
+    const [session = '', lineage, ...more] = hash.slice(SESSION_HASH.length).split(LINEAGE_PART);
+    if (!is_valid_session_name(session) || more.length) return null;
+    if (lineage === undefined) return { session };
+    return session_lineage_schema.shape.id.safeParse(lineage).success ? { session, lineage } : null;
+}
+
+/** Call `follow` for each later address of this page that asks for a session. Returns what ends it. */
+export function watch_address(follow: (asked: AskedAddress) => void): () => void {
+    const page = window;
+    const heard = (): void => {
+        const asked = addressed_session(page.location.hash);
+        if (asked) follow(asked);
+    };
+    page.addEventListener('hashchange', heard);
+    return () => page.removeEventListener('hashchange', heard);
+}
+
+/** Take the session out of the page's address once the rack shows one, so that a reload does not go back to it. Until then it
+ *  stays: a reload while it is looked for, or after it was found ended, must not open another session either. */
+export function clear_addressed_session(): void {
+    if (!addressed_session(window.location?.hash ?? '')) return;
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
 }
 
 export interface RackFocusTarget {

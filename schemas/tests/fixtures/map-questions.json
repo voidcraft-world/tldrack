@@ -1200,6 +1200,66 @@
     {
      "ref": "result-000000000015",
      "by": "session"
+    },
+    {
+     "ref": "result-000000000016",
+     "by": "session"
+    },
+    {
+     "ref": "result-000000000017",
+     "by": "session"
+    },
+    {
+     "ref": "result-000000000018",
+     "by": "session"
+    },
+    {
+     "ref": "result-000000000019",
+     "by": "session"
+    },
+    {
+     "ref": "result-00000000001a",
+     "by": "session"
+    },
+    {
+     "ref": "result-00000000001b",
+     "by": "session"
+    },
+    {
+     "ref": "result-00000000001c",
+     "by": "session"
+    },
+    {
+     "ref": "result-00000000001d",
+     "by": "session"
+    },
+    {
+     "ref": "result-00000000001e",
+     "by": "session"
+    },
+    {
+     "ref": "result-00000000001f",
+     "by": "session"
+    },
+    {
+     "ref": "result-000000000020",
+     "by": "session"
+    },
+    {
+     "ref": "result-000000000021",
+     "by": "session"
+    },
+    {
+     "ref": "result-000000000022",
+     "by": "session"
+    },
+    {
+     "ref": "result-000000000023",
+     "by": "session"
+    },
+    {
+     "ref": "result-000000000024",
+     "by": "session"
     }
    ],
    "refused_at": "reply.questions.1.newer.results"

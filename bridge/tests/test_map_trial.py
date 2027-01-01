@@ -4,9 +4,10 @@ The runs are a real LEAD store's, and the operator's questions a real inbox's (`
 
 import dataclasses
 import json
-import random
 import sqlite3
 from collections import Counter
+from itertools import permutations
+from math import factorial
 
 import pytest
 from test_map_return import Rack
@@ -132,22 +133,115 @@ def test_places_are_resolved_on_an_old_draw_and_only_while_its_work_is_visible(w
     assert trial.pilot_of(world.map.store, world.project).batch == fixed
 
 
-def test_each_case_is_read_once_and_each_view_has_as_many(world):
-    for number in range(1, 6):
-        world.case(number)
-    world.merged("S9", 9)
+def test_only_a_single_step_of_visible_outcomes_locates_an_unplaced_case(world):
+    project = world.project
+    world.report("S1", "First test.", "Try paper")
+    world.report("S2", "Second test.", "Try cloth")
+    key = world.ask("Which material?")
+    world.select(project, world.run_ref(project))
+    first, second = (record_id("result", project, world.run_id, step) for step in ("S1", "S2"))
+    (pinned,) = world.say(pin(idea("Paper?", evidence=[first])))
+    decision = record_id("decision", project, key)
+    original = world.run_id
+    world.run_id = world.start("Other materials", repo=BOATS)
+    world.report("S1", "Third test.", "Try wood")
+    world.select(project, world.run_ref(project))
+    other_run = record_id("result", project, world.run_id, "S1")
+
+    def places(case, *results):
+        row = {"id": case, "outcomes": [[ref, 1] for ref in results]}
+        inventory = {"reading": [{"case": case}], "decisions": [row]}
+        return trial_routes._case_places(world.call(), inventory)
+
+    for case in (pinned.item["id"], decision):
+        assert places(case) == {}
+        assert places(case, first, second) == places(case, first, other_run) == {case: "multiple"}
+
+    world.give_run_to(KITES)
+    for case in (pinned.item["id"], decision):
+        assert places(case, other_run) == {}
+        place = places(case, other_run, first)[case]
+        assert (place["run"], place["step"], place["name"]) == (original, "S1", "Try paper")
+        assert places(case, first) == {case: place}
+
+
+class EveryChance:
+    """Stands in for `random.Random` and takes the turns of `path`, so that `every_draw` can walk all of them."""
+
+    def __init__(self, path):
+        self.path, self.widths = path, []
+
+    def _one_of(self, ways):
+        turn = self.path[len(self.widths)] if len(self.widths) < len(self.path) else 0
+        self.widths.append(len(ways))
+        return list(ways[turn])
+
+    def sample(self, among, k):
+        return self._one_of(list(permutations(among, k)))
+
+    def shuffle(self, items):
+        items[:] = self._one_of(list(permutations(items)))
+
+
+def every_draw(decisions, quiet):
+    """Each order that the draw can give for so many cases, with how many of the equally likely draws give it."""
+    inventory = {
+        "decisions": [{"id": f"d{number}", "counts": True} for number in range(decisions)],
+        "quiet": [[f"q{number}", 1] for number in range(quiet)],
+    }
+    found, todo, widths = Counter(), [()], set()
+    while todo:
+        path = todo.pop()
+        chance = EveryChance(path)
+        order = trial.reading_order(inventory, trial.VIEWS, chance)
+        if len(path) < len(chance.widths):
+            todo.extend((*path, turn) for turn in range(chance.widths[len(path)]))
+            continue
+        widths.add(tuple(chance.widths))
+        found[tuple((each["case"], each["view"]) for each in order)] += 1
+    assert len(widths) == 1, "else the draws are not equally likely"
+    return found
+
+
+@pytest.mark.parametrize("quiet", [1, 2])
+def test_in_every_smallest_batch_each_case_is_decided_before_a_recap_could_give_it_away(quiet):
+    draws = every_draw(3, quiet)
+    assignments = Counter()
+    for order, ways in draws.items():
+        views = dict(order)
+        assert views.keys() == {"d0", "d1", "d2", *(f"q{number}" for number in range(quiet))} and len(order) == len(views)
+        assert {views[case] for case in ("d0", "d1", "d2")} == set(trial.VIEWS)
+        assert [view for _, view in order].index(trial.RECAP) == len(order) - 1, "nothing is left to give away"
+        assert order[-1][0].startswith("d")
+        assert len({views[f"q{number}"] for number in range(quiet)}) == quiet
+        assignments[tuple(sorted(order))] += ways
+    assert len(assignments) == 6 * 2 and len(set(assignments.values())) == 1, "each assignment is as likely"
+    assert len(draws) == len(assignments) * factorial(2 + quiet), "the rest comes in any order"
+    assert len(set(draws.values())) == 1
+
+
+@pytest.mark.parametrize("decisions", [4, 5, 6])
+def test_in_every_batch_of_two_blocks_the_recap_ends_its_own(decisions):
+    assignments = Counter()
+    for order, ways in every_draw(decisions, 1).items():
+        first, second = order[:4], order[4:]
+        assert {case for case, _ in first} == {"d0", "d1", "d2", "q0"}, "the older cases come after a whole block"
+        assert {case for case, _ in second} == {f"d{number}" for number in range(3, decisions)}
+        assert len({view for _, view in second}) == len(second)
+        assert first[-1][1] == trial.RECAP
+        assert all(view != trial.RECAP for _, view in (*first[:-1], *second[:-1]))
+        assignments[tuple(sorted(order))] += ways
+    assert len(set(assignments.values())) == 1
+
+
+def test_a_batch_has_no_more_quiet_cases_than_it_reads(world):
+    world.night()
+    for number in range(90, 93):
+        world.merged(f"S{number}", number)
     taken = world.begin()["inventory"]
-    cases = [row["id"] for row in taken["decisions"] if row["counts"]]
-    assert len(cases) == 5
-    for seed in range(20):
-        order = trial.reading_order(taken, trial.VIEWS, random.Random(seed))
-        assert sorted(each["case"] for each in order) == sorted([*cases, taken["quiet"][0][0]])
-        views = {each["case"]: each["view"] for each in order}
-        assert Counter(views[case] for case in cases[:3]) == Counter(trial.VIEWS)
-        assert len({views[case] for case in cases[3:]}) == 2
-        assert {each["case"] for each in order[4:]} == set(cases[3:]), "the older cases come after a whole block"
-    orders = {json.dumps(trial.reading_order(taken, trial.VIEWS, random.Random(seed))) for seed in range(20)}
-    assert len(orders) > 10
+    assert taken["found"]["quiet"] == 4 and len(taken["quiet"]) == 2
+    assert {ref for ref, _ in taken["quiet"]} < {each["case"] for each in taken["reading"]}
+    assert taken["reading"][-1]["view"] == trial.RECAP
 
 
 def test_an_idea_of_the_operator_is_a_choice_and_an_ordinary_turn_can_be_the_quiet_case(world):
@@ -478,12 +572,30 @@ def test_a_trial_keeps_the_rules_it_began_under(world, monkeypatch):
     world.begin()
     monkeypatch.setattr(trial, "RULES", {**trial.RULES, "decisions": 1})
     assert lacks(world.begin()) == {"decisions": (1, 3)}
-    monkeypatch.setattr(trial, "RULES", {**trial.RULES, "version": 2})
+    monkeypatch.setattr(trial, "RULES", {**trial.RULES, "version": 3})
     assert refusal(world.look).code == "unsupported"
     trial.withdraw_pilot(world.map.store, world.project)
     assert world.begin()["ready"]
-    monkeypatch.setattr(trial, "RULES", {**trial.RULES, "version": 3})
+    monkeypatch.setattr(trial, "RULES", {**trial.RULES, "version": 4})
     assert world.look()["ready"], "a batch is read as it was kept"
+
+
+def test_a_trial_from_before_the_recap_came_last_is_never_drawn_again(world, monkeypatch):
+    now = trial.RULES
+    monkeypatch.setattr(trial, "RULES", {**now, "version": 1})
+    assert not world.begin()["ready"]
+    monkeypatch.setattr(trial, "RULES", now)
+    world.night()
+    for press in (world.look, world.begin):
+        assert refusal(press).code == "unsupported"
+    assert trial.pilot_of(world.map.store, world.project).batch is None
+    trial.withdraw_pilot(world.map.store, world.project)
+    assert world.begin()["rules"]["version"] == now["version"] == 2
+
+    monkeypatch.setattr(trial, "RULES", {**now, "version": 3})
+    kept = world.look()
+    monkeypatch.setattr(trial, "reading_order", None)
+    assert world.look() == kept == world.begin()
 
 
 # ── Each project by itself, and the operator's no ─────────────────────────────────────────────────────────────────

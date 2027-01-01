@@ -90,6 +90,7 @@ function toggle(path: string | null) {
                                 <button
                                     v-for="{ change, label, check } in trail.entries"
                                     :key="change.id"
+                                    :data-shown="change.item.id"
                                     type="button"
                                     :aria-current="selected === change.id ? 'true' : undefined"
                                     @click="$emit('select', change)"

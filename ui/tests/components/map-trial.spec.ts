@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi } from 'vitest';
-import { map_trial_reply_schema, map_summary_reply_schema } from '@tldrack/schemas/map-trial.ts';
+import { map_trial_batch_reply_schema, map_trial_reply_schema, map_summary_reply_schema } from '@tldrack/schemas/map-trial.ts';
 import { DECISION_SECRET_HEADER } from '@tldrack/schemas/decision-secret.ts';
 import fixture from '../../../schemas/tests/fixtures/map-trial.json';
 import PilotPanel from '../../src/project-map/PilotPanel.vue';
@@ -10,7 +10,7 @@ const trial = map_trial_reply_schema.parse(reply('What is kept so far'));
 const summary = map_summary_reply_schema.parse(reply('No measured outcomes'));
 const project = trial.project.id;
 
-async function panel(results: unknown = summary) {
+async function panel(results: unknown = summary, places = trial.places, kept = trial) {
     const requests: Record<string, unknown>[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
         if (!init?.body) return Response.json({ secret: 'a'.repeat(32) });
@@ -19,7 +19,7 @@ async function panel(results: unknown = summary) {
         requests.push(body);
         switch (body.op) {
             case 'trial':
-                return Response.json(requests.at(-2)?.op === 'withdraw_trial' ? reply('Nothing is left but that there was one') : trial);
+                return Response.json(requests.at(-2)?.op === 'withdraw_trial' ? reply('Nothing is left but that there was one') : { ...kept, places });
             case 'trial_batch':
                 return Response.json(reply('A question was answered since'));
             case 'pilot_summary':
@@ -53,6 +53,7 @@ async function panel(results: unknown = summary) {
 }
 
 afterEach(() => {
+    localStorage.clear();
     vi.restoreAllMocks();
 });
 
@@ -81,56 +82,75 @@ test('only deliberate feedback from this comparison is recorded, with blanks lef
 });
 
 test('each view names the work without revealing the answer, including two cases on one step', async () => {
-    const { view, press } = await panel();
+    const places = structuredClone(trial.places);
+    for (const where of Object.values(places)) {
+        if (where !== 'multiple' && where.run) where.title = 'Choose canvas';
+    }
+    const { view, press } = await panel(summary, places);
     await press('Check evidence');
     expect(view.text()).toContain('3 distinct decisions · 1 quiet case · 2 of 2 workers represented');
     expect(view.text()).toContain('2 readings · 1 feedback entry · 1 reply to 2 sampled turns');
     const select = view.get('select');
     expect(select.findAll('option').map((option) => option.text())).toEqual([
-        '1 · Project recap · R0101-ab12 S12',
-        '2 · Result card · boats-1',
-        '3 · Ordinary close · R0101-ab12 S12',
-        '4 · Result card · Place unknown',
+        '1 · Result card · boats-1',
+        '2 · Ordinary close · R0101-ab12 S12',
+        '3 · Result card · Place unknown',
+        '4 · Project recap · R0101-ab12 S12',
     ]);
     for (const [index, item] of trial.batch!.reading.entries()) {
         await select.setValue(String(index));
         expect(view.get('.identity').text()).toBe(item.case);
-        expect(view.text()).not.toMatch(/contradicted|decided|outcome|rating|already answered|no longer visible|check case/i);
+        expect(view.text()).not.toMatch(/contradicted|decided|outcome|rating|already answered|no longer visible|check case|choose canvas|check the folds/i);
         const links = view.findAll('a[href*="record="]');
         if (item.view === 'return') {
             expect(view.text()).toContain('Use the project recap');
             expect(links).toHaveLength(0);
         }
-        if (index === 1) {
+        if (index === 0) {
             expect(view.text()).toContain('Session · boats-1');
             expect(links.map((link) => link.text())).toEqual(['Result · ' + item.case]);
         }
         if (item.view === 'close') {
             expect(links).toHaveLength(0);
             expect(view.text()).toContain('Read the ordinary close in the rack for R0101-ab12 · S12');
-            expect(view.get('.place').text()).toContain('Check the folds');
             expect(view.get('.place').text()).toContain(new Date(1797000000000).toLocaleString());
             expect(view.get('a').attributes('href')).toBe('index.html#session=boats-12');
         }
-        if (index === 3) {
-            expect(view.text()).toContain('place and date of this case are unknown');
+        if (index === 2) {
+            expect(view.text()).toContain('No visible step or session');
             expect(view.text()).toContain('No result card is available');
             expect(links).toHaveLength(0);
         }
         await press('Open the evidence');
         expect(view.text()).toContain('Check case · ' + item.case);
         expect(view.text()).toContain('decided');
+        if (item.view !== 'card') {
+            expect(view.get('.place').text()).toContain('Choose canvas');
+            expect(view.get('.place').text()).toContain('Check the folds');
+        }
     }
 });
 
+test('a close with several possible steps still advises skipping', async () => {
+    const { view } = await panel(summary, { 'decision-000000000003': 'multiple' });
+    await view.get('select').setValue('1');
+    expect(view.text()).toContain('several steps');
+    expect(view.text()).toContain('Skip this reading');
+    expect(view.find('a').exists()).toBe(false);
+});
+
 test('the assigned card opens before deciding while the case stays closed', async () => {
-    const { view, press } = await panel();
-    await view.get('select').setValue('3');
+    const place = { run: 'R0101-ab12', title: 'Choose canvas', step: 'S4', name: 'Blue won', session: null, at: 1797000000 };
+    const { view, press } = await panel(summary, { 'decision-000000000001': place });
+    await view.get('select').setValue('2');
+    expect(view.text()).not.toMatch(/Choose canvas|Blue won/);
     const links = () => view.findAll('a[href*="record="]').map((link) => link.attributes('href'));
-    const result = '#project=' + project + '&record=result-0000000000b1';
+    const result = '#project=' + project + '&record=result-0000000000b1&reading=1';
     expect(links()).toEqual([result]);
     expect(view.text()).not.toContain('Check case');
     await press('Open the evidence');
+    expect(view.get('.place').text()).toContain('Blue won');
+    expect(view.get('.place').text()).toContain('Choose canvas');
     expect(links()).toEqual([result, '#project=' + project + '&record=decision-000000000001']);
 });
 
@@ -224,4 +244,102 @@ test('unmeasured excerpts never appear as zero bytes', async () => {
     await press('Open the evidence');
     expect(view.text()).toContain('Delivery unconfirmed for 2 of 2 assignments without a recorded size');
     expect(view.text()).not.toContain('UTF-8 bytes');
+});
+
+test('only the exposed case is marked, and a reload restores the case without its evidence', async () => {
+    const { view, press } = await panel();
+    await view.get('select').setValue('2');
+    await press('Open the evidence');
+    expect(view.text()).toContain('Skip this case');
+    const saved = JSON.stringify(localStorage);
+    expect(saved).toContain(trial.batch!.reading[2].case);
+    expect(saved).not.toMatch(/R0101|boats|folds|S12|Check the/i);
+    view.unmount();
+    vi.restoreAllMocks();
+    const reopened = await panel();
+    const select = reopened.view.get('select');
+    expect(select.element.value).toBe('2');
+    expect(reopened.view.text()).not.toContain('Check the folds');
+    expect(reopened.view.text()).toContain('Maybe already shown');
+    await select.setValue('0');
+    expect(reopened.view.text()).not.toContain('already shown');
+    await reopened.press('Withdraw pilot');
+    await reopened.press('Confirm withdrawal');
+    expect(JSON.stringify(localStorage)).not.toContain(trial.batch!.reading[2].case);
+});
+
+test('the end of the first block says that the comparison is complete, and what a later case is worth', async () => {
+    const { view } = await panel();
+    const select = view.get('select');
+    for (const index of ['0', '1', '2']) {
+        await select.setValue(index);
+        expect(view.text()).not.toContain('comparison is complete');
+    }
+    await select.setValue('3');
+    expect(view.text()).toContain('The comparison is complete after case 4.');
+    expect(view.text()).not.toContain('given away.');
+    view.unmount();
+    vi.restoreAllMocks();
+
+    const longer = structuredClone(trial);
+    const more = 'decision-00000000000f';
+    longer.batch!.decisions.push({ ...longer.batch!.decisions.find((item) => item.counts)!, id: more });
+    longer.batch!.reading.push({ case: more, view: 'close' });
+    const second = await panel(summary, trial.places, longer);
+    for (const index of ['3', '4']) {
+        await second.view.get('select').setValue(index);
+        expect(second.view.text()).toContain('The comparison is complete after case 4. Later cases may have been given away.');
+    }
+});
+
+test('the order effect is said of a comparison whose recap came last, and not of an older one', async () => {
+    const note = 'always read last in its set, so practice or tiredness can count for or against it';
+    for (const version of [2, 1]) {
+        const { view, press } = await panel(summary, trial.places, { ...trial, rules: { ...trial.rules!, version } });
+        await press('Check evidence');
+        await press('Open the evidence');
+        expect(view.text().includes(note)).toBe(version === 2);
+        view.unmount();
+        vi.restoreAllMocks();
+    }
+});
+
+test('a pilot from before the rules changed says how to start again', async () => {
+    const { view, press } = await panel(summary, trial.places, { ...trial, batch: null });
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) =>
+        String(init?.body).includes('"trial_batch"')
+            ? Response.json({ ok: false, code: 'unsupported', reason: 'other rules' }, { status: 501 })
+            : answer(url, init)
+    );
+    await press('Check evidence');
+    expect(view.get('[role=alert]').text()).toContain('withdraw it to start again');
+    await press('Reload pilot');
+    await press('Withdraw pilot');
+    await press('Confirm withdrawal');
+    expect(view.text()).toContain('Pilot withdrawn');
+});
+
+test('later changes mark the cases they name, and a case with a saved reading keeps no mark', async () => {
+    const { view, press } = await panel();
+    const marked = () => view.findAll('.cases option').map((option) => option.text().startsWith('•'));
+    const [time, opens] = view.get('form').findAll('input');
+    await time!.setValue(32);
+    await opens!.setValue(0);
+    await view.get('form').trigger('submit');
+    await flushPromises();
+    await press('Check evidence');
+    await press('Open the evidence');
+    expect(marked()).toEqual([false, false, false, false]);
+    const later = view.findAll('details').find((node) => node.text().includes('Later changes'))!;
+    (later.element as HTMLDetailsElement).open = true;
+    await later.trigger('toggle');
+    const named = map_trial_batch_reply_schema.parse(reply('A question was answered since')).later.map((change) => change.id);
+    const expected = trial.batch!.reading.map(({ case: id }, index) => {
+        const decision = trial.batch!.decisions.find((item) => item.id === id);
+        const refs = [id, ...[...(decision?.investigations ?? []), ...(decision?.outcomes ?? [])].map(([ref]) => ref)];
+        return index > 0 && refs.some((ref) => named.includes(ref));
+    });
+    expect(expected).toContain(true);
+    expect(marked()).toEqual(expected);
 });

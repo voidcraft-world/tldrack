@@ -1,6 +1,6 @@
 import { mount, flushPromises } from '@vue/test-utils';
 import { nextTick } from 'vue';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import AgentRackComponent from '../../src/agent-rack/AgentRackComponent.vue';
 import {
     CANVAS_LAYOUT_KEY,
@@ -22,6 +22,7 @@ import { device_rows, parse_devices } from '../../src/engine/terminal/device-rea
 import { to_rack_session } from '../../src/engine/terminal/rack-view.ts';
 import { MESSAGE_TERMINAL_ATTACHED, MESSAGE_TERMINAL_FIND, MESSAGE_TERMINAL_SWITCH } from '../../src/events/messages.ts';
 import vectors from '../../../schemas/tests/fixtures/plan-vectors.json';
+import type { RackPane } from '../../src/agent-rack/rack-http-transport.ts';
 import type { RackPayload, RackTransport } from '../../src/agent-rack/rack-transport.ts';
 
 // Real Vue tree, synthetic bridge. No network, terminal or host actions leave the test.
@@ -36,7 +37,13 @@ const transport = {
         return () => listeners.delete(listener);
     },
 };
-vi.mock('../../src/agent-rack/rack-http-transport.ts', () => ({ create_http_transport: () => transport }));
+let pane: RackPane | undefined;
+vi.mock('../../src/agent-rack/rack-http-transport.ts', () => ({
+    create_http_transport: (_config: unknown, given: RackPane) => {
+        pane = given;
+        return transport;
+    },
+}));
 
 const page_env = vi.hoisted(() => ({ dev: true }));
 vi.mock('../../src/global/environment.ts', async (original) => ({
@@ -1180,4 +1187,62 @@ test('the handoff keeps an idle coordinator visible and only suggests closing it
     expect(names()).toEqual(['coordinator']);
     expect(view.find('.row--child').exists()).toBe(false);
     view.unmount();
+});
+
+describe('the session that the address asks for', () => {
+    const asked = (state: NonNullable<RackPayload['asked']>['state']) => ({ focused: null, asked: { session: 'boats-12', state } });
+    const CLOSED = { count: 1, open: false, rows: null };
+    const actions = () => send.mock.calls.filter(([action]) => action !== 'metric');
+
+    test('is said in the place of the terminal, which shows no other, and a press on a row ends it', async () => {
+        const view = mount(AgentRackWindow);
+        await update(asked('ended'));
+        const message = view.get('.rack-window__screen .asked');
+        expect(message.get('[role=status]').text()).toContain('boats-12 is not running');
+        expect(message.text()).toContain('No other session was opened in its place.');
+        expect(view.get('iframe.rack-window__term').attributes('src')).toBe('about:blank');
+        expect(view.find('.row--focused').exists()).toBe(false);
+        await view.findAll('.row__name').find((name) => name.text() === 'beta')!.trigger('click');
+        expect(actions()).toEqual([['select', 'beta', undefined]]);
+        await update({ focused: 'beta' });
+        expect(view.find('.asked').exists()).toBe(false);
+        view.unmount();
+    });
+
+    test('is offered when the name is in use again, and waited for without a way on while nothing is known', async () => {
+        const view = mount(AgentRackWindow);
+        for (const [state, title] of [['looking', 'Looking for boats-12'], ['starting', 'boats-12 is starting']] as const) {
+            await update(asked(state));
+            expect(view.get('.asked h2').text()).toBe(title);
+            expect(view.find('.asked button').exists()).toBe(false);
+        }
+        await update(asked('later'));
+        expect(view.get('.asked').text()).toContain('It was not opened.');
+        await view.findAll('.asked button').find((button) => button.text() === 'Open boats-12')!.trigger('click');
+        expect(actions()).toEqual([['select', 'boats-12', undefined]]);
+        view.unmount();
+    });
+
+    test('leads to the closed sessions, where the rack has any, and to the search of every conversation', async () => {
+        vi.stubGlobal('matchMedia', (media: string) => ({ media, matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+        const view = mount(AgentRackWindow);
+        const way = (words: string) => view.findAll('.asked button').find((button) => button.text() === words);
+        await update(asked('ended'));
+        expect(way('Recently closed sessions')).toBeUndefined();
+        expect(view.find('.mobilebar__keys').exists()).toBe(false); // they would type into nothing
+        await update({ ...asked('ended'), closed: CLOSED });
+        await way('Recently closed sessions')!.trigger('click');
+        expect(actions()).toEqual([['closed', undefined, undefined]]);
+        expect(view.get('.rack-window__body').classes()).not.toContain('rack-window__body--show-term'); // a phone shows the list
+        await update({ ...asked('ended'), closed: { ...CLOSED, open: true } });
+        await way('Recently closed sessions')!.trigger('click');
+        expect(actions()).toEqual([['closed', undefined, undefined]]); // it is open: a second press would close it
+        await way('Search conversations for this name')!.trigger('click');
+        await vi.waitFor(() => expect((view.get('.history__search').element as HTMLInputElement).value).toBe('boats-12'));
+        pane!.arrive!(); // another link in this tab
+        await nextTick();
+        expect(view.find('.history__search').exists()).toBe(false);
+        expect(view.get('.rack-window__body').classes()).toContain('rack-window__body--show-term');
+        view.unmount();
+    });
 });

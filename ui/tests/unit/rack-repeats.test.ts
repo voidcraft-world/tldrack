@@ -295,6 +295,7 @@ describe('each input that a payload is built from', () => {
     const changes: Record<keyof RackViewInput, Change> = {
         rows: { from: [row], to: [{ ...row, state: 'free', display: 'free' }] },
         focused: { from: null, to: 'vc-1' },
+        asked: { to: { session: 'vc-2', state: 'ended' } },
         reachable: { from: true, to: false },
         max_sessions: { from: 50, to: 51 },
         ttyd_port: { from: 7681, to: 7781 },

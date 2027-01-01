@@ -145,7 +145,8 @@ export const map_trial_place_schema = z.strictObject({
   at: count_schema,
 }).refine(({ run, title, step, name, session }) =>
   (step === null) === (name === null) && (run !== null || (!title && !step && !!session)));
-const places_schema = z.record(map_record_id_schema, map_trial_place_schema);
+/** No entry means no place could be established. Several distinct steps cannot identify one close. */
+const places_schema = z.record(map_record_id_schema, map_trial_place_schema.or(z.literal('multiple')));
 export type MapTrialPlace = z.infer<typeof map_trial_place_schema>;
 
 /**
