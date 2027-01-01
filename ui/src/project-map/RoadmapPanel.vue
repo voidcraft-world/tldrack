@@ -12,6 +12,7 @@ import {
 } from '@tldrack/schemas/map-goals.ts';
 import { MAP_LINE_MAX, MAP_TEXT_MAX, MAP_SOURCE_ID_RE, type Idea } from '@tldrack/schemas/project-map.ts';
 import type { MapDirectionReply } from '@tldrack/schemas/map-direction.ts';
+import { map_questions_reply_schema, map_questions_request_schema, type MapQuestionsReply } from '@tldrack/schemas/map-questions.ts';
 import type { MapRevisitsReply } from '@tldrack/schemas/map-revisit.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { FINDINGS_PAGE } from '../config/pages.ts';
@@ -24,6 +25,7 @@ import { MapFailure, send_map } from './client.ts';
 import { DIRECTION_SWITCHES } from './direction.ts';
 import GoalEditor from './GoalEditor.vue';
 import GoalMatrix from './GoalMatrix.vue';
+import NextQuestions from './NextQuestions.vue';
 import { read_revisits } from './revisit-client.ts';
 import RevisitNotice from './RevisitNotice.vue';
 import { read_record } from './selection.ts';
@@ -36,10 +38,12 @@ const props = defineProps<{
     grid?: MapDirectionReply;
     known_at: number | null;
     selected: string | null;
+    comparing?: boolean;
     idea?: Idea;
 }>();
 const emit = defineEmits<{
     choose: [id: string];
+    compare: [on: boolean];
     close: [];
     select: [id: string];
     inspect: [source: string, event: MouseEvent];
@@ -95,6 +99,50 @@ function failed(error: unknown, signal: AbortSignal) {
     emit('failed', error);
     return true;
 }
+
+const matrix = ref<InstanceType<typeof GoalMatrix>>();
+const matrix_rev = ref<number>();
+const shortlist = shallowRef<MapQuestionsReply>();
+const progress = ref('');
+watch(goal, () => {
+    matrix_rev.value = undefined;
+    opening?.abort();
+    related.value = draft.value = undefined;
+    void check_notices();
+});
+watch([goal, matrix_rev, () => props.comparing, draft], async ([current, rev, comparing, editing], _, cleanup) => {
+    shortlist.value = undefined;
+    progress.value = '';
+    if (!comparing || editing || current?.state !== 'active' || rev === undefined) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    cleanup(() => controller.abort());
+    progress.value = 'Comparing next checks…';
+    try {
+        const when = latest.value ? { revisits: true } : { known_at: props.known_at };
+        const request = map_questions_request_schema.parse({ op: 'next_questions', project: props.project, goal: current.id, ...when });
+        const reply = map_questions_reply_schema.parse(await send_map(request, true, signal));
+        if (signal.aborted || document.hidden) return;
+        const data = reply.comparison;
+        if (
+            reply.project.id !== props.project ||
+            data?.goal !== current.id ||
+            data.goal_rev !== current.rev ||
+            data.as_of !== props.known_at
+        )
+            throw new MapFailure('fault');
+        const cases = new Set(current.cases.map((item) => item.id));
+        if (data.checks.some((item) => !cases.has(item.case) || (item.basis && !cases.has(item.basis.case)))) throw new MapFailure('fault');
+        if (reply.rev !== rev) {
+            progress.value = 'Evidence changed. Reload goals to compare the same revision.';
+            return;
+        }
+        shortlist.value = reply;
+        progress.value = '';
+    } catch (error) {
+        if (!failed(error, signal)) progress.value = 'Could not compare checks. Reload goals to try again.';
+    }
+});
 
 async function check_notices() {
     checking?.abort();
@@ -170,11 +218,6 @@ async function load(note = '') {
 
 watch([on, asked], () => {
     if (asked.value) void load();
-});
-watch(goal, () => {
-    opening?.abort();
-    related.value = draft.value = undefined;
-    void check_notices();
 });
 onMounted(() => heading.value?.focus());
 onBeforeUnmount(() => {
@@ -340,8 +383,22 @@ async function save(undo = false) {
                 </fieldset>
             </form>
             <template v-if="goal">
+                <template v-if="goal.state === 'active' && !draft">
+                    <button :aria-expanded="comparing" @click="emit('compare', !comparing)">
+                        {{ comparing ? 'Hide next checks' : 'Compare next checks' }}
+                    </button>
+                    <p v-if="progress" role="status">{{ progress }}</p>
+                    <NextQuestions
+                        v-if="shortlist"
+                        :reply="shortlist"
+                        :goal="goal"
+                        @evidence="(id, group, record) => matrix?.inspect_reading(id, group, record)"
+                    />
+                </template>
                 <h3>Case evidence · {{ latest ? 'all dates' : 'through this date' }}</h3>
                 <GoalMatrix
+                    ref="matrix"
+                    @loaded="matrix_rev = $event"
                     :key="goal.id + goal.rev"
                     :fixed="goal"
                     :project="project"

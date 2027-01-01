@@ -180,13 +180,16 @@ test('one project history restores the exact cell, cutoff, decision and links, n
     nav.scrub({ feature: null, cutoff: 42, known_only: true });
     nav.show_goal();
     nav.show_goal('goal-000000000001');
+    nav.compare_checks(true);
     nav.show_goal('goal-000000000002');
     nav.reset();
     nav.restore();
     assert.equal(nav.goal.value, 'goal-000000000002');
+    assert.ok(nav.comparing.value);
     stack.back();
     nav.restore();
     assert.equal(nav.goal.value, undefined);
+    assert.equal(nav.comparing.value, false);
     assert.equal(nav.timeline.value?.cutoff, 42);
     assert.deepEqual(nav.cell.value, cell);
     nav.select_decision(report.id, null);

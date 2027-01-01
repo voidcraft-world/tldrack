@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import type { MapGoal } from '@tldrack/schemas/map-goals.ts';
+import type { MapCaseGroup } from '@tldrack/schemas/map-cases.ts';
+import { case_words } from './case-client.ts';
 import type { MapQuestion, MapQuestionsReply } from '@tldrack/schemas/map-questions.ts';
 import { MAP_LINE_MAX, type MapRecord, type SourceRef } from '@tldrack/schemas/project-map.ts';
 import IdeaActions from './IdeaActions.vue';
@@ -7,8 +10,34 @@ import RevisitList from './RevisitList.vue';
 import RevisitNotice from './RevisitNotice.vue';
 import { record_words } from './record-words.ts';
 
-const props = defineProps<{ reply: MapQuestionsReply; reading?: boolean }>();
-defineEmits<{ open: [id: string, event: MouseEvent]; refresh: []; failed: [error: unknown] }>();
+const props = defineProps<{ reply: MapQuestionsReply; reading?: boolean; goal?: MapGoal }>();
+defineEmits<{
+    evidence: [id: string, group: MapCaseGroup, record: string];
+    open: [id: string, event: MouseEvent];
+    refresh: [];
+    failed: [error: unknown];
+}>();
+const directions = {
+    conflict: ['Resolve contrary evidence', 'A reading challenges this case. Check the disagreement before extending the result.'],
+    stale: ['Recheck earlier support', 'The earlier reading no longer establishes this case. Check it again before extending the result.'],
+    deepen: [
+        'Test another condition',
+        'The same claim has support under other conditions. Test its limits before trying a different claim.',
+    ],
+    widen: [
+        'Explore another case',
+        'This case tests a different claim. It can extend coverage but cannot show where the first result breaks down.',
+    ],
+};
+const options = computed(
+    () =>
+        props.reply.comparison?.checks.map((item) => {
+            const target = props.goal?.cases.find((row) => row.id === item.case);
+            const related = item.question === null ? undefined : props.reply.questions[item.question];
+            const cites = [item.basis, item.against].filter((cite) => cite !== null);
+            return { ...item, title: target && case_words(target), related, cites };
+        }) ?? []
+);
 const kinds = {
     contrary: 'Contrary evidence',
     criterion: 'Changed criterion',
@@ -117,7 +146,55 @@ function suggestion(q: MapQuestion) {
 </script>
 
 <template>
-    <div class="questions">
+    <section v-if="goal && reply.comparison && !reading" class="questions" aria-label="Next checks">
+        <h3>Next checks · {{ goal.title }}</h3>
+        <p v-if="reply.gap || reply.unread">Only visible readings are compared. Some history could not be checked.</p>
+        <p v-if="reply.comparison.stop">
+            Stop here. Every case in scope has current support. Recheck if support changes or contrary evidence appears.
+        </p>
+        <p v-else-if="!options.length">No check to recommend from these readings. An unmeasured case alone does not justify more work.</p>
+        <template v-else>
+            <div class="directions">
+                <article v-for="(item, index) in options" :key="item.case">
+                    <small>{{ index ? 'Alternative ' + index : 'First choice' }} · {{ directions[item.kind][0] }}</small>
+                    <h4>{{ item.title }}</h4>
+                    <p>{{ directions[item.kind][1] }}</p>
+                    <p v-if="item.related">
+                        Related question · {{ item.related.question }}
+                        <template v-if="item.related.check.text"
+                            ><br />{{ checks[item.related.check.kind] }} · {{ item.related.check.text }}</template
+                        >
+                    </p>
+                    <p>Cost · {{ item.related?.order.cost === 'read' ? 'Review existing evidence' : 'Unknown' }}</p>
+                    <p v-if="item.basis?.case !== item.case && !item.against">No current evidence for or against this case.</p>
+                    <button
+                        v-for="cite in item.cites"
+                        :key="cite.ref"
+                        @click="$emit('evidence', cite.case, cite.reading.verdict, cite.ref)"
+                    >
+                        <b
+                            >{{ cite.reading.verdict === 'contradicts' ? 'Against' : cite.case === item.case ? 'For' : 'Starting point' }}
+                            {{ cite.reading.stale.length ? ' · stale' : '' }}</b
+                        >
+                        · {{ case_words(cite.reading.case) }}<br />
+                        {{ cite.reading.reason }} · Inspect reading →
+                    </button>
+                    <p v-if="item.kind === 'conflict'">
+                        A passing result alone leaves the contradiction open. Review whether the contrary reading still applies.
+                    </p>
+                </article>
+            </div>
+            <p v-if="options.length > 1">
+                <b>What would change the order?</b> Current support for “{{ options[0].title }}” with no remaining contradiction moves “{{
+                    options[1].title
+                }}” up.
+                <template v-if="options[0].kind !== 'conflict'">A contradiction in the alternative would also put it first.</template>
+                <template v-if="options[0].kind === options[1].kind">Ties follow the goal’s case order.</template>
+            </p>
+            <p>Stop when every case in scope has current support and none is contradicted.</p>
+        </template>
+    </section>
+    <div v-else-if="!goal" class="questions">
         <h3>What should we answer next?</h3>
         <p v-if="reply.gap || reply.unread" role="status">
             <span v-if="reply.gap">Some history could not be checked. </span>
@@ -240,6 +317,28 @@ function suggestion(q: MapQuestion) {
 </template>
 
 <style scoped>
+.directions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+    gap: 10px;
+}
+.directions article {
+    min-width: 0;
+    padding: 12px;
+    background: var(--rack-base);
+    border-top: 3px solid var(--rack-muted);
+    overflow-wrap: anywhere;
+}
+.directions article:first-child {
+    border-color: var(--fui-accent);
+}
+.directions h4 {
+    margin: 6px 0;
+}
+.directions button {
+    width: 100%;
+    white-space: normal;
+}
 .questions {
     min-width: 0;
     padding: 16px;

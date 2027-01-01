@@ -84,3 +84,28 @@ describe('the next question of a project', () => {
     }
   });
 });
+
+it('compares only a goal at one time, with current support before extending a check', () => {
+  const base = replies[0]!;
+  const goal = 'goal-000000000001';
+  const request = { op: 'next_questions', project: base.project.id, goal, known_at: 3 };
+  assert.ok(next.map_questions_request_schema.safeParse(request).success);
+  for (const extra of [{ since: 1 }, { goal: undefined }, { revisits: true }]) {
+    assert.equal(next.map_questions_request_schema.safeParse({ ...request, ...extra }).success, false);
+  }
+  const reading = { rev: 2, at: 2, case: { title: 'Receipt', conditions: 'Quiet' }, conditions: null, reason: 'In time', verdict: 'supports', stale: [] };
+  const basis = { case: 'case-000000000001', ref: 'result-000000000001', reading };
+  const check = { case: 'case-000000000002', kind: 'deepen', basis, against: null, question: null };
+  const comparison = { goal, goal_rev: 1, as_of: 3, stop: false, checks: [check] };
+  const valid = (change: object) => next.map_questions_reply_schema.safeParse({ ...base, rev: 4, read_at: 4, comparison: { ...comparison, ...change } }).success;
+  assert.ok(valid({}));
+  for (const change of [{ stop: true }, { as_of: 5 }, { as_of: 1 }, { checks: [check, check] }, { checks: [{ ...check, question: 0 }] }]) assert.equal(valid(change), false);
+  const stale = { ...basis, reading: { ...reading, stale: ['case'] } };
+  assert.equal(valid({ checks: [{ ...check, basis: stale }] }), false);
+  const recheck = { ...check, basis: stale, case: stale.case, kind: 'stale' };
+  assert.ok(valid({ checks: [recheck] }));
+  const against = { ...basis, reading: { ...reading, verdict: 'contradicts' } };
+  assert.ok(valid({ checks: [{ ...recheck, kind: 'conflict', against }] }));
+  assert.equal(valid({ checks: [{ ...recheck, kind: 'conflict', against: basis }] }), false);
+  assert.equal(valid({ checks: [{ ...recheck, basis: against }] }), false);
+});

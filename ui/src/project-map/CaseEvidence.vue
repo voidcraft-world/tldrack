@@ -25,7 +25,7 @@ import {
 } from './case-client.ts';
 import { MapFailure } from './client.ts';
 
-const props = defineProps<{ place: CasePlace; known_at: number | null; group: MapCaseGroup }>();
+const props = defineProps<{ place: CasePlace; known_at: number | null; group: MapCaseGroup; citation?: { ref: string } }>();
 const emit = defineEmits<{
     close: [];
     changed: [];
@@ -144,7 +144,8 @@ function leave() {
 
 async function show(group: MapCaseGroup) {
     await nextTick();
-    const at = head.value?.querySelector<HTMLElement>(`[data-group="${group}"]`) ?? head.value;
+    const record = props.citation && head.value?.querySelector<HTMLElement>(`[data-ref="${props.citation.ref}"]`);
+    const at = record ?? head.value?.querySelector<HTMLElement>(`[data-group="${group}"]`) ?? head.value;
     at?.focus();
     at?.scrollIntoView?.({ block: 'nearest' });
 }
@@ -153,10 +154,7 @@ onMounted(async () => {
     await read();
     await show(props.group);
 });
-watch(
-    () => props.group,
-    (group) => show(group)
-);
+watch([() => props.group, () => props.citation], ([group]) => show(group));
 // The goal is at another revision: what was typed stays, and is said of the case as it reads now.
 watch(
     () => props.place.goal_rev,
@@ -185,7 +183,7 @@ onUnmounted(() => controller.abort());
             <div v-for="{ name, rows } in groups" :key="name">
                 <h4 :data-group="name" tabindex="-1">{{ GROUP_WORDS[name] }} · {{ reply.case.counts[name] }}</h4>
                 <p v-if="!rows.length" class="quiet">None.</p>
-                <article v-for="row in rows" :key="row.ref" :data-ref="row.ref">
+                <article v-for="row in rows" :key="row.ref" :data-ref="row.ref" tabindex="-1">
                     <strong>{{ row.kind }}</strong>
                     <h5>{{ row.title ?? 'Cannot be shown now · ' + row.ref }}</h5>
                     <template v-if="row.reading">

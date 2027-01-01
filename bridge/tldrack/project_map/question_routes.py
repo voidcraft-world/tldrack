@@ -24,11 +24,12 @@ from dataclasses import replace
 from types import MappingProxyType
 from typing import Any, TypedDict, cast
 
-from tldrack.project_map import revisit, revisit_routes, wire
+from tldrack.project_map import case_routes, coverage, goal_routes, revisit, revisit_routes, wire
 from tldrack.project_map.access import visible_records
 from tldrack.project_map.ops import MapCall, Op
 from tldrack.project_map.questions import (
     MAP_CHECK_KINDS,
+    MAP_GOAL_CHECKS,
     MAP_LEADS_TO,
     MAP_LEFT_OUT,
     MAP_NEWER_BY,
@@ -36,8 +37,11 @@ from tldrack.project_map.questions import (
     MAP_QUESTION_KINDS,
     MAP_QUESTION_ORDER,
     MAP_QUESTIONS_MAX,
+    Citation,
+    Comparison,
     Focus,
     Found,
+    GoalCheck,
     Invited,
     named_by,
     newer_of,
@@ -60,6 +64,8 @@ class QuestionsRequest(TypedDict, total=False):
     project: str
     since: int
     revisits: bool
+    goal: str
+    known_at: int
 
 
 class AtStake(TypedDict):
@@ -151,24 +157,33 @@ class QuestionsReply(TypedDict):
     sources: list[wire.SourceRef]
     records: list[wire.Record]
     revisits: Revisits
+    comparison: Comparison
 
 
 # ── The checks ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
 def check_questions_request(value: object) -> QuestionsRequest:
-    asked = wire._fields("request", value, QuestionsRequest, optional=("since", "revisits"))
+    asked = wire._fields("request", value, QuestionsRequest, optional=("since", "revisits", "goal", "known_at"))
     wire._one_of("request.op", asked["op"], tuple(MAP_QUESTION_OPS))
     wire._match("request.project", asked["project"], wire.MAP_PROJECT_ID_RE)
     if "since" in asked:
         wire._at("request.since", asked["since"])
     if "revisits" in asked:
         wire._bool("request.revisits", asked["revisits"])
+    if "goal" in asked:
+        goal_routes._goal_id("request.goal", asked["goal"])
+        if "since" in asked:
+            raise wire.MapInvalid("request.since", "a goal compares cases at one time")
+    if "known_at" in asked:
+        wire._count("request.known_at", asked["known_at"])
+        if "goal" not in asked or asked.get("revisits"):
+            raise wire.MapInvalid("request.known_at", "only a goal without current notices can be read at a date")
     return cast(QuestionsRequest, asked)
 
 
 def check_questions_reply(value: object) -> QuestionsReply:
-    reply = wire._fields("reply", value, QuestionsReply, optional=("revisits",))
+    reply = wire._fields("reply", value, QuestionsReply, optional=("revisits", "comparison"))
     project = wire.check_project(reply["project"], "reply.project")["id"]
     for name in ("rev", "read_at", "unread"):
         wire._at(f"reply.{name}", reply[name])
@@ -198,7 +213,52 @@ def check_questions_reply(value: object) -> QuestionsReply:
         wire._rev(f"{at}.count", said["count"])
     wire._distinct("reply.left_out", [item["why"] for _at, item in left_out])
     _invited_back(reply, [question for _at, question in asked])
+    if "comparison" in reply:
+        _comparison(reply)
     return cast(QuestionsReply, reply)
+
+
+def _comparison(reply: Mapping[str, Any]) -> None:
+    at = "reply.comparison"
+    data = wire._fields(at, reply["comparison"], Comparison)
+    goal_routes._goal_id(f"{at}.goal", data["goal"])
+    wire._rev(f"{at}.goal_rev", data["goal_rev"])
+    wire._maybe(f"{at}.as_of", data["as_of"], wire._count)
+    wire._bool(f"{at}.stop", data["stop"])
+    until = data["as_of"]
+    if data["goal_rev"] > reply["rev"] or (until is not None and (until > reply["read_at"] or "revisits" in reply)):
+        raise wire.MapInvalid(at, "compares one goal at the requested time")
+    cases = []
+    for where, value in wire._items(f"{at}.checks", data["checks"], most=MAP_QUESTIONS_MAX):
+        check = wire._fields(where, value, GoalCheck)
+        case_routes._case_id(f"{where}.case", check["case"])
+        cases.append(check["case"])
+        wire._one_of(f"{where}.kind", check["kind"], MAP_GOAL_CHECKS)
+        if check["question"] is not None:
+            wire._count(f"{where}.question", check["question"])
+            if check["question"] >= len(reply["questions"]):
+                raise wire.MapInvalid(where, "names a question in the reply")
+        for key, verdict in (("basis", "supports"), ("against", "contradicts")):
+            if check[key] is None:
+                continue
+            path = f"{where}.{key}"
+            cite = wire._fields(path, check[key], Citation)
+            case_routes._case_id(f"{path}.case", cite["case"])
+            case_routes._ref(f"{path}.ref", cite["ref"])
+            case_routes._reading(f"{path}.reading", cite["reading"])
+            read = cite["reading"]
+            if read["verdict"] != verdict or read["rev"] > reply["rev"] or (until is not None and read["at"] > until):
+                raise wire.MapInvalid(path, "cites a reading at the time of this view")
+            extends = key == "basis" and check["kind"] in ("deepen", "widen")
+            if (cite["case"] != check["case"]) != extends or (extends and read["stale"]):
+                raise wire.MapInvalid(path, "only current support of another case can be extended")
+        if (check["against"] is not None) != (check["kind"] == "conflict") or (not check["basis"] and not check["against"]):
+            raise wire.MapInvalid(where, "has a basis or contrary evidence")
+        if check["kind"] == "stale" and not check["basis"]["reading"]["stale"]:
+            raise wire.MapInvalid(where, "the earlier reading is stale")
+    wire._distinct(f"{at}.checks", cases)
+    if cases and data["stop"]:
+        raise wire.MapInvalid(at, "nothing left to check when stopping")
 
 
 def _invited_back(reply: Mapping[str, Any], questions: list[Question]) -> None:
@@ -312,12 +372,20 @@ def _answer(call: MapCall, asked: QuestionsRequest) -> QuestionsReply:
     cues = revisit.Cues(call) if asked.get("revisits") else None
     while True:
         call.check_on()
-        candidates = revisit.revisit_candidates(call) if cues is not None else None
-        may = cues.may_show(candidates.standing) if cues is not None and candidates is not None else []
-        view = store.read_as_of(project)
+        evidence = revisit.Against(coverage.board_of(call, asked.get("known_at"))) if "goal" in asked else None
+        goal = (evidence, evidence.board.goal(asked["goal"])) if evidence else None
+        candidates = revisit.revisit_candidates(call, evidence) if cues is not None else None
+        standing = candidates.standing if candidates else []
+        if goal is not None:
+            standing = [each for each in standing if any(item["id"] == asked["goal"] for item in each.notice["goals"])]
+        may = cues.may_show(standing) if cues else []
+        view = evidence.view if evidence else store.read_as_of(project)
         runs = {run.source: run for run in index.runs_of(project)}
         of_runs = index.sources_of(project)
-        found = next_questions(view, of_runs, _focus(call, view), _invited(candidates, may))
+        focus = _focus(call, view) if view.known_at is None else None
+        found = next_questions(view, of_runs, focus, _invited(candidates, may), goal=goal)
+        if view.known_at is not None:
+            break
         behind = [run for run in _runs_behind(call, found, runs) if run.source not in opened]
         if not behind:
             chosen = [
@@ -344,6 +412,8 @@ def _answer(call: MapCall, asked: QuestionsRequest) -> QuestionsReply:
         "sources": [item for item in items if "locator" in item],
         "records": [item for item in items if "locator" not in item],
     }
+    if found.comparison is not None:
+        reply["comparison"] = found.comparison
     if cues is not None and candidates is not None:
         reply["revisits"] = {
             "notices": [{**each.notice, "shown_on": cues.day} for each in chosen],
