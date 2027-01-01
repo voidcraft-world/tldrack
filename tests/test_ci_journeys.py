@@ -386,6 +386,22 @@ def test_the_workflows_shards_hold_every_journey_exactly_once(monkeypatch):
     assert sorted(name for share in shares for name in share) == ci_journeys.share(None) != []
 
 
+def test_the_shares_take_about_as_long_as_each_other():
+    """Only the journeys that have a time: a new one never fails this before CI has timed it."""
+    seconds = json.loads(ci_journeys.SECONDS.read_text())
+    loads = [sum(seconds[name] for name in share) for share in ci_journeys.deal(list(seconds), len(workflow_shards()), seconds)]
+    assert max(loads) <= 1.1 * sum(loads) / len(loads), loads
+
+
+def test_a_journey_that_grows_moves_its_neighbours_to_the_other_shares():
+    seconds = {"a": 50, "b": 40, "c": 30, "d": 20}
+    assert ci_journeys.deal(list(seconds), 2, seconds) == [["a", "d"], ["b", "c"]]
+    assert ci_journeys.deal(list(seconds), 2, {**seconds, "a": 90}) == [["a"], ["b", "c", "d"]]
+    assert ci_journeys.deal([*seconds, "new"], 2, seconds) == [["a", "c"], ["b", "d", "new"]], (
+        "with no time yet, it is a middling one"
+    )
+
+
 def test_every_step_that_runs_or_judges_the_journeys_is_told_the_shard():
     text = [line for step in test_workflows.steps(WORKFLOW.read_text()) for line in test_workflows.run_lines(step)]
     calls = [line for line in text if "ci_journeys.py" in line]
@@ -407,7 +423,7 @@ def test_the_budget_comes_before_the_limit_and_the_limit_before_the_jobs():
 def test_ran_holds_a_job_to_its_own_share(tmp_path):
     """Two shards of one tree: each is whole with its own journeys, and neither with the other's."""
     shards = [projects.Shard(1, 2), projects.Shard(2, 2)]
-    shares = [[name for name in JOURNEYS if shard.holds(f"ui/tests/e2e/{name}")] for shard in shards]
+    shares = ci_journeys.deal(list(JOURNEYS), 2, json.loads(ci_journeys.SECONDS.read_text()))
     assert all(shares), shares
     for index, share in enumerate(shares):
         tree, results = lay_out(tmp_path / str(index), Fixture(junit(passing(tuple(share))), "0\n"))
@@ -509,7 +525,7 @@ def test_a_share_past_its_budget_fails_by_name_with_its_journeys_times(tmp_path,
     ran = budget_run(tmp_path, {"took": {"typing.e2e.ts": 11.2, "reviews.e2e.ts": 230.0}, "cut": None})
     assert ran.code == 1
     assert "journeys 2/3: its tests took 241 s, over the budget of 240 s" in ran.stderr
-    assert "::error title=Test budget::journeys 2/3" in ran.stdout
+    assert "::error title=Test budget::journeys 2/3" in ran.stdout and "ci_journeys.py weigh" in ran.stdout
     summary = ran.summary.decode()
     assert summary.index("| `reviews.e2e.ts` | 230 |") < summary.index("| `typing.e2e.ts` | 11 |"), "slowest first"
 
@@ -520,12 +536,27 @@ def test_a_share_inside_its_budget_passes_and_still_shows_its_times(tmp_path):
     assert "| `typing.e2e.ts` | 240 |" in ran.summary.decode()
 
 
+def test_the_times_a_budget_prints_are_the_times_weigh_reads(tmp_path, monkeypatch, capsys):
+    (tmp_path / "ui/tests/e2e").mkdir(parents=True)
+    for name in ("old", "slow", "new"):
+        (tmp_path / f"ui/tests/e2e/{name}.e2e.ts").write_text("")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(ci_journeys, "SECONDS", tmp_path / "seconds.json")
+    ci_journeys.SECONDS.write_text('{"gone.e2e.ts": 9, "old.e2e.ts": 7, "slow.e2e.ts": 8}')
+    (tmp_path / ci_journeys.TIMES).write_text(json.dumps({"took": {"slow.e2e.ts": 61.2, "new.e2e.ts": 12.0}, "cut": None}))
+    table, _ = ci_journeys.budget(tmp_path, None, 240)
+    assert ci_journeys.weigh("\n".join(f"journeys (1/6)\tbudget\t{line}" for line in table)) == 0
+    assert json.loads(ci_journeys.SECONDS.read_text()) == {"new.e2e.ts": 12, "old.e2e.ts": 7, "slow.e2e.ts": 61}
+    assert ci_journeys.weigh("a run with no journeys") == 1
+    capsys.readouterr()
+
+
 def test_a_share_with_no_times_is_red(tmp_path):
     assert budget_run(tmp_path, None).code == 1
 
 
 @pytest.mark.parametrize(
-    "argv", [["budget"], ["ran", "--seconds", "240"], ["ran", "--shard", "4/3"], ["run", "--shard", "1/900"]]
+    "argv", [["budget"], ["ran", "--seconds", "240"], ["ran", "--shard", "4/3"], ["run", "--shard", "900/900"]]
 )
 def test_a_budget_with_no_number_and_a_shard_that_is_none_are_usage_errors(tmp_path, argv):
     tree, results = lay_out(tmp_path, CASES["all ran"])
