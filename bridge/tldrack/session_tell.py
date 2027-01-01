@@ -391,13 +391,13 @@ def _closed_as(session: str, stamp: Mapping[str, Any], facts: Facts) -> str | No
     return WRITER if purpose == WRITER else None
 
 
-def party_of(session: str, pane: Mapping[str, Any], cli: str | None, facts: Facts, *, job: bool = False) -> Party:
-    """One live session as `who_may` reads it. `cli`: what runs in it. `job`: its row was read as a job's. Pure."""
+def party_of(session: str, pane: Mapping[str, Any], cli: str | None, facts: Facts) -> Party:
+    """One live session as `who_may` reads it. `cli`: what runs in it. Pure."""
     stamp = _stamp(pane)
     if not stamp.get("id"):
         return Party(session, "", NO_AGENT)
     kind = next(filter(None, (_closed_as(*each, facts) for each in _ancestors(session, stamp, facts.stamps))), None)
-    if kind is None and (job or pane.get("exited") or cli not in CLIS or reserved_prefix(session) is not None):
+    if kind is None and (pane.get("exited") or cli not in CLIS or reserved_prefix(session) is not None):
         kind = NO_AGENT
     if kind is None:
         kind = LEAD if facts.roles.is_lead(stamp["id"]) else OPEN
@@ -571,10 +571,7 @@ class SessionTells:
         return self._facts(panes)
 
     def _party(self, session: str, facts: Facts, row: Mapping[str, Any] | None) -> Party:
-        said = row or {}
-        return party_of(
-            session, facts.panes[session], self.rack.cli_of(said.get("profile")), facts, job=bool(said.get("inferred_job"))
-        )
+        return party_of(session, facts.panes[session], self.rack.cli_of((row or {}).get("profile")), facts)
 
     def _rows(self) -> dict[str, Mapping[str, Any]]:
         return {row["session"]: row for row in self.rack.rows() if row.get("live")}

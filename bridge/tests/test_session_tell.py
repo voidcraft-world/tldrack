@@ -215,7 +215,6 @@ NO_AGENTS = {
     "service": service_session,
     "a CLI that is not one of the two": with_row(profile="other"),
     "shell": with_row(profile=None),
-    "read as a job": with_row(inferred_job="cron"),
 }
 
 
