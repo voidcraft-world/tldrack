@@ -7,20 +7,20 @@ import { on_local_access_change } from '../engine/terminal/local-network-gate.ts
 import { use_section_switches } from '../findings-page/section-switches.ts';
 import { MapFailure } from './client.ts';
 import { end_of_day, local_day, stops, timeline_reader } from './cutoff.ts';
-import { timeline_selection } from './selection.ts';
+import { timeline_selection, type TimelinePoint } from './selection.ts';
 
 const DecisionTree = defineAsyncComponent(() => import('./DecisionTree.vue'));
 const SourceDrawer = defineAsyncComponent(() => import('./SourceDrawer.vue'));
-const props = defineProps<{ project: string; known_at: number | null }>();
-const emit = defineEmits<{ close: []; failed: [error: unknown] }>();
+const props = defineProps<{ project: string; known_at: number | null; point: TimelinePoint }>();
+const emit = defineEmits<{ select: [id: string]; close: []; failed: [error: unknown] }>();
 const dialog = ref<HTMLDialogElement>();
 const back = ref<HTMLButtonElement>();
-const selection = shallowRef(timeline_selection(props.project, props.known_at));
+const selection = shallowRef(timeline_selection(props.project, props.known_at, props.point));
 const reply = shallowRef<TimelineReply>();
 const cut = timeline_reader();
 const busy = ref(false);
 const lost = ref(false);
-const filter = ref('');
+const filter = defineModel<string>('filter', { required: true });
 const dates = ref<number[]>([]);
 const now = ref(0);
 const through = computed(() => selection.value.cutoff);
@@ -50,7 +50,6 @@ const drawer = computed(
 );
 const checked = new Map<string, SourceRef>();
 const places: { opener: HTMLElement; top: number; selection: TimelineRequest }[] = [];
-const launch = document.activeElement as HTMLElement | null;
 const { on } = use_section_switches(
     (path) => bridge_origin() + path,
     ['project_map', 'shared_memory', 'adversarial_review', 'lead_lessons', 'playbooks']
@@ -69,6 +68,10 @@ watch(on, (enabled, previous) => {
 
 async function load(request: TimelineRequest) {
     selection.value = request;
+    if (!request.ref && history.state?.timeline === 0) {
+        const point = { feature: request.feature, cutoff: request.cutoff, known_only: known_only.value };
+        history.replaceState({ ...history.state, point }, '');
+    }
     lost.value = false;
     busy.value = true;
     try {
@@ -76,7 +79,7 @@ async function load(request: TimelineRequest) {
         if (!result || document.hidden || selection.value !== request) return;
         reply.value = result;
         now.value = result.read_at;
-        if (request.cutoff === null) dates.value = stops(result.events);
+        if (request.cutoff === null || !dates.value.length) dates.value = stops(result.events);
     } catch (error) {
         if (selection.value !== request) return;
         reply.value = undefined;
@@ -90,7 +93,7 @@ async function load(request: TimelineRequest) {
 function scrub(cutoff: number | null) {
     void load({ ...selection.value, cutoff, known_at: props.known_at ?? (known_only.value ? cutoff : null) });
 }
-const known_only = ref(props.known_at !== null);
+const known_only = ref(props.known_at !== null || props.point.known_only);
 watch(known_only, () => scrub(through.value));
 function change_feature(event: Event) {
     dates.value = [];
@@ -128,7 +131,6 @@ async function popped() {
     if (!prior || history.state?.timeline !== places.length) {
         dialog.value?.close();
         emit('close');
-        launch?.focus({ preventScroll: true });
         return;
     }
     if (cited.value) cited.value = undefined;
@@ -138,7 +140,6 @@ async function popped() {
     (prior.opener.isConnected ? prior.opener : back.value)?.focus({ preventScroll: true });
 }
 onMounted(() => {
-    history.pushState({ ...history.state, timeline: 0 }, '');
     window.addEventListener('popstate', popped);
     dialog.value?.showModal();
     void load(selection.value);
@@ -208,8 +209,13 @@ onUnmounted(() => {
                     <p v-for="gap in reply.gaps" :key="gap">{{ gap.replaceAll('_', ' ') }}</p>
                 </details>
                 <p v-if="!rows.length">No matching evidence at this point. Try another feature or date.</p>
+                <p role="status">{{ rows.length }} of {{ reply.events.length }} events at this point</p>
                 <ol aria-label="Events">
-                    <li v-for="item in rows" :key="item.source.ref + '-' + item.source.at + '-' + item.source.locator.rev">
+                    <li
+                        v-for="item in rows"
+                        :data-shown="item.source.ref"
+                        :key="item.source.ref + '-' + item.source.at + '-' + item.source.locator.rev"
+                    >
                         <div class="time">
                             <strong>{{ stamp(item.source.at) }}</strong>
                             <span
@@ -230,6 +236,9 @@ onUnmounted(() => {
                             </button>
                             <button v-else-if="item.record?.startsWith('decision-')" @click="inspect($event, item.record)">
                                 Inspect decision →
+                            </button>
+                            <button v-if="item.record && known_at === null" @click="emit('select', item.record)">
+                                Open current {{ item.record.split('-')[0] }} →
                             </button>
                             <details v-if="item.files.length">
                                 <summary>Changed files · {{ item.files.length + item.more }}</summary>

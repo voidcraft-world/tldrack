@@ -1,0 +1,157 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import type { TimelineRequest } from '@tldrack/schemas/map-timeline.ts';
+import { MAP_PAGE } from '../../src/config/pages.ts';
+import {
+    UI_TIMEOUT_MS, close_step, launched_lead, spawned_worker, open_page, origin_repository, restart_bridge, second_repository, set_feature, start_rack, stop_rack,
+} from './harness.ts';
+
+before(() => start_rack({ reviewer: 'double' }));
+after(() => stop_rack());
+
+test('a feature, an unassigned report and its live corrections share Back without acknowledging a review', async () => {
+    origin_repository();
+    second_repository('bakery');
+    await set_feature('project_map', true);
+    const lead = await launched_lead('menu');
+    const { run } = await lead.lead<{ run: string }>('start', { title: 'Menu', plan_text: '# Menu' });
+    await lead.lead('step', { steps: [{ id: 'S1', title: 'Who reads the column', brief: 'List readers.', kind: 'report' }] });
+    const worker = await spawned_worker('menu-s1', lead, run, 'S1');
+    await worker.lead('report', { text: 'The weekly menu reads it.' });
+    await close_step(lead, worker, 'S1');
+    await lead.lead('end');
+    await restart_bridge();
+    const page = await open_page(MAP_PAGE, 'phone');
+    page.setDefaultTimeout(UI_TIMEOUT_MS);
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const index of [1, 2]) {
+        await page.getByText('Manage projects').tap();
+        await page.getByLabel('Repository').selectOption({ index });
+        await page.getByText('Enroll repository').tap();
+        await page.getByText('Manage projects').waitFor();
+    }
+    const picker = page.getByLabel('Project', { exact: true });
+    const other = (await picker.locator('option', { hasText: 'bakery' }).getAttribute('value'))!;
+    const project = (await picker.locator('option').filter({ hasNotText: /Choose|bakery/ }).getAttribute('value'))!;
+    const cuts: TimelineRequest[] = [];
+    const ops: string[] = [];
+    let rejected = false;
+    let revoked = false;
+    await page.route('**/map', async (route) => {
+        const body = route.request().postDataJSON();
+        ops.push(body.op);
+        if (body.op === 'projects') {
+            return route.fulfill({ json: { projects: [project, other].map((id) => ({ id, label: 'Kitchen' })) } });
+        }
+        if (body.op === 'timeline_at') {
+            cuts.push(body);
+            if (revoked) return route.fulfill({ status: 422, json: { ok: false, code: 'unknown_ref', error: 'Gone' } });
+        }
+        // Supply the one suggestion the isolated report cannot have.
+        if (body.op === 'links') {
+            const row = {
+                link: 'a'.repeat(64), from_id: body.record, to_id: 'idea-000000000001', title: 'Column width',
+                standing: 'suggested', basis: 'shared_terms', terms: ['column'], why: 'A shared word',
+                sources: ['src-0000000000000001'], event: 0,
+            };
+            return route.fulfill({ json: { project, record: body.record, rev: 1, links: rejected ? [] : [row], more: false } });
+        }
+        if (body.op === 'correct_link') {
+            rejected = body.action === 'reject' && body.project === project;
+            return route.fulfill({ json: { ok: true, event: 1 } });
+        }
+        return route.continue();
+    });
+    await picker.selectOption(project);
+    const grid = page.getByRole('region', { name: 'Direction', exact: true });
+    await grid.getByText('Edit feature rules').tap();
+    await page.getByText('Add feature', { exact: true }).tap();
+    await page.getByLabel('Feature 1').fill('Menus');
+    await page.getByLabel('Path patterns').fill('recipes/**');
+    await page.getByText('Preview rules').tap();
+    await page.getByText('Accept rules').tap();
+    const current = grid.locator('tbody', { hasText: 'Menus' }).locator('[data-column=current]');
+    await current.press('Enter');
+    const open = grid.getByText('Open timeline · Menus');
+    await open.waitFor();
+    assert.equal(cuts.length, 0);
+    await open.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Feature timeline' });
+    await dialog.getByText(/No matching evidence/).waitFor();
+    const feature = dialog.getByRole('combobox');
+    assert.match(cuts[0].feature!, /^feature-/);
+    assert.equal(await feature.inputValue(), cuts[0].feature);
+    await feature.selectOption('');
+    const live = dialog.getByText(/Open current result/);
+    await live.waitFor();
+    await dialog.getByLabel('Previous event').tap();
+    await dialog.getByText(/^Through .*stops/).waitFor();
+    await live.waitFor();
+    const cutoff = cuts.at(-1)!.cutoff;
+    assert.ok(cutoff);
+    await dialog.getByLabel('Filter events').fill('column');
+    await dialog.getByText(/^1 of .* events/).waitFor();
+    assert.equal(await dialog.locator('li[data-shown]').count(), 1);
+    for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme });
+        assert.ok(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth));
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+    await live.tap();
+    const report = page.getByRole('button', { name: 'Open report', exact: true });
+    await report.waitFor();
+    const result = page.url();
+    await page.getByText('Hide details').tap();
+    assert.equal(await page.getByText('Inspect links').isVisible(), false);
+    await page.getByText('Show details').tap();
+    await page.getByText('Inspect links').tap();
+    await page.getByText('Reject', { exact: true }).press('Enter');
+    await page.getByText(/Rejected · event 1/).waitFor();
+    assert.ok(rejected);
+    await page.keyboard.press('Escape');
+    await page.locator('.inspector').waitFor({ state: 'detached' });
+    await report.tap();
+    const drawer = page.getByRole('dialog');
+    await drawer.getByText('Pin idea').tap();
+    const question = 'Which column is missing?';
+    await drawer.getByLabel('Question').fill(question);
+    await drawer.getByText('Save', { exact: true }).tap();
+    await drawer.getByText(/Open in IDEAS/).waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.related', { hasText: question }).waitFor();
+    assert.equal(page.url(), result);
+    await page.goBack();
+    await dialog.getByText(/^Through .*stops/).waitFor();
+    assert.equal(await dialog.getByLabel('Filter events').inputValue(), 'column');
+    assert.equal(cuts.at(-1)!.cutoff, cutoff);
+    assert.equal(cuts.at(-1)!.feature, null);
+    await page.keyboard.press('Escape');
+    await open.waitFor();
+    await page.locator('.direction-grid button:focus').waitFor();
+    assert.equal(await current.getAttribute('aria-current'), 'true');
+    const search = page.getByRole('region', { name: 'Project search' });
+    await search.getByText(/SEARCH/).tap();
+    await search.getByRole('searchbox').fill('column');
+    await search.getByText('Search project').tap();
+    await search.getByLabel('Show').selectOption('idea');
+    await search.getByText(/1 of .* loaded matches/).waitFor();
+    assert.equal(await search.locator('[data-shown]').count(), 1);
+    await search.getByRole('button', { name: /Which column is missing/ }).press('Enter');
+    await page.getByRole('region', { name: 'Selection', exact: true }).getByRole('heading', { name: question }).waitFor();
+    await page.goBack();
+    await open.waitFor();
+    await search.locator('button[data-shown]:focus').waitFor();
+    await picker.selectOption(other);
+    await page.getByText('No runs indexed for this project.').waitFor();
+    assert.equal(await search.getByRole('searchbox').count(), 0);
+    assert.equal(await page.getByText(question).count(), 0);
+    await page.goBack();
+    await open.waitFor();
+    assert.equal(await picker.inputValue(), project);
+    assert.equal(await current.getAttribute('aria-current'), 'true');
+    revoked = true;
+    await open.tap();
+    await dialog.getByText('This reference is no longer available.').waitFor();
+    assert.equal(await dialog.locator('[data-shown]').count(), 0);
+    assert.ok(!ops.includes('acknowledge_through'));
+});

@@ -26,8 +26,12 @@ export interface MapView {
     records?: MapRecord[];
 }
 
-export function timeline_selection(project: string, known_at: number | null): TimelineRequest {
-    return { op: 'timeline_at', project, known_at, feature: null, cutoff: null, ref: null, file: null };
+export type TimelinePoint = Pick<TimelineRequest, 'feature' | 'cutoff'> & { known_only: boolean };
+
+export function timeline_selection(project: string, known_at: number | null, point?: TimelinePoint): TimelineRequest {
+    const cutoff = point?.cutoff ?? null;
+    known_at ??= point?.known_only ? cutoff : null;
+    return { op: 'timeline_at', project, known_at, feature: point?.feature ?? null, cutoff, ref: null, file: null };
 }
 
 export function same_selection(a: MapAddress, b: MapAddress): boolean {
