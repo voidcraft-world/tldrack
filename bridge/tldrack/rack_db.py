@@ -1520,7 +1520,7 @@ BEGIN SELECT RAISE(ABORT, 'the rules and the batch of a trial are never edited')
 #: Which steps of a project are in the comparison of worker briefs, and which side each got: owned by project_map/assignment.py — see
 #: the note there. THE FILE HOLDS THE CONSENT: no comparison without a trial that is on, and no step without a comparison that is on. To
 #: withdraw the trial removes both in the same write. Ids and paths are all that is kept, never words of the map.
-_SCHEMA_BRIEF_COMPARISON = """
+_SCHEMA_V44 = """
 CREATE TABLE map_brief_comparisons (
     project TEXT PRIMARY KEY REFERENCES map_projects(id),
     since INTEGER NOT NULL,
@@ -1601,7 +1601,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V41,
     _SCHEMA_V42,
     _SCHEMA_V43,
-    _SCHEMA_BRIEF_COMPARISON,
+    _SCHEMA_V44,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
