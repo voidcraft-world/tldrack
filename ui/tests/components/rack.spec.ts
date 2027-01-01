@@ -228,6 +228,8 @@ test("a playbook step's session has the step's title until it is renamed, and it
     const show = (more: object) => update({ sessions: [...rows.sessions, to_rack_session({ ...row, ...more } as never)] });
     await show({ session: 'vc-2', auto_name: 'water-fern' });
     expect(names()).toContain('Water the fern');
+    const name = view.findAll('button.row__name').find(button => button.text() === 'Water the fern')!;
+    expect(name.attributes('aria-label')).toContain(name.text());
     const marks = view.findAll('.row__role-mark');
     expect(marks).toHaveLength(1);
     expect(marks[0].element.tagName).toBe('BUTTON');
@@ -407,7 +409,10 @@ test('a press selects another session, then rename waits for the pane and valida
     expect(send.mock.calls.find(([action]) => action === 'select')?.[1]).toBe('beta');
     await update({ focused: 'beta', pane_loading: 'beta' });
     expect(current()).toEqual(['beta']);
-    await view.get('button.row__name').trigger('click');
+    const loading = view.get('button.row__name--locked');
+    expect(loading.attributes('aria-label')).toContain(loading.text());
+    expect(loading.attributes('aria-label')).toContain('once the terminal is up');
+    await loading.trigger('click');
     expect(view.find('.row__rename').exists()).toBe(false);
     await update({ focused: 'beta' });
     const input = view.get('.row__rename');

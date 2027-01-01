@@ -1770,6 +1770,13 @@ function name_title(row: RackRow): string {
     return name_locked(row) ? `${named}Click to rename once the terminal is up` : `${named}Click to rename '${row.session}'`;
 }
 
+/** Keep the visible name in the button's accessible name even while the terminal is loading. */
+function name_label(row: RackRow): string {
+    if (name_locked(row)) return `${row.auto_name || row.session} — ${name_title(row)}`;
+    const name = row.auto_name ? `${row.auto_name} (${row.session})` : row.session;
+    return name_renames(row) ? `Rename session ${name}` : `Show session ${name} in the terminal`;
+}
+
 /** The inline detail after a session row's name: model (where unusual), a
  *  service readout, background jobs. The context reading and the attention
  *  message have places of their own — the ctx column and the second line. */
@@ -3105,13 +3112,7 @@ onUnmounted(() => {
                                             :class="{ 'row__name--door': name_renames(row), 'row__name--locked': name_locked(row) }"
                                             :disabled="frozen || row.session === spawning"
                                             :title="name_title(row)"
-                                            :aria-label="
-                                                name_locked(row)
-                                                    ? name_title(row)
-                                                    : name_renames(row)
-                                                      ? `Rename session ${row.session}`
-                                                      : `Show session ${row.session} in the terminal`
-                                            "
+                                            :aria-label="name_label(row)"
                                             @click.stop="on_name_click(row, $event)"
                                         >
                                             {{ row.auto_name || row.session }}
@@ -4491,12 +4492,10 @@ onUnmounted(() => {
     border-color: transparent;
     cursor: inherit;
 }
-/* Locked while the session is still starting (`name_locked`): the box stays
-   drawn so nothing moves when it unlocks, but reads as not-yet. Scoped under
-   `.rack` in front to outrank `.rack button:disabled`'s not-allowed cursor. */
+/* The loading pane still accepts a queued rename. Mark the wait on the border, keeping the text at full contrast. */
 .rack .row__name--locked {
     border-style: dashed;
-    opacity: 0.55;
+    border-color: var(--rack-muted);
     cursor: progress;
 }
 .row__mark {
