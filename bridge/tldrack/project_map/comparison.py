@@ -177,8 +177,6 @@ def _workers(call: MapCall, conn: sqlite3.Connection) -> Row:
 
 def _exposures(conn: sqlite3.Connection, project: str, assigned: Mapping[str, Mapping[str, str]]) -> dict[str, dict[str, int]]:
     """Only the shared reader knows delivery. A missing size cannot prove that an excerpt was delivered."""
-    if not hasattr(brief, "delivered_in"):
-        return {}
     totals = {side: {"sized": 0, "bytes": 0, "lookup": 0} for side in assignment.SIDES}
     for row in brief.delivered_in(conn, project):
         side = assigned[row.run_id][row.step_id]

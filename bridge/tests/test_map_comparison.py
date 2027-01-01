@@ -8,6 +8,7 @@ from test_map_brief import field as field, read, start
 from test_map_metrics import Trial, rack as rack
 from test_map_near import lookup
 from test_map_trial import nine_reports_on_one_question
+from test_memory_routes import LINEAGES
 
 from tldrack.project_map import comparison
 
@@ -185,14 +186,22 @@ def test_repeat_reports_are_distinct_and_switches_still_apply(rack):
     assert summary(rack)["brief"]["problems"] == 0
 
 
-def test_delivery_stays_unknown_without_the_reader(rack, monkeypatch):
-    rack.asks("begin_trial")
-    rack.asks("compare_briefs", begun=1, on=True)
-    assign(rack, "S1", "brief")
-    assign(rack, "S2", "excerpt")
-    monkeypatch.delattr(comparison.brief, "delivered_in")
-    unknown = summary(rack)
-    assert unknown["brief"]["exposure"] is None and unknown["excerpt"]["exposure"] is None
+def test_both_sides_count_lookups_even_without_a_delivered_excerpt(field):
+    start(field)
+    ordinary = read(field, pane=False)
+    size = len(read(field).encode()) - len(ordinary.encode())
+    assert size > 0 and lookup(field)["rows"]
+    for step, session in (("S2", "rs-dev-b"), ("S3", "rs-dev-c")):
+        field.live[session]["cwd"] = field.rows[0]["path"]
+        field.spawn(field.pending(step), session=session)
+        field.runs.update_step(field.run_id, step, state="working", worker_lineage=LINEAGES[session])
+        assert lookup(field, session=session)["rows"]
+    assert [field.side(step) for step in ("S1", "S2", "S3")] == ["excerpt", "brief", "excerpt"]
+    result = Trial.asks(field, "pilot_summary", begun=1)
+    assert result["excerpt"]["assigned"] == 2
+    assert result["excerpt"]["exposure"] == {"lookup": 2, "bytes": size, "sized": 1}
+    assert result["brief"]["assigned"] == 1
+    assert result["brief"]["exposure"] == {"lookup": 1, "bytes": 0, "sized": 0}
 
 
 @pytest.mark.parametrize(("draw", "side"), [(0.0, "brief"), (0.9, "excerpt")])

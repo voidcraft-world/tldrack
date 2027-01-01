@@ -152,3 +152,12 @@ test('a measured excerpt differs from an assignment with no size', async () => {
     expect(view.text()).toContain('Delivery unconfirmed for 1 of 2');
     expect(view.text()).toContain('Steps with a map lookup (crossover) · 1');
 });
+
+test('unmeasured excerpts never appear as zero bytes', async () => {
+    const results = map_summary_reply_schema.parse(reply('Equal rates from two small groups'));
+    results.excerpt.exposure = { lookup: 1, sized: 0, bytes: 0 };
+    const { view, press } = await panel(results);
+    await press('Check evidence');
+    expect(view.text()).toContain('Delivery unconfirmed for 2 of 2 assignments without a recorded size');
+    expect(view.text()).not.toContain('UTF-8 bytes');
+});

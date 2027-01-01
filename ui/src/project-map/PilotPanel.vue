@@ -64,7 +64,10 @@ const omissions = computed(() => {
 });
 const repeated = computed(() => inventory.value?.decisions.filter((row) => row.same_as !== null).length);
 const points = (value: number) => (value / 100).toFixed(2);
-const context = () => ({ project, begun: state.value!.begun });
+function context() {
+    if (!state.value) throw new Error('Pilot settings are unavailable.');
+    return { project, begun: state.value.begun };
+}
 
 async function run(wait: string, action: () => Promise<void>, focus = false) {
     if (busy.value) return;
