@@ -10,7 +10,7 @@ import { lesson_record_schema, type LessonRecord, type LessonReflection, type Le
 
 import { subject_fixes, type FixSubject } from '../../src/findings-page/fix-rows.ts';
 import {
-    CARD_STAGES, WAITING_STAGES, ago, at_work, change_of, code_parts, job_of, lesson_cards, next_key, path_steps, press_for_key, presses_of, queue_of, run_card,
+    CARD_STAGES, WAITING_STAGES, ago, at_work, change_of, code_parts, job_of, lesson_cards, next_key, path_steps, press_for_key, presses_of, queues_of, run_card,
     run_facts, run_meta, search_cards, stage_counts, stage_word, type CardPlace, type LessonCard,
 } from '../../src/findings-page/lesson-cards.ts';
 import { lesson_subject } from '../../src/findings-page/lesson-fixes.ts';
@@ -92,11 +92,12 @@ describe('what waits', () => {
     const lessons = cards_of(store, jobs, [5]);
     const runs = [run_card(run_of(3)), run_card(run_of(2, { reflection: RUNNING.reflection })), run_card(run_of(1))];
 
-    test('is in the order of what to decide, runs last, and what goes on or is over is not there', () => {
-        const queue = queue_of(lessons, runs);
-        assert.deepEqual(queue.map(({ stage }) => stage), ['came_back', 'landed', 'ready', 'could_not', 'paused', 'expired', 'draft', 'kept', 'kept', 'to_read', 'to_read']);
-        assert.deepEqual(queue.slice(7).map(({ key }) => key), [id_of(10), id_of(11), 'R0500-0003', 'R0500-0001'], 'what recurs in the most runs is first');
-        assert.deepEqual(queue.map(({ stage }) => WAITING_STAGES.indexOf(stage as 'draft')).every((at) => at >= 0), true);
+    test('is in the order of what to decide, the runs apart, and what goes on or is over is not there', () => {
+        const { to_fix, to_read } = queues_of(lessons, runs);
+        assert.deepEqual(to_fix.map(({ stage }) => stage), ['came_back', 'landed', 'ready', 'could_not', 'paused', 'expired', 'draft', 'kept', 'kept']);
+        assert.deepEqual(to_fix.slice(7).map(({ key }) => key), [id_of(10), id_of(11)], 'what recurs in the most runs is first');
+        assert.deepEqual(to_read.map(({ key }) => key), ['R0500-0003', 'R0500-0001']);
+        assert.deepEqual([...to_fix, ...to_read].map(({ stage }) => WAITING_STAGES.indexOf(stage as 'draft')).every((at) => at >= 0), true);
         assert.deepEqual(at_work(lessons, runs).map(({ key }) => key), [id_of(3), 'R0500-0002']);
     });
 
@@ -139,12 +140,12 @@ describe('the buttons', () => {
     test('fit the state', () => {
         const job = (more: Partial<FixJob>) => [make_job(1, id_of(1), more)];
         assert.deepEqual(acts(card_of(draft(1))), ['KEEP', 'EDIT', 'DROP', 'SKIP']);
-        assert.deepEqual(acts(card_of(kept(1))), ['FIX', 'RENEW', 'RETIRE', 'SKIP']);
-        assert.deepEqual(acts(card_of(kept(1, { expires_at: NOW - 1 }))), ['FIX', 'RENEW', 'RETIRE', 'SKIP']);
-        assert.deepEqual(acts(card_of(paused(1))), ['FIX', 'KEEP', 'EDIT', 'RETIRE', 'SKIP']);
+        assert.deepEqual(acts(card_of(kept(1))), ['FIX', 'ALREADY FIXED', 'RENEW', 'RETIRE', 'SKIP']);
+        assert.deepEqual(acts(card_of(kept(1, { expires_at: NOW - 1 }))), ['FIX', 'ALREADY FIXED', 'RENEW', 'RETIRE', 'SKIP']);
+        assert.deepEqual(acts(card_of(paused(1))), ['FIX', 'ALREADY FIXED', 'KEEP', 'EDIT', 'RETIRE', 'SKIP']);
         assert.deepEqual(acts(card_of(kept(1), job({}))), ['STOP', 'RENEW', 'RETIRE', 'SKIP']);
         assert.deepEqual(acts(card_of(kept(1), job(working(1))), { has_session: true }), ['SHOW SESSION', 'STOP', 'RENEW', 'RETIRE', 'SKIP']);
-        assert.deepEqual(acts(card_of(kept(1), job(over(1, { state: 'cannot', reason: 'No' })))), ['FIX AGAIN', 'RENEW', 'RETIRE', 'SKIP']);
+        assert.deepEqual(acts(card_of(kept(1), job(over(1, { state: 'cannot', reason: 'No' })))), ['FIX AGAIN', 'ALREADY FIXED', 'RENEW', 'RETIRE', 'SKIP']);
         assert.deepEqual(acts(card_of(kept(1, { claim: claim(1) }), job(over(1, { state: 'ready', pr: pull(1) })))), ['MARK FIXED', 'SET ASIDE', 'RENEW', 'RETIRE', 'SKIP']);
         assert.deepEqual(acts(card_of(fixed(1)), { is_waiting: false }), ['CLOSE']);
         assert.deepEqual(acts(card_of(dropped(1)), { is_waiting: false }), ['CLOSE']);
@@ -159,7 +160,7 @@ describe('the buttons', () => {
     });
 
     test('with no fix jobs there is no FIX, and with a bridge that cannot turn a lesson into code no MARK FIXED', () => {
-        assert.deepEqual(acts(card_of(kept(1), null)), ['RENEW', 'RETIRE', 'SKIP']);
+        assert.deepEqual(acts(card_of(kept(1), null)), ['ALREADY FIXED', 'RENEW', 'RETIRE', 'SKIP']);
         assert.deepEqual(acts(card_of(kept(1, { claim: claim(1) }), null)), ['MARK FIXED', 'RENEW', 'RETIRE', 'SKIP']);
         const { claim: _claim, applied: _applied, ...older } = kept(1);
         assert.deepEqual(acts(card_of(older as LessonRecord)), ['RENEW', 'RETIRE', 'SKIP']);
@@ -167,7 +168,7 @@ describe('the buttons', () => {
 
     test('one that came back has FIX AGAIN, and its new fix waits, lands and is marked like the first', () => {
         const card = card_of(back(1));
-        assert.deepEqual([card.stage, acts(card)], ['came_back', ['FIX AGAIN', 'SKIP']]);
+        assert.deepEqual([card.stage, acts(card)], ['came_back', ['FIX AGAIN', 'ALREADY FIXED', 'SKIP']]);
         assert.equal(presses_of(card, HERE)[0]?.main, true);
         const { back: _back, ...older } = back(1);
         assert.deepEqual(acts(card_of(older as LessonRecord)), ['SKIP'], 'a bridge that cannot fix one again');
@@ -190,7 +191,7 @@ describe('the buttons', () => {
     });
 
     test('SKIP needs another card to go to', () => {
-        assert.deepEqual(acts(card_of(kept(1)), { others: 0 }), ['FIX', 'RENEW', 'RETIRE']);
+        assert.deepEqual(acts(card_of(kept(1)), { others: 0 }), ['FIX', 'ALREADY FIXED', 'RENEW', 'RETIRE']);
     });
 });
 

@@ -26,6 +26,12 @@ afterEach(() => p.close());
 
 const refused = (code: number, name: string, error: string) => (): Response => status(code, { ok: false, code: name, error });
 
+const views = (): string[] => p.page().findAll('[data-view]').map((one) => one.text());
+const view = async (id: string): Promise<void> => {
+    await p.page().get(`[data-view="${id}"]`).trigger('click');
+    await settle();
+};
+
 // ── what waits ───────────────────────────────────────────────────────────────
 
 test('it opens on the first of what waits, and the items say the rest in order', async () => {
@@ -33,16 +39,73 @@ test('it opens on the first of what waits, and the items say the rest in order',
     p.bridge.landed = { [pull(6)]: 'landed' };
     p.bridge.runs = [run_of(1)];
     await p.open();
-    expect(p.at()).toBe('1 of 6');
-    expect(p.items()).toEqual([4, 6, 3, 2, 1].map(id_of).concat(run_of(1).run));
+    expect(p.at()).toBe('1 of 5');
+    expect(p.items()).toEqual([4, 6, 3, 2, 1].map(id_of));
+    expect(views().slice(0, 2)).toEqual(['To fix · 5', 'To read · 1']);
     expect(p.shown()).toEqual(['came_back', 'Lesson 4']);
     expect(p.page().get('[aria-current="true"]').attributes('data-item')).toBe(id_of(4));
     expect(p.page().get(`[data-item="${id_of(6)}"]`).text()).toContain('When cue 6: Lesson 6');
     expect(focused()).toBe(document.body); // it opened by itself, so the focus is left alone
     await p.page().get(`[data-item="${id_of(3)}"]`).trigger('click');
     await settle();
-    expect([p.at(), ...p.shown()]).toEqual(['3 of 6', 'paused', 'Lesson 3']);
+    expect([p.at(), ...p.shown()]).toEqual(['3 of 5', 'paused', 'Lesson 3']);
     expect(focused().textContent).toBe('Lesson 3');
+});
+
+test('with no lesson to decide it opens on the runs, and a list that was chosen stays while it is empty', async () => {
+    p.bridge.store = [fixed(1, 10)];
+    p.bridge.runs = [run_of(1)];
+    await p.open();
+    expect(p.shown()).toEqual(['to_read', 'Run 1']);
+    expect(p.page().get('[aria-pressed="true"]').attributes('data-view')).toBe('to_read');
+    await view('to_fix');
+    expect(p.page().find('.card').exists()).toBe(false);
+    expect(p.text()).toContain('No lesson to decide or fix. Finished runs wait in To read.');
+    await p.poll();
+    expect(p.page().get('[aria-pressed="true"]').attributes('data-view')).toBe('to_fix');
+    p.bridge.store.push(draft(2));
+    await p.poll();
+    expect(p.shown()).toEqual(['draft', 'Lesson 2']);
+});
+
+test('after the last lesson the runs come, and after the last run the lessons', async () => {
+    p.bridge.store = [draft(1)];
+    p.bridge.runs = [run_of(1)];
+    await p.open();
+    expect(p.shown()).toEqual(['draft', 'Lesson 1']);
+    await p.press('drop');
+    await p.press('DROP LESSON');
+    expect(p.shown()).toEqual(['to_read', 'Run 1']);
+    expect(focused().textContent).toBe('Run 1');
+    p.bridge.store.push(draft(2));
+    await p.poll();
+    expect(p.shown()).toEqual(['to_read', 'Run 1']);
+    await p.press('reflect');
+    expect(p.shown()).toEqual(['draft', 'Lesson 2']);
+});
+
+test('the other list is not brought up while a search hides it', async () => {
+    p.bridge.store = [draft(1)];
+    p.bridge.runs = [run_of(1)];
+    await p.open();
+    await p.page().get('[type=search]').setValue('Lesson 1');
+    await p.press('drop');
+    await p.press('DROP LESSON');
+    expect(p.text()).toContain('No matches in this view.');
+    expect(p.page().find('.card').exists()).toBe(false);
+});
+
+test('CLOSE leads back to the list that was left', async () => {
+    p.bridge.store = [kept(1), fixed(2, 20)];
+    p.bridge.runs = [run_of(1), run_of(2)];
+    await p.open();
+    await view('to_read');
+    await p.press('skip');
+    expect(p.shown()).toEqual(['to_read', 'Run 1']);
+    await view('history');
+    expect(p.shown()).toEqual(['fixed', 'Lesson 2']);
+    await p.press('skip');
+    expect(p.shown()).toEqual(['to_read', 'Run 1']);
 });
 
 test('the items are one stop of the Tab key, and the arrows move among them', async () => {
@@ -382,12 +445,40 @@ test('a job that ended short says why, and FIX AGAIN starts it again', async () 
     expect(p.shown()).toEqual(['working', 'Lesson 1']);
 });
 
+test('ALREADY FIXED takes the link of a change that no job made, and nothing but a link', async () => {
+    p.bridge.store = [kept(1), kept(2)];
+    await p.open();
+    expect(p.acts()).toEqual(['fix', 'applied', 'renew', 'retire', 'skip']);
+    await p.key('a');
+    expect(focused().dataset.field).toBe('link');
+    await p.press('MARK FIXED');
+    expect(p.text()).toContain('That is not a plain https link');
+    await p.write('link', 'pull request 7');
+    await p.press('MARK FIXED');
+    expect(p.bridge.actions).toEqual([]);
+    await p.write('link', ` ${pull(7)} `);
+    p.bridge.instead = [refused(507, 'full', 'the store is full')];
+    await p.press('MARK FIXED');
+    expect(p.card().text()).toContain('Not recorded: the store is full');
+    await p.press('cancel');
+    expect(focused().dataset.act).toBe('applied');
+    await p.press('applied');
+    expect(p.page().get<HTMLInputElement>('[data-field="link"]').element.value).toBe(pull(7));
+    await p.press('MARK FIXED');
+    expect(p.bridge.actions.at(-1)).toEqual({ action: 'applied', id: id_of(2), if_rev: 2, link: pull(7) });
+    expect(p.told()).toBe('Fixed: When cue 2: Lesson 2');
+    expect(p.shown()).toEqual(['kept', 'Lesson 1']);
+    await p.press('back');
+    expect(p.shown()).toEqual(['fixed', 'Lesson 2']);
+    expect(p.card().get('.lesson-card__now').text()).toContain('Became code in example/shop#7');
+});
+
 test('one that came back is fixed again: its card names the change that did not hold, then the new one, and MARK FIXED takes it', async () => {
     p.bridge.store = [back(1, 40)];
     p.bridge.landed = { [pull(40)]: 'landed' };
     await p.open();
     const now = () => p.card().get('.lesson-card__now').text();
-    expect([...p.shown(), ...p.acts()]).toEqual(['came_back', 'Lesson 1', 'fix']);
+    expect([...p.shown(), ...p.acts()]).toEqual(['came_back', 'Lesson 1', 'fix', 'applied']);
     expect(p.button('fix').text()).toContain('FIX AGAIN');
     expect(now()).toContain('example/shop#40 did not stop it.');
     await p.key('f');
@@ -520,7 +611,8 @@ test('with no lesson stored the four steps say how one comes to be, and the runs
     await p.poll();
     expect(p.page().find('.lessons__path').exists()).toBe(false);
     expect(p.shown()).toEqual(['to_read', 'Run 1']);
-    expect(p.items()).toEqual([id_of(1), run_of(1).run]);
+    expect(p.items()).toEqual([run_of(1).run]);
+    expect(views().slice(0, 2)).toEqual(['To fix · 1', 'To read · 1']);
 });
 
 test('a run that was open while it was read says what came of it, and leads to its lesson', async () => {

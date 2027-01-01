@@ -435,7 +435,8 @@ A lesson you retire leaves every brief at once. One that is paused or expired st
 **GIVEN TO** on its card names the steps that got it and those that went without, what matched, whether the brief was read, and who
 reported it wrong.
 
-**LESSONS** opens on **Waiting**. Search by words, repository or pull request and filter by state.
+**LESSONS** has two lists of what waits for you. **To fix** holds the lessons: drafts to decide about, and kept advice that is not
+code yet. **To read** holds the finished runs that no session has read. When one list is done, the next item comes from the other. Search by words, repository or pull request and filter by state.
 Choose a row to read the evidence beside the list, or below it on a phone. The arrow keys move through rows and Enter
 opens one. After a decision the next matching item opens. **BACK TO IT** returns to the item you just handled.
 A kept draft stays available for FIX. Keeping advice starts no job.
@@ -446,6 +447,7 @@ A kept draft stays available for FIX. Keeping advice starts no job.
 | N · T | **RENEW** · **RETIRE** | Keep it for longer, or take it out of every later brief |
 | F | **FIX** | Opens the box that shows what would start. No key starts an agent |
 | M | **MARK FIXED** | Press it twice: code took its place |
+| A | **ALREADY FIXED** | A change that no fix job made took its place: asks for the link of its pull request |
 | R | **REFLECT** | Has a session read the finished run on the card |
 | S | **SKIP** | The next card. Nothing is stored |
 

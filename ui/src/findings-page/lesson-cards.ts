@@ -6,6 +6,8 @@
  * THE ORDER IS OF WHAT TO DECIDE: what came back after it was fixed, what only waits for MARK FIXED, what an agent could not do, what
  * a worker is not given any more, and then what is new. Within one state the lesson that was met in the most runs comes first.
  *
+ * TWO LISTS WAIT, because they ask for two things: a lesson is decided or made code (To fix), and a finished run is read (To read).
+ *
  * A KEPT LESSON WAITS TOO. Advice can be forgotten and code cannot, so a kept one is a card until it is fixed or retired.
  *
  * A BUTTON IS THERE ONLY WHEN IT CAN BE ANSWERED. A bridge from before fix jobs, or from before a lesson could be fixed, has no FIX and
@@ -154,11 +156,11 @@ export function lesson_cards(
 
 export const waits = ({ stage }: Card): boolean => (WAITING_STAGES as readonly CardStage[]).includes(stage);
 
-/** The cards that wait, in order: the lessons, then the runs that can be read, the newest first. */
-export const queue_of = (lessons: readonly LessonCard[], runs: readonly RunCard[]): Card[] => [
-    ...lessons.filter(waits),
-    ...runs.filter(waits),
-];
+/** The cards that wait, by list, each in its order: the lessons, and the runs that can be read, the newest first. */
+export const queues_of = (lessons: readonly LessonCard[], runs: readonly RunCard[]): { to_fix: LessonCard[]; to_read: RunCard[] } => ({
+    to_fix: lessons.filter(waits),
+    to_read: runs.filter(waits),
+});
 /** What goes on without the operator. */
 export const at_work = (lessons: readonly LessonCard[], runs: readonly RunCard[]): Card[] => [
     ...lessons.filter(({ stage }) => stage === 'working'),
@@ -189,6 +191,7 @@ export function next_key(before: readonly string[], now: readonly string[], from
 export type CardAct =
     | 'fix'
     | 'mark'
+    | 'applied'
     | 'aside'
     | 'stop'
     | 'keep'
@@ -217,6 +220,12 @@ export interface CardPress {
 const PRESSES: Readonly<Record<CardAct, CardPress>> = {
     fix: { act: 'fix', text: 'FIX', key: 'f', about: 'Shows what it would start. It starts nothing yet.' },
     mark: { act: 'mark', text: 'MARK FIXED', key: 'm', twice: true, about: 'It is not known to have landed.' },
+    applied: {
+        act: 'applied',
+        text: 'ALREADY FIXED',
+        key: 'a',
+        about: 'Asks for the pull request that made it code. No later step is given the lesson.',
+    },
     aside: {
         act: 'aside',
         text: 'SET ASIDE',
@@ -267,6 +276,8 @@ function lesson_presses(card: LessonCard, { has_session }: CardPlace): CardPress
     );
     if (fix?.can_fix)
         made.push({ ...PRESSES.fix, main: !decisions.some(({ main }) => main), text: fix.short || came_back ? 'FIX AGAIN' : 'FIX' });
+    // A change that no fix job made: nothing claims it, so the operator names it.
+    if (subject.rest === 'todo' && !subject.waits && !job) made.push(PRESSES.applied);
     return [...made, ...decisions];
 }
 
