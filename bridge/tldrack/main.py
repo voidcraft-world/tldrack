@@ -3528,6 +3528,7 @@ def build_status_handler(
             stall_seconds=lead_stall.environ_threshold(lambda message: click.echo(message, err=True)),
             bridge=LeadBridge(
                 rows=turn_rows_now,
+                worker_turn_end=lambda session: store.latest_turn(session)[0],
                 summaries=lambda: snapshot_payload().get("profiles") or [],
                 ranked=ranked_profiles,
                 accounts=lambda: account_lines(snapshot_payload(), time.time()),
