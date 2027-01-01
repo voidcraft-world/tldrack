@@ -13,11 +13,12 @@ from pathlib import Path
 
 import pytest
 
+from tldrack import main as main_module
 from tldrack.features import AUTO_PR, BRIDGE_FEATURES, DEFAULT_OFF
 from tldrack.profiles import ProfileRegistry
 from tldrack.pr_ask import ANSWER_BUDGET_SECONDS, ASK, HINT, PrAsks, opens_pr, turn_ended, work_words
 from test_finding_hooks import by_codex, by_http
-from test_memory_routes import build_rack
+from test_memory_routes import build_rack, live_rows
 
 CONVERSATION = "11111111-1111-4111-8111-111111111111"
 OTHER = "22222222-2222-4222-8222-222222222222"
@@ -201,6 +202,34 @@ def test_a_lead_and_its_workers_are_never_asked(rack, monkeypatch, role):
     monkeypatch.setattr(rack.handler.lead, "role_of", lambda _session: role)
     assert "decision" not in stop(rack)
     assert rack.trees.asked == []
+
+
+@pytest.fixture
+def step(rack, tmp_path, monkeypatch):
+    """SESSION as the playbook engine starts one. No run is open: a last step stops after its `done` closed the run."""
+    live = live_rows(tmp_path)
+    live[SESSION]["lineage"]["purpose"] = "playbook"
+    monkeypatch.setattr(main_module, "read_tmux_sessions", lambda: live)
+    return live
+
+
+def test_a_playbook_steps_session_is_never_asked(rack, step, monkeypatch):
+    assert stop(rack) == {"ok": True} and state_of(rack) == "free"
+    by_http(rack, "SessionStart", {"session_id": CONVERSATION, "source": "compact"}, SESSION)
+    assert stop(rack) == {"ok": True}, "nor after a compaction"
+    with monkeypatch.context() as patch:
+        patch.setattr(ProfileRegistry, "profile_for_path", lambda *_a, kind=None, **_k: "x" if kind == "codex" else None)
+        prompt = {"prompt": "go", "session_id": CONVERSATION, "cwd": str(rack.tree)}
+        assert HINT.format(branch="branch `feat/x`") not in json.dumps(by_codex(rack, "UserPromptSubmit", prompt, SESSION))
+    del step[SESSION]["lineage"]["purpose"]
+    assert "decision" in stop(rack), "the stamp alone kept it silent"
+
+
+def test_a_tmux_that_cannot_be_read_puts_the_ask_off(rack, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(main_module, "read_tmux_sessions", lambda: None)
+        assert stop(rack) == {"ok": True}
+    assert "decision" in stop(rack), "it did not count as asked"
 
 
 def test_a_subagent_and_a_session_on_main_are_not_asked(rack, tmp_path):
