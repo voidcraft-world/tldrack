@@ -82,7 +82,7 @@ from worktree import pr as pr_mod
 from worktree import pr_merge as pr_merge_mod
 from worktree import ship as ship_mod
 from worktree.task_groups import TaskGroupConflict, TaskGroups, delivered, needs_repair, new_group
-from worktree.task_group_runner import GroupRunner
+from worktree.task_group_runner import GroupRunner, rewritten
 from worktree.dirty import DirtyTier
 from worktree.harbor import (
     BRANCHES_TTL_SECONDS,
@@ -765,6 +765,10 @@ class WorktreePlugin:
             elif route == "/group-join":
                 group = self._groups.join(body.get("id", ""), body)
             elif route == "/group-report":
+                held = self._groups.get(body.get("id", ""))
+                refusal = rewritten(held, body, self._repo_root, held.get("base", self._base))
+                if refusal:  # task_group_runner.py § A REWRITTEN BRANCH IS REFUSED TO ITS WORKER
+                    raise TaskGroupConflict(refusal)
                 group = self._groups.report(body.get("id", ""), body)
             else:
                 group = self._groups.control(body.get("id", ""), body.get("action"), body.get("base"))
