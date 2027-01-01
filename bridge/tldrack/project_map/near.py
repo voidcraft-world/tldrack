@@ -17,7 +17,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -93,6 +93,11 @@ def _candidate_terms(items: Mapping[str, Row]) -> dict[str, set[str]]:
 def _shared_terms(path: str, candidates: Mapping[str, set[str]]) -> Iterable[tuple[str, set[str]]]:
     """Count each path word once per visible candidate, even when a stronger match will win."""
     terms = _terms(str(Path(path).with_suffix("")))
+    yield from shared_terms(terms, candidates)
+
+
+def shared_terms(terms: set[str], candidates: Mapping[str, set[str]]) -> Iterable[tuple[str, set[str]]]:
+    """Rare words shared with each visible candidate, counted once per candidate."""
     shared = {ref: terms & words for ref, words in candidates.items()}
     counts = Counter(word for common in shared.values() for word in common)
     limit = max(TERM_MIN_ALLOWANCE, len(shared) * TERM_MAX_SHARE)
@@ -273,12 +278,14 @@ def near_path(call: MapCall, path: str) -> list[NearRow]:
     return match_near(load_near(call), path)
 
 
-def load_near(call: MapCall) -> Loaded:
+def load_near(call: MapCall, *, include: Callable[[Row], bool] | None = None) -> Loaded:
     """Read this open project once, for any number of paths."""
     project = call.project.id
     view = call.rack.store.read_as_of(project)
     of_runs, steps = call.rack.index.sources_of(project), _steps(call)
     visible = audience_projection(_evidence(view, of_runs, steps), WORKER)
+    if include is not None:
+        visible = audience_projection((entry for entry in visible if include(entry.item)), WORKER)
     kept = audience_projection(_window(call, visible, steps), WORKER)
     items = {entry.id: entry.item for entry in kept if "from_id" not in entry.item}
     edges = {entry.id: entry.item for entry in kept if "from_id" in entry.item}

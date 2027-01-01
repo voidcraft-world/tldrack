@@ -1,0 +1,47 @@
+{
+  "request": {
+    "op": "links",
+    "project": "prj-000000000001",
+    "record": "result-000000000001",
+    "dismissed": false
+  },
+  "reply": {
+    "project": "prj-000000000001",
+    "record": "result-000000000001",
+    "rev": 6,
+    "links": [
+      {
+        "link": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "from_id": "result-000000000001",
+        "to_id": "idea-000000000002",
+        "title": "<b>A dry seam</b>",
+        "standing": "suggested",
+        "basis": "shared_terms",
+        "terms": [
+          "dry",
+          "seam"
+        ],
+        "why": "Two common words",
+        "sources": [
+          "src-0000000000000001",
+          "src-0000000000000002"
+        ],
+        "event": 0
+      }
+    ],
+    "more": false
+  },
+  "correction": {
+    "op": "correct_link",
+    "project": "prj-000000000001",
+    "record": "result-000000000001",
+    "link": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "action": "reject",
+    "if_event": 0,
+    "press": "press-01"
+  },
+  "receipt": {
+    "ok": true,
+    "event": 1
+  }
+}

@@ -75,6 +75,8 @@ const ResultCard = defineAsyncComponent(() => import('./ResultCard.vue'));
 const SourceDrawer = defineAsyncComponent(() => import('./SourceDrawer.vue'));
 const ReadingDigest = defineAsyncComponent(() => import('./ReadingDigest.vue'));
 const CardList = defineAsyncComponent(() => import('./CardList.vue'));
+const LinkInspector = defineAsyncComponent(() => import('./LinkInspector.vue'));
+const inspecting = ref(false);
 const DecisionTree = defineAsyncComponent(() => import('./DecisionTree.vue'));
 
 type Failure = 'disabled' | 'offline' | 'removed';
@@ -316,6 +318,7 @@ function reset_details(reloading?: MapAddress | null): void {
     }
     drawer.value = undefined;
     checked.value.clear();
+    inspecting.value = false;
     focused_record.value = 0;
     detail.value = '';
     settings.value = undefined;
@@ -822,6 +825,18 @@ onUnmounted(() => {
                                     >
                                         Commit · {{ view.record.proof.commit }}
                                     </p>
+                                    <template v-if="address.known_at === null">
+                                        <button :aria-expanded="inspecting" @click="inspecting = !inspecting">Inspect links</button>
+                                        <LinkInspector
+                                            v-if="inspecting"
+                                            :key="address.project + view.record.id"
+                                            :project="address.project"
+                                            :record="view.record.id"
+                                            @inspect="inspect"
+                                            @select="select_record"
+                                            @failed="fail"
+                                        />
+                                    </template>
                                     <template v-if="others.length">
                                         <h3>Related records</h3>
                                         <div>
