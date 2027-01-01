@@ -102,7 +102,7 @@ export async function post_plan_ask(
     } catch {
         // No answer is an unknown fate too.
     }
-    return { ok: false, error: `${MAY_HAVE_LANDED}. Look for the session on the rack, or in its input, before you press again`, text: null };
+    return { ok: false, error: `${MAY_HAVE_LANDED}. Look at the rack before you press again`, text: null };
 }
 
 /** `unknown`: nobody knows whether it landed (`press-fate.ts`). */
