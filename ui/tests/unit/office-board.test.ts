@@ -68,13 +68,18 @@ describe('the lines', () => {
         assert.ok(quiet.slice(1).every((line) => line.color === BOARD_COLORS.dim));
     });
 
-    test('an account near its cap is amber, one that is out says why in red, in aligned columns', () => {
-        const lines = board_lines(layout(), board());
-        const at = lines.findIndex((line) => line.text === 'ACCOUNTS');
-        assert.deepEqual(lines.slice(at + 1, at + 4), [
-            { text: 'P1  5H  12%  WK  67%', color: BOARD_COLORS.text },
-            { text: 'P2           WK  91%', color: BOARD_COLORS.warn },
-            { text: 'P3  OUT · PLAN ENDED', color: BOARD_COLORS.bad },
+    test('the weekly display keeps 5h warnings separate and replaces an expired plan’s old reading', () => {
+        const data = board();
+        data.accounts.push({ label: 'P4', five_hour: 97, week: 0, out: null }, { label: 'P5', five_hour: 0, week: null, out: null });
+        const line = board_lines(layout(), data).find(row => row.weekly)!;
+        assert.equal(line.text, 'WEEKLY USAGE');
+        const { text, warn, bad, dim } = BOARD_COLORS;
+        assert.deepEqual(line.weekly, [
+            { label: 'P1', value: '67%', color: text, detail: '5H 12%', detail_color: text },
+            { label: 'P2', value: '91%', color: warn, detail: '', detail_color: text },
+            { label: 'P3', value: 'OUT', color: bad, detail: 'PLAN ENDED', detail_color: bad },
+            { label: 'P4', value: '0%', color: text, detail: '5H 97%', detail_color: warn },
+            { label: 'P5', value: '—', color: dim, detail: '5H 0%', detail_color: text },
         ]);
     });
 
@@ -89,7 +94,8 @@ describe('the lines', () => {
 
     test('a rack that stopped answering greys its accounts and machines and says so; the counts stay', () => {
         const lines = board_lines(layout(), board(), true);
-        assert.ok(lines.some((line) => line.text === 'ACCOUNTS · STALE'));
+        const usage = lines.find(line => line.text === 'WEEKLY USAGE · STALE');
+        assert.ok(usage?.weekly?.every(entry => entry.color === BOARD_COLORS.dim && entry.detail_color === BOARD_COLORS.dim));
         assert.ok(lines.some((line) => line.text === 'MACHINES · STALE'));
         assert.equal(lines[1].color, display_state_color_css('busy'));
         const body = lines.filter((line) => line.color !== BOARD_COLORS.head).slice(3);

@@ -144,11 +144,9 @@ export function sparkline(values: readonly (number | null)[], max: number, width
 // ── the bench ───────────────────────────────────────────────────────────────
 
 /**
- * One laptop's size and the bench's spacing, office units. The lid is as tall as the wall monitor at its
- * smallest (`BOARD.min_height`), because six graphs share it: at half this size, with three machines on the
- * bench, the overlook camera showed lines but no readable label or value. Three to a row keeps a full bench
- * about as wide as the monitor. `row_rise` is how much higher each row back stands, so its lids clear the row
- * in front.
+ * One laptop's size and the bench's spacing, office units. Six graphs share a lid. At half this size,
+ * with three machines on the bench, the overlook camera showed lines but no readable label or value.
+ * `row_rise` is how much higher each row back stands, so its lids clear the row in front.
  */
 export const LAPTOP = {
     width: 4.8,
