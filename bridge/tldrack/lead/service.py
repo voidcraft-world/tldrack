@@ -2997,9 +2997,22 @@ class LeadService:
         if self._worker_row(step, live) is not None:
             # A live worker goes only when the bridge proves it never ran a turn (§ A WORKER THAT NEVER RAN A TURN).
             killed = self._kill_unstarted(run, step, live, "abandon")
+        self._withdraw_from_group(run, step)
         detail = {"reason": reason, **({"killed": killed} if killed else {})}
         self.runs.update_step(run["id"], step["step_id"], state="abandoned", expect=(step["state"],), event=("abandoned", detail))
         return 200, {"ok": True, "step": step["step_id"], **({"killed": killed} if killed else {})}
+
+    def _withdraw_from_group(self, run: Mapping, step: Mapping) -> None:
+        """Tell the run's task group that a step is given up, before the step says so. Otherwise a base move or a RETRY
+        there publishes what failed once, and a resumed group what it held (worktree plugin, task_groups.py `withdraw`).
+        A group or a branch that the plugin does not have (400), or no plugin, leaves nothing to publish."""
+        if self.bridge.worktree() is None or not run.get("group_id") or not step.get("branch"):
+            return
+        given_up = {"id": run["group_id"], "action": "withdraw", "branch": step["branch"]}
+        status, body = self._wt("POST", "/group-control", given_up, repo=run.get("repo"))
+        if status > 400:
+            why = body.get("error") or f"the task group answered {status}"
+            raise LeadError(f"{step['step_id']} is not abandoned, its work could still be published: {why}. Try again", 503)
 
     # ── A WORKER THAT NEVER RAN A TURN ──────────────────────────────────────────
     # A worker whose brief was never submitted holds its step and a worker slot for as long as it lives:

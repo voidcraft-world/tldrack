@@ -87,6 +87,7 @@ CLAUDE_ENTRY = keyed(
         "timestamp": WHEN,
         "isSidechain": JSON_LEAF,
         "isMeta": JSON_LEAF,
+        "isCompactSummary": JSON_LEAF,
         "turnOrigin": words("human", "peer", "task_notification"),
         "content": TEXT,
         "toolUseResult": keyed(
@@ -211,10 +212,19 @@ FOLDS = {
 @given(entries=st.lists(CLAUDE_ENTRIES, max_size=6), cut=st.integers(min_value=0, max_value=6))
 # Drawn by the weekly long run: a tool_use `name` that is a list was tested for membership in a frozenset (TypeError).
 @example(entries=[{"type": "assistant", "message": {"content": [{"type": "tool_use", "name": []}]}}], cut=0)
+# A content list may hold something that is no block.
+@example(entries=[{"type": "assistant", "message": {"content": ["no block"]}}], cut=0)
 def test_a_fold_in_two_halves_is_the_fold_whole(entries, cut):
     for name, (fold, start) in FOLDS.items():
         whole = fold(start, entries)
         assert fold(fold(start, entries[:cut]), entries[cut:]) == whole, name
+
+
+@given(entries=st.lists(CLAUDE_ENTRIES, max_size=6))
+@example(entries=[{"type": "user", "isSidechain": True, "isCompactSummary": True}])
+def test_only_an_entry_of_the_main_conversation_opens_its_turn(entries):
+    opening = transcript.fold_turn_opening(None, entries)
+    assert opening is None or (opening["type"] == "user" and not opening.get("isSidechain"))
 
 
 @given(CLAUDE_LINES)

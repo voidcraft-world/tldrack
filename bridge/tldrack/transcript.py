@@ -423,13 +423,18 @@ def read_test_result(text: str, *, errored: bool) -> bool | None:
     return True if TEST_PASSED_RE.search(tail) else None
 
 
+def _is_main_user(entry: dict) -> bool:
+    """A `user` entry of the main conversation, not of a subagent's."""
+    return entry.get("type") == "user" and not entry.get("isSidechain")
+
+
 def _is_turn_start(entry: dict) -> bool:
     """A main-thread prompt: a `user` entry with text and no tool result, typed (not `isMeta`) or
     named by its own `turnOrigin` (a peer message, a scheduled wake). Skill bodies, reminders and
     local-command caveats are `isMeta` with no origin: context inside a turn, never a new one. Nor is a
     compaction's summary, a `user` entry Claude Code writes mid-turn or while the session is idle: the turn
     it stands in goes on, or is over already."""
-    if entry.get("type") != "user" or entry.get("isSidechain") or entry.get("isCompactSummary"):
+    if not _is_main_user(entry) or entry.get("isCompactSummary"):
         return False
     if entry.get("isMeta") and not (isinstance(entry.get("turnOrigin"), str) and entry["turnOrigin"]):
         return False
@@ -444,9 +449,9 @@ def fold_turn_opening(prior: dict | None, entries: Iterable[dict]) -> dict | Non
     """The entry that opened the CURRENT turn after these entries (`_is_turn_start`), or `prior`
     when none of them opens one. Pure. Who wrote it and what it asked is the reader's call
     (open_work.py `turn_request`), so this module stays free of the ledger's vocabulary.
-    A compaction's summary with no prompt above it stands for the turn it continues."""
+    A compaction's summary with no prompt above it stands for the turn it continues; a subagent's summary never does."""
     for entry in entries:
-        if _is_turn_start(entry) or (prior is None and entry.get("isCompactSummary")):
+        if _is_turn_start(entry) or (prior is None and _is_main_user(entry) and entry.get("isCompactSummary")):
             prior = entry
     return prior
 

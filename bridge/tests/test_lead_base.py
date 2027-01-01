@@ -93,6 +93,35 @@ def test_a_branch_holding_what_the_new_base_lacks_is_refused_until_its_step_is_a
     assert ok(service.handle("base", {"base": FEATURE}, lead))["kept"] == []
 
 
+def test_an_abandoned_step_is_withdrawn_from_the_group_and_its_siblings_are_not(tmp_path):
+    service, fake, lead, run_id = ready_run(tmp_path)
+    for step in ("S1", "S2"):
+        ok(service.handle("spawn", {"step": step}, lead))
+    ok(service.handle("abandon", {"step": "S1", "reason": "its pull request would not open"}, lead))
+    group = fake.worktree.group
+    assert [w.get("withdrawn", False) for w in group["workers"]] == [True, False]
+    assert service.runs.step(run_id, "S1")["state"] == "abandoned"
+
+
+def test_a_step_stays_until_the_group_knows_that_it_is_abandoned(tmp_path):
+    service, fake, lead, run_id = ready_run(tmp_path)
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    fake.worktree.withdraw_fault = 500
+    status, refused = service.handle("abandon", {"step": "S1", "reason": "r"}, lead)
+    assert status == 503 and "could still be published" in refused["error"] and "locked" in refused["error"]
+    assert service.runs.step(run_id, "S1")["state"] != "abandoned"
+    fake.worktree.withdraw_fault = None
+    ok(service.handle("abandon", {"step": "S1", "reason": "r"}, lead))
+
+
+def test_a_step_the_group_never_had_is_abandoned_all_the_same(tmp_path):
+    service, fake, lead, run_id = ready_run(tmp_path)
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    fake.worktree.group["workers"].clear()
+    ok(service.handle("abandon", {"step": "S1", "reason": "it never joined"}, lead))
+    ok(service.handle("abandon", {"step": "S2", "reason": "never started"}, lead))
+
+
 @pytest.mark.parametrize("name", ["--force", "HEAD", "", None, 7])
 def test_a_base_that_is_no_branch_name_is_refused(tmp_path, name):
     service, _fake, lead, _ = ready_run(tmp_path)

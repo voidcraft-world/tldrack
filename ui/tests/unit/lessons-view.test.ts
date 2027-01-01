@@ -26,12 +26,15 @@ import {
     FAILED_WORDS,
     STANDING_WORDS,
     came_back_text,
+    can_apply,
     decisions_for,
     entry_text,
+    form_link,
     form_reason,
     form_words,
     in_order,
     lesson_uses,
+    make_applied_by,
     make_decision,
     make_keep,
     make_preview,
@@ -255,6 +258,37 @@ describe('deciding', () => {
         assert.deepEqual(make_decision(DRAFT, 'drop', ' \n'), { ok: true, action: head });
         assert.deepEqual(make_decision(DRAFT, 'drop', ' Too narrow. '), { ok: true, action: { ...head, reason: 'Too narrow.' } });
         assert.equal(make_decision(DRAFT, 'drop', 'x'.repeat(LESSON_TEXT_MAX + 1)).ok, false);
+    });
+});
+
+describe('ALREADY FIXED', () => {
+    const link = 'https://github.com/example/shop/pull/12';
+
+    test('names the change, at the rev that was read, and takes a plain https link alone', () => {
+        const action = { action: 'applied', id: KEPT.id, if_rev: KEPT.rev, link };
+        assert.deepEqual(make_applied_by(KEPT, ` ${link}\n`), { ok: true, action });
+        for (const not_one of ['', 'pull 12', 'http://github.com/example/shop/pull/12', 'javascript:alert(1)']) {
+            const made = make_applied_by(KEPT, not_one);
+            assert.ok(!made.ok, not_one);
+            assert.match(made.error, /plain https link/);
+        }
+    });
+
+    test('can be said of advice, and again only of a lesson that came back', () => {
+        assert.equal(can_apply(KEPT), true);
+        const applied: LessonRecord = { ...KEPT, state: 'retired' };
+        assert.equal(can_apply(applied), false);
+        assert.equal(can_apply({ ...applied, back: 'applied_came_back' }), true);
+    });
+
+    test('a link that was not recorded stays in the form, for its own lesson alone', () => {
+        const sent: LessonAction = { action: 'applied', id: KEPT.id, if_rev: KEPT.rev, link };
+        const lost: LessonsOutcome = { sent, status: 'unknown', error: 'no answer' };
+        assert.equal(form_link(KEPT, lost), link);
+        assert.equal(form_link({ id: 'L-0000eeee' }, lost), '');
+        assert.equal(form_link(KEPT, { sent, status: 'done', current: { kind: 'lesson', lesson: KEPT }, replayed: false }), '');
+        const drop: LessonAction = { action: 'drop', id: KEPT.id, if_rev: KEPT.rev, reason: link };
+        assert.equal(form_link(KEPT, { sent: drop, status: 'refused', error: 'no' }), '', 'a reason is no link');
     });
 });
 

@@ -771,7 +771,7 @@ class WorktreePlugin:
                     raise TaskGroupConflict(refusal)
                 group = self._groups.report(body.get("id", ""), body)
             else:
-                group = self._groups.control(body.get("id", ""), body.get("action"), body.get("base"))
+                group = self._groups.control(body.get("id", ""), body.get("action"), body.get("base"), branch=body.get("branch"))
             self._group_runner.start()
             return 200, {"group": group}
         except TaskGroupConflict as exc:

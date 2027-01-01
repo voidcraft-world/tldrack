@@ -219,8 +219,29 @@ def rebase_group(group: dict, base: object) -> None:
             raise TaskGroupConflict(f"{worker['branch']} already has {what} on {group.get('base') or 'the old base'}")
     group["base"] = target
     for worker in group["workers"]:
-        if worker.get("error") and not worker.get("pr_url"):
+        if first_publication_failed(worker):
             worker.update(error=None, pr_status="pending")
+
+
+def first_publication_failed(worker: dict) -> bool:
+    """It failed before it had a pull request, and its work is still wanted: a base move and a RETRY try it again."""
+    return bool(worker.get("error")) and not worker.get("pr_url") and not worker.get("withdrawn")
+
+
+def member_of(group: dict, branch: object) -> dict:
+    worker = next((w for w in group["workers"] if w["branch"] == branch), None)
+    if worker is None:
+        raise ValueError("branch is not a member of this group")
+    return worker
+
+
+def withdraw(group: dict, branch: object) -> None:
+    """The caller gave this worker's work up (a LEAD step that was abandoned): nothing of it is published from now on.
+    The group cannot tell by itself, since a worker that was given up looks like one whose publication failed or is
+    paused. It is final. In a batch the others' release waits for every member, so one cannot be taken out of it."""
+    if release_of(group) != "each":
+        raise TaskGroupConflict("this task group publishes its workers together; none can be withdrawn")
+    member_of(group, branch)["withdrawn"] = True
 
 
 def new_group(body: dict, parent: dict) -> dict:
@@ -531,9 +552,7 @@ class TaskGroups:
                     raise ValueError(f"ready requires a nonempty PR {field} (max {limit})")
 
         def update(group):
-            worker = next((w for w in group["workers"] if w["branch"] == body.get("branch")), None)
-            if worker is None:
-                raise ValueError("branch is not a member of this group")
+            worker = member_of(group, body.get("branch"))
             if (worker["pr_status"] == "opening" or delivered(worker)) and not outruns_landing(group, worker, body):
                 raise ValueError("publication is already claimed; worker report is frozen")
             if worker.get("landing"):
@@ -562,17 +581,19 @@ class TaskGroups:
 
         return self.change(group_id, update)
 
-    def control(self, group_id: str, action: str, base: object = None) -> dict:
+    def control(self, group_id: str, action: str, base: object = None, *, branch: object = None) -> dict:
         def update(group):
             if action == "base":
                 rebase_group(group, base)
+            elif action == "withdraw":
+                withdraw(group, branch)
             elif action == "seal":
                 group["sealed"] = True
             elif action in ("pause", "resume"):
                 group["auto_pr"] = action == "resume"
             elif action == "retry":
                 for worker in group["workers"]:
-                    if worker.get("error") and not worker.get("pr_url"):
+                    if first_publication_failed(worker):
                         worker.update(error=None, pr_status="pending")
                     elif worker.get("error") and follows_open_pr(group, worker):
                         worker.update(error=None, pr_status="open")
@@ -622,6 +643,7 @@ def _settled_ready(group: dict, worker: dict) -> bool:
         and group["auto_pr"]
         and worker["stage"] == "ready"
         and not worker.get("error")
+        and not worker.get("withdrawn")
         and worker["pr_status"] != "opening"
     )
 
