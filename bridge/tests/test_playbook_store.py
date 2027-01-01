@@ -1021,6 +1021,27 @@ def test_a_join_pressed_twice_adds_its_steps_once(rack):
     assert store.run(join["run"]) == run
 
 
+@pytest.mark.parametrize("action", ["done", "skip"])
+def test_saving_a_later_join_leaves_a_settled_run_only_step_alone(rack, action):
+    store = rack.store()
+    run = started(store, body_of(you("S1")))
+    book = store.run(run)["playbook"]
+
+    def join(body, save):
+        draft = store.propose({"id": book, "if_rev": 1, "body": body}, {"lineage": "l", "name": "vc-1"}, [])
+        return store.join({"action": "join", "draft": draft, "run": run, "if_rev": 1, "waits": [], "save": save}, [])
+
+    join(body_of(you("S1"), you("S2")), False)
+    store.settle(press(action, run, "S2", 1))
+    settled = store.run(run)["steps"][1]
+    body = body_of(you("S1"), you("S2"), you("S3", "S2"))
+    result = join(body, True)
+    assert result["steps"][1] == settled
+    assert result["steps"][2]["state"] == "ready"
+    assert result["added"] == [{"step": "S2", "saved_as": None}, {"step": "S3", "saved_as": "S3"}]
+    assert store.detail({"id": book})["playbook"]["body"] == body
+
+
 def test_a_step_that_joined_keeps_the_step_of_the_playbook_it_is(rack):
     store, join = joinable(rack)
     assert store.join({**join, "save": True}, [rack.directory("c")])["added"] == [{"step": "S3", "saved_as": "S3"}]
