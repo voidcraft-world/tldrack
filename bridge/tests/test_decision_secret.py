@@ -7,7 +7,7 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from tldrack.decision_secret import DecisionSecret, answer_refusal, secret_refusal
+from tldrack.decision_secret import DecisionSecret, answer_refusal, from_local_shell, secret_refusal
 from tldrack.icons import SessionIconStore
 from tldrack.lead.cli import lead as lead_cli
 from tldrack.lead.service import LEAD_VERBS
@@ -18,6 +18,16 @@ from dev_page import DEV_PAGES, DEV_SETTINGS
 
 SECRET = "s" * 43
 BROWSER = {"Origin": "http://localhost:5173", "Sec-Fetch-Site": "cross-site"}
+
+
+def test_only_a_direct_loopback_request_is_eligible_for_the_shell_exception():
+    local = {"Host": "localhost"}
+    assert from_local_shell(local, "127.0.0.1")
+    assert from_local_shell(local, "::1")
+    for peer in (None, "unknown", "192.0.2.1"):
+        assert not from_local_shell(local, peer)
+    for name in ("Forwarded", "Via", "X-Real-IP", "X-Forwarded-For", "x-forwarded-host", "host"):
+        assert not from_local_shell({**local, name: ""}, "127.0.0.1")
 
 
 @pytest.fixture

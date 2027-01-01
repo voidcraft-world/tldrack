@@ -27,6 +27,9 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
+#: Also the turn witness's command marker. Look before clipping: the input may precede the command in a pipe.
+NAMES_COMMAND = re.compile(r"\btldrack(?:\s+-\S+)*\s+turn\s+result\b")
+
 ZONES = ("computer", "codebase", "aws", "web", "tests")
 
 MAX_DETAIL_LEN = 80
@@ -149,7 +152,11 @@ def classify_activity(tool_name: str | None, tool_input: dict) -> dict | None:
     if not isinstance(tool_name, str) or not tool_name:
         return None
     if tool_name == "Bash":
-        zone = classify_bash_zone(str(tool_input.get("command") or ""))
+        command = str(tool_input.get("command") or "")
+        if NAMES_COMMAND.search(command):
+            # The card can contain private text even if it is later refused. The activity reaches every rack reader.
+            return {"zone": "computer", "tool": tool_name, "detail": "bash: tldrack turn result"}
+        zone = classify_bash_zone(command)
     else:
         zone = TOOL_ZONES.get(tool_name, "computer")
     return {"zone": zone, "tool": tool_name, "detail": _detail(tool_name, tool_input)}

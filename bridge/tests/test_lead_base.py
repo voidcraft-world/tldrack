@@ -99,6 +99,29 @@ def test_a_base_that_is_no_branch_name_is_refused(tmp_path, name):
     assert service.handle("base", {"base": name}, lead)[0] == 400
 
 
+@pytest.mark.parametrize("remote", [0, 2, 128])
+def test_spawn_names_a_vanished_base_only_when_origin_confirms_it(tmp_path, remote):
+    service, fake, lead, run_id = ready_run(tmp_path)
+    ok(service.handle("base", {"base": FEATURE}, lead))
+    previous = service.bridge.git
+
+    def git(argv):
+        if "fetch" in argv:
+            return 1, ""
+        if "ls-remote" in argv:
+            assert argv[3:] == ["ls-remote", "--exit-code", "--heads", "origin", f"refs/heads/{FEATURE}"]
+            return remote, ""
+        return previous(argv)
+
+    service.bridge.git = git
+    status, reply = service.handle("spawn", {"step": "S1"}, lead)
+    if remote == 2:
+        assert status == 409 and f"origin/{FEATURE} is missing" in reply["error"] and "merge commit" in reply["error"]
+    else:
+        assert status == 503 and reply["error"] == f"could not fetch origin/{FEATURE}"
+    assert service.runs.step(run_id, "S1")["state"] == "pending"
+
+
 def test_a_base_that_is_not_on_origin_is_refused(tmp_path):
     service, _fake, lead, run_id = ready_run(tmp_path)
     status, refused = service.handle("base", {"base": "feat/typo"}, lead)

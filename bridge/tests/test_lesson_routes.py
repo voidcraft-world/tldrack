@@ -930,8 +930,14 @@ def test_its_text_is_on_its_own_routes_and_nowhere_else(lessons: Lessons, capfd)
     assert lessons.reflection(NEXT)["reason"] == "session_closed"
     status, reply = lessons.act(action="drop", id=lesson, if_rev=2)
     assert status == 422 and MARK not in json.dumps(reply), "a refusal quotes nothing"
+    inline = {"tool_name": "Bash", "tool_input": {"command": f"tldrack turn result <<EOF\n{MARK}\nEOF"}}
     hooks = [
-        lessons.rack.call("POST", f"/hook?event={event}", {"session_id": "x"}, pane=PANE_OF[session])[1]
+        lessons.rack.call(
+            "POST",
+            f"/hook?event={event}",
+            {"session_id": "x", **(inline if event == "PreToolUse" else {})},
+            pane=PANE_OF[session],
+        )[1]
         for event in ("SessionStart", "UserPromptSubmit", "PreToolUse", "Stop")
         for session in ("rs-dev-a", "rs-dev-b", "rs-dev-d")
     ]

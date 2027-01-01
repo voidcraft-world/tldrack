@@ -93,7 +93,8 @@ def told(rack):  # noqa: F811
 
 def refused(rack, capsys, **said):
     """The card is refused, and nothing but that answer says so: every table is as it was, the events of the run too."""
-    rack.runs_command(**rack.prompt)
+    command = "tldrack turn result <<'JSON'\n" + json.dumps(said) + "\nJSON"
+    rack.runs_command(command=command, **rack.prompt)
     before = stored(rack)
     capsys.readouterr()
     reply = rack.denied("invalid", {**HONEST, **said})
@@ -260,9 +261,10 @@ def test_lessons_that_cannot_be_read_keep_nothing_and_say_to_try_again(told, mon
     assert told.kept() == 1
 
 
-def test_nothing_of_a_refused_card_reaches_the_next_worker_or_anyone_else(told, capsys):
+@pytest.mark.parametrize("outcome", [LESSON, f"When {CUE}: {LESSON}"])
+def test_nothing_of_a_refused_card_reaches_the_next_worker_or_anyone_else(told, capsys, outcome):
     """The five steps of the report that found the leak: the third is refused, and the fifth finds nothing."""
-    refused(told, capsys, outcome=f"When {CUE}: {LESSON}")
+    refused(told, capsys, outcome=outcome)
     told.refused("invalid", idea(told, title=LESSON), session=ONE)
     for path in ("/snapshot", "/lead/state", "/activity", "/inbox"):
         _reply, raw = told.rack.call("GET", path, headers=PAGE)
