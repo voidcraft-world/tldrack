@@ -62,6 +62,7 @@ function visit(address: MapAddress) {
 
 afterEach(() => {
     sessionStorage.clear();
+    localStorage.clear();
     decision_secret_cache(path => bridge_origin() + path).invalidate();
     history.replaceState(null, '', '/');
     vi.restoreAllMocks();
@@ -1224,9 +1225,8 @@ test('only a press reads the recap, including after a new link in the same windo
 test('the pilot entrance bypasses the index and opens only the assigned recap, with Back to the same case', async () => {
     const trial = map_trial_reply_schema.parse(trial_fixture.exchange.find(item => item.note === 'What is kept so far')!.reply);
     const batch = trial.batch!;
-    // Put the return reading second, with the question in the recap tied to just one other case.
-    batch.reading.unshift(batch.reading.splice(2, 1)[0]);
-    batch.decisions[0].outcomes = [[overnight.questions![0].id!, 34]];
+    // A batch of the older rules, whose recap comes second. Nothing that it shows has an id of a later case.
+    batch.reading.splice(1, 0, batch.reading.pop()!);
     const repository = 'paper-01234567';
     const item = { ...projects[0], kind: 'project', enabled: true, rev: 7, repository, standing: null, enrolled_at: 1 };
     const ops: string[] = [];
@@ -1237,6 +1237,8 @@ test('the pilot entrance bypasses the index and opens only the assigned recap, w
         if (op === 'projects') return Response.json({ projects });
         if (op === 'enrolled') return Response.json({ projects: [item], repositories: [] });
         if (op === 'trial') return Response.json(trial);
+        if (op === 'record_exposure')
+            return Response.json({ ok: true, case: batch.reading[0].case, sampled: true, place: 1, replayed: false });
         if (op === 'changes_since') return Response.json(morning);
         if (op === 'return_point') return Response.json(changed);
         if (op === 'next_questions') return Response.json({ ...overnight, rev: 52 });
@@ -1254,6 +1256,11 @@ test('the pilot entrance bypasses the index and opens only the assigned recap, w
     const cases = page.get<HTMLSelectElement>('.cases');
     expect(ops).toEqual(['projects', 'enrolled', 'projects', 'trial']);
     expect(page.text()).not.toMatch(/Indexed runs|Extra pane|IDEAS|reading digest|turn cards|Fold it|Check the folds|Below zero|open project recap/i);
+    const [seconds, sources] = page.get('.pilot form').findAll('input');
+    await seconds!.setValue(20);
+    await sources!.setValue(1);
+    await page.get('.pilot form').trigger('submit');
+    await vi.waitFor(() => expect(page.text()).toContain('Reading counted'));
     await cases.setValue('1');
     const open = page.findAll('button').find(node => node.text() === 'Open project recap')!;
     await open.trigger('click');
@@ -1273,37 +1280,84 @@ test('the pilot entrance bypasses the index and opens only the assigned recap, w
     await vi.waitFor(() => expect(page.find('.recap').exists()).toBe(false));
     expect(document.activeElement).toBe(open.element);
     expect(cases.element.value).toBe('1');
-    expect(page.text()).not.toMatch(/Already shown|Fold it|Below zero/);
-    await cases.setValue('0');
-    expect(page.text()).toContain('Already shown');
+    expect(page.text()).not.toMatch(/already shown|Fold it|Below zero/);
+    const flags = () => page.findAll('.cases option').map(option => option.text().startsWith('•'));
+    expect(flags()).toEqual([false, false, true, true]);
+    await cases.setValue('2');
+    expect(page.get('.warning').text()).toContain('Maybe already shown');
     expect(ops).not.toContain('runs');
 });
 
-test('the index and full map flag only cases linked to the records they showed', async () => {
+test.each(['index', 'full map'])('once the %s was open, every case without a saved reading is marked, in every tab', async (opened) => {
     const trial = map_trial_reply_schema.parse(trial_fixture.exchange.find(item => item.note === 'What is kept so far')!.reply);
-    const batch = trial.batch!;
-    const indexed = { ...report, id: batch.decisions[0].outcomes[0][0] };
-    const selected = { ...merge, id: batch.reading[1].case };
+    // No id here is one of the batch: a turn card can repeat a report's finding under an id of its own.
     const read = async (selection: MapAddress) => ({
         projects, selection,
-        runs: selection.pilot ? [] : [{ run: 'R0101-ab12', record: indexed }],
-        record: selection.ref ? selected : null,
+        runs: selection.pilot || opened !== 'index' ? [] : [{ run: 'R0101-ab12', source: 'src-000000000001', title: 'Blue won', record: null }],
+        record: selection.ref ? merge : null,
     });
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => Response.json(init?.body ? trial : { secret }));
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+        if (!init?.body) return Response.json({ secret });
+        const { op, case: id } = JSON.parse(String(init.body));
+        return Response.json(op === 'trial' ? trial : { ok: true, case: id, sampled: true, place: 1, replayed: false });
+    });
     const pilot = { project, ref: null, known_at: null, pilot: true };
-    visit(pilot);
-    const page = mount(ProjectMapPage, { props: { load: read }, attachTo: document.body });
-    const flags = () => page.findAll('.cases option').map(option => option.text().startsWith('•'));
-    await vi.waitFor(() => expect(flags()).toEqual([false, false, false, false]));
-    visit({ project, ref: selected.id, known_at: null });
+    const elsewhere = { project, ref: opened === 'index' ? null : merge.id, known_at: null };
+    const tab = (address: MapAddress) => {
+        // No hashchange: a tab that is open already stays where it is.
+        history.replaceState(null, '', '/map.html' + map_hash(address));
+        return mount(ProjectMapPage, { props: { load: read }, attachTo: document.body });
+    };
+    const flags = (page: ReturnType<typeof tab>) => page.findAll('.cases option').map(option => option.text().startsWith('•'));
+    const marked = [false, true, true, true];
+
+    const page = tab(pilot);
+    await vi.waitFor(() => expect(flags(page)).toEqual([false, false, false, false]));
+    const [seconds, sources] = page.get('.pilot form').findAll('input');
+    await seconds!.setValue(20);
+    await sources!.setValue(1);
+    await page.get('.pilot form').trigger('submit');
+    await vi.waitFor(() => expect(page.text()).toContain('Reading counted'));
+
+    const other = tab(elsewhere);
+    await vi.waitFor(() => expect(other.text()).toContain(opened === 'index' ? 'Blue won' : merge.title));
+    other.unmount();
+    expect(flags(page)).toEqual([false, false, false, false]);
+    window.dispatchEvent(new StorageEvent('storage'));
     await flushPromises();
-    expect(page.get('#map-runs').text()).toContain(indexed.title);
-    expect(page.get('.map-selection').text()).toContain(selected.title);
-    await page.get('a[href*="pilot=1"]').trigger('click');
-    await vi.waitFor(() => expect(flags()).toEqual([false, true, true, false]));
-    expect(page.text()).not.toContain(indexed.title);
-    expect(page.text()).not.toContain(selected.title);
+    expect(flags(page)).toEqual(marked);
+    await page.get('.cases').setValue('1');
+    expect(page.get('.warning').text()).toContain('Maybe');
+    page.unmount();
+
+    for (const again of ['a reload', 'a second tab']) {
+        const next = tab(pilot);
+        await vi.waitFor(() => expect(flags(next), again).toEqual(marked));
+        expect(JSON.stringify(localStorage)).not.toMatch(/Blue won/);
+        next.unmount();
+    }
     trial.begun++;
-    visit(pilot);
-    await vi.waitFor(() => expect(flags()).toEqual([false, false, false, false]));
+    const anew = tab(pilot);
+    await vi.waitFor(() => expect(flags(anew)).toEqual([false, false, false, false]));
+});
+
+test('a map that was open before there was a batch marks nothing of it', async () => {
+    const trial = map_trial_reply_schema.parse(trial_fixture.exchange.find(item => item.note === 'What is kept so far')!.reply);
+    const { batch } = trial;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => Response.json(init?.body ? trial : { secret }));
+    const read = async (selection: MapAddress) => ({
+        projects, selection, runs: selection.pilot ? [] : [{ run: 'R0101-ab12', record: merge }], record: null,
+    });
+    trial.batch = null;
+    visit({ project, ref: null, known_at: null });
+    const page = mount(ProjectMapPage, { props: { load: read }, attachTo: document.body });
+    await vi.waitFor(() => expect(page.text()).toContain(merge.title));
+    await page.get('a[href*="pilot=1"]').trigger('click');
+    await vi.waitFor(() => expect(page.text()).toContain('Check evidence'));
+    page.unmount();
+    trial.batch = batch;
+    visit({ project, ref: null, known_at: null, pilot: true });
+    const fixed = mount(ProjectMapPage, { props: { load: read }, attachTo: document.body });
+    await vi.waitFor(() => expect(fixed.findAll('.cases option')).toHaveLength(4));
+    expect(fixed.text()).not.toContain('•');
 });

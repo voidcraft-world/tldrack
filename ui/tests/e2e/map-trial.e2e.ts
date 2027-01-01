@@ -100,7 +100,7 @@ test('consent and withdrawal stay local to the project, on a keyboard and by tou
         await pilot.getByText('Check evidence', { exact: true }).tap();
         await pilot.getByText('Manual feedback', { exact: true }).tap();
         const cases = pilot.getByLabel('Case and view');
-        await cases.selectOption({ index: 2 });
+        await cases.selectOption({ index: 1 });
         await pilot.getByText(/Read the ordinary close in the rack for R0101-ab12 · S12/).waitFor();
         await pilot.getByText('decision-000000000003', { exact: true }).waitFor();
         assert.ok(
@@ -120,7 +120,7 @@ test('consent and withdrawal stay local to the project, on a keyboard and by tou
     });
 
     await t.test('an assigned card stays a comparison in a new tab and on reload until the reader asks for the map', async () => {
-        await pilot.getByLabel('Case and view').selectOption({ index: 1 });
+        await pilot.getByLabel('Case and view').selectOption({ index: 0 });
         const [card] = await Promise.all([page.waitForEvent('popup'), pilot.getByRole('link', { name: /Result ·/ }).tap()]);
         card.setDefaultTimeout(UI_TIMEOUT_MS);
         for (const width of [390, 1440]) {
@@ -143,6 +143,7 @@ test('consent and withdrawal stay local to the project, on a keyboard and by tou
     await t.test('Manage projects leads straight to the comparison on first load, reload, Back and in a new tab', async () => {
         const picker = new URL(MAP_PAGE, page.url()).href;
         await page.goto(picker);
+        await page.evaluate(() => localStorage.clear());
         await page.getByText('Manage projects').tap();
         const link = page.getByRole('link', { name: 'Open local pilot' });
         const start = sent.length;
@@ -157,7 +158,9 @@ test('consent and withdrawal stay local to the project, on a keyboard and by tou
         };
         await closed(page);
         await pilot.getByText('Manual feedback').tap();
-        assert.equal(await cases.inputValue(), '1');
+        assert.equal(await cases.inputValue(), '0');
+        const marks = (tab: typeof page) => tab.locator('.cases option', { hasText: '•' }).count();
+        assert.equal(await marks(page), 0);
         await cases.selectOption({ index: 2 });
         await page.reload();
         await closed(page);
@@ -173,6 +176,27 @@ test('consent and withdrawal stay local to the project, on a keyboard and by tou
         await closed(page);
         await pilot.getByText('Manual feedback').tap();
         assert.equal(await cases.inputValue(), '2');
+        assert.equal(await marks(page), 0);
+
+        // The full map, in a tab that the card opened for itself, may give every case away. Each pilot tab hears of it.
+        await cases.selectOption({ index: 0 });
+        const [card] = await Promise.all([page.waitForEvent('popup'), pilot.getByRole('link', { name: /Result ·/ }).tap()]);
+        await card.getByText('Open report').waitFor();
+        assert.equal(await marks(page), 0);
+        await card.getByText('Show full map').tap();
+        await card.locator('.map-run', { hasText: 'The menu run' }).waitFor();
+        await page.locator('.cases option:nth-child(4)', { hasText: '•' }).waitFor({ state: 'attached' });
+        assert.equal(await marks(page), 4);
+        await card.close();
+        const later = await page.context().newPage();
+        await later.goto(page.url());
+        for (const tab of [later, page]) {
+            await tab.reload();
+            await closed(tab);
+            await tab.locator('.cases option:nth-child(4)', { hasText: '•' }).waitFor({ state: 'attached' });
+            assert.equal(await marks(tab), 4);
+        }
+        await later.close();
         assert.ok(!sent.slice(start).some(op => ['runs', 'changes_since', 'next_questions', 'select'].includes(op)));
     });
 });
