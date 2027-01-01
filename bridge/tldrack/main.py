@@ -234,7 +234,7 @@ from tldrack.presence import PresenceStore, parse_presence
 from tldrack.closed_sessions import ClosedSessionStore, is_closed_id, reopen_name, resolve_closed_path
 from tldrack.restore import find_transcript, open_conversations, plan_restore, restore_argv
 from tldrack.session_engine import DoneSessions
-from tldrack.session_lineage import LESSON_STAMP, lineage_args
+from tldrack.session_lineage import LESSON_STAMP, clean_lineage, lineage_args
 from tldrack.decision_secret import (
     NO_OPERATOR_PROOF,
     SECRET_HEADER,
@@ -3322,6 +3322,7 @@ def build_status_handler(
             on=lambda: switches.on(ADVERSARIAL_REVIEW),
             findings_on=lambda: switches.on(SHARED_MEMORY),
             pulls=review_pulls,
+            leaving=lambda: control.requested or (updater is not None and updater.leaving()),
         )
         if rack_db is not None
         else None
@@ -4580,7 +4581,8 @@ def build_status_handler(
             # renaming ONTO a live session is the one failure a user hits by
             # accident, and "duplicate session" deserves a status code the client
             # can branch on.
-            if new in list_tmux_sessions():
+            panes = list_tmux_sessions()
+            if new in panes:
                 self._send_json(409, {"error": f"a session named '{new}' already exists"})
                 return
             # '=' prefix = exact match, for the same reason kill-session uses it:
@@ -4629,7 +4631,8 @@ def build_status_handler(
             finding_cues.rename(old, new)
             pr_asks.rename(old, new)
             if auto_reviews is not None:
-                auto_reviews.rename(old, new)
+                stamp = clean_lineage((panes.get(old) or {}).get("lineage"))
+                auto_reviews.rename(old, new, stamp["id"] if stamp is not None else None)
             if playbook_engine is not None:
                 playbook_engine.questions.renamed(old, new)
             engines_look()  # a look at tmux that began before the rename is taken again

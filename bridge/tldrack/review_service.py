@@ -187,14 +187,16 @@ class ReviewService:
         on: Callable[[], bool],
         findings_on: Callable[[], bool],
         pulls: PullReviews | None = None,
+        leaving: Callable[[], bool] = lambda: False,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """`setup` is asked before each capability reading and each launch, so a client that moved is found. `on` is the switch
         of reviews, whatever a setup says of it. `findings_on` is the Shared memory switch, asked before each save. `pulls`: a
-        session's pull requests, None where nobody can ask GitHub."""
+        session's pull requests, None where nobody can ask GitHub. `leaving`: whether this bridge is about to stop or restart."""
         self.store = store
         self._sources = sources
         self._pulls = pulls
+        self._leaving = leaving
         self._on = on
         self._setup: Callable[[], ReviewSetup] = lambda: replace(setup(), on=on)
         self._findings = findings
@@ -560,6 +562,8 @@ class ReviewService:
                 raise _NotSent("off")
             with self._lock:  # before it is so, for a restart asks at any moment
                 self._sent[audit.id] = _in_words(audit)
+            if self._leaving():  # only after the line above: owned by `update.py`, THE LAST LOOK IS ONE OF TWO
+                raise _NotSent("interrupted")
             sent = self.store.send(audit.id, allowed=job.allowed) if job.allowed is not None else self.store.send(audit.id)
             if not sent.changed:
                 raise _NotSent(None)

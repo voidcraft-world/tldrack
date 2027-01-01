@@ -6,7 +6,9 @@ must be true whatever this file does. The switch is `features.py` `auto_reviews`
 `ReviewService.start_for_run` is the one way to a reviewer, and its launch asks the switch, the login and the plan once more.
 
 ONE PER PULL REQUEST, by the repository in lower case and the number. Never by the commit: a push would buy another review. It is
-reviewed at the head it has when its turn comes, and the report says so once that is older work.
+reviewed at the head it has when its turn comes, and the report says so once that is older work. A repository can be renamed
+meanwhile: a row of the same number, opened at the same moment, under another name is the same pull request when GitHub says that
+the two names are one repository.
 
 NO BACKLOG. Only a pull request opened after `since` counts, by GitHub's own time. `since` moves when they are switched on, and
 never at a restart, or what was opened during one would be missed. Switched off, what waits is let go. One that waited MAX_AGE
@@ -17,7 +19,8 @@ HOW A NEW ONE IS FOUND. No hook says "the pull request now exists", and a conver
 - THE CONVERSATION. A tool call that opens one (`pr_ask.opens_pr`, a subagent's too) arms its session. The address comes back in
   the call's result, which the transcript or the rollout has a moment later (`PullReviews.opened`, `made`). A call whose result is
   written nowhere, as an MCP tool's, leaves a link: that counts only when GitHub says it was opened at that very moment. Each call
-  is followed to a pull request of its own: a second one often begins before the first one's address was read.
+  is followed to a pull request of its own: a second one often begins before the first one's address was read, and one that was
+  opened before the call, and missed, is not the call's.
 - THE WORKTREE PLUGIN (`worked_pulls`): what the task-group runner opened for a worker, what the PR button did, and what GitHub's
   list has on the branch of a worktree. The list is looked at after something moved, never by a clock: a turn ended, or a call
   was armed. SHIP's branches are nobody's work.
@@ -43,8 +46,8 @@ FAILING. FAILED_MAX sent in a row with no report stop every start until the oper
 that was not the plan's to pay for, at once (`billed`).
 
 A RESTART THAT WAITS. A sent review holds a restart of the bridge, as a busy plugin does (`ReviewService.busy_reasons`), or its
-report would be lost and paid for. So while a restart is held nothing starts here, and for RESTART_SECONDS after: each review would
-hold it again, and the operator has to press once more.
+report would be lost and paid for. So nothing starts here while `restart_held` says that one is to have room, and the view says
+`restart`. How long that is, a quarter of an hour at most: owned by `update.py` — see the note there.
 
 A LOOK WITH NOTHING TO DO reads the stores and what the plugin holds: no git, no GitHub, no sandbox and no snapshot. The title of a
 pull request is on `GET /reviews/auto` alone. No line of the log has it.
@@ -63,7 +66,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import partial
-from typing import Any, Protocol, cast
+from typing import Any, NamedTuple, Protocol, cast
 
 from tldrack.lead.merge import repo_of
 from tldrack.lead.reviews import Cover
@@ -122,8 +125,6 @@ AGAIN_SECONDS, AGAIN_MAX_SECONDS = 30.0, 600.0
 DRAFT_SECONDS, DRAFT_MAX_SECONDS = 120.0, 30 * 60.0
 #: How long the review of a LEAD step is waited for once its work was delivered.
 LEAD_SECONDS = 30 * 60.0
-#: Once nothing holds a restart any more, how long nothing starts here so that it can be made.
-RESTART_SECONDS = 300.0
 SEAT_SECONDS = MAX_AGE_SECONDS + EVIDENCE_SECONDS
 
 #: The limit as the settings catalogue has it (`settings_catalogue.py`).
@@ -275,6 +276,12 @@ class AutoReviewStore:
         with self.db.read() as conn:
             return conn.execute("SELECT 1 FROM auto_reviews WHERE repo = ? AND number = ?", key).fetchone() is not None
 
+    def under_another_name(self, key: Key, opened_at: float) -> list[str]:
+        """The links of the rows that can be this pull request, from before its repository was renamed."""
+        sql = "SELECT url FROM auto_reviews WHERE number = ? AND opened_at = ? AND repo <> ?"
+        with self.db.read() as conn:
+            return [row["url"] for row in conn.execute(sql, (key[1], opened_at, key[0]))]
+
     def links(self, lineage: str) -> list[str]:
         """The pull requests stored as a session's."""
         with self.db.read() as conn:
@@ -312,13 +319,13 @@ class AutoReviewStore:
         with self.db.write() as conn:
             conn.execute("UPDATE auto_reviews SET seat = ? WHERE seq = ? AND state = 'waiting'", (seat, pull.seq))
 
-    def rename_seats(self, old: str, new: str) -> None:
-        named = "json_extract(seat, '$.session') = ?"
+    def rename_seats(self, lineage: str, new: str) -> None:
+        mine = "lineage = ? AND seat IS NOT NULL"
         with self.db.read() as conn:
-            if conn.execute(f"SELECT 1 FROM auto_reviews WHERE {named}", (old,)).fetchone() is None:
+            if conn.execute(f"SELECT 1 FROM auto_reviews WHERE {mine}", (lineage,)).fetchone() is None:
                 return
         with self.db.write() as conn:
-            conn.execute(f"UPDATE auto_reviews SET seat = json_set(seat, '$.session', ?) WHERE {named}", (new, old))
+            conn.execute(f"UPDATE auto_reviews SET seat = json_set(seat, '$.session', ?) WHERE {mine}", (new, lineage))
 
     def still_draft(self, pull: AutoPull) -> None:
         with self.db.write() as conn:
@@ -658,6 +665,14 @@ class _Found:
     near: tuple[float, ...] = ()
 
 
+class _Looked(NamedTuple):
+    """What a look at one came to: `stored`, when it was opened, if this stored it, and `again`, whether to ask once more. Neither:
+    it is no business of this pass."""
+
+    stored: float | None = None
+    again: bool = False
+
+
 class Led(Protocol):
     """What the LEAD's reviews say of a worker (`lead/reviews.py`)."""
 
@@ -670,7 +685,7 @@ class Led(Protocol):
 class AutoReviews(SessionEngine):
     """A pass finds what is new, and starts one review at most (module note). `on` asks a switch by its key. `worked` is the
     worktree plugin's `worked_pulls`, with its `watch`. `lead`: None on a bridge without one. `restart_held`: whether a restart of
-    the bridge is held or about to be made (`update.py`)."""
+    the bridge is to have room (`update.py`)."""
 
     store: AutoReviewStore
     service: ReviewService
@@ -709,8 +724,6 @@ class AutoReviews(SessionEngine):
     #: Each way the switch went that is not written yet, and when, oldest first: the file may be busy at the press.
     _owed: list[tuple[bool, float]] = field(default_factory=list, init=False, repr=False)
     _noting: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
-    #: Nothing starts before this (A RESTART THAT WAITS).
-    _hold_until: float = field(default=-math.inf, init=False, repr=False)
 
     NAME = "auto-reviews"
 
@@ -747,7 +760,7 @@ class AutoReviews(SessionEngine):
         at = self.store.clock()
         with self._noting:
             on, moved = self.on(REVIEW_AUTO_FEATURE), False
-            if not self._owed or self._owed[-1][0] != on:
+            if self._last_noted() != on:  # never for a moment while nothing is owed: a send that asks then would be refused
                 self._owed.append((on, at))
             while self._owed:
                 moved |= self.store.switched(*self._owed[0])
@@ -755,6 +768,15 @@ class AutoReviews(SessionEngine):
         if moved:
             self._meet_links(arm=False)  # every one is from before
         return moved
+
+    def _last_noted(self) -> bool | None:
+        """Which way the switch went when it was last noted, written or not yet. None: the file does not say now."""
+        if self._owed:
+            return self._owed[-1][0]
+        try:
+            return self.store.since() is not None
+        except sqlite3.Error:
+            return None
 
     def recover(self) -> int:
         """Once, at the bridge's start, after `ReviewStore.recover`: what was never sent waits again. What was sent stays so."""
@@ -778,24 +800,23 @@ class AutoReviews(SessionEngine):
             self.wake()
 
     def review_ended(self) -> None:
-        """A review is over, whoever asked for it, and it still counts as busy: a restart that it held can be made now."""
-        self._note_restart()
+        """A review is over, whoever asked for it, and it still counts as busy: a restart that it held has room from now on."""
+        self.restart_held()
         self.wake()
 
-    def _note_restart(self) -> None:
-        if self.restart_held():
-            self._hold_until = self.monotonic() + RESTART_SECONDS
-
-    def rename(self, old: str, new: str) -> None:
+    def rename(self, old: str, new: str, lineage: str | None) -> None:
+        """The live session of this lineage has another name. A closed one that had `old` before it keeps that."""
         with self._lock:
             for arm in self._arms:
-                if arm.session == old:
+                if arm.session == old and (arm.seat is None or arm.seat.lineage == lineage):
                     arm.session, arm.seat = new, arm.seat.renamed(new) if arm.seat is not None else None
+        if lineage is None:
+            return
         for key, seat in list(self._seats.items()):
-            if seat.name == old:
+            if seat.lineage == lineage:
                 self._seats[key] = seat.renamed(new)
         try:
-            self.store.rename_seats(old, new)
+            self.store.rename_seats(lineage, new)
         except sqlite3.Error as err:  # it costs the report its session's newer name, after a restart
             self._log(f"{self.NAME}: a seat keeps its old name ({type(err).__name__})")
 
@@ -823,8 +844,10 @@ class AutoReviews(SessionEngine):
         holds, stored = self.store.shown()
         room = self._room
         reason = self.service.last_reason() if room is None or not on or needs else room[1]
-        # What may have cost money stands first, then what the operator can do something about; `busy` is no trouble at all.
-        held = next((name for name in ("failing", "day_full", "store_full", "busy") if name in holds), None)
+        if on and stored["waiting"] and self.restart_held():
+            holds.add("restart")
+        # What may have cost money stands first, then what the operator can do something about. The last two pass by themselves.
+        held = next((name for name in ("failing", "day_full", "store_full", "restart", "busy") if name in holds), None)
         waits = "billed" if "billed" in holds else reason or held
         said = {"on": on, "needs": needs, "since": self.store.since() if on else None, "waits": waits if on else reason}
         return {**said, "limit_max": REVIEW_AUTO_LIMIT_MAX, **stored}
@@ -912,7 +935,7 @@ class AutoReviews(SessionEngine):
                     self._later.pop(key, None)
             owner = partial(self._owner, one, self._live)
             found = _Found(key, str(one["url"]), owner, one.get("opened_at"), draft)
-            again |= self._consider(found, since) is None
+            again |= self._consider(found, since).again
         self._listed = listed
         return again
 
@@ -978,7 +1001,7 @@ class AutoReviews(SessionEngine):
             self._arms = [arm for arm in self._arms if (arm, len(arm.calls)) not in done]
 
     def _read_arm(self, arm: _Arm, seat: Seat, since: float) -> bool:
-        """Read its conversation. Whether it is done with: each of its calls has its pull request."""
+        """Read its conversation. Whether it is done with: each of its calls has its pull request, and no other is unread."""
         near = tuple(arm.calls)
         try:
             opened = self.pulls.at(seat.sources(self.sources)).opened(seat.lineage)
@@ -987,26 +1010,29 @@ class AutoReviews(SessionEngine):
         named: dict[int, tuple[float, ...]] = dict.fromkeys(opened.made, ())
         if near:
             named |= dict.fromkeys(opened.linked - opened.made - arm.judged, near)
-        stored, again = 0, opened.unsure
+        stored, again = list[float](), opened.unsure
         for number, moments in sorted(named.items(), reverse=True):
             url = f"https://github.com/{opened.slug}/pull/{number}"
             key = key_of(url)
             if key is not None:
                 said = self._consider(_Found(key, url, lambda: seat.lineage, seat=seat, near=moments), since)
-                stored += said is True
-                again |= said is None
-                if moments and said is False:
+                again |= said.again
+                if said.stored is not None:
+                    stored.append(said.stored)
+                elif moments and not said.again:
                     arm.judged.add(number)
+        for opened_at in sorted(stored):  # one from before the first call that still has none is of a call nobody heard of
+            if arm.found < len(near) and opened_at >= near[arm.found] - LINK_BEFORE_SECONDS:
+                arm.found += 1
         if again:
             arm.size = -1  # GitHub did not answer: read it again
-        arm.found += stored
-        return arm.found >= len(near) if near else bool(stored) or not again
+        return not again and arm.found >= len(near)
 
-    def _consider(self, found: _Found, since: float) -> bool | None:
-        """Store it, if it is new and somebody's. True: by this. False: it is no business of this pass. None: ask again."""
+    def _consider(self, found: _Found, since: float) -> _Looked:
+        """Store it, if it is new and somebody's."""
         key = found.key
         if key in self._passed or self.store.has(key):
-            return False
+            return _Looked()
         now = self.store.clock()
 
         def old(opened_at: float | None, draft: bool | None) -> bool:
@@ -1014,36 +1040,44 @@ class AutoReviews(SessionEngine):
 
         if old(found.opened_at, found.draft) or (found.opened_at is None and key[1] <= self._old.get(key[0], 0)):
             self._passed.add(key)
-            return False
+            return _Looked()
         if self._put_off(key):
-            return None
+            return _Looked(again=True)
         if self.monotonic() - self._nobodys.get(key, -math.inf) < AGAIN_SECONDS:
-            return False
+            return _Looked()
         lineage = found.owner()
         if lineage is None:
             self._nobodys[key] = self.monotonic()
-            return False  # something has to move first
+            return _Looked()  # something has to move first
         try:
             pull = self.pulls.look(_slug(found.url), key[1])
         except PullUnread:
-            return None if self._again(key) else False
+            return _Looked(again=self._again(key))
         if pull.opened_at is None or old(pull.opened_at, pull.draft):
             self._passed.add(key)
             if pull.opened_at is not None and pull.opened_at <= since:
                 self._old[key[0]] = max(key[1], self._old.get(key[0], 0))
-            return False
+            return _Looked()
         if pull.branch.startswith(SHIP_PREFIX):
             self._passed.add(key)
-            return False
+            return _Looked()
         if found.near and not _at_the_call(pull, found.near):
-            return False  # it was only mentioned
+            return _Looked()  # it was only mentioned
+        others = self.store.under_another_name(key, pull.opened_at)
+        here = [self.pulls.same_repository(_slug(url), _slug(found.url)) for url in others]
+        if True in here:
+            self._passed.add(key)
+            return _Looked()
+        if None in here:
+            return _Looked(again=self._again(key))
         self._later.pop(key, None)
         row = self._row_of(lineage) if found.seat is None else None
         seat = found.seat or (seat_of(self.sources, row, self.monotonic()) if row is not None else None)
         if seat is not None:
             self._seats[key] = seat
         kept = seat.stored() if seat is not None else None
-        return self.store.add(key, found.url, pull.title, lineage, pull.opened_at, draft=pull.draft, seat=kept)
+        new = self.store.add(key, found.url, pull.title, lineage, pull.opened_at, draft=pull.draft, seat=kept)
+        return _Looked(stored=pull.opened_at if new else None)
 
     # ── Putting one off ──
 
@@ -1069,13 +1103,12 @@ class AutoReviews(SessionEngine):
 
     def _start_one(self, since: float) -> bool:
         """Start the oldest that can start. Whether there is something to look at again."""
-        self._note_restart()
         holds = self.store.holds()
         waiting = [pull for pull in self.store.waiting() if not self._let_go(pull, since, full="day_full" in holds)]
         if not waiting:
             # Nothing to send: what was refused is read again, so that a page does not ask for a login that is there.
             return not holds & {"failing", "billed"} and self._refused() is not None
-        if holds or self.monotonic() < self._hold_until:
+        if holds or self.restart_held():
             return True
         for pull in waiting:
             if self._put_off(pull.key) or self._led(pull):

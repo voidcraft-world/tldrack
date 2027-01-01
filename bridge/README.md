@@ -63,7 +63,8 @@ and takes a press from the rack's own page only (`tldrack/decision_secret.py`).
 `"restart"` is the same route's third action, which a shell on this machine may send too: the
 PLUGINS tab's RESTART BRIDGE, the end of an update alone (step 3 when packages are behind, then the restart). The view's `last_run` says which kind of run wrote its `error` and `waiting`.
 A restart waits while a plugin is busy, and while an [adversarial review](#adversarial-review-and-your-claude-plan) that was sent is
-running: stopping it would waste what it used. `waiting` names what it waits for.
+running: stopping it would waste what it used. `waiting` names what it waits for. Meanwhile the
+[automatic reviews](#automatic-reviews) make room for it, for 15 minutes at most.
 
 The page does the rest. **Settings** (the ⚙ in the rack, or `/settings.html`) shows the same checks
 as `tldrack doctor` with a button beside each one a request can fix, installs the hooks and Laya,
@@ -350,7 +351,7 @@ hours, or was over the limit of its day, is skipped and never made up for; you c
 cancelled. Switching them off, **PAUSED**, lets a review that was already sent finish.
 
 The switch reads **RUNNING** only while nothing is in the way, and else **WAITING** with the reason beside it, and how to
-get past it. Three reasons in more words:
+get past it. Four reasons in more words:
 
 - **The last reviews failed**: three in a row were sent and brought no report. Switch them off and on again to try once more. A review
   that a restart cut off does not count.
@@ -358,9 +359,11 @@ get past it. Three reasons in more words:
   in your Claude account, before you switch them off and on again.
 - **No room for more reports**: the rack keeps every review and removes none. Automatic ones stop at three quarters of the 10,000
   reviews, or of the 512 MiB, that it can keep, whoever asked for them. REVIEW still works until it is full.
+- **Making room for a restart**: a restart or an update of the bridge was refused, because a plugin is busy or a review that was sent is
+  not over yet. No automatic review starts while that lasts and for five minutes after, so that you can press again, or auto-update
+  can. After 15 minutes at most they go on by themselves, unless you pressed again.
 
-A restart or an update of the bridge waits until a review that was sent is over, and no other starts meanwhile. A pull request that was
-waiting, drafts included, keeps its place across a restart.
+A pull request that was waiting, drafts included, keeps its place across a restart.
 
 The switch, the limit and what today used are in Settings → Features and on FINDINGS alike. What each of the last seven days used is on
 FINDINGS: open the line. A review that stopped before it said what it used counts with the time it ran. Its tokens and price are not

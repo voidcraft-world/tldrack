@@ -64,7 +64,7 @@ REVIEW_AUTO_SKIPS = (
     "gave_up",
 )
 #: What can hold them all, beside the reasons of `/reviews/capability`.
-REVIEW_AUTO_WAITS = ("day_full", "busy", "store_full", "failing", "billed")
+REVIEW_AUTO_WAITS = ("day_full", "busy", "store_full", "failing", "billed", "restart")
 
 
 class AutoDay(TypedDict):

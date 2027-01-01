@@ -18,7 +18,7 @@
  * or `waiting`.
  *
  * `error` AND `waiting` BELONG TO ONE KIND OF RUN (`last_run`: an update, or a pressed restart).
- * Every word here that names them asks which (`verdict_labels`), so a restart a busy plugin held
+ * Every word here that names them asks which (`verdict_labels`), so a restart that was held
  * is never called an update that is waiting.
  *
  * NO ANSWER DURING A RUN IS THE RESTART, NOT AN ERROR. An update ends by restarting the bridge,

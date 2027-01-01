@@ -18,7 +18,7 @@ no click.
 offers it when a saved plugin switch waits for the next start (`features.py`). It pulls nothing
 and builds nothing, so it needs no checkout and no git; the packages the lock pins it installs
 when they are behind, because it is about to start on them. It is the same restart an update ends
-with, under the same three rules below (checked first, a busy plugin holds it, in place), which
+with, under the same three rules below (checked first, held while something is busy, in place), which
 is why it is an action of this route and not a route of its own. Two differences, both because a
 person pressed it: it restarts whether or not the code on disk changed, and a restart that is
 held is never retried by the timer (`RESTART_HELD`): the operator presses again.
@@ -30,10 +30,10 @@ a pressed restart is that restart, not a second one.
 
 WHOSE VERDICT IT IS (`last_run`). `error` and `waiting` are one pair of fields for both kinds of
 run, so the view says which kind wrote them: `update` or `restart`. Without it a restart that a
-busy plugin held reads as "update waiting" on every surface that draws the pair. A pressed
-restart's hold is also only true while the plugin is busy, and nothing retries it, so the view
-drops that sentence once nothing is busy (`_held_passed`): the dot must not stay amber for a
-reason that has passed.
+busy plugin held reads as "update waiting" on every surface that draws the pair. A hold that
+nothing retries, a pressed restart's or an update's with auto-update off, is also only true while
+something is busy, so its sentence is dropped once nothing is (`_held_passed`): the dot must not
+stay amber for a reason that has passed.
 
 WHO PRESSES. The operator's page, or an agent's shell on this machine (`decision_secret.py` owns the gate). To this
 module the two are one press.
@@ -56,13 +56,26 @@ exited. tmux sessions and their agents are not children of the bridge and keep r
 ── Why a restart is checked first ─────────────────────────────────────────
 A restart into code that does not import is a bridge that does not come back, with nobody at a
 terminal. `freshness.py`'s preflight imports the tree in a child process first; a failure leaves
-the old process running and says why. A plugin with a job in flight (`busy_reasons()`) holds the
-restart: `waiting` says which, and the next tick tries again (an update's restart; a pressed one
-waits for the next press). A tree that is the tree already running needs no check: it started.
-The same goes for the one file a start refuses to run without: a `settings.json` that cannot be
+the old process running and says why. A plugin with a job in flight, or a review that was sent,
+holds the restart (`busy_reasons()`): `waiting` says which, and the next tick tries again (an
+update's restart; a pressed one waits for the next press). A tree that is the tree already running
+needs no check: it started. The same goes for the one file a start refuses to run without: a `settings.json` that cannot be
 read stops the next start with a message in a terminal nobody is watching (`settings.py`), and
 the Settings page tells the operator to edit that file and then restart. So it is read first
 (`settings_problem`), and a file that does not parse leaves the old process running.
+
+── What starts by itself makes room ───────────────────────────────────────
+Something that starts by itself and holds a restart (`auto_reviews.py`) would hold it again and
+again, and the operator has to find the moment between two of them. So it asks `restart_held()`
+first. ONE HOLD begins when a restart is refused, and a retry of the timer that is refused again is
+the same one: only a press, or a refusal after HOLD_GAP_SECONDS with none, begins another. It asks
+for room while something is busy and ROOM_SECONDS after, and never longer than HOLD_SECONDS from
+its beginning: a plugin can be busy for hours, and what waits behind it would be lost. Once it has
+ended it stays so, whatever is busy later, and whatever sentence still stands.
+
+THE LAST LOOK IS ONE OF TWO. A run says that it is leaving, then reads what is busy. A review says
+that it is busy, then asks whether the bridge is leaving (`leaving`, `review_service.py`). So one of
+them always sees the other, and nothing is sent, and paid for, that the restart would cut off.
 
 ── The dependencies ───────────────────────────────────────────────────────
 A pull can move `bridge/uv.lock`, and new code over old packages is a bridge nobody tested. So
@@ -100,7 +113,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, MutableMapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from tldrack import locked_deps
@@ -112,6 +125,10 @@ CHECK_SECONDS = 300.0
 FIRST_CHECK_SECONDS = 20.0
 #: How soon an auto-update held by a busy plugin is tried again.
 RETRY_SECONDS = 30.0
+#: Module docstring § What starts by itself makes room.
+ROOM_SECONDS = 300.0
+HOLD_SECONDS = 15 * 60.0
+HOLD_GAP_SECONDS = 2 * CHECK_SECONDS
 GIT_TIMEOUT_SECONDS = 20.0
 FETCH_TIMEOUT_SECONDS = 45.0
 BUILD_TIMEOUT_SECONDS = 600.0
@@ -419,6 +436,17 @@ def build_page(root: Path, run: Run, npm: str, trees: tuple[str, str] | None) ->
         shutil.rmtree(stage, ignore_errors=True)
 
 
+@dataclass(frozen=True)
+class _Hold:
+    """One refused restart (module docstring § What starts by itself makes room), in monotonic time."""
+
+    began: float
+    #: When it was last refused, and when something was last seen busy.
+    refused: float
+    busy: float
+    over: bool = False
+
+
 class Updater:
     """The watch and the run. Thread-safe: `view()` from request threads, `tick()` from its own
     thread, one run at a time."""
@@ -433,6 +461,7 @@ class Updater:
         which: Callable[[str], str | None] = shutil.which,
         log: Callable[[str], None] | None = None,
         clock: Callable[[], float] = time.time,
+        monotonic: Callable[[], float] = time.monotonic,
         project_venv: Callable[[Path], bool] = locked_deps.runs_project_venv,
         drift: Callable[[Path], list[locked_deps.Drift]] = locked_deps.drift,
         config_problem: Callable[[], str | None] = settings_problem,
@@ -444,6 +473,7 @@ class Updater:
         self._which = which
         self._log = log or (lambda _message: None)
         self._clock = clock
+        self._monotonic = monotonic
         self._project_venv = project_venv
         self._drift = drift
         #: An install that was due and has not happened yet (module docstring § The dependencies).
@@ -466,6 +496,9 @@ class Updater:
         self._restart_asked = False
         #: The run in flight is a pressed restart.
         self._pressed = False
+        self._hold: _Hold | None = None
+        #: The bridge is about to restart (module docstring § What starts by itself makes room, THE LAST LOOK).
+        self._leaving = False
         #: The checkout and the remote as they were when a run ended with nothing more the timer can
         #: do (module docstring § Auto).
         self._settled_at: tuple[str | None, str | None] | None = None
@@ -602,30 +635,53 @@ class Updater:
         """What has a job in flight, a plugin or a review that was sent, without this module's own entry."""
         return [reason for reason in self._busy() if not reason.startswith(OWN_BUSY)]
 
-    def restart_held(self) -> bool:
-        """Whether a restart is being made, or is held by what is busy now. What starts by itself and would hold it again asks this
-        first (`auto_reviews.py`, A RESTART THAT WAITS)."""
+    def leaving(self) -> bool:
+        """Whether a restart is being let through: nothing may begin that it would cut off. It reads one flag and asks nobody."""
         with self._lock:
-            phase, waiting = self._phase, self._waiting or ""
-        return phase in (VERIFYING, RESTARTING) or (
-            waiting.startswith((RESTART_WAITS, RESTART_HELD)) and bool(self._others_busy())
-        )
+            return self._leaving
+
+    def restart_held(self) -> bool:
+        """Whether what starts by itself is to leave room for a restart (module docstring § What starts by itself makes room)."""
+        with self._lock:
+            if self._phase in (VERIFYING, RESTARTING):
+                return True
+        self._held_passed()
+        with self._lock:
+            return self._hold is not None and not self._hold.over
 
     def _held_passed(self) -> None:
-        """Drop a pressed restart's hold once nothing is busy (module docstring § Whose verdict).
-        Asked only while such a hold stands. A busy list that cannot be read keeps the sentence."""
+        """Look at a refused restart once more: whether its hold is over, and whether its sentence is to go (module docstring
+        § Whose verdict). What is busy is asked only while there is one. A busy list that cannot be read counts as busy."""
+        retried = self._switches.on(AUTO_UPDATE)
         with self._lock:
-            held = self._waiting if self._phase == IDLE and (self._waiting or "").startswith(RESTART_HELD) else None
-        if held is None:
+            standing = self._hold is not None and not self._hold.over
+            dropped = (RESTART_HELD,) if retried else (RESTART_HELD, RESTART_WAITS)
+            said = self._waiting if self._phase == IDLE and (self._waiting or "").startswith(dropped) else None
+        if not standing and said is None:
             return
         try:
-            if self._others_busy():
-                return
+            busy = bool(self._others_busy())
         except Exception:  # noqa: BLE001 — a plugin's `busy_reasons` is not this module's code, and a view must still be served
-            return
+            busy = True
         with self._lock:
-            if self._waiting == held:
+            if self._hold is not None:
+                self._hold = self._seen(self._hold, busy)
+            if not busy and self._waiting == said:
                 self._waiting = None
+
+    def _seen(self, hold: _Hold, busy: bool) -> _Hold:
+        now = self._monotonic()
+        last = now if busy else hold.busy
+        return replace(hold, busy=last, over=hold.over or now >= min(hold.began + HOLD_SECONDS, last + ROOM_SECONDS))
+
+    def _hold_after(self, waiting: str | None, *, pressed: bool) -> _Hold | None:
+        """The hold once a run ended with this. The caller has the lock."""
+        if not (waiting or "").startswith((RESTART_WAITS, RESTART_HELD)):
+            return None
+        now, kept = self._monotonic(), self._hold
+        if kept is None or pressed or now - kept.refused > HOLD_GAP_SECONDS:
+            return _Hold(now, now, now)
+        return self._seen(replace(kept, refused=now), busy=True)
 
     def _look(self) -> GitState:
         assert self.root is not None
@@ -671,18 +727,19 @@ class Updater:
             self._end_run()
 
     # -- apply ------------------------------------------------------------------
-    def apply(self) -> None:
-        """Do whatever is due: pull, build, restart. A no-op while a run is in flight."""
+    def apply(self, *, pressed: bool = True) -> None:
+        """Do whatever is due: pull, build, restart. A no-op while a run is in flight. `pressed`: the timer does not."""
         if self.supported() is None and self._begin(CHECKING):
-            self._apply_run()
+            self._apply_run(pressed=pressed)
 
-    def _apply_run(self) -> None:
-        self._run_steps(self._apply_steps, what=UPDATE_RUN, settles=True)
+    def _apply_run(self, *, pressed: bool = True) -> None:
+        self._run_steps(self._apply_steps, what=UPDATE_RUN, settles=True, pressed=pressed)
 
-    def _run_steps(self, steps: Callable[[], tuple[str | None, bool]], *, what: str, settles: bool) -> None:
+    def _run_steps(self, steps: Callable[[], tuple[str | None, bool]], *, what: str, settles: bool, pressed: bool = True) -> None:
         """One run, an update or a pressed restart, from its first step to the verdict on the card.
         `settles` is the timer's memory (module docstring § Auto), which only an update writes: a
-        pressed restart is not something the timer began, and must not change what it does next."""
+        pressed restart is not something the timer began, and must not change what it does next.
+        `pressed`: whether somebody asked for this run, or the timer did."""
         error = None
         waiting: str | None = None
         restarting = False
@@ -699,6 +756,7 @@ class Updater:
         with self._lock:
             state = self._git
             self._error, self._waiting = error, waiting
+            self._hold, self._leaving = self._hold_after(waiting, pressed=pressed), restarting
             if settles:
                 # Nothing more the timer can do here until something moves: a failure, or a restart
                 # only the operator can make. A restart held by a busy plugin is tried again.
@@ -785,7 +843,7 @@ class Updater:
 
     def _verify_and_restart(self, *, pressed: bool, pulled: bool = False, new_packages: bool = False) -> tuple[str | None, bool]:
         """The last step of every run → the same pair as `_apply_steps`. The three rules are the module docstring's: the
-        tree is checked first, a busy plugin holds the restart, and the restart is in place. `pressed` is a restart the
+        tree is checked first, what is busy holds the restart, and the restart is in place. `pressed` is a restart the
         operator asked for by name: it restarts a tree that has not changed too (a tree that is the
         one running has already started, so there is nothing to check), and it speaks in its own
         sentences, which the timer does not act on. `new_packages` (`_sync`): the same tree would start
@@ -804,6 +862,8 @@ class Updater:
         unreadable = self._config_problem()
         if unreadable is not None:
             raise UpdateFailed(f"the next start would stop at the settings file, so the bridge was not restarted: {unreadable}")
+        with self._lock:
+            self._leaving = True  # before what is busy is read: THE LAST LOOK IS ONE OF TWO
         busy = self._others_busy()  # not this run itself
         if busy:
             return f"{RESTART_HELD if pressed else RESTART_WAITS} {'; '.join(busy[:3])}", False
@@ -865,7 +925,7 @@ class Updater:
             return
         self.check()
         if self.auto_due():
-            self.apply()
+            self.apply(pressed=False)
 
     def start(self) -> None:
         threading.Thread(target=self._loop, daemon=True, name="update-watch").start()

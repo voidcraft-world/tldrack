@@ -64,6 +64,9 @@ test('RUNNING is said only of reviews that would start, and everything that hold
     assert.equal(auto_state({ ...idle, waits: 'plan_window' }).held?.text, 'Plan is nearly full');
     assert.equal(auto_state({ ...idle, waits: 'busy' }).word, 'RUNNING', 'nothing waits for the other one');
     assert.equal(auto_state({ ...idle, waits: 'busy', waiting: 1 }).held?.text, 'Another review is running');
+    const room = auto_state(views.find(({ waits }) => waits === 'restart')!);
+    assert.deepEqual([room.word, room.held?.text], ['WAITING', 'Making room for a restart']);
+    assert.match(room.held!.about, /by themselves within 15 minutes/, 'a restart that nobody makes does not stop them for good');
     const off = auto_state({ ...idle, needs: ['adversarial_review'], waits: 'off' });
     assert.deepEqual([off.word, off.held?.text], ['WAITING', 'Needs Adversarial review']);
     assert.deepEqual(Object.keys(HELD_WORDS).sort(), [...REVIEW_UNAVAILABLE_REASONS, ...REVIEW_AUTO_WAITS].sort());

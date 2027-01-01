@@ -309,13 +309,18 @@ class PullReviews:
         """The packet of a pull request the caller vouches for, at the head it just read: no word of it is needed in the
         conversation. EvidenceRefused (`unknown_session`), PullUnread."""
         told = self._read(lineage)
-        if told.slug.lower() != slug.lower():
-            here, there = self._canonical(told.slug), self._canonical(slug)
-            if here is None or there is None:
-                raise PullUnread("github")
-            if here.lower() != there.lower():
-                raise PullUnread("other_repository")
+        same = self.same_repository(told.slug, slug)
+        if not same:
+            raise PullUnread("github" if same is None else "other_repository")
         return self._pinned(told, pull, self._packed(told, pull))
+
+    def same_repository(self, one: str, other: str) -> bool | None:
+        """Are these two names of one repository? GitHub is asked now, for one can have been renamed a moment ago. None: it did
+        not say. Names that are equal ask nobody."""
+        if one.lower() == other.lower():
+            return True
+        here, there = self._canonical(one, 0), self._canonical(other, 0)
+        return None if here is None or there is None else here.lower() == there.lower()
 
     # ── The session's ──
 
@@ -382,12 +387,15 @@ class PullReviews:
 
     # ── GitHub's ──
 
-    def _canonical(self, slug: str) -> str | None:
-        """What GitHub calls this repository now: it answers to an old name too. None: it did not say."""
+    def _canonical(self, slug: str, max_age: float | None = None) -> str | None:
+        """What GitHub calls this repository: it answers to an old name too. None: it did not say. Kept for a while, or for
+        `max_age`."""
         key = slug.lower()
         with self._lock:
             kept = self._names.get(key)
-        if kept is not None and self.clock() - kept[0] < (KEPT_SECONDS if kept[1] is None else NAME_SECONDS):
+        if max_age is None:
+            max_age = KEPT_SECONDS if kept is None or kept[1] is None else NAME_SECONDS
+        if kept is not None and self.clock() - kept[0] < max_age:
             return kept[1]
         code, out = self.gh(["gh", "repo", "view", slug, "--json", "nameWithOwner"], GH_SECONDS)
         name = _name_of(out) if code == 0 else None

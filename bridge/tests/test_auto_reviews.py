@@ -12,6 +12,7 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import datetime, timezone
+from typing import cast
 
 import pytest
 from test_review_codex import Codex
@@ -19,8 +20,9 @@ from test_review_evidence import A, B, BASE, Agent, Rack, git, rack, template  #
 from test_review_pulls import NEW, SLUG, WAITING, GitHub, branch, created, github, link  # noqa: F401 — one is a fixture
 
 from tldrack import auto_reviews as auto_module
-from tldrack import review_service
+from tldrack import review_service, update
 from tldrack.auto_reviews import AutoReviews, AutoReviewStore, key_of, midnight, prose_only
+from tldrack.features import AUTO_UPDATE, FeatureSwitches
 from tldrack.findings import FindingStore
 from tldrack.lead.reviews import Cover
 from tldrack.rack_db import RackDb
@@ -63,10 +65,10 @@ class Lead:
 class Rig:
     """A rack with automatic reviews on, its clock, and everything they ask."""
 
-    def __init__(self, rack: Rack, github: GitHub, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    def __init__(self, rack: Rack, github: GitHub, monkeypatch: pytest.MonkeyPatch) -> None:
         self.rack, self.github, self.monkeypatch = rack, github, monkeypatch
         self.now, self.mono = NOON, 1000.0
-        self.features = {REVIEW_AUTO_FEATURE: True, **dict.fromkeys(REVIEW_AUTO_NEEDS, True)}
+        self.features = {AUTO_UPDATE: False, REVIEW_AUTO_FEATURE: True, **dict.fromkeys(REVIEW_AUTO_NEEDS, True)}
         self.lead = Lead()
         self.worked: list[dict] = []
         #: Each asking of the plugin that may ask GitHub, of the capability and of the snapshot.
@@ -79,7 +81,9 @@ class Rig:
         #: Called just before the attempt asks whether it may be sent.
         self.before_send: Callable[[], None] = lambda: None
         self.log: list[str] = []
-        self.restart_held = False
+        #: What a plugin is busy with, and the restarts that were let through.
+        self.plugin: list[str] = []
+        self.restarted = 0
         git(rack.repo, "remote", "add", "origin", f"https://github.com/{SLUG}.git")
         git(rack.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
         monkeypatch.setattr(review_service, "run_review", self._review)
@@ -91,6 +95,15 @@ class Rig:
     def open(self) -> None:
         """A bridge on this rack's file: the first one, or the next after a stop."""
         db = RackDb(self.rack.repo.parent / "rack.sqlite")
+        self.updater = update.Updater(
+            None, switches=cast(FeatureSwitches, self), monotonic=lambda: self.mono, config_problem=lambda: None
+        )
+        self.updater.bind(
+            stale=lambda: False,
+            preflight=lambda _always: (False, None, None),
+            busy=lambda: [*self.plugin, *self.service.busy_reasons()],
+            restart=self._restart,
+        )
         pulls = PullReviews(self.sources, self.github, known=lambda row: self.auto.known(row))
         self.service = ReviewService(
             ReviewStore(db, clock=lambda: self.now),
@@ -100,6 +113,7 @@ class Rig:
             on=lambda: self.features["adversarial_review"],
             findings_on=lambda: self.features["shared_memory"],
             pulls=pulls,
+            leaving=self.updater.leaving,
         )
         self.store = AutoReviewStore(db, clock=lambda: self.now)
         self.auto = AutoReviews(
@@ -110,13 +124,27 @@ class Rig:
             self.features.__getitem__,
             worked=self._worked,
             lead=lambda: self.lead,
-            restart_held=lambda: self.restart_held,
+            restart_held=self.updater.restart_held,
             log=self.log.append,
             monotonic=lambda: self.mono,
         )
+        self.service.ended = self.auto.review_ended
         self.service.recover()
         self.auto.recover()
         self.auto.switched()
+
+    def on(self, key: str) -> bool:
+        return self.features.get(key, False)
+
+    def _restart(self) -> bool:
+        self.restarted += 1
+        return True
+
+    def refused_update(self, *, pressed: bool = True) -> None:
+        """An update that the busy plugin holds, by a press or by the timer: this rack has no checkout to pull."""
+        assert self.updater._begin(update.CHECKING)
+        said = f"{update.RESTART_WAITS} {'; '.join(self.plugin)}"
+        self.updater._run_steps(lambda: (said, False), what=update.UPDATE_RUN, settles=True, pressed=pressed)
 
     # ── What it asks ──
 
@@ -231,7 +259,7 @@ class Rig:
 
 
 @pytest.fixture
-def rig(rack: Rack, github: GitHub, monkeypatch: pytest.MonkeyPatch) -> Iterator[Rig]:  # noqa: F811
+def rig(rack: Rack, github: GitHub, monkeypatch: pytest.MonkeyPatch) -> Iterator[Rig]:
     monkeypatch.setenv("TZ", "UTC")
     time.tzset()
     made = Rig(rack, github, monkeypatch)
@@ -365,6 +393,46 @@ def test_two_calls_that_leave_only_links_get_a_review_each(rig: Rig) -> None:
     assert rig.rows() == {12: ("sent", None), 13: ("sent", None)} and not rig.auto._arms
 
 
+def codex_rig(rig: Rig) -> Codex:
+    """A Codex session: its rollout has no links, so what a call missed nobody brings back."""
+    codex = Codex(rig.rack)
+    rig.sources = replace(rig.sources, kind_of=lambda _profile: "codex", rollout_of=lambda _p, _c: str(codex.rollout))
+    rig.open()
+    codex.ask("Renaming a session must keep its label.")
+    return codex
+
+
+def test_one_from_before_the_call_does_not_end_the_wait_for_the_calls_own(rig: Rig) -> None:
+    codex = codex_rig(rig)
+    rig.has(12, ago=300)  # while no bridge listened, so no hook came
+    rig.now += 600
+    rig.store.switched(False)
+    rig.store.switched(True, rig.now - 1200)
+    codex.ran("gh pr create --fill", f"https://github.com/{SLUG}/pull/12\n")
+    rig.auto.note_tool(codex.name, CREATE)
+    rig.passes(3)
+    assert rig.rows() == {12: ("sent", None)}
+    rig.has(13, ago=0)
+    codex.ran("gh pr create --fill", f"https://github.com/{SLUG}/pull/13\n")
+    for _ in range(4):
+        rig.passes(15)
+    assert rig.rows() == {12: ("sent", None), 13: ("sent", None)} and not rig.auto._arms
+
+
+def test_one_that_github_did_not_say_is_asked_about_again_beside_one_it_did(rig: Rig) -> None:
+    codex = codex_rig(rig)
+    rig.auto.note_tool(codex.name, CREATE)
+    rig.has(13)
+    links = "".join(f"https://github.com/{SLUG}/pull/{number}\n" for number in (12, 13))
+    codex.ran("gh pr create --fill -H a; gh pr create --fill -H b", links)
+    rig.passes(3)
+    assert rig.rows() == {13: ("sent", None)}
+    rig.has(12)
+    for _ in range(4):
+        rig.passes(15)
+    assert rig.rows() == {12: ("sent", None), 13: ("sent", None)} and not rig.auto._arms
+
+
 def test_a_call_in_the_next_conversation_does_not_end_the_wait_for_the_last(rig: Rig) -> None:
     """The name is used again at once: each conversation is followed in its own file."""
     first = rig.worker()
@@ -422,6 +490,35 @@ def test_a_renamed_repositorys_pull_request_gets_its_one_review(rig: Rig, way: s
         rig.passes(31)
     (row,) = rig.auto.view()["recent"]
     assert (row["repo"], row["state"]) == (NEW, "sent") and rig.sent() == 1
+
+
+@pytest.mark.parametrize("answers", [True, False])
+def test_a_repository_renamed_meanwhile_gets_no_second_review(rig: Rig, answers: bool) -> None:
+    """The same pull request, with a new commit, under the name the plugin reads now."""
+    agent = rig.worker()
+    rig.opens(12, agent)
+    rig.passes(3)
+    opened = rig.github.pulls[12]["createdAt"]
+    rig.has(12, rig.commits("fix/12-more"), createdAt=opened)
+    asked = len(rig.github.asked)
+    by_plugin(rig, 12, "index", tree(rig, agent, "fix/12"), url=f"https://github.com/{NEW}/pull/12")
+    rig.github.renamed[SLUG], rig.github.knows = NEW, answers
+    rig.auto.heard("worktree")
+    for _ in range(4):
+        rig.passes(31)
+    assert [(row["repo"], row["state"]) for row in rig.auto.view()["recent"]] == [(SLUG.lower(), "sent")] and rig.sent() == 1
+    assert len(rig.github.asked) > asked
+
+
+def test_the_same_number_in_another_repository_is_another_pull_request(rig: Rig) -> None:
+    agent = rig.worker()
+    rig.opens(12, agent)
+    rig.passes(3)
+    rig.github.renamed["tide-tools/elsewhere"] = NEW  # GitHub knows that name, and not as this one's
+    by_plugin(rig, 12, "index", tree(rig, agent, "fix/12"), url=f"https://github.com/{NEW}/pull/12")
+    rig.auto.heard("worktree")
+    rig.passes(31)
+    assert {row["repo"] for row in rig.auto.view()["recent"]} == {SLUG.lower(), NEW.lower()}
 
 
 def test_a_name_that_github_does_not_say_is_waited_for(rig: Rig) -> None:
@@ -579,7 +676,7 @@ def test_a_stored_seat_has_places_and_no_word_of_the_conversation(rig: Rig) -> N
         "work_tree": agent.row["work_tree"],
     }
     rig.restarts()
-    rig.auto.rename("rs-dev-a", "renamed")
+    rig.auto.rename("rs-dev-a", "renamed", A)
     assert seat_in(rig) == {**kept, "session": "renamed"}
 
 
@@ -630,11 +727,31 @@ def test_a_session_renamed_meanwhile_keeps_its_pull_request(rig: Rig) -> None:
     rig.passes(3)
     rig.rack.agents["renamed"] = rig.rack.agents.pop(agent.name)
     agent.row["session"], agent.name = "renamed", "renamed"
-    rig.auto.rename("rs-dev-a", "renamed")
+    rig.auto.rename("rs-dev-a", "renamed", A)
     rig.has(12)
     created(agent, 12)
     rig.passes(10)
     assert rig.reviews()[0]["label"] == "renamed"
+
+
+def test_a_rename_leaves_a_closed_session_of_the_same_name_alone(rig: Rig) -> None:
+    """The name was given again: what waits is of the session that had it before."""
+    rig.holds("plan_window")
+    agent = rig.worker()
+    rig.opens(12, agent)
+    rig.auto.note_tool(agent.name, CREATE)  # a second call, so that its conversation is still followed
+    rig.passes(3)
+    del rig.rack.agents[agent.name]
+    rig.auto.forget(agent.name)
+    rig.worker("rs-dev-a", B)
+    for lineage in (B, None):  # None: tmux did not say whose name it is
+        rig.auto.rename("rs-dev-a", "another-work", lineage)
+    kept = seat_in(rig)
+    assert kept is not None and kept["session"] == "rs-dev-a"
+    assert [arm.seat.name for arm in rig.auto._arms if arm.seat is not None] == ["rs-dev-a"]
+    rig.reason = None
+    rig.passes(400)
+    assert [review["label"] for review in rig.reviews()] == ["rs-dev-a"]
 
 
 # ── No backlog ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1256,6 +1373,18 @@ def test_a_pause_the_file_could_not_take_stops_one_that_starts(rig: Rig, monkeyp
     assert rig.sent() == 0 and rig.rows() == {12: ("skipped", "too_old")}
 
 
+def test_a_look_beside_a_send_owes_nothing(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every look asks which way the switch stands. While that is being read nothing is owed, so a send is not refused."""
+    owed: list[int] = []
+    switched = AutoReviewStore.switched
+    monkeypatch.setattr(AutoReviewStore, "switched", lambda self, *way: owed.append(len(rig.auto._owed)) or switched(self, *way))
+    rig.opens()
+    rig.passes(3)
+    assert rig.sent() == 1 and owed == []
+    rig.switch(False)
+    assert owed == [1] and rig.auto._owed == []
+
+
 @pytest.mark.parametrize("need", REVIEW_AUTO_NEEDS)
 def test_a_switch_they_need_holds_them(rig: Rig, need: str) -> None:
     rig.features[need] = False
@@ -1306,32 +1435,131 @@ def test_three_that_a_restart_cut_off_say_nothing_of_the_reviewer(rig: Rig, reas
     assert [review["reason"] for review in rig.reviews()] == [reason] * 3 and rig.auto.view()["waits"] == waits
 
 
-def test_a_sent_review_holds_a_restart_and_while_one_is_held_no_other_starts(rig: Rig) -> None:
+# ── A restart that waits ──────────────────────────────────────────────────────────────────────────────────────────
+# The updater is the real one, on this rig's clock. How long it asks for room has its own tests, in `test_update.py`.
+
+
+def starts(rig: Rig, looks: int, every: float = 15.0) -> list[float]:
+    """Seconds from now to each review that is sent in so many looks."""
+    began, before, found = rig.mono, rig.sent(), list[float]()
+    for _ in range(looks):
+        rig.passes(every)
+        found += [rig.mono - began] * (rig.sent() - before - len(found))
+    return found
+
+
+def test_a_sent_review_holds_a_restart_and_the_next_one_makes_room_for_it(rig: Rig) -> None:
     agent, seen = rig.worker(), []
     rig.opens(12, agent)
     rig.opens(13, agent)
-    rig.service.ended = rig.auto.review_ended
     rig.before_send = lambda: seen.append(rig.service.busy_reasons())
 
-    def held(packet: dict) -> ReviewRun:
+    def pressed(packet: dict) -> ReviewRun:
         seen.append(rig.service.busy_reasons())
-        rig.restart_held = True  # pressed now, and refused
+        rig.updater.restart()
         return rig.answers(packet)
 
-    rig.ends = held
+    rig.ends = pressed
     rig.passes(3)
-    assert seen == [[], ["reviewing pull request #13"]] and rig.service.busy_reasons() == []
-    rig.restart_held = False  # nothing is busy any more, and nobody has pressed again yet
+    assert seen == [[], ["reviewing pull request #13"]] and rig.service.busy_reasons() == [] and rig.restarted == 0
     rig.ends = rig.answers
     rig.passes(60)
-    assert rig.sent() == 1 and rig.rows()[12] == ("waiting", None)
-    rig.passes(auto_module.RESTART_SECONDS)
-    assert rig.sent() == 2
-    rig.opens(14, agent)
-    rig.restart_held = True
-    for _ in range(3):
-        rig.passes(600)
-    assert rig.sent() == 2 and rig.rows()[14] == ("waiting", None)
+    assert rig.sent() == 1 and rig.rows()[12] == ("waiting", None) and rig.auto.view()["waits"] == "restart"
+    rig.passes(update.ROOM_SECONDS)
+    assert rig.sent() == 2 and rig.auto.view()["waits"] is None
+
+
+def test_the_view_says_restart_only_while_something_waits_for_it(rig: Rig) -> None:
+    agent = rig.worker()
+    rig.plugin = ["answer queued for s"]
+    rig.updater.restart()
+    rig.passes(3)
+    assert rig.auto.view()["waits"] is None, "nothing waits"
+    rig.opens(12, agent)
+    rig.passes(3)
+    view = rig.auto.view()
+    assert (view["waits"], view["waiting"], view["now"]) == ("restart", 1, None)
+    rig.auto._room = (rig.mono, "plan_window")
+    assert rig.auto.view()["waits"] == "plan_window", "that one the operator can do something about"
+    rig.auto._room = None
+    rig.switch(False)
+    assert rig.auto.view()["waits"] is None
+
+
+@pytest.mark.parametrize("auto_update", [True, False])
+def test_a_plugin_that_stays_busy_loses_no_pull_request(rig: Rig, auto_update: bool) -> None:
+    """The timer is refused again every 30 s, and that is still the one hold."""
+    agent = rig.worker()
+    rig.features[AUTO_UPDATE] = auto_update
+    rig.plugin = ["answer queued for s"]
+    rig.refused_update(pressed=not auto_update)
+    for number in range(12, 16):
+        rig.opens(number, agent)
+    sent = []
+    for _ in range(480):  # two hours
+        rig.passes(15)
+        sent.append(rig.sent())
+        if auto_update and len(sent) % 2:
+            rig.refused_update(pressed=False)
+    first = (sent.index(1) + 1) * 15
+    assert update.HOLD_SECONDS <= first <= update.HOLD_SECONDS + 30 and sent[sent.index(1) + 8] == 4
+    assert set(rig.rows().values()) == {("sent", None)}
+
+
+@pytest.mark.parametrize("kind", ["a pressed restart", "an update"])
+def test_an_old_refusal_slows_nothing(rig: Rig, kind: str) -> None:
+    """No page reads `/update`, and nobody presses again. Each review is busy itself when it ends."""
+    agent = rig.worker()
+    rig.plugin = ["creating worktree feat-x"]
+    rig.updater.restart() if kind == "a pressed restart" else rig.refused_update()
+    rig.plugin = []
+    rig.passes(3600)
+    for number in range(12, 16):
+        rig.opens(number, agent)
+    assert starts(rig, 8) == [15, 30, 45, 60]
+    assert rig.updater._waiting is None, "and the sentence is gone with no page open"
+
+
+def test_a_press_is_given_room_again(rig: Rig) -> None:
+    agent = rig.worker()
+    rig.plugin = ["creating worktree feat-x"]
+    rig.updater.restart()
+    rig.opens(12, agent)
+    assert starts(rig, 40) == []
+    rig.updater.restart()
+    rig.plugin = []
+    assert starts(rig, 40) == [update.ROOM_SECONDS]
+
+
+def test_nothing_is_sent_once_a_restart_was_let_through(rig: Rig) -> None:
+    """Pressed while the sandbox is proved: nothing is busy yet, so the restart is made, and it would cut the review off."""
+    rig.opens()
+    rig.before_send = rig.updater.restart
+    rig.passes(3)
+    assert rig.restarted == 1 and rig.sent() == 0 and rig.updater.view()["phase"] == "restarting"
+    rig.before_send = lambda: None
+    rig.restarts()
+    assert rig.rows() == {12: ("waiting", None)}
+    rig.passes(40)
+    assert rig.rows() == {12: ("sent", None)} and rig.sent() == 1
+
+
+def test_a_press_is_not_sent_either_once_the_bridge_leaves(rig: Rig) -> None:
+    agent = rig.worker()
+    rig.switch(False)
+    rig.opens(12, agent)
+    rig.before_send = rig.updater.restart
+    press(rig, 12)
+    (review,) = rig.service.history()["reviews"]
+    assert (review["reason"], review["sent_at"]) == ("interrupted", None) and rig.restarted == 1 and rig.sent() == 0
+
+
+def test_a_restart_asked_for_as_one_is_sent_is_refused(rig: Rig) -> None:
+    """The other order: it says that it is busy first, and the run reads that after it said that it is leaving."""
+    rig.opens()
+    rig.ends = lambda packet: rig.updater.restart() or rig.answers(packet)
+    rig.passes(3)
+    assert rig.restarted == 0 and rig.rows() == {12: ("sent", None)}
 
 
 def test_a_report_between_two_failures_is_no_row_of_them(rig: Rig) -> None:

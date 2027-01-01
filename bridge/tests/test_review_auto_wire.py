@@ -56,7 +56,7 @@ def test_every_word_of_a_reply_has_its_name():
     assert {row["reason"] for row in rows} - {None} == set(REVIEW_AUTO_SKIPS)
     assert all(REVIEW_AUTO_REPO_RE.fullmatch(row["repo"]) for row in rows)
     assert {need for view in VIEWS for need in view["needs"]} == set(REVIEW_AUTO_NEEDS)
-    assert {view["waits"] for view in VIEWS} >= {"day_full", "busy", "billed"} <= set(REVIEW_AUTO_WAITS)
+    assert {view["waits"] for view in VIEWS} >= {"day_full", "busy", "billed", "restart"} <= set(REVIEW_AUTO_WAITS)
 
 
 # ── The file ──────────────────────────────────────────────────────────────────────────────────────────────────

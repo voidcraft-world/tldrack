@@ -767,9 +767,10 @@ export type ReviewAutoSkip = (typeof REVIEW_AUTO_SKIPS)[number];
  * review is under way, whoever asked for it. `store_full`: the store holds as many audits, whoever asked for them, as automatic
  * ones may add to. Nothing makes room in it, so this does not pass. `failing`: the last ones were sent and brought no report.
  * `billed`: the last one sent may have been billed past the plan, which stands before every other reason. Off and on again clears
- * these two and tries once more.
+ * these two and tries once more. `restart`: a restart of the bridge was refused because something is busy, or is being made, so the
+ * next review leaves it room. Said only while a pull request waits, and it passes by itself (`bridge/tldrack/update.py`).
  */
-export const REVIEW_AUTO_WAITS = ['day_full', 'busy', 'store_full', 'failing', 'billed'] as const;
+export const REVIEW_AUTO_WAITS = ['day_full', 'busy', 'store_full', 'failing', 'billed', 'restart'] as const;
 export type ReviewAutoWait = ReviewUnavailableReason | (typeof REVIEW_AUTO_WAITS)[number];
 
 const auto_count_schema = z.int().min(0).max(MEMORY_REV_MAX);

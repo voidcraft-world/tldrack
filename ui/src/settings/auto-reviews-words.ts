@@ -99,6 +99,11 @@ export const HELD_WORDS: Readonly<Record<ReviewAutoWait, Held>> = {
         commands: [],
     },
     busy: { text: 'Another review is running', about: 'They run one at a time, and start when it is over.', commands: [] },
+    restart: {
+        text: 'Making room for a restart',
+        about: 'A restart of the bridge was asked for while something was busy, so no new review starts for now. Restart it once that is over. They go on after it, or by themselves within 15 minutes.',
+        commands: [],
+    },
     store_full: {
         text: 'No room for more reports',
         about: 'This machine keeps every review, and has as many as automatic ones may add to. They will not start again by themselves. REVIEW on a session still works until no room is left.',

@@ -12,6 +12,7 @@ import json
 import math
 import shutil
 import sqlite3
+import subprocess
 import threading
 import time
 from collections.abc import Iterator
@@ -414,6 +415,18 @@ def test_a_switch_is_answered_while_the_file_is_busy(reviews: Reviews, monkeypat
     auto.tick()
     since = auto.store.since()
     assert pressed <= since <= answered if on else since is None
+
+
+def test_a_rename_says_whose_the_name_is(reviews: Reviews, monkeypatch) -> None:
+    """By the session that has it now: a closed one can have had it before (`AutoReviews.rename`)."""
+    said: list[tuple] = []
+    monkeypatch.setattr(reviews.rack.handler.auto_reviews, "rename", lambda *names: said.append(names))
+    lineage = main_module.list_tmux_sessions()[NAME]["lineage"]["id"]
+    with monkeypatch.context() as patch:
+        patch.setattr(main_module.subprocess, "run", lambda *_args, **_kwargs: subprocess.CompletedProcess([], 0, "", ""))
+        response, text = reviews.rack.call("POST", "/rename-session", {"session": NAME, "name": "rs-dev-z"})
+    assert response.status == 200, text
+    assert said == [(NAME, "rs-dev-z", lineage)]
 
 
 def test_the_view_takes_no_query_and_answers_no_other_page(reviews: Reviews) -> None:

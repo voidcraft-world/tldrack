@@ -37,9 +37,11 @@ describe('the automatic reviews', () => {
     assert.deepEqual(new Set(rows.flatMap(({ reason }) => reason ?? [])), new Set(reviews.REVIEW_AUTO_SKIPS));
   });
 
-  it('wait for whatever keeps the operator from a review, and for five reasons of their own', () => {
+  it('wait for whatever keeps the operator from a review, and for six reasons of their own', () => {
     for (const waits of [null, ...reviews.REVIEW_UNAVAILABLE_REASONS, ...reviews.REVIEW_AUTO_WAITS]) assert.ok(accepts(review_auto_schema, { ...busy, waits }), String(waits));
     assert.equal(accepts(review_auto_schema, { ...busy, waits: 'docs_only' }), false, 'that is of one pull request');
+    const held = view('A restart of the bridge was refused');
+    assert.deepEqual([held.waits, held.waiting, held.now], ['restart', 1, null]);
   });
 
   it('can be read while they are off, and say what has to be switched on', () => {
