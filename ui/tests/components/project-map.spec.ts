@@ -6,6 +6,7 @@ import { DECISION_SECRET_HEADER } from '@tldrack/schemas/decision-secret.ts';
 import { map_tried_reply_schema } from '@tldrack/schemas/map-tried.ts';
 import catch_up from '../../../schemas/tests/fixtures/map-catch-up.json';
 import questions from '../../../schemas/tests/fixtures/map-questions.json';
+import { map_questions_reply_schema } from '@tldrack/schemas/map-questions.ts';
 import points from '../../../schemas/tests/fixtures/map-return.json';
 import ProjectReturn from '../../src/project-map/ProjectReturn.vue';
 import tried_fixture from '../../../schemas/tests/fixtures/map-tried.json';
@@ -908,6 +909,8 @@ test('evidence about a step set aside stays beside that step even when no event 
 
 const changed = points.exchange[8].reply;
 const overnight = questions.exchange[1].reply;
+/** The fixture's second question, which a result came after. */
+const with_newer = map_questions_reply_schema.parse(overnight).questions[1];
 const morning = { ...catch_up.reply, project: overnight.project, rev: 52, since: 29, reviewed_rev: 2,
     changes: [], total: 0, next_after: null };
 
@@ -943,6 +946,39 @@ test('recap separates the old question from its answer, explains the ranking and
     expect(sent.at(-1)?.since).toBe(53);
     expect(page.text()).toContain('Answered since the last read');
     expect(page.text()).toContain('1 parked');
+});
+
+test('a question names the newer result of its session or step before any press, and only says that it is newer', async () => {
+    const [first, , third] = overnight.questions!;
+    const late = with_newer.newer!;
+    const { page } = return_page(morning, changed, { ...overnight, rev: 53, questions: [
+        { ...first, newer: late }, { ...with_newer, newer: { ...late, by: 'step', count: 2 } }, third] });
+    await flushPromises();
+    const [nearest, other, last] = page.findAll('article');
+    const block = nearest.get('.newer');
+    expect(block.text()).toContain('Newer result · same session');
+    expect(block.text()).toContain('Three of ten were straight.');
+    expect(block.get('button').text()).toBe('Inspect newer · claim · Cut with a guide · r12 →');
+    expect(block.text()).not.toMatch(/against|contradict|replace|answer/i);
+    expect(nearest.html().indexOf('class="newer"')).toBeLessThan(nearest.html().indexOf('Repeat under these conditions'));
+    await block.get('button').trigger('click');
+    expect(page.emitted('select')?.[0]?.[0]).toBe(late.ref);
+    expect(other.get('small').text()).toBe('Alternative 1 · Next decision · Newer result');
+    await other.get('.compare').trigger('click');
+    expect(other.get('small').text()).toBe('Alternative 1 · Next decision');
+    expect(other.get('.newer').text()).toContain('2 newer results · the latest: same step');
+    expect(last.find('.newer').exists()).toBe(false);
+    expect(last.text()).not.toMatch(/newer/i);
+});
+
+test('a newer result that says no outcome shows its limits, or that there is none', async () => {
+    for (const [limits, shown] of [['No merge recorded.', 'No merge recorded.'], [null, 'No outcome recorded']]) {
+        const records = overnight.records!.map((item) => (item.id === with_newer.newer!.ref ? { ...item, outcome: null, limits } : item));
+        const only = { ...with_newer, order: { ...with_newer.order, ahead_by: null } };
+        const { page } = return_page(morning, changed, { ...overnight, rev: 53, records, questions: [only] });
+        await flushPromises();
+        expect(page.get('.newer p').text()).toBe(shown);
+    }
 });
 
 test('an incomplete read reports its gaps and a wrong-project reply clears the batch', async () => {
