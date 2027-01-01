@@ -130,9 +130,17 @@ function display(t: TestContext, deny = false) {
     const resources = new Set<object>();
     const counts = { created: 0, released: 0, lost: 0, cleared: 0, frames: 0 };
     let world: Scene;
-    const scene = create_scene(canvas, { labels: (next) => { labels = next; }, state: (state) => states.push(state) }, () => {
+    if (deny) {
+        Object.assign(canvas, {
+            getContext(kind: string, options?: WebGLContextAttributes) {
+                if (kind === 'webgl2' && options) counts.created++;
+                return null;
+            },
+        });
+        t.mock.method(console, 'error', () => {});
+    }
+    const scene = create_scene(canvas, { labels: (next) => { labels = next; }, state: (state) => states.push(state) }, deny ? undefined : () => {
         counts.created++;
-        if (deny) throw new Error('WebGL disabled');
         return {
             getContext: () => ({ MAX_RENDERBUFFER_SIZE: 0x84e8, MAX_VIEWPORT_DIMS: 0x0d3a, getParameter: (n: number) => n === 0x84e8 ? 4096 : [8192, 8192] }) as WebGL2RenderingContext,
             setDrawingBufferSize: () => {},
