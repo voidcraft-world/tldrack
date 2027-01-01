@@ -31,9 +31,10 @@ export function same_selection(a: MapAddress, b: MapAddress): boolean {
 
 // A run can land on a record beyond page one. Keep the original revision and only
 // draw a card from the page that actually holds it and its citations.
-async function read_record(selection: MapSelection, signal: AbortSignal) {
+async function read_record(selection: MapSelection, signal: AbortSignal, revision?: number) {
     const request = { op: 'select', ...selection, limit: MAP_PAGE_MAX } as const;
-    let page = await map_call(request, signal);
+    let page = await map_call(revision === undefined ? request : { ...request, rev: revision }, signal);
+    if (revision !== undefined && page.rev !== revision) throw new MapFailure('fault');
     const rev = page.rev;
     // Only this first read says what each source is at now.
     const read_now = new Map(page.sources.map((source) => [source.id, source]));
@@ -71,7 +72,7 @@ async function* run_pages(project: string, signal: AbortSignal, pages = Infinity
     }
 }
 
-export async function load_map(selection: MapAddress, signal: AbortSignal, pages = 1): Promise<MapView> {
+export async function load_map(selection: MapAddress, signal: AbortSignal, pages = 1, revision?: number): Promise<MapView> {
     const { projects } = await map_call({ op: 'projects' }, signal);
     const view: MapView = { projects, selection, runs: [], record: null };
     const { project } = selection;
@@ -81,7 +82,7 @@ export async function load_map(selection: MapAddress, signal: AbortSignal, pages
         view.runs.push(...reply.runs);
         view.more = reply.next_before !== null;
     }
-    return selection.ref ? { ...view, ...(await read_record(selection, signal)) } : view;
+    return selection.ref ? { ...view, ...(await read_record(selection, signal, revision)) } : view;
 }
 
 // A press in the rack loads this window again at an address with no project. The project it showed is kept
