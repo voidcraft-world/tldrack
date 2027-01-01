@@ -19,6 +19,7 @@ import { open_project_map } from '../../src/agent-rack/map-open.ts';
 import * as gate from '../../src/engine/terminal/local-network-gate.ts';
 import { map_hash, PICK_PROJECT, type MapAddress } from '../../src/project-map/address.ts';
 import ResultCard from '../../src/project-map/ResultCard.vue';
+import { read_width } from '../../src/project-map/split.ts';
 import ProjectMapPage from '../../src/project-map/ProjectMapPage.vue';
 
 /** The replies the exchange has to an op, whatever steps stand before them. */
@@ -134,11 +135,120 @@ test('a switch clears the old index immediately and an aborted read cannot resto
     expect(page.text()).not.toContain(records[0].title);
 });
 
+test('the optional 3D slot leaves the index in place, returns focus and closes across projects', async () => {
+    visit(first);
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(1440);
+    const split = vi.fn(() => 'Evidence');
+    const page = mount(ProjectMapPage, { attachTo: document.body, props: { load }, slots: { split } });
+    await flushPromises();
+    const toggle = page.get<HTMLButtonElement>('[aria-label="3D view"]');
+    const rows = page.get('#map-runs').element;
+    rows.scrollTop = 120;
+    expect(split).not.toHaveBeenCalled();
+    toggle.element.focus();
+    await toggle.trigger('click');
+    await vi.dynamicImportSettled();
+    const grip = page.get('[role=separator]');
+    expect(document.activeElement).toBe(grip.element);
+    expect(page.get('.map-scene').text()).toBe('Evidence');
+    expect(split).toHaveBeenCalledWith(expect.objectContaining({ selection: first, select: expect.any(Function) }));
+    for (const [key, value] of [['ArrowRight', 296], ['Home', 240], ['ArrowLeft', 256], ['End', 520], ['Enter', 312]] as const) {
+        await grip.trigger('keydown', { key });
+        expect(grip.attributes('aria-valuetext')).toBe(value + ' pixels');
+    }
+    await grip.trigger('keydown', { key: 'Escape' });
+    expect(document.activeElement).toBe(toggle.element);
+    expect(page.find('.map-scene').exists()).toBe(false);
+    expect(page.get('#map-runs').element).toBe(rows);
+    expect(rows.scrollTop).toBe(120);
+    expect(location.hash).toBe(map_hash(first));
+    await toggle.trigger('click');
+    await flushPromises();
+    await page.get('select').setValue(projects[1].id);
+    await flushPromises();
+    expect(page.find('.map-scene').exists()).toBe(false);
+    expect(page.get('[aria-label="3D view"]').attributes('disabled')).toBeDefined();
+    visit({ project, ref: 'result-000000000003', known_at: null, reading: true });
+    await flushPromises();
+    expect(page.text()).toContain('Comparison reading');
+    expect(page.find('[aria-label="3D view"]').exists()).toBe(false);
+});
+
+test('the grip previews a single pointer, rolls back a canceled drag and keeps the requested size through stacking', async () => {
+    visit(first);
+    const page = mount(ProjectMapPage, { attachTo: document.body, props: { load } });
+    await flushPromises();
+    const viewport = vi.spyOn(window, 'innerWidth', 'get');
+    async function size(width: number) {
+        viewport.mockReturnValue(width);
+        window.dispatchEvent(new Event('resize'));
+        await flushPromises();
+    }
+    await size(1440);
+    await page.get('[aria-label="3D view"]').trigger('click');
+    await vi.dynamicImportSettled();
+    const grip = page.get<HTMLElement>('[role=separator]');
+    grip.element.setPointerCapture = vi.fn();
+    const pointer = (type: string, x: number, id = 1) =>
+        grip.trigger('pointer' + type, { pointerId: id, clientX: x, button: 0, pointerType: 'touch' });
+    const now = () => page.get('[role=separator]').attributes('aria-valuenow');
+    await pointer('down', 1122);
+    await pointer('move', 1000, 2);
+    expect(now()).toBe('312');
+    await pointer('move', 1022);
+    expect(now()).toBe('412');
+    await size(1400);
+    expect(now()).toBe('372');
+    await pointer('cancel', 1022);
+    expect(read_width()).toBeNull();
+    expect(now()).toBe('312');
+    await pointer('down', 1082);
+    await pointer('move', 982);
+    await grip.trigger('lostpointercapture', { pointerId: 1 });
+    expect(now()).toBe('312');
+    await pointer('down', 1082);
+    await pointer('move', 982);
+    await pointer('up', 982);
+    expect(read_width()).toBe(412);
+    await size(1000);
+    expect(now()).toBe('288');
+    grip.element.focus();
+    await pointer('down', 706);
+    await size(390);
+    expect(page.find('[role=separator]').exists()).toBe(false);
+    expect(document.activeElement).toBe(page.get('.map-scene').element);
+    await size(1440);
+    expect(now()).toBe('412');
+    await page.get('[role=separator]').trigger('dblclick');
+    expect(read_width()).toBeNull();
+    expect(now()).toBe('312');
+});
+
+test('denied storage still allows resizing and reopening the column at its chosen width', async () => {
+    visit(first);
+    const page = mount(ProjectMapPage, { props: { load } });
+    await flushPromises();
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Blocked'); });
+    const toggle = page.get('[aria-label="3D view"]');
+    await toggle.trigger('click');
+    await vi.dynamicImportSettled();
+    await page.get('[role=separator]').trigger('keydown', { key: 'Home' });
+    expect(read_width()).toBeNull();
+    await toggle.trigger('click');
+    await toggle.trigger('click');
+    await flushPromises();
+    expect(page.get('[role=separator]').attributes('aria-valuenow')).toBe('240');
+    await page.get('.map-scene').trigger('keydown', { key: 'Escape' });
+    expect(toggle.attributes('aria-pressed')).toBe('false');
+});
+
 test('discard labels, records and slot content on offline, denied, removed or mismatched reads', async () => {
     visit(first);
     const read = vi.fn(load);
     const page = mount(ProjectMapPage, { props: { load: read }, slots: { split: 'Scene', main: 'Result', detail: 'Proof' } });
     await flushPromises();
+    await page.get('[aria-label="3D view"]').trigger('click');
+    await vi.dynamicImportSettled();
     expect(page.text()).toContain('Scene');
     expect(page.text()).toContain('Proof');
     window.dispatchEvent(new Event('offline'));
@@ -744,7 +854,8 @@ test('a run opened from the rack over an open path shows its own card, and each 
     await flushPromises();
     await vi.dynamicImportSettled();
     expect(page.get('article h2').text()).toBe(merge.title);
-    expect(page.find('.trace, header button').exists()).toBe(false);
+    expect(page.find('.trace').exists()).toBe(false);
+    expect(page.findAll('header button').map(button => button.text())).toEqual(['+ 3D']);
     expect(location.hash).toBe(map_hash({ project, ref: merge.id, known_at: null }));
     expect(fetches.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).op)).toEqual(['projects', 'runs', 'select']);
     await page.get('[aria-label=Selection] > button').trigger('click');
@@ -1267,7 +1378,7 @@ test('the pilot entrance bypasses the index and opens only the assigned recap, w
     await vi.dynamicImportSettled();
     await flushPromises();
     expect(page.get('.recap').text()).toContain('Fold it once more.');
-    expect(page.find('#map-runs, .idea-actions, .map-scene, #map-digest').exists()).toBe(false);
+    expect(page.find('#map-runs, .idea-actions, .map-scene, #map-digest, [aria-label="3D view"]').exists()).toBe(false);
     expect(page.text()).not.toMatch(/Go to reading digest|Extra pane/);
     await page.get('.compare').trigger('click');
     await page.findAll('.check')[1].trigger('click');
