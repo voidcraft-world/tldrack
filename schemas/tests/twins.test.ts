@@ -24,6 +24,7 @@ import { PLAN_ASK_ABOUT_MAX, PLAN_ID, PLAN_KEY } from '../src/plan.ts';
 import { ENV_PREFIX, LEASE_SCHEDULED_ENV, LEGACY_ENV_PREFIX } from '../src/resource-lease.ts';
 import * as playbooks from '../src/playbooks.ts';
 import * as map_digest from '../src/map-digest.ts';
+import * as map_near from '../src/map-near.ts';
 import * as map_questions from '../src/map-questions.ts';
 import * as map_return from '../src/map-return.ts';
 import * as map_tried from '../src/map-tried.ts';
@@ -535,6 +536,19 @@ describe('the Python twins', () => {
       ChangesReply: catch_up.map_changes_reply_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+  });
+
+  it('a path on the worker map has the same bounds, op and fields', () => {
+    const rules = python('bridge/tldrack/project_map/near.py');
+    const wire = python('bridge/tldrack/project_map/near_routes.py');
+    for (const name of ['MAP_NEAR_TEXT_BYTES', 'MAP_NEAR_WHY_BYTES', 'MAP_NEAR_MAX_BYTES'] as const) {
+      assert.equal(integer(rules, name), map_near[name]);
+    }
+    assert.deepEqual(table(rules, 'MAP_NEAR_LIMITS'), map_near.MAP_NEAR_LIMITS);
+    assert.deepEqual(table(wire, 'MAP_NEAR_OPS'), map_near.MAP_NEAR_OPS);
+    assert.deepEqual(fields(wire, 'NearRequest'), Object.keys(map_near.map_near_request_schema.shape));
+    assert.deepEqual(fields(wire, 'NearReply'), Object.keys(map_near.map_near_reply_schema.shape));
+    assert.deepEqual(fields(rules, 'NearRow'), Object.keys(map_near.map_near_row_schema.shape));
   });
 
   it('the next question of a project: bridge/tldrack/project_map/questions.py words, question_routes.py op and fields', () => {

@@ -1,0 +1,10 @@
+{
+  "request": {"op": "near", "path": "src/fold.py"},
+  "reply": {
+    "project": "prj-aaaaaaaaaaaa",
+    "rows": [
+      {"kind": "tried", "ref": "result-aaaaaaaaaaaa", "source": "src-aaaaaaaaaaaaaaaa", "why": "exact path", "text": "merge · Fold the hull"},
+      {"kind": "check", "ref": "idea-aaaaaaaaaaaa", "source": "src-aaaaaaaaaaaaaaaa", "why": "hint, shared terms fold", "text": "test · Compare wet and dry paper"}
+    ]
+  }
+}

@@ -473,6 +473,16 @@ class MapView:
             for row in rows:
                 yield row["rev"], row["kind"], cast("dict[str, Any]", _item(row))
 
+    def current(self) -> Iterator[dict[str, Any]]:
+        """Each current source, record and link, newest first. No page cut before an audience has been applied."""
+        with self.db.read() as conn:
+            rows = conn.execute(
+                f"{_ITEMS} WHERE i.project = ? AND i.rev <= ? AND {_SEEN} ORDER BY i.rev DESC",
+                (self.project["id"], self.rev, self.rev),
+            )
+            for row in rows:
+                yield cast("dict[str, Any]", _item(row))
+
     def records(self, *, limit: int = MAP_PAGE_DEFAULT, before: int | None = None) -> tuple[list[Record], int | None]:
         """Its records, newest first, and the cursor of the next page."""
         return self._page(f"{_A_RECORD} AND {_SEEN}", (self.rev,), limit, before)
