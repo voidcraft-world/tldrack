@@ -34,6 +34,8 @@ export const focus_text = (answer: RackFocus, name: string): string => FOCUS_WOR
 export interface RackFocusDeps {
     base_url: BaseUrl;
     fetch_impl?: FetchImpl;
+    /** Which session of that name, where the caller knows it: for the address (`rack-focus.ts` `session_address`). */
+    lineage?: string;
     /** Opens the address in the rack's own window. False: it was refused. */
     open?: (address: string) => boolean;
     answer_ms?: number;
@@ -43,7 +45,7 @@ const open_rack = (address: string): boolean => window.open(address, 'tldrack-ra
 
 /** Call it from a press: a browser opens a window for a moment after one, and no later. */
 export async function show_on_rack(session: string, deps: RackFocusDeps): Promise<RackFocus> {
-    const { base_url, fetch_impl = local_fetch, open = open_rack, answer_ms = ANSWER_MS } = deps;
+    const { base_url, lineage, fetch_impl = local_fetch, open = open_rack, answer_ms = ANSWER_MS } = deps;
     const bridge = base_url('');
     const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(FOCUS_CHANNEL);
     let settle: (shown: boolean | null) => void = () => {};
@@ -65,7 +67,7 @@ export async function show_on_rack(session: string, deps: RackFocusDeps): Promis
         else settle(null);
         const shown = await heard;
         if (shown !== null) return shown ? 'shown' : 'gone';
-        return open(session_address(new URL(RACK_PAGE, globalThis.location?.href ?? bridge).href, session)) ? 'opened' : 'blocked';
+        return open(session_address(new URL(RACK_PAGE, globalThis.location?.href ?? bridge).href, session, lineage)) ? 'opened' : 'blocked';
     } finally {
         clearTimeout(timer);
         channel?.close();
