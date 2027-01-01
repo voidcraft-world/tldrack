@@ -292,6 +292,7 @@ from tldrack.permission_ledger import resolve_path as resolve_permissions_path
 from tldrack.state_arbiter import StateArbiter, refine_turn_end, settled_state
 from tldrack.launch_pick import AGENT_KINDS, account_lines, pick_launch_profile, ranked_accounts
 from tldrack.launch_directories import LaunchDirectories
+from tldrack.low_disk import LowDiskWatch
 from tldrack.finding_routes import FindingRoutes
 from tldrack.fixes.landed import LandedFixes
 from tldrack.fixes.cli import fix as fix_group
@@ -1729,6 +1730,7 @@ def build_status_handler(
         # Optional reviews as a digest, and every ping counted (notify.py properties 6 and 7).
         read_digest=digest_items,
         on_signal=lambda signal, session, reason, count: signals.put(signal, session, reason, count),
+        low_disk=LowDiskWatch(),
     )
     if notifier.start():
         state = notifier.state()
