@@ -49,6 +49,8 @@ from datetime import datetime
 from typing import Any
 
 from tldrack.ledger.fold import Fold, clip, dumps
+from tldrack.ledger.relay import rack_tag
+from tldrack.pane_typist import RACK_TAGS
 from tldrack.permission_ledger import FEEDBACK_MARKER, REJECT_MARKER, machine_denied, redact, summarize, tool_pattern
 from tldrack.transcript import _add_usage, _zero_usage, json_object
 
@@ -59,8 +61,9 @@ _COMMAND_NAME = re.compile(r"<command-name>\s*(.*?)\s*</command-name>", re.DOTAL
 _COMMAND_ARGS = re.compile(r"<command-args>\s*(.*?)\s*</command-args>", re.DOTALL)
 _LOCAL_OUTPUT = ("<local-command-stdout>", "<local-command-stderr>", "<local-command-caveat>")
 INTERRUPT_PREFIX = "[Request interrupted by user"
-#: The rack's own typed lines (pane_typist.py `RACK_TAGS`) count as an agent's message too.
-PEER_TAGS = ("<teammate-message", "<peer-message", "<agent-message", "<rack-wake", "<lead-message", "<rack-fix")
+#: The rack's own typed lines (pane_typist.py `RACK_TAGS`) count as an agent's message too: taken from there, so that a new
+#: one is never the operator's prompt to the live row and the rack's to the ledger.
+PEER_TAGS = ("<teammate-message", "<peer-message", "<agent-message", *RACK_TAGS)
 
 #: `tldrack lead wait`, the background command a LEAD's harness blocks on, and the tool-use id a task notification
 #: names. Why the turn that command wakes is no `task` turn: owned by addressee.py — see "THE LEAD'S OWN WAIT".
@@ -383,7 +386,8 @@ def fold_claude(lines: Iterable[bytes], *, path: str, meta: dict | None = None) 
             continue
         if text.startswith(_LOCAL_OUTPUT):
             continue
-        command = _COMMAND_NAME.search(text[:500])
+        # A line the rack typed is no command, whatever its text quotes: relay.py files the prompt it is.
+        command = None if rack_tag(text) else _COMMAND_NAME.search(text[:500])
         if command and kind == "main":
             args = _COMMAND_ARGS.search(text)
             line = f"{command.group(1)} {args.group(1) if args else ''}".strip()

@@ -204,13 +204,14 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, TypeGuard
 
 from tldrack.inbox import InboxError, flat
 from tldrack.lead.review_choice import ADOPTED_RUN, bind_issue, end_wait_words
 from tldrack.lead.watcher import brief_typed
-from tldrack.pane_typist import CODEX_UPDATE_MENU
+from tldrack.pane_typist import CODEX_UPDATE_MENU, FIRST_BRIEF_KIND, RACK_TAGS
 from tldrack import plan_doc
 from tldrack.plan_doc import PLAN_ID
 from tldrack.rack_db import RackDb
@@ -584,6 +585,39 @@ class FirstSpawn(Protocol):
         """`chosen` failed, and what it wrote is undone."""
 
 
+#: What a lead's lines to its worker start with: whoever was sent one was a worker.
+WORKER_TAG = RACK_TAGS[1]
+
+
+@dataclass(frozen=True)
+class RunRoles:
+    """What a session is, or ever was, to a LEAD run, for a question that the watcher's own roles cannot answer
+    (lead/service.py `role_of`): those are up to a tick old, and forget a worker once its step or its run is over, while the
+    worker still knows what it was told. `LeadRuns.run_roles` reads it whole.
+
+    `workers` has every lineage that a step names, and every one that a lead's line was pinned to: a respawn takes the
+    first worker's lineage off the step, and its brief still has it. `unproven` is a step's worker between its spawn and the
+    tick that proves it, as (session, its lead's lineage), which is how `observe` will know it (lead/watcher.py)."""
+
+    leads: frozenset[str]
+    workers: frozenset[str]
+    unproven: frozenset[tuple[str, str]]
+    held: frozenset[str]
+
+    def is_lead(self, lineage: str) -> bool:
+        return lineage in self.leads
+
+    def is_held(self, lineage: str) -> bool:
+        """Is the open run that this lineage leads on hold (§ A HELD RUN)?"""
+        return lineage in self.held
+
+    def is_worker(self, session: str, lineage: str, parent: str | None = None) -> bool:
+        """Is this a run's worker, now or once, or did one start it?"""
+        if lineage in self.workers:
+            return True
+        return parent is not None and (parent in self.workers or (session, parent) in self.unproven)
+
+
 class LeadRuns:
     def __init__(
         self,
@@ -749,12 +783,40 @@ class LeadRuns:
             "lowered_from": lowered[1] if lowered else None,
         }
 
+    @staticmethod
+    def _identities(conn: sqlite3.Connection) -> set[str]:
+        launched = {r[0] for r in conn.execute("SELECT identity FROM lead_sessions")}
+        running = {r[0] for r in conn.execute("SELECT lead_identity FROM lead_runs WHERE state = 'open'")}
+        return launched | running
+
     def lead_identities(self) -> set[str]:
         """Every lineage id that is a lead: launched as one, or leading an open run."""
         with self.db.read() as conn:
-            launched = {r[0] for r in conn.execute("SELECT identity FROM lead_sessions")}
-            running = {r[0] for r in conn.execute("SELECT lead_identity FROM lead_runs WHERE state = 'open'")}
-        return launched | running
+            return self._identities(conn)
+
+    def run_roles(self) -> RunRoles:
+        """Who leads, who works or ever worked for a run, and whose run is held, as the store has it NOW (`RunRoles`)."""
+        with self.db.read() as conn:
+            conn.execute("BEGIN")  # one moment of the store, or a worker proven between two reads is in neither
+            leads = self._identities(conn)
+            workers = {r[0] for r in conn.execute("SELECT worker_lineage FROM lead_steps WHERE worker_lineage IS NOT NULL")}
+            workers |= {
+                r[0]
+                for r in conn.execute(
+                    "SELECT lineage FROM typed_queue WHERE lineage IS NOT NULL AND kind IN (?, ?) AND substr(text, 1, ?) = ?",
+                    (FIRST_BRIEF_KIND, "tell", len(WORKER_TAG), WORKER_TAG),
+                )
+            }
+            unproven = {
+                (r[0], r[1])
+                for r in conn.execute(
+                    "SELECT s.worker_session, r.lead_identity FROM lead_steps s JOIN lead_runs r ON r.id = s.run_id "
+                    "WHERE s.worker_session IS NOT NULL AND s.worker_lineage IS NULL"
+                )
+            }
+            held = {r[0] for r in conn.execute("SELECT lead_identity FROM lead_runs WHERE state = 'open' AND hold IS NOT NULL")}
+            conn.execute("COMMIT")
+        return RunRoles(frozenset(leads), frozenset(workers), frozenset(unproven), frozenset(held))
 
     # ── runs ──────────────────────────────────────────────────────────────────
 

@@ -38,6 +38,7 @@ import * as map_tried from '../src/map-tried.ts';
 import * as project_map from '../src/project-map.ts';
 import { CHANGE_DOMAINS } from '../src/rack-events.ts';
 import * as reviews from '../src/reviews.ts';
+import * as tells from '../src/session-tells.ts';
 import * as settings from '../src/settings.ts';
 import * as memory from '../src/shared-memory.ts';
 
@@ -951,6 +952,20 @@ describe('the Python twins', () => {
     const again = /^Again = TypedDict\("Again", \{([^}]*)\}\)$/m.exec(wire);
     assert.ok(again, 'Again is not a TypedDict call any more: update this pin');
     assert.deepEqual([...again[1]!.matchAll(/"(\w+)": /g)].map((m) => m[1]), Object.keys(playbooks.playbook_again_schema.shape));
+  });
+});
+
+describe('session-tells.ts and the bridge that sends it', () => {
+  const source = python('bridge/tldrack/session_tell.py');
+
+  it('share their route, their words and their bounds', () => {
+    assert.equal(string(source, 'SESSION_TELLS_ROUTE'), tells.SESSION_TELLS_ROUTE);
+    for (const name of ['TELL_STATES', 'TELL_LIMITS'] as const) assert.deepEqual(tuple(source, name), [...tells[name]], name);
+    for (const name of ['TELL_TEXT_MAX', 'TELL_TARGET_MAX', 'TELL_BODY_MAX_BYTES', 'TELLS_SHOWN_MAX', 'TELL_TEXT_SHOWN_MAX'] as const) {
+      assert.equal(integer(source, name), tells[name], name);
+    }
+    for (const name of ['TELL_ID_RE', 'TELL_PRESS_RE'] as const) assert.equal(pattern(source, name), tells[name].source, name);
+    assert.deepEqual(numbers(source, 'TELL_REFUSALS'), tells.TELL_REFUSALS);
   });
 });
 

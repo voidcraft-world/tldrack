@@ -218,7 +218,7 @@ test('with every switch on, the rack asks for counts and review statuses, and fo
         await settle();
         const payload = last as RackPayload | null;
         assert.deepEqual(payload?.review_counts, { findings: ready(problems(2, 0, 1)), lessons: ready(lessons(0, 1)) });
-        const parts = ['/findings', '/lessons', '/memory', '/reviews', '/script-runs', '/ledger'];
+        const parts = ['/findings', '/lessons', '/memory', '/reviews', '/script-runs', '/tells', '/ledger'];
         const of_parts = [...new Set(asked.filter((path) => parts.some((part) => path === part || path.startsWith(`${part}/`))))].sort();
         // `/reviews` holds ids, counts and times, for the line under a session's row: owned by `review-client.ts`.
         assert.deepEqual(of_parts, ['/findings/counts', '/lessons/counts', '/reviews', '/reviews/capability']);

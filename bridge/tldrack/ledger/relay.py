@@ -30,7 +30,7 @@ rules to all of history (`_revert_marks`): the fold only re-derives files that c
 must reach the ones that did not.
 
 - **Marked by the rack** — a prompt that STARTS with a rack marker (`pane_typist.RACK_TAGS`) was
-  typed by the bridge itself (a LEAD's wake, a lead's message to its worker). The marker is the
+  typed by the bridge itself (a LEAD's wake, a lead's message to its worker, a message from another session). The marker is the
   evidence; there is no sender transcript to join. Claude Code folds a long typed line into a paste,
   so the transcript holds `<pasted_content id="…">` and then the marker: that wrapper is unwrapped
   first (`rack_tag`). Until 2026-11-30 it was not, and every long lead message read as the

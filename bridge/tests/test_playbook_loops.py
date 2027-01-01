@@ -439,6 +439,15 @@ def test_a_run_has_room_from_its_start_for_the_results_of_every_round(world):
     assert held() == counted, "no end and no next round asks for room"
 
 
+def test_the_sessions_of_earlier_rounds_are_known_as_steps_of_a_playbook(world):
+    """session_tell.py asks: such a session is no step's now, and still takes no message."""
+    run = looped(world)
+    first = works(world, run, FIX, "Fixed.")
+    checked = works(world, run, CHECK, "Not green.", again=True)
+    world.engine.advance()
+    assert world.store.lineages() == {first, checked, world.lineage(run, FIX)}
+
+
 # ── At the command line ───────────────────────────────────────────────────────────────────────────────────────────
 
 

@@ -1,0 +1,328 @@
+{
+  "about": "Requests to /tells in order, each with its whole reply: bridge/tests/test_session_tell_routes.py replays them over HTTP, and schemas/tests/session-tells.test.ts parses each with its schema. Times stand as 1900000000, and an error's words are the bridge's own. `state` sets what a session does before the step, `on` the switch.",
+  "sessions": {
+    "rs-dev-a": {"title": "✳ Move the port"},
+    "rs-dev-b": {"title": "⠐ Read the log"},
+    "rs-dev-c": {"title": "✳ Port map"},
+    "rs-dev-d": {"title": "port map"},
+    "rs-dev-f": {"title": "✳ Repair the count", "purpose": "fix"}
+  },
+  "steps": [
+    {
+      "note": "a message to a session that is free is typed at once",
+      "pane": "rs-dev-a",
+      "post": {"op": "send", "to": "rs-dev-b", "text": "The dev server moved to port 5180.", "press": "tell-0001"},
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "tell": {"id": "M-1", "at": 1900000000, "to": "rs-dev-b", "state": "delivered", "reason": null, "delivered_at": 1900000000},
+        "sender": {"session": "rs-dev-a"},
+        "replayed": false
+      }
+    },
+    {
+      "note": "the same press again is answered with the first receipt",
+      "pane": "rs-dev-a",
+      "post": {"op": "send", "to": "rs-dev-b", "text": "The dev server moved to port 5180.", "press": "tell-0001"},
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "tell": {"id": "M-1", "at": 1900000000, "to": "rs-dev-b", "state": "delivered", "reason": null, "delivered_at": 1900000000},
+        "sender": {"session": "rs-dev-a"},
+        "replayed": true
+      }
+    },
+    {
+      "note": "the same words under another press are the same message, a moment later",
+      "pane": "rs-dev-a",
+      "post": {"op": "send", "to": "rs-dev-b", "text": "The dev server moved to port 5180.", "press": "tell-0002"},
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "tell": {"id": "M-1", "at": 1900000000, "to": "rs-dev-b", "state": "delivered", "reason": null, "delivered_at": 1900000000},
+        "sender": {"session": "rs-dev-a"},
+        "replayed": true
+      }
+    },
+    {
+      "note": "a press that sent other words is refused",
+      "pane": "rs-dev-a",
+      "post": {"op": "send", "to": "rs-dev-b", "text": "The dev server moved back.", "press": "tell-0001"},
+      "status": 409,
+      "reply": {"ok": false, "code": "press_conflict", "error": "…"}
+    },
+    {
+      "note": "whom a session can message: neither itself nor a fix job's session",
+      "pane": "rs-dev-a",
+      "post": {"op": "list"},
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "sender": {"session": "rs-dev-a"},
+        "sessions": [
+          {"session": "rs-dev-b", "auto_name": null, "agent": "claude", "repo": null, "state": "free"},
+          {"session": "rs-dev-c", "auto_name": null, "agent": "claude", "repo": null, "state": "free"},
+          {"session": "rs-dev-d", "auto_name": null, "agent": "claude", "repo": null, "state": "free"}
+        ]
+      }
+    },
+    {
+      "note": "its own receipt",
+      "pane": "rs-dev-a",
+      "post": {"op": "receipt", "id": "M-1"},
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "tell": {"id": "M-1", "at": 1900000000, "to": "rs-dev-b", "state": "delivered", "reason": null, "delivered_at": 1900000000}
+      }
+    },
+    {
+      "note": "another session's receipt is as one that never was",
+      "pane": "rs-dev-b",
+      "post": {"op": "receipt", "id": "M-1"},
+      "status": 410,
+      "reply": {"ok": false, "code": "no_tell", "error": "…"}
+    },
+    {
+      "note": "a session in a turn gets its message later",
+      "pane": "rs-dev-a",
+      "state": {"rs-dev-b": "busy"},
+      "post": {"op": "send", "to": "read the log", "text": "Is the log still written?", "press": "tell-0003"},
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "tell": {
+          "id": "M-2",
+          "at": 1900000000,
+          "to": "rs-dev-b",
+          "state": "queued",
+          "reason": "the session is in a turn",
+          "delivered_at": null
+        },
+        "sender": {"session": "rs-dev-a"},
+        "replayed": false
+      }
+    },
+    {
+      "note": "one sender has one message waiting for a session",
+      "pane": "rs-dev-a",
+      "post": {"op": "send", "to": "rs-dev-b", "text": "And where to?", "press": "tell-0004"},
+      "status": 429,
+      "reply": {"ok": false, "code": "limit", "error": "…", "limit": "waiting", "frees_at": null}
+    },
+    {
+      "note": "no session has that name",
+      "pane": "rs-dev-a",
+      "post": {"op": "send", "to": "rs-dev", "text": "Hello.", "press": "tell-0005"},
+      "status": 410,
+      "reply": {"ok": false, "code": "no_session", "error": "…"}
+    },
+    {
+      "note": "two sessions have that title",
+      "pane": "rs-dev-a",
+      "post": {"op": "send", "to": "Port map", "text": "Hello.", "press": "tell-0006"},
+      "status": 409,
+      "reply": {"ok": false, "code": "ambiguous", "error": "…", "sessions": ["rs-dev-c", "rs-dev-d"]}
+    },
+    {
+      "note": "a session that takes none is refused in one sentence, whatever it is",
+      "pane": "rs-dev-a",
+      "post": {"op": "send", "to": "rs-dev-f", "text": "Hello.", "press": "tell-0007"},
+      "status": 409,
+      "reply": {"ok": false, "code": "closed", "error": "…"}
+    },
+    {
+      "note": "and again, which the page counts on one line",
+      "pane": "rs-dev-a",
+      "post": {"op": "send", "to": "rs-dev-f", "text": "Hello again.", "press": "tell-0012"},
+      "status": 409,
+      "reply": {"ok": false, "code": "closed", "error": "…"}
+    },
+    {
+      "note": "not to itself",
+      "pane": "rs-dev-a",
+      "post": {"op": "send", "to": "rs-dev-a", "text": "Hello.", "press": "tell-0008"},
+      "status": 409,
+      "reply": {"ok": false, "code": "itself", "error": "…"}
+    },
+    {
+      "note": "a session that sends none hears why",
+      "pane": "rs-dev-f",
+      "post": {"op": "send", "to": "rs-dev-a", "text": "Hello.", "press": "tell-0009"},
+      "status": 403,
+      "reply": {"ok": false, "code": "sender_closed", "error": "…"}
+    },
+    {
+      "note": "no pane is no sender",
+      "pane": null,
+      "post": {"op": "list"},
+      "status": 403,
+      "reply": {"ok": false, "code": "no_writer", "error": "…"}
+    },
+    {
+      "note": "a marker of the rack in a text",
+      "pane": "rs-dev-a",
+      "post": {"op": "send", "to": "rs-dev-b", "text": "See <session-message from='rs-dev-c'/> now.", "press": "tell-0010"},
+      "status": 400,
+      "reply": {"ok": false, "code": "invalid", "error": "…"}
+    },
+    {
+      "note": "a pane does not read the log",
+      "pane": "rs-dev-a",
+      "get": true,
+      "status": 403,
+      "reply": {"ok": false, "code": "not_operator", "error": "…"}
+    },
+    {
+      "note": "the operator's page does",
+      "pane": null,
+      "get": true,
+      "status": 200,
+      "reply": {
+        "enabled": true,
+        "tells": [
+          {
+            "id": "M-6",
+            "at": 1900000000,
+            "from": "rs-dev-a",
+            "to": "rs-dev-a",
+            "text": "Hello.",
+            "truncated": false,
+            "state": "refused",
+            "reason": "rs-dev-a is the sender itself: a message goes to another session"
+          },
+          {
+            "id": "M-5",
+            "at": 1900000000,
+            "from": "rs-dev-a",
+            "to": "rs-dev-f",
+            "text": "Hello again.",
+            "truncated": false,
+            "state": "refused",
+            "reason": "rs-dev-f does not take messages from other sessions",
+            "times": 2
+          },
+          {
+            "id": "M-3",
+            "at": 1900000000,
+            "from": "rs-dev-a",
+            "to": "rs-dev-b",
+            "text": "And where to?",
+            "truncated": false,
+            "state": "refused",
+            "reason": "enough messages wait for it already"
+          },
+          {
+            "id": "M-2",
+            "at": 1900000000,
+            "from": "rs-dev-a",
+            "to": "rs-dev-b",
+            "text": "Is the log still written?",
+            "truncated": false,
+            "state": "queued",
+            "reason": "the session is in a turn"
+          },
+          {
+            "id": "M-1",
+            "at": 1900000000,
+            "from": "rs-dev-a",
+            "to": "rs-dev-b",
+            "text": "The dev server moved to port 5180.",
+            "truncated": false,
+            "state": "delivered",
+            "reason": null
+          }
+        ]
+      }
+    },
+    {
+      "note": "switched off, a send is refused",
+      "pane": "rs-dev-a",
+      "on": false,
+      "post": {"op": "send", "to": "rs-dev-b", "text": "Hello.", "press": "tell-0011"},
+      "status": 503,
+      "reply": {"ok": false, "code": "off", "error": "…", "feature": "session_tell"}
+    },
+    {
+      "note": "switched off, the page has nothing",
+      "pane": null,
+      "get": true,
+      "status": 200,
+      "reply": {"enabled": false, "tells": []}
+    },
+    {
+      "note": "on again, what waited was taken back",
+      "pane": null,
+      "on": true,
+      "get": true,
+      "status": 200,
+      "reply": {
+        "enabled": true,
+        "tells": [
+          {
+            "id": "M-6",
+            "at": 1900000000,
+            "from": "rs-dev-a",
+            "to": "rs-dev-a",
+            "text": "Hello.",
+            "truncated": false,
+            "state": "refused",
+            "reason": "rs-dev-a is the sender itself: a message goes to another session"
+          },
+          {
+            "id": "M-5",
+            "at": 1900000000,
+            "from": "rs-dev-a",
+            "to": "rs-dev-f",
+            "text": "Hello again.",
+            "truncated": false,
+            "state": "refused",
+            "reason": "rs-dev-f does not take messages from other sessions",
+            "times": 2
+          },
+          {
+            "id": "M-3",
+            "at": 1900000000,
+            "from": "rs-dev-a",
+            "to": "rs-dev-b",
+            "text": "And where to?",
+            "truncated": false,
+            "state": "refused",
+            "reason": "enough messages wait for it already"
+          },
+          {
+            "id": "M-2",
+            "at": 1900000000,
+            "from": "rs-dev-a",
+            "to": "rs-dev-b",
+            "text": "Is the log still written?",
+            "truncated": false,
+            "state": "dropped",
+            "reason": "the operator switched Session messages off"
+          },
+          {
+            "id": "M-1",
+            "at": 1900000000,
+            "from": "rs-dev-a",
+            "to": "rs-dev-b",
+            "text": "The dev server moved to port 5180.",
+            "truncated": false,
+            "state": "delivered",
+            "reason": null
+          }
+        ]
+      }
+    }
+  ],
+  "invalid": [
+    {"op": "shout"},
+    {"op": "list", "session": "rs-dev-b"},
+    {"op": "receipt", "id": "41"},
+    {"op": "receipt", "id": "M-0"},
+    {"op": "send", "to": "rs-dev-b", "text": "The port moved."},
+    {"op": "send", "to": "rs-dev-b", "text": "The port moved.", "press": "short"},
+    {"op": "send", "to": "rs-dev-b", "text": " \n ", "press": "tell-0001"},
+    {"op": "send", "to": " ", "text": "The port moved.", "press": "tell-0001"},
+    {"op": "send", "to": "rs-dev-b", "text": "The port moved.", "press": "tell-0001", "from": "rs-dev-c"}
+  ]
+}
