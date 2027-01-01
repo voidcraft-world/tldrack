@@ -84,7 +84,7 @@ test('comparison includes losses, later changes and uncertainty alongside the po
         ...summary,
         no_match: 6,
         failed: 2,
-        brief: side,
+        brief: { ...side, timed: 2, seconds: 15000 },
         excerpt: side,
         difference: { points: 0, low: -5734, high: 5734, least: -10000, most: 10000, runs: 2, usable: 2 },
         views: [
@@ -110,6 +110,7 @@ test('comparison includes losses, later changes and uncertainty alongside the po
         '6 without a match',
         '2 failed',
         '1 missing outcome',
+        'Spawn to verification · 2 h 5 min average across 2 steps',
         'no longer visible',
         'decided',
         'Replay',

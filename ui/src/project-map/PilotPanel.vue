@@ -64,6 +64,17 @@ const omissions = computed(() => {
 });
 const repeated = computed(() => inventory.value?.decisions.filter((row) => row.same_as !== null).length);
 const points = (value: number) => (value / 100).toFixed(2);
+
+function average_time(total: number, count: number, unit: string) {
+    const mean = total / count;
+    const seconds = Math.round(mean);
+    const minutes = Math.round(mean / 60);
+    const hours = Math.floor(minutes / 60);
+    let time = seconds < 60 ? `${seconds} s` : `${minutes} min`;
+    if (hours) time = `${hours} h` + (minutes % 60 ? ` ${minutes % 60} min` : '');
+    return `${time} average across ${count} ${unit}${count === 1 ? '' : 's'}`;
+}
+
 function context() {
     if (!state.value) throw new Error('Pilot settings are unavailable.');
     return { project, begun: state.value.begun };
@@ -389,15 +400,12 @@ onUnmounted(() => controller.abort());
                                 >
                                 <p>{{ row.read }} of {{ row.assigned }} read · {{ row.assigned - row.read }} missing</p>
                                 <template v-if="row.read">
-                                    <p>{{ row.seconds }} s total · {{ row.opens }} sources opened</p>
-                                    <p>
-                                        {{ row.chosen }} justified choices<span v-if="row.chosen">
-                                            in {{ row.choice_seconds }} s total</span
-                                        >
-                                    </p>
+                                    <p>{{ average_time(row.seconds, row.read, 'reading') }} · {{ row.opens }} sources opened</p>
+                                    <p v-if="row.chosen">{{ average_time(row.choice_seconds, row.chosen, 'justified choice') }}</p>
+                                    <p v-else>0 justified choices</p>
                                     <p v-if="row.matched">
-                                        {{ row.matched }} matched · {{ row.matched_seconds }} s · {{ row.matched_choices }} justified
-                                        choices
+                                        {{ average_time(row.matched_seconds, row.matched, 'matched reading') }} ·
+                                        {{ row.matched_choices }} justified choices
                                     </p>
                                 </template>
                             </div>
@@ -455,16 +463,10 @@ onUnmounted(() => controller.abort());
                                     {{ summary[arm].checked }} steps with CI results · {{ summary[arm].repeated }} failed on multiple
                                     commits
                                 </p>
-                                <p>
-                                    {{
-                                        summary[arm].timed
-                                            ? summary[arm].seconds +
-                                              ' s total from spawn to verification across ' +
-                                              summary[arm].timed +
-                                              ' steps'
-                                            : 'No verified times'
-                                    }}
+                                <p v-if="summary[arm].timed">
+                                    Spawn to verification · {{ average_time(summary[arm].seconds, summary[arm].timed, 'step') }}
                                 </p>
+                                <p v-else>No verified times</p>
                                 <p v-if="summary.findings_on">{{ summary[arm].problems }} repeated problems reported across steps</p>
                                 <p v-if="summary.reviews_on">
                                     {{ summary[arm].priced ? '$' + (summary[arm].micro_usd / 1e6).toFixed(4) : 'Unknown cost' }} · list
