@@ -74,6 +74,7 @@ onUnmounted(() => pending?.abort());
             v-for="card in rows"
             :key="card.id"
             class="map-run"
+            :data-shown="card.id"
             :aria-current="card.id === selected"
             @click="emit('select', card.id, rev)"
         >

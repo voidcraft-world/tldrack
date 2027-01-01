@@ -90,3 +90,14 @@ test('the named map opens beside the rack and reports blocked or inaccessible wi
     assert.equal(open_map(), false);
     assert.equal(focused, 2);
 });
+
+test('pilot links admit only the current project without a selection', () => {
+    const address = { project, ref: null, known_at: null, pilot: true };
+    const hash = map_hash(address);
+    assert.equal(hash, `#project=${project}&pilot=1`);
+    assert.deepEqual(parse_map_address(hash), address);
+    for (const invalid of ['#pilot=1', hash + '&at=0', hash + '&pilot=1', hash.replace('=1', '=0'), hash + '&reading=1', hash + '&record=' + record])
+        assert.equal(parse_map_address(invalid), null);
+    assert.throws(() => map_hash({ ...PICK_PROJECT, pilot: true }), TypeError);
+    assert.throws(() => map_hash({ ...address, ref: record }), TypeError);
+});

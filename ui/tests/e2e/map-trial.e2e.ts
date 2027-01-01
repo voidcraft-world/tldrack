@@ -83,7 +83,7 @@ test('consent and withdrawal stay local to the project, on a keyboard and by tou
         await page.getByText('Trace result →').waitFor();
         const result = new URLSearchParams(new URL(page.url()).hash.slice(1)).get('record');
         assert.match(result!, /^result-/);
-        await page.route('**/map', async (route) => {
+        await page.context().route('**/map', async (route) => {
             const { op, project } = route.request().postDataJSON();
             const note = new Map([
                 ['trial', 'What is kept so far'],
@@ -138,5 +138,41 @@ test('consent and withdrawal stay local to the project, on a keyboard and by tou
         await card.getByText('Trace result →').waitFor();
         await card.locator('.map-run', { hasText: 'The menu run' }).waitFor();
         await card.close();
+    });
+
+    await t.test('Manage projects leads straight to the comparison on first load, reload, Back and in a new tab', async () => {
+        const picker = new URL(MAP_PAGE, page.url()).href;
+        await page.goto(picker);
+        await page.getByText('Manage projects').tap();
+        const link = page.getByRole('link', { name: 'Open local pilot' });
+        const start = sent.length;
+        await link.tap();
+        const cases = pilot.getByLabel('Case and view');
+        const closed = async (tab: typeof page) => {
+            await tab.getByText('Manual feedback').waitFor();
+            assert.match(tab.url(), /&pilot=1$/);
+            assert.doesNotMatch(await tab.locator('body').textContent() ?? '',
+                /The menu run|weekly menu|Check the folds|who reads the column|Trace result|IDEAS|INDEXED RUNS|READING DIGEST|TURN CARDS/i);
+            assert.equal(await tab.locator('.recap, .map-selection, .map-run').count(), 0);
+        };
+        await closed(page);
+        await pilot.getByText('Manual feedback').tap();
+        assert.equal(await cases.inputValue(), '1');
+        await cases.selectOption({ index: 2 });
+        await page.reload();
+        await closed(page);
+        await pilot.getByText('Manual feedback').tap();
+        assert.equal(await cases.inputValue(), '2');
+        const tab = await page.context().newPage();
+        await tab.goto(page.url());
+        await closed(tab);
+        await tab.close();
+        await page.goBack();
+        await page.getByText('Manage projects').waitFor();
+        await page.goForward();
+        await closed(page);
+        await pilot.getByText('Manual feedback').tap();
+        assert.equal(await cases.inputValue(), '2');
+        assert.ok(!sent.slice(start).some(op => ['runs', 'changes_since', 'next_questions', 'select'].includes(op)));
     });
 });

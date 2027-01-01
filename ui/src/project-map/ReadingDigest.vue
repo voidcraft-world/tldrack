@@ -101,6 +101,7 @@ onBeforeUnmount(() => pending.abort());
             <div v-for="{ card, label, reason } in rows" :key="card.id">
                 <button
                     class="summary"
+                    :data-shown="card.id"
                     :disabled="busy"
                     :aria-current="selected === card.id"
                     :aria-expanded="results ? selected === card.id : undefined"

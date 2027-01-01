@@ -88,7 +88,7 @@ onUnmounted(() => pending.abort());
 
 <template>
     <dialog ref="dialog" aria-labelledby="source-heading" @cancel.prevent="$emit('close')" @keydown.esc.stop>
-        <button ref="back" autofocus @click="$emit('close')">← Back to {{ record ? 'result' : 'runs' }} · Esc</button>
+        <button ref="back" autofocus @click="$emit('close')">← Back to {{ record ? 'result' : reading ? 'recap' : 'runs' }} · Esc</button>
         <h2 id="source-heading">Source</h2>
         <div v-if="failure">
             <p role="alert">{{ failure }}</p>
@@ -96,7 +96,9 @@ onUnmounted(() => pending.abort());
         </div>
         <p v-else-if="!current || !cited" role="status">Checking source…</p>
         <template v-else>
-            <strong v-if="reading">Saved report</strong>
+            <strong v-if="reading">{{
+                current.locator.kind === 'report' ? 'Saved report' : current.locator.kind.replace('_', ' ')
+            }}</strong>
             <strong v-else>{{ current.locator.kind.replace('_', ' ') }} · {{ current.title }}</strong>
             <p>{{ Object.values(current.locator).slice(1).join(' · ') }}</p>
             <p>{{ revision_status(cited, current) }}</p>
@@ -117,7 +119,7 @@ onUnmounted(() => pending.abort());
             </div>
             <p v-if="current.revision !== cited.revision">Source now cites {{ current.revision ?? 'an unknown revision' }}</p>
             <p v-if="current.effective_at !== null">Effective {{ new Date(current.effective_at * 1000).toLocaleString() }}</p>
-            <a v-if="owner" :href="owner.href" target="_blank" rel="noopener noreferrer">{{ owner.label }} ↗</a>
+            <a v-if="owner && !reading" :href="owner.href" target="_blank" rel="noopener noreferrer">{{ owner.label }} ↗</a>
             <IdeaActions
                 v-if="!reading && !['missing', 'unavailable'].includes(current.coverage.state)"
                 :key="message ?? undefined"
