@@ -247,8 +247,7 @@ An agent CLI draws a pasted picture as the text `[Image #N]`. The picture and it
 
 `tldrack/notify.py` (transport in `tldrack/sinks/`). A timer thread, not a hook hang-off: a stuck agent emits no further events.
 
-- **The policy is the feature, and it is enforced in code** (the module docstring owns all seven properties): edge-triggered with a per-session cooldown, suppressed while a rack page is on screen, a grace window before the first ping, coalescing, a hard daily budget, once per wait and never on done, and optional reviews as a digest at `notify.json`'s `digest_hours`.
-- **A low disk is pushed too**, once as it falls under the floor and once more when it is almost full: `notify.json`'s `low_disk_gb`, default 50 (`tldrack/low_disk.py`).
+- **The policy is the feature, and it is enforced in code** (the module docstring owns all seven properties): edge-triggered with a per-session cooldown, suppressed while a rack page is on screen, a grace window before the first ping, coalescing, a hard daily budget, once per wait and never on done, and optional reviews as a digest at `notify.json`'s `digest_hours`. A low disk: `low_disk.py`.
 - **Messages are pointers, never payloads**: session names (never a prompt's words: `session_names.py` `named_labels`) and counts. On hosted ntfy the topic name IS the password. Never an `attention` row's `message`, the agent's text. The sink emits only view/click URLs, and there is no subscribe half.
 - **Off unless a topic is configured**: `<config>/notify.json` or `TLDRACK_NTFY_TOPIC` (env wins). A topic under 24 characters is refused, which is why `tldrack notify --init` exists. `enabled` is tri-state: absent means on.
 - `GET /notify` never returns the topic. `POST /notify {"enabled"}`: **`enabled` is the only writable field**; the topic is set by hand, never over a route a page could reach. 409 when nothing is configured.
