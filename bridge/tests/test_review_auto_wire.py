@@ -56,7 +56,7 @@ def test_every_word_of_a_reply_has_its_name():
     assert {row["reason"] for row in rows} - {None} == set(REVIEW_AUTO_SKIPS)
     assert all(REVIEW_AUTO_REPO_RE.fullmatch(row["repo"]) for row in rows)
     assert {need for view in VIEWS for need in view["needs"]} == set(REVIEW_AUTO_NEEDS)
-    assert {view["waits"] for view in VIEWS} & set(REVIEW_AUTO_WAITS)
+    assert {view["waits"] for view in VIEWS} >= {"day_full", "busy", "billed"} <= set(REVIEW_AUTO_WAITS)
 
 
 # ── The file ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -195,6 +195,58 @@ def test_one_whose_attempt_ended_unsent_waits_again_and_can_be_bound_to_the_next
         assert conn.execute("SELECT state, audit, tries FROM auto_reviews").fetchone()[:] == ("bound", again, 1)
 
 
+SEAT = '{"session": "rs-dev-a"}'
+
+
+def seat(db: RackDb) -> str | None:
+    with db.read() as conn:
+        return conn.execute("SELECT seat FROM auto_reviews").fetchone()[0]
+
+
+@pytest.mark.parametrize("skip", ["state = 'skipped', reason = 'closed'", "audit = NULL, state = 'skipped', reason = 'gave_up'"])
+def test_a_seat_is_kept_while_its_pull_request_waits_and_dropped_once_it_is_skipped(db, skip):
+    with db.write() as conn:
+        tried = audit(conn, 693, "incomplete")
+        pull(conn, seat=SEAT, **({"state": "bound", "audit": tried} if "gave_up" in skip else {}))
+    write(db, "UPDATE auto_reviews SET at = 9")  # still a draft
+    assert seat(db) == SEAT
+    write(db, f"UPDATE auto_reviews SET {skip}")
+    assert seat(db) is None
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"), db.write() as conn:
+        pull(conn, 694, seat="rs-dev-a")
+
+
+@pytest.mark.parametrize(
+    ("sent_at", "reason", "kept"),
+    [(2, "interrupted", None), (2, None, None), (None, "cancelled", None), (None, "interrupted", SEAT)],
+    ids=["sent, and no report", "with a report", "cancelled before it was sent", "unsent, so it waits again"],
+)
+def test_a_seat_is_dropped_once_the_review_is_over(db, sent_at, reason, kept):
+    """One that is running may still be written: its session was renamed."""
+    with db.write() as conn:
+        pull(conn, state="bound", audit=audit(conn, 693, "running" if sent_at else "reserved", sent_at), seat="{}")
+    write(db, "UPDATE auto_reviews SET seat = ?", SEAT)
+    write(db, "UPDATE review_audits SET saves = '[1]'")
+    assert seat(db) == SEAT
+    write(
+        db,
+        "UPDATE review_audits SET state = ?, reason = ?, ended_at = 3",
+        "incomplete" if reason is not None else "complete",
+        reason,
+    )
+    assert seat(db) == kept
+
+
+def test_every_column_but_the_seat_is_held_once_a_pull_request_is_settled(db):
+    """A trigger names its columns, so a new one would be left out of it."""
+    with db.read() as conn:
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(auto_reviews)")}
+        held = dict(conn.execute("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'auto_reviews'"))
+    of = {name: set(found[1].split(", ")) for name, sql in held.items() if (found := re.search(r"UPDATE OF ([\w, ]+) ON", sql))}
+    for name in ("auto_reviews_skipped_once", "auto_reviews_sent_once"):
+        assert of[name] | of["auto_reviews_pull_fixed"] == columns - {"seat"}
+
+
 def test_which_pull_request_it_is_never_changes(db):
     with db.write() as conn:
         pull(conn)
@@ -229,7 +281,7 @@ def test_the_link_of_an_audit_is_of_a_pull_request_and_is_said_once(db):
 
 
 def test_a_job_has_one_reason_for_which_it_is_held_and_any_word_of_the_wire_fits(db):
-    """V28's CHECK takes its four words and no others: each later one has the other column."""
+    """V28's CHECK takes its four words and no others: each later one has the other column, which gives way to the first."""
     (jobs,) = [rung for rung in rack_db.MIGRATIONS if "CREATE TABLE fix_jobs " in rung]
     (words,) = re.findall(r"held IN \(([^)]*)\)", jobs)
     first = tuple(re.findall(r"'(\w+)'", words))
@@ -238,11 +290,32 @@ def test_a_job_has_one_reason_for_which_it_is_held_and_any_word_of_the_wire_fits
     for word in FIX_HELD:
         column, other = ("held", "held_for") if word in first else ("held_for", "held")
         write(db, f"UPDATE fix_jobs SET {column} = ?, {other} = NULL", word)
-        with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
-            write(db, f"UPDATE fix_jobs SET {other} = 'failed'")
-    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
-        write(db, "UPDATE fix_jobs SET state = 'stopped', settled_at = 2")
-    write(db, "UPDATE fix_jobs SET state = 'stopped', settled_at = 2, held_for = NULL")
+        assert reasons(db) == ((word, None) if word in first else (None, word))
+
+
+def reasons(db: RackDb) -> tuple[str | None, str | None]:
+    with db.read() as conn:
+        held, held_for = conn.execute("SELECT held, held_for FROM fix_jobs").fetchone()
+    return held, held_for
+
+
+@pytest.mark.parametrize(
+    ("change", "held"),
+    [
+        ("held = NULL, lineage = 'd1', session = 'FIX-1', started_at = 2, state = 'starting', settled_at = NULL", None),
+        ("held = 'no_account'", "no_account"),
+        ("held = NULL, state = 'stopped', settled_at = 2", None),
+    ],
+    ids=["claim", "hold", "stop"],
+)
+def test_an_older_bridge_moves_a_job_that_waits_for_a_pull_request(db, change, held):
+    """What it writes, from before the rung: it never heard of `held_for`, and after a way back the file is opened by it."""
+    write(
+        db,
+        "INSERT INTO fix_jobs (id, subject, repository, state, at, held_for) VALUES ('FIX-1', 'f-1', 'x', 'queued', 1, 'pull_open')",
+    )
+    write(db, f"UPDATE fix_jobs SET {change} WHERE seq = 1")
+    assert reasons(db) == (held, None)
 
 
 # ── The migration ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -264,6 +337,7 @@ def test_a_rack_db_from_before_the_rung_is_migrated_in_place_and_reopens(tmp_pat
         with RackDb(path).read() as conn:
             assert conn.execute("PRAGMA user_version").fetchone()[0] == rack_db.SCHEMA_VERSION
             assert conn.execute("SELECT id, state, pull FROM review_audits").fetchone()[:] == (kept, "complete", None)
-            assert conn.execute("SELECT id, held, held_for FROM fix_jobs").fetchone()[:] == ("FIX-1", "failed", None)
+            kept_job = conn.execute("SELECT id, held, held_for, start_now FROM fix_jobs").fetchone()
+            assert kept_job[:] == ("FIX-1", "failed", None, None)
             assert conn.execute("SELECT COUNT(*) FROM auto_reviews").fetchone()[0] == 0, "nothing from before is reviewed"
             assert conn.execute("PRAGMA foreign_key_check").fetchall() == []

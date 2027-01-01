@@ -53,6 +53,7 @@ REVIEW_AUTO_STATES = ("waiting", "sent", "skipped")
 REVIEW_AUTO_SKIPS = (
     "docs_only",
     "reviewed",
+    "cancelled",
     "session_gone",
     "unsupported",
     "no_evidence",
@@ -63,7 +64,7 @@ REVIEW_AUTO_SKIPS = (
     "gave_up",
 )
 #: What can hold them all, beside the reasons of `/reviews/capability`.
-REVIEW_AUTO_WAITS = ("day_full", "busy", "store_full", "failing")
+REVIEW_AUTO_WAITS = ("day_full", "busy", "store_full", "failing", "billed")
 
 
 class AutoDay(TypedDict):

@@ -53,8 +53,10 @@ FIX_CHANGES = MappingProxyType(
 )
 FIX_STARTS = ("came_back", "fix_waits", "open", "deferred", "kept", "paused", "applied_came_back", "applied_fix_waits")
 FIX_READY_HOLDS = ("fix_waits", "kept", "paused", "applied_fix_waits")
-#: The last two came after the CHECK of `fix_jobs.held`: the file keeps them in `held_for` (`_SCHEMA_V48` of `rack_db.py`).
-FIX_HELD = ("no_account", "no_worktrees", "not_served", "failed", "pull_open", "pull_closed")
+#: The last three came after the CHECK of `fix_jobs.held`: the file keeps them in `held_for` (`_SCHEMA_V48` of `rack_db.py`).
+FIX_HELD = ("no_account", "no_worktrees", "not_served", "failed", "pull_open", "pull_closed", "pull_elsewhere")
+#: The holds that end when a pull request lands, or when the operator says `start_now`.
+FIX_PULL_HOLDS = ("pull_open", "pull_closed", "pull_elsewhere")
 FIX_SESSION_STATES = ("busy", "asks", "idle", "gone")
 
 FIX_WAITS_ITSELF = ("turn", "checks", "repairing", "merging")
@@ -85,7 +87,7 @@ FIX_WAITS_OPERATOR = (
     "full",
 )
 
-FIX_ACTIONS = ("start", "stop", "stop_queued", "limit", "close_sessions", "finish", "finish_off")
+FIX_ACTIONS = ("start", "stop", "stop_queued", "start_now", "limit", "close_sessions", "finish", "finish_off")
 FIX_OUTCOMES = ("queued", "off", "unknown_subject", "has_job", "stale_rev", "bad_state", "unknown_repository", "full")
 FIX_VERBS = ("brief", "ready", "cannot")
 

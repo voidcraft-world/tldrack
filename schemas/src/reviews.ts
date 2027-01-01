@@ -113,7 +113,7 @@ export const REVIEW_CHOICES_MAX = 8;
 export const REVIEW_BODY_MAX_BYTES = 4 * 1024;
 /**
  * Audits the store holds, and their JSON bytes. A start past either is refused (`full`) before anything is sent. Automatic
- * reviews stop well before it (`store_full`), so that the operator's own press still has room.
+ * reviews stop well before it (`store_full`), so that the operator's own press still has room. No audit is ever removed.
  */
 export const REVIEW_STORE_MAX = 10_000;
 export const REVIEW_STORE_MAX_BYTES = 512 * 1024 * 1024;
@@ -755,19 +755,21 @@ export const REVIEW_AUTO_STATES = ['waiting', 'sent', 'skipped'] as const;
 export type ReviewAutoState = (typeof REVIEW_AUTO_STATES)[number];
 /**
  * Why a pull request gets no automatic review. `docs_only`: every file it changes is prose or a picture. `reviewed`: a press or a
- * LEAD run has a review of that work already. `session_gone`: its session closed before the evidence was read. `unsupported`: that
+ * LEAD run has a review of that work already. `cancelled`: the operator cancelled one of it, and that no stands. `session_gone`: its session closed before the evidence was read. `unsupported`: that
  * session is of a client whose conversation is not read. `no_evidence`: GitHub, or the checkout, did not give the work.
  * `too_large`: it fits no packet. `too_old`: it waited too long. `day_full`: the limit of that day was used up. `closed`: it was
  * closed before its turn. `gave_up`: every attempt ended before anything was sent.
  */
-export const REVIEW_AUTO_SKIPS = ['docs_only', 'reviewed', 'session_gone', 'unsupported', 'no_evidence', 'too_large', 'too_old', 'day_full', 'closed', 'gave_up'] as const;
+export const REVIEW_AUTO_SKIPS = ['docs_only', 'reviewed', 'cancelled', 'session_gone', 'unsupported', 'no_evidence', 'too_large', 'too_old', 'day_full', 'closed', 'gave_up'] as const;
 export type ReviewAutoSkip = (typeof REVIEW_AUTO_SKIPS)[number];
 /**
  * What can hold every automatic review, beside REVIEW_UNAVAILABLE_REASONS. `day_full`: the day's limit is used up. `busy`: another
- * review is under way, whoever asked for it. `store_full`: they have used their share of the store. `failing`: the last ones were
- * sent and brought no report, or one was billed another way; off and on again tries once more.
+ * review is under way, whoever asked for it. `store_full`: the store holds as many audits, whoever asked for them, as automatic
+ * ones may add to. Nothing makes room in it, so this does not pass. `failing`: the last ones were sent and brought no report.
+ * `billed`: the last one sent may have been billed past the plan, which stands before every other reason. Off and on again clears
+ * these two and tries once more.
  */
-export const REVIEW_AUTO_WAITS = ['day_full', 'busy', 'store_full', 'failing'] as const;
+export const REVIEW_AUTO_WAITS = ['day_full', 'busy', 'store_full', 'failing', 'billed'] as const;
 export type ReviewAutoWait = ReviewUnavailableReason | (typeof REVIEW_AUTO_WAITS)[number];
 
 const auto_count_schema = z.int().min(0).max(MEMORY_REV_MAX);
@@ -777,6 +779,10 @@ const auto_limit_schema = z.int().min(REVIEW_AUTO_LIMIT_MIN).max(REVIEW_AUTO_LIM
  * What the automatic reviews sent on one local day came to, by when each was sent. `unknown` are those that are over with no price
  * known: each may have been charged, so a reader says "at least" beside the sum and never counts them as nothing. `list_usd` is
  * the sum of the known prices, and null when reviews were sent and none of them has one. A day without a review is all zeros.
+ *
+ * The tokens of a review that did not say what it used are in no sum, so the same "at least" stands beside them, and a 0 is read
+ * as "unknown" while `unknown` is not 0. Its time is known without it: from `sent_at` to `ended_at`. Only an `interrupted` one
+ * has none, for its end is written when a bridge starts again.
  */
 export const review_auto_day_schema = z
   .object({

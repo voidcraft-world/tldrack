@@ -43,6 +43,7 @@ const ACTION_REPLIES: Record<string, z.ZodType> = {
   start: fixes.fix_start_reply_schema,
   stop: fixes.fix_stop_reply_schema,
   stop_queued: fixes.fix_stop_queued_reply_schema,
+  start_now: fixes.fix_start_now_reply_schema,
   limit: fixes.fix_limit_reply_schema,
   close_sessions: fixes.fix_closed_reply_schema,
   finish: fixes.fix_finish_reply_schema,
@@ -226,7 +227,13 @@ describe('a job', () => {
 
   it('waits for the pull request its problem came in with, and says whether that can still land', () => {
     const held = (note: string) => reply_to<{ jobs: [{ job: fixes.FixJob }] }>(note).jobs[0].job;
-    assert.deepEqual([held('The job waits for the pull request'), held('The job waits still')].map(({ state, held }) => [state, held]), [['queued', 'pull_open'], ['queued', 'pull_closed']]);
+    const said = ['The job waits for the pull request', 'The job waits still', 'It waits until that branch is merged'].map(held);
+    assert.deepEqual(said.map(({ state, held }) => [state, held]), [['queued', 'pull_open'], ['queued', 'pull_closed'], ['queued', 'pull_elsewhere']]);
+  });
+
+  it('waits for no pull request once the operator has it started now, and still for what else holds it', () => {
+    const said = ['The operator has it started now', 'The same press again: what else', 'START NOW of a job that has started'].map((note) => reply_to<fixes.FixStartNowReply>(note).job);
+    assert.deepEqual(said.map(({ state, held }) => [state, held]), [['queued', null], ['queued', 'no_account'], ['working', null]]);
   });
 
   it('gives its id to the claim, so that a finding holds it once', () => {

@@ -133,6 +133,33 @@
       }
     },
     {
+      "note": "The last one may have been billed past the plan, so no other is sent. One before it timed out: its time is known, and not what it used",
+      "reply": {
+        "on": true,
+        "needs": [],
+        "since": 1797763600,
+        "waits": "billed",
+        "limit": 40,
+        "limit_max": 200,
+        "waiting": 0,
+        "now": null,
+        "today": {"day": "2026-12-21", "reviews": 2, "bugs": 0, "input_tokens": 61000, "output_tokens": 2400, "duration_ms": 223500, "list_usd": 0.5, "unknown": 1},
+        "days": [
+          {"day": "2026-12-15", "reviews": 0, "bugs": 0, "input_tokens": 0, "output_tokens": 0, "duration_ms": 0, "list_usd": 0, "unknown": 0},
+          {"day": "2026-12-16", "reviews": 0, "bugs": 0, "input_tokens": 0, "output_tokens": 0, "duration_ms": 0, "list_usd": 0, "unknown": 0},
+          {"day": "2026-12-17", "reviews": 0, "bugs": 0, "input_tokens": 0, "output_tokens": 0, "duration_ms": 0, "list_usd": 0, "unknown": 0},
+          {"day": "2026-12-18", "reviews": 0, "bugs": 0, "input_tokens": 0, "output_tokens": 0, "duration_ms": 0, "list_usd": 0, "unknown": 0},
+          {"day": "2026-12-19", "reviews": 0, "bugs": 0, "input_tokens": 0, "output_tokens": 0, "duration_ms": 0, "list_usd": 0, "unknown": 0},
+          {"day": "2026-12-20", "reviews": 0, "bugs": 0, "input_tokens": 0, "output_tokens": 0, "duration_ms": 0, "list_usd": 0, "unknown": 0},
+          {"day": "2026-12-21", "reviews": 2, "bugs": 0, "input_tokens": 61000, "output_tokens": 2400, "duration_ms": 223500, "list_usd": 0.5, "unknown": 1}
+        ],
+        "recent": [
+          {"repo": "sample-org/recipe-box", "number": 697, "title": "Round the amounts", "url": "https://github.com/Sample-Org/Recipe-Box/pull/697", "seen_at": 1797849300, "state": "sent", "reason": null, "review": {"id": "audit-000000000076", "seq": 76, "target": {"lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "conversation": "c1c1c1c1-0000-4000-8000-00000000000c", "turn": "pr-697", "scope": "pull_request", "revision": "7777777777777777777777777777777777777777"}, "label": "rs-dev-a", "attempt": 1, "rerun_of": null, "model": "opus", "evidence_digest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "requested_at": 1797849330, "sent_at": 1797849332, "ended_at": 1797849376, "state": "incomplete", "reason": "plan_window", "usage": {"model": "claude-opus-5-6", "input_tokens": 61000, "output_tokens": 2400, "turns": 3, "duration_ms": 43500, "list_usd": 0.5, "plan": {"five_hour": 0.31, "seven_day": 0.12}}, "counts": null, "freshness": {"state": "current", "checked_at": 1797849377}, "saves": []}},
+          {"repo": "sample-org/recipe-box", "number": 696, "title": "Print a shopping list", "url": "https://github.com/Sample-Org/Recipe-Box/pull/696", "seen_at": 1797849000, "state": "sent", "reason": null, "review": {"id": "audit-000000000075", "seq": 75, "target": {"lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "conversation": "c1c1c1c1-0000-4000-8000-00000000000c", "turn": "pr-696", "scope": "pull_request", "revision": "6666666666666666666666666666666666666666"}, "label": "rs-dev-a", "attempt": 1, "rerun_of": null, "model": "opus", "evidence_digest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "requested_at": 1797849030, "sent_at": 1797849032, "ended_at": 1797849212, "state": "incomplete", "reason": "timeout", "usage": null, "counts": null, "freshness": {"state": "current", "checked_at": 1797849213}, "saves": []}}
+        ]
+      }
+    },
+    {
       "note": "The limit of the day is used up, and a pull request was skipped for every reason there is",
       "reply": {
         "on": true,
@@ -164,6 +191,7 @@
           {"repo": "sample-org/recipe-box", "number": 713, "title": "Change 13 of the import", "url": "https://github.com/Sample-Org/Recipe-Box/pull/713", "seen_at": 1797849580, "state": "skipped", "reason": "day_full", "review": null},
           {"repo": "sample-org/recipe-box", "number": 712, "title": "Change 12 of the import", "url": "https://github.com/Sample-Org/Recipe-Box/pull/712", "seen_at": 1797849520, "state": "skipped", "reason": "closed", "review": null},
           {"repo": "sample-org/recipe-box", "number": 711, "title": "Change 11 of the import", "url": "https://github.com/Sample-Org/Recipe-Box/pull/711", "seen_at": 1797849460, "state": "skipped", "reason": "gave_up", "review": null},
+          {"repo": "sample-org/recipe-box", "number": 710, "title": "Change 10 of the import", "url": "https://github.com/Sample-Org/Recipe-Box/pull/710", "seen_at": 1797849400, "state": "skipped", "reason": "cancelled", "review": null},
           {"repo": "sample-org/recipe-box", "number": 692, "title": "Load the pictures later", "url": "https://github.com/Sample-Org/Recipe-Box/pull/692", "seen_at": 1797848170, "state": "sent", "reason": null, "review": {"id": "audit-000000000072", "seq": 72, "target": {"lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "conversation": "c1c1c1c1-0000-4000-8000-00000000000c", "turn": "pr-692", "scope": "pull_request", "revision": "8888888888888888888888888888888888888888"}, "label": "rs-dev-a", "attempt": 1, "rerun_of": null, "model": "opus", "evidence_digest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "requested_at": 1797848200, "sent_at": 1797848202, "ended_at": 1797848246, "state": "complete", "reason": null, "usage": {"model": "claude-opus-5-6", "input_tokens": 61000, "output_tokens": 2400, "turns": 3, "duration_ms": 43500, "list_usd": 0.5, "plan": {"five_hour": 0.31, "seven_day": 0.12}}, "counts": {"tasks": 1, "unproven": 0, "defects": 0, "missing_proof": 0, "improvements": 0, "omissions": 0}, "freshness": {"state": "current", "checked_at": 1797848247}, "saves": []}}
         ]
       }

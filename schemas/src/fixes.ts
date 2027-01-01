@@ -208,11 +208,13 @@ export function fix_job_holds(state: FixState, standing: FixStanding): boolean {
 
 /**
  * Why a queued job did not start when its turn came. `no_account`: none can run a turn now. `no_worktrees`: the worktree
- * plugin is not there. `not_served`: the plugin does not serve its repository. `failed`: the start itself did. The last two are of a
+ * plugin is not there. `not_served`: the plugin does not serve its repository. `failed`: the start itself did. The last three are of a
  * problem that was only ever seen in pull requests, by their reviewer, so the default branch has nothing to fix yet: `pull_open`
- * until one of them lands, and `pull_closed` when none is open any more and none landed. Neither keeps another job waiting.
+ * while one of them is open. Else `pull_elsewhere` when one was merged into another branch and is not in the default branch yet: if
+ * that branch is squashed or rebased, GitHub never says that it is. `pull_closed` when every one was closed and not merged. None of
+ * them keeps another job waiting, and `start_now` ends each.
  */
-export const FIX_HELD = ['no_account', 'no_worktrees', 'not_served', 'failed', 'pull_open', 'pull_closed'] as const;
+export const FIX_HELD = ['no_account', 'no_worktrees', 'not_served', 'failed', 'pull_open', 'pull_closed', 'pull_elsewhere'] as const;
 export type FixHeld = (typeof FIX_HELD)[number];
 
 /** What a job's session does now: `asks` is a question or a permission it waits for, `gone` is no session. */
@@ -332,6 +334,11 @@ export type FixStart = z.infer<typeof fix_start_schema>;
 export const fix_stop_schema = z.strictObject({ action: z.literal('stop'), job: fix_job_id_schema });
 /** Stop every job that is queued, and none that is at work. */
 export const fix_stop_queued_schema = z.strictObject({ action: z.literal('stop_queued') });
+/**
+ * Have a queued job wait for no pull request, from now on and also in a later bridge: the operator knows better where the problem
+ * is. What else holds it still does, and its turn has to come. One that has started stays as it is, and that is no refusal.
+ */
+export const fix_start_now_schema = z.strictObject({ action: z.literal('start_now'), job: fix_job_id_schema });
 /** How many jobs are at work at once, from now on. */
 export const fix_limit_schema = z.strictObject({ action: z.literal('limit'), limit: z.int().min(FIX_LIMIT_MIN).max(FIX_LIMIT_MAX) });
 /** Close the sessions of settled jobs: those that are idle and still their job's own. The worktrees stay. */
@@ -344,11 +351,12 @@ export const fix_finish_action_schema = z.strictObject({ action: z.literal('fini
 /** Take it away from every job that has not merged. */
 export const fix_finish_off_schema = z.strictObject({ action: z.literal('finish_off') });
 
-export const FIX_ACTIONS = ['start', 'stop', 'stop_queued', 'limit', 'close_sessions', 'finish', 'finish_off'] as const;
+export const FIX_ACTIONS = ['start', 'stop', 'stop_queued', 'start_now', 'limit', 'close_sessions', 'finish', 'finish_off'] as const;
 export const fix_action_schema = z.discriminatedUnion('action', [
   fix_start_schema,
   fix_stop_schema,
   fix_stop_queued_schema,
+  fix_start_now_schema,
   fix_limit_schema,
   fix_close_sessions_schema,
   fix_finish_action_schema,
@@ -380,6 +388,9 @@ const count_schema = z.int().min(0).max(FIX_JOBS_MAX);
 /** 200 for `stop_queued`: how many it stopped. */
 export const fix_stop_queued_reply_schema = z.object({ ok: z.literal(true), stopped: count_schema });
 export type FixStopQueuedReply = z.infer<typeof fix_stop_queued_reply_schema>;
+/** 200 for `start_now`: the job as it stands after it. */
+export const fix_start_now_reply_schema = fix_stop_reply_schema;
+export type FixStartNowReply = z.infer<typeof fix_start_now_reply_schema>;
 /** 200 for `limit`. */
 export const fix_limit_reply_schema = z.object({ ok: z.literal(true), limit: fix_limit_schema.shape.limit });
 export type FixLimitReply = z.infer<typeof fix_limit_reply_schema>;
@@ -596,7 +607,7 @@ export type FixCounts = z.infer<typeof fix_counts_reply_schema>;
  * - `not_operator`: an action without the decision secret. `no_job`: a verb from a pane that has no job.
  * - `press_conflict`: this press was used for other subjects. `unknown_job`: no such job.
  * - `job_over`: a verb of a session whose job `cannot`, `ended` or was `stopped`. It should do no more. `state` says which.
- * - `bad_state`: a `stop` of a job that `cannot` or `ended`, a `cannot` after `ready`, or a `finish` that is new to a job that has
+ * - `bad_state`: a `stop` of a job that `cannot` or `ended`, a `start_now` of one that is over, a `cannot` after `ready`, or a `finish` that is new to a job that has
  *   merged, is over, or is a lesson's. A `ready` with a commit of a lesson's job.
  * - `merging`: a `finish` taken away while the merge is on its way, and nobody can say what came of it.
  * - `not_a_pull_request`: `ready` with a link that is not one on GitHub. `other_pull_request`: the job is ready with another

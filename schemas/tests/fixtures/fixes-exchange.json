@@ -309,9 +309,45 @@
           "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":"pull_closed","session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null,"finish":null}}]}
         },
         {
+          "note": "That pull request is open again, and is merged into another branch",
+          "at": 1770100109,
+          "hold": {"job":"FIX-00000001","why":"pull_elsewhere"}
+        },
+        {
+          "note": "It waits until that branch is merged, and says so",
+          "at": 1770100109,
+          "read": "subjects=f-000000000001",
+          "status": 200,
+          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":"pull_elsewhere","session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null,"finish":null}}]}
+        },
+        {
+          "note": "No session has it started now",
+          "at": 1770100109,
+          "as": "rs-dev-a",
+          "act": {"action":"start_now","job":"FIX-00000001"},
+          "status": 403,
+          "reply": {"ok":false,"code":"not_operator","error":"only the operator may do this"}
+        },
+        {
+          "note": "The operator has it started now: it waits for no pull request any more",
+          "at": 1770100109,
+          "as": "operator",
+          "act": {"action":"start_now","job":"FIX-00000001"},
+          "status": 200,
+          "reply": {"ok":true,"job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null,"finish":null}}
+        },
+        {
           "note": "No account could start it",
           "at": 1770100110,
           "hold": {"job":"FIX-00000001","why":"no_account"}
+        },
+        {
+          "note": "The same press again: what else holds it still does",
+          "at": 1770100115,
+          "as": "operator",
+          "act": {"action":"start_now","job":"FIX-00000001"},
+          "status": 200,
+          "reply": {"ok":true,"job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":"no_account","session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null,"finish":null}}
         },
         {
           "note": "It says why it waits",
@@ -339,6 +375,14 @@
           "note": "It is up",
           "at": 1770100150,
           "came": {"session":"fixer-1-again","event":"up"}
+        },
+        {
+          "note": "START NOW of a job that has started changes nothing, and is no refusal",
+          "at": 1770100155,
+          "as": "operator",
+          "act": {"action":"start_now","job":"FIX-00000001"},
+          "status": 200,
+          "reply": {"ok":true,"job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"working","held":null,"session":{"lineage":"e1e1e1e1-0000-4000-8000-0000000000e1","name":"FIX-00000001","now":"busy"},"pr":null,"reason":null,"at":1770100060,"started_at":1770100140,"settled_at":null,"finish":null}}
         },
         {
           "note": "The second job",
@@ -469,6 +513,22 @@
           "read": "subjects=f-000000000003",
           "status": 200,
           "reply": {"jobs":[{"subject":"f-000000000003","job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000003","repository":"recipe-box-0123abcd","state":"ended","held":null,"session":{"lineage":"d3d3d3d3-0000-4000-8000-0000000000d3","name":"FIX-00000003","now":"gone"},"pr":null,"reason":null,"at":1770100060,"started_at":1770100240,"settled_at":1770100330,"finish":null}}]}
+        },
+        {
+          "note": "A job that ended is not started now",
+          "at": 1770100345,
+          "as": "operator",
+          "act": {"action":"start_now","job":"FIX-00000003"},
+          "status": 422,
+          "reply": {"ok":false,"code":"bad_state","state":"ended","error":"that does not apply to its state"}
+        },
+        {
+          "note": "Nor is one that there is not",
+          "at": 1770100346,
+          "as": "operator",
+          "act": {"action":"start_now","job":"FIX-00000099"},
+          "status": 422,
+          "reply": {"ok":false,"code":"unknown_job","error":"no such job"}
         },
         {
           "note": "A job that ended is not stopped",
@@ -1952,6 +2012,9 @@
     {"why":"a start that finishes nothing it names","act":{"action":"start","press":"press-000001","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"}],"finish":null}},
     {"why":"a lesson that finishes by itself","act":{"action":"start","press":"press-000001","subjects":[{"id":"L-00000001","if_rev":1,"repository":"recipe-box-0123abcd"}],"finish":true}},
     {"why":"one lesson among them","act":{"action":"start","press":"press-000001","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"L-00000001","if_rev":1,"repository":"recipe-box-0123abcd"}],"finish":true}},
+    {"why":"a start now of no job","act":{"action":"start_now"}},
+    {"why":"a start now of a subject","act":{"action":"start_now","job":"f-000000000001"}},
+    {"why":"a start now of two","act":{"action":"start_now","job":["FIX-00000001","FIX-00000002"]}},
     {"why":"a finish of no job","act":{"action":"finish","on":true}},
     {"why":"a finish that does not say which","act":{"action":"finish","job":"FIX-00000001"}},
     {"why":"a finish of text","act":{"action":"finish","job":"FIX-00000001","on":"yes"}},

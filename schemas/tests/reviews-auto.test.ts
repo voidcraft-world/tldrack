@@ -37,7 +37,7 @@ describe('the automatic reviews', () => {
     assert.deepEqual(new Set(rows.flatMap(({ reason }) => reason ?? [])), new Set(reviews.REVIEW_AUTO_SKIPS));
   });
 
-  it('wait for whatever keeps the operator from a review, and for four reasons of their own', () => {
+  it('wait for whatever keeps the operator from a review, and for five reasons of their own', () => {
     for (const waits of [null, ...reviews.REVIEW_UNAVAILABLE_REASONS, ...reviews.REVIEW_AUTO_WAITS]) assert.ok(accepts(review_auto_schema, { ...busy, waits }), String(waits));
     assert.equal(accepts(review_auto_schema, { ...busy, waits: 'docs_only' }), false, 'that is of one pull request');
   });
@@ -62,6 +62,14 @@ describe('the automatic reviews', () => {
     ];
     for (const [why, day] of bad) assert.equal(accepts(review_auto_day_schema, day), false, why);
     assert.ok(accepts(review_auto_day_schema, { ...partly, reviews: 1, unknown: 0, bugs: 0, list_usd: null }), 'the only one of the day is still under way');
+  });
+
+  it('say of the last one that it may have been billed past the plan, and how long one ran that did not say what it used', () => {
+    const { waits, today, recent } = view('The last one may have been billed');
+    const ran = recent.map(({ review }) => ({ reason: review!.reason, usage: review!.usage, ms: (review!.ended_at! - review!.sent_at!) * 1000 }));
+    assert.deepEqual([waits, ran.map(({ reason }) => reason)], ['billed', ['plan_window', 'timeout']]);
+    assert.deepEqual([today.unknown, today.input_tokens], [1, ran[0]!.usage!.input_tokens], 'its tokens are in no sum');
+    assert.equal(today.duration_ms, ran.reduce((sum, { usage, ms }) => sum + (usage?.duration_ms ?? ms), 0), 'its time is');
   });
 
   it('are of seven days that follow each other, also over the end of a year, and the last is today', () => {
