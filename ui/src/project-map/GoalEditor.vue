@@ -8,6 +8,7 @@ import {
     map_attach_finding_schema,
     map_link_idea_schema,
     map_link_receipt_schema,
+    map_remove_idea_link_schema,
     type MapIdeaLinks,
 } from '@tldrack/schemas/map-idea-links.ts';
 import { new_press } from '../utils/new-press.ts';
@@ -29,18 +30,33 @@ const title = ref('');
 const finding = ref('');
 const selected = computed(() => page.value?.questions[0]);
 const available = computed(() =>
-    page.value?.goals.filter((item) => MAP_GOALS_OPEN.some((state) => state === item.state) && !selected.value?.goals.includes(item.id))
+    page.value?.goals.filter((item) => MAP_GOALS_OPEN.some((state) => state === item.state) && !selected.value?.goals[item.id])
 );
-const linked = computed(() => page.value?.goals.filter(({ id }) => selected.value?.goals.includes(id)));
+const groups = computed(() => {
+    const first = selected.value;
+    const data = page.value;
+    if (!data || !first) return [];
+    const linked = data.goals.filter(({ id }) => first.goals[id]);
+    if (!linked.length) return [{ goal: null, questions: [first] }];
+    return linked.map((goal) => ({ goal, questions: data.questions.filter((row) => row.goals[goal.id]) }));
+});
 const target = { project: props.idea.project, idea: props.idea.id };
 const stale = ref(false);
-type Action = 'create_goal' | 'link_idea' | 'attach_finding';
+type Action = 'create_goal' | 'link_idea' | 'attach_finding' | 'remove_idea_link';
 type Press = { op: Action; press: string };
 const retry = shallowRef<Press>();
 
-function request(op: Action): Press | undefined {
+function request(op: Action, removal?: { idea: Idea; link: string }): Press | undefined {
     const press = new_press();
     const change = { ...target, if_rev: props.idea.rev, press, op };
+    if (op === 'remove_idea_link') {
+        return map_remove_idea_link_schema.safeParse({
+            ...change,
+            idea: removal?.idea.id,
+            if_rev: removal?.idea.rev,
+            link: removal?.link,
+        }).data;
+    }
     const result =
         op === 'create_goal'
             ? map_create_goal_request_schema.safeParse({
@@ -71,13 +87,13 @@ function request(op: Action): Press | undefined {
     return result.data;
 }
 
-async function load(action?: Action) {
+async function load(action?: Action, removal?: { idea: Idea; link: string }) {
     if (busy.value || signal.aborted) return;
     busy.value = true;
     notice.value = '';
     try {
         if (action) {
-            const body = retry.value ?? request(action);
+            const body = retry.value ?? request(action, removal);
             if (!body) {
                 notice.value = action === 'attach_finding' ? 'Enter a finding ID like f-0123456789ab.' : 'Check the goal and try again.';
                 return;
@@ -91,10 +107,15 @@ async function load(action?: Action) {
                 title.value = '';
                 notice.value = 'Draft saved. Link this question when ready.';
             } else {
-                if (!map_link_receipt_schema.safeParse(answer).success) throw new MapFailure('fault');
+                const receipt = map_link_receipt_schema.safeParse(answer);
+                if (!receipt.success) throw new MapFailure('fault');
                 if (body.op === 'link_idea') goal.value = '';
-                else finding.value = '';
-                notice.value = 'Link saved. The question still has its own decision.';
+                if (body.op === 'attach_finding') finding.value = '';
+                notice.value = receipt.data.replayed
+                    ? 'Already handled. Showing current links.'
+                    : body.op === 'remove_idea_link'
+                      ? 'Link removed.'
+                      : 'Link saved. The question still has its own decision.';
             }
             retry.value = undefined;
         }
@@ -134,38 +155,60 @@ onUnmounted(() => controller.abort());
         <button v-else-if="retry" :disabled="busy" @click="load(retry.op)">Retry save</button>
         <button v-else-if="!page && !busy" @click="load()">Reload links</button>
         <template v-if="page">
-            <section v-for="item in linked" :key="item.id">
-                <h4>{{ item.title }}</h4>
-                <p>Goal · {{ item.state }} · operator · r{{ item.rev }}</p>
-                <p v-if="item.reason">{{ item.reason }}</p>
-                <p v-if="item.owner">Owner · <SafeLink :text="item.owner" /></p>
-                <div v-for="row in page.questions.filter((q) => q.goals.includes(item.id))" :key="row.idea.id" class="question">
-                    <b
-                        >Question · {{ idea_word(row.idea.state) }} ·
-                        {{ row.idea.actor.kind === 'session' ? row.idea.actor.name : row.idea.actor.kind }}</b
-                    >
-                    <p v-if="row.idea.id === idea.id">{{ row.idea.title }}</p>
-                    <a v-else :href="idea_hash(idea.project, row.idea.id)">{{ row.idea.title }} →</a>
-                    <p v-if="row.idea.reason">{{ row.idea.reason }}</p>
-                    <p v-if="row.idea.revisit">Revisit when · {{ row.idea.revisit }}</p>
-                    <template v-if="has_memory">
-                        <div v-for="bug in row.findings" :key="bug.id" class="defect">
-                            <b>Defect · {{ bug.state }} · {{ bug.actor }}</b>
+            <section v-for="group in groups" :key="group.goal?.id ?? idea.id">
+                <template v-if="group.goal && selected">
+                    <div class="pair">
+                        <h4>{{ group.goal.title }}</h4>
+                        <button
+                            type="button"
+                            class="remove"
+                            :disabled="busy"
+                            :aria-label="'Remove link to goal ' + group.goal.title"
+                            @click="load('remove_idea_link', { idea, link: selected.goals[group.goal.id] })"
+                        >
+                            Remove link
+                        </button>
+                    </div>
+                    <p>Goal · {{ group.goal.state }} · operator · r{{ group.goal.rev }}</p>
+                    <p v-if="group.goal.reason">{{ group.goal.reason }}</p>
+                    <p v-if="group.goal.owner">Owner · <SafeLink :text="group.goal.owner" /></p>
+                </template>
+                <p v-else>This question has no goal yet.</p>
+                <div v-for="row in group.questions" :key="row.idea.id" :class="{ question: group.goal }">
+                    <template v-if="group.goal">
+                        <b
+                            >Question · {{ idea_word(row.idea.state) }} ·
+                            {{ row.idea.actor.kind === 'session' ? row.idea.actor.name : row.idea.actor.kind }}</b
+                        >
+                        <p v-if="row.idea.id === idea.id">{{ row.idea.title }}</p>
+                        <a v-else :href="idea_hash(idea.project, row.idea.id)">{{ row.idea.title }} →</a>
+                        <p v-if="row.idea.reason">{{ row.idea.reason }}</p>
+                        <p v-if="row.idea.revisit">Revisit when · {{ row.idea.revisit }}</p>
+                    </template>
+                    <div v-for="{ link, finding: bug } in row.findings" :key="link" class="defect">
+                        <div class="pair">
+                            <b v-if="has_memory && bug">Defect · {{ bug.state }} · {{ bug.actor }}</b>
+                            <b v-else>Unavailable link</b>
+                            <button
+                                type="button"
+                                class="remove"
+                                :disabled="busy"
+                                :aria-label="
+                                    'Remove link to ' + (has_memory && bug ? bug.title : 'unavailable record') + ' from ' + row.idea.title
+                                "
+                                @click="load('remove_idea_link', { idea: row.idea, link })"
+                            >
+                                Remove link
+                            </button>
+                        </div>
+                        <template v-if="has_memory && bug">
                             <p>{{ bug.title }}</p>
                             <p v-if="bug.reason">{{ bug.reason }}</p>
                             <a :href="'#finding=' + bug.id">Finding history · {{ bug.id }} →</a>
-                        </div>
-                    </template>
+                        </template>
+                    </div>
                 </div>
             </section>
-            <template v-if="!linked?.length">
-                <p>This question has no goal yet.</p>
-                <template v-if="has_memory">
-                    <a v-for="bug in selected?.findings" :key="bug.id" :href="'#finding=' + bug.id"
-                        >Defect · {{ bug.state }} · {{ bug.title }} →</a
-                    >
-                </template>
-            </template>
             <form v-if="available?.length" @submit.prevent="load('link_idea')">
                 <label
                     >Goal
@@ -213,6 +256,18 @@ form {
 h4,
 p {
     margin: 0 0 6px;
+}
+.pair {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+}
+.remove {
+    background: transparent;
+    font-size: 14px;
+    padding: 4px 8px;
 }
 .question,
 .defect {

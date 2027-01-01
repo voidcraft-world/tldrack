@@ -1786,19 +1786,21 @@ BEGIN SELECT RAISE(ABORT, 'a link correction is never edited'); END;
 #: The operator's links never move the map revision: owned by project_map/ideas.py — see the note there.
 _SCHEMA_V51 = """
 CREATE TABLE map_idea_links (
+    event INTEGER PRIMARY KEY,
+    action TEXT NOT NULL CHECK (action IN ('linked', 'removed')),
     project TEXT NOT NULL REFERENCES map_projects(id),
     idea TEXT NOT NULL,
     target TEXT NOT NULL,
     at INTEGER NOT NULL,
     press TEXT NOT NULL,
     asked TEXT NOT NULL,
-    PRIMARY KEY (project, idea, target),
     UNIQUE (project, press)
 );
+CREATE INDEX map_idea_links_pair ON map_idea_links(project, idea, target, event);
 CREATE TRIGGER map_idea_links_keep BEFORE DELETE ON map_idea_links
-BEGIN SELECT RAISE(ABORT, 'an idea link is never removed'); END;
+BEGIN SELECT RAISE(ABORT, 'an idea link event is never removed'); END;
 CREATE TRIGGER map_idea_links_preserve BEFORE UPDATE ON map_idea_links
-BEGIN SELECT RAISE(ABORT, 'an idea link is never edited'); END;
+BEGIN SELECT RAISE(ABORT, 'an idea link event is never edited'); END;
 """
 
 MIGRATIONS: tuple[str, ...] = (

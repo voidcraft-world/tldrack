@@ -147,7 +147,7 @@ test('two presses link one finding and a lost acknowledgement retries the origin
         if (!init?.body) return Response.json({ secret: 'c'.repeat(32) });
         const body = String(init.body);
         if (JSON.parse(body).op === 'idea_links') {
-            const row = { idea: pin, goals: [], findings: writes.length ? [defect] : [] };
+            const row = { idea: pin, goals: {}, findings: writes.length ? [{ link: 'sha256:' + '1'.repeat(64), finding: defect }] : [] };
             return Response.json({ project, idea: pin.id, goals: [], questions: [row], findings_on: true });
         }
         writes.push(body);

@@ -100,8 +100,9 @@ def _keep(
     return store.append_event(project, MapEvent("idea", idea, actor, press=asked["press"], asked=asked))
 
 
-# Links have no place in the shared index, project clock or either endpoint's history. Each operator press stores only
-# the two ids and its receipt. A read resolves the endpoints anew, including after a purge or change of switches.
+# Links have no place in the shared index, project clock or either endpoint's history. The latest event wins.
+# Its request digest identifies the precise link that was shown, so removal needs no access to the target,
+# and an old button cannot remove a later link between the same two records.
 class LinkedFinding(TypedDict):
     id: str
     state: str
@@ -110,10 +111,15 @@ class LinkedFinding(TypedDict):
     reason: str | None
 
 
+class FindingLink(TypedDict):
+    link: str
+    finding: LinkedFinding | None
+
+
 class Question(TypedDict):
     idea: Idea
-    goals: list[str]
-    findings: list[LinkedFinding]
+    goals: dict[str, str]
+    findings: list[FindingLink]
 
 
 class IdeaLinks(TypedDict):
@@ -168,12 +174,22 @@ def _findings(call: MapCall, conn: sqlite3.Connection, ids: set[str]) -> dict[st
     }
 
 
+def _links(conn: sqlite3.Connection, project: str) -> dict[tuple[str, str], str]:
+    rows = conn.execute(
+        """SELECT idea, target, asked FROM map_idea_links
+           WHERE event IN (SELECT MAX(event) FROM map_idea_links WHERE project = ? GROUP BY idea, target)
+           AND action = 'linked' ORDER BY event""",
+        (project,),
+    )
+    return {(idea, target): asked for idea, target, asked in rows}
+
+
 def idea_links(call: MapCall, asked: Mapping[str, Any]) -> IdeaLinks:
     """The selected question and the others linked to any of its goals, even outside the current IDEAS page."""
     project, idea = call.project.id, asked["idea"]
     store = call.rack.store
     with store.db.read() as conn:
-        links = list(conn.execute("SELECT idea, target FROM map_idea_links WHERE project = ? ORDER BY rowid", (project,)))
+        links = _links(conn, project)
         own = {target for ref, target in links if ref == idea and target.startswith("goal-")}
         related = dict.fromkeys([idea, *(ref for ref, target in links if target in own)])
         defects = _findings(call, conn, {target for ref, target in links if ref in related and target.startswith("f-")})
@@ -181,41 +197,46 @@ def idea_links(call: MapCall, asked: Mapping[str, Any]) -> IdeaLinks:
     records = view.items(list(related))
     if idea not in records:
         raise MapRefused("unknown_ref", NO_REF)
-    questions = {ref: Question(idea=cast(Idea, records[ref]), goals=[], findings=[]) for ref in related}
-    for ref, target in links:
+    questions = {ref: Question(idea=cast(Idea, records[ref]), goals={}, findings=[]) for ref in related}
+    for (ref, target), link in links.items():
         if ref not in questions:
             continue
         if target in own:
-            questions[ref]["goals"].append(target)
-        elif target in defects:
-            questions[ref]["findings"].append(defects[target])
+            questions[ref]["goals"][target] = link
+        elif target.startswith("f-"):
+            questions[ref]["findings"].append(FindingLink(link=link, finding=defects.get(target)))
     goals = roadmap_of(view.own("goals")).listed()
     on = _on(call)
     if not on:
         for question in questions.values():
-            question["findings"] = []
+            for entry in question["findings"]:
+                entry["finding"] = None
     return IdeaLinks(project=project, idea=idea, goals=goals, questions=list(questions.values()), findings_on=on)
 
 
 def link_idea(call: MapCall, asked: Mapping[str, Any]) -> LinkReceipt:
-    return _attach(call, asked, asked["goal"])
+    return _change_link(call, asked, asked["goal"])
 
 
 def attach_finding(call: MapCall, asked: Mapping[str, Any]) -> LinkReceipt:
-    return _attach(call, asked, asked["finding"])
+    return _change_link(call, asked, asked["finding"])
 
 
-def _attach(call: MapCall, asked: Mapping[str, Any], target: str) -> LinkReceipt:
+def remove_idea_link(call: MapCall, asked: Mapping[str, Any]) -> LinkReceipt:
+    return _change_link(call, asked, None)
+
+
+def _change_link(call: MapCall, asked: Mapping[str, Any], target: str | None) -> LinkReceipt:
     store, project, idea = call.rack.store, call.project.id, asked["idea"]
     view = store.read_as_of(project)
     current = cast("Idea | None", view.items([idea]).get(idea))
     if current is None:
         raise MapRefused("unknown_ref", NO_REF)
-    goal = roadmap_of(view.own("goals")).goals.get(target) if "goal" in asked else None
-    digest = _digest(asked)
+    goal = roadmap_of(view.own("goals")).goals.get(asked["goal"]) if "goal" in asked else None
+    digest = "sha256:" + _digest(asked)
     with writing(store.db) as conn:
         switched_on_in(conn, project)
-        if "finding" in asked and target not in _findings(call, conn, {target}):
+        if "finding" in asked and asked["finding"] not in _findings(call, conn, {asked["finding"]}):
             raise MapRefused("unknown_ref", NO_REF)
         pressed = conn.execute(
             "SELECT asked FROM map_idea_links WHERE project = ? AND press = ?", (project, asked["press"])
@@ -232,17 +253,24 @@ def _attach(call: MapCall, asked: Mapping[str, Any], target: str) -> LinkReceipt
             raise MapRefused("stale_rev", "review the current idea and goal before linking", current)
         if goal and goal["state"] not in MAP_GOALS_OPEN:
             raise MapRefused("bad_transition", "this goal has ended or split")
-        if conn.execute(
-            "SELECT 1 FROM map_idea_links WHERE project = ? AND idea = ? AND target = ?", (project, idea, target)
-        ).fetchone():
+        links = _links(conn, project)
+        action = "removed" if target is None else "linked"
+        if target is None:
+            target = next((end for (ref, end), link in links.items() if ref == idea and link == asked["link"]), None)
+            if target is None:
+                return LinkReceipt(ok=True, replayed=True)
+        elif (idea, target) in links:
             return LinkReceipt(ok=True, replayed=True)
-        if conn.execute("SELECT COUNT(*) FROM map_idea_links WHERE project = ?", (project,)).fetchone()[0] >= wire.MAP_REPLY_MAX:
-            raise MapRefused("full", "this project has all the idea links it can hold")
+        # Every event counts. Beyond the limit only live links can be removed, once each.
+        elif (
+            conn.execute("SELECT COUNT(*) FROM map_idea_links WHERE project = ?", (project,)).fetchone()[0] >= wire.MAP_REPLY_MAX
+        ):
+            raise MapRefused("full", "this project has all the idea link events it can hold")
         call.check_on()
         if "finding" in asked and not _on(call):
             raise MapRefused("unknown_ref", NO_REF)
         conn.execute(
-            "INSERT INTO map_idea_links (project, idea, target, at, press, asked) VALUES (?, ?, ?, ?, ?, ?)",
-            (project, idea, target, int(store.clock()), asked["press"], digest),
+            "INSERT INTO map_idea_links (project, idea, target, at, press, asked, action) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (project, idea, target, int(store.clock()), asked["press"], digest, action),
         )
         return LinkReceipt(ok=True, replayed=False)

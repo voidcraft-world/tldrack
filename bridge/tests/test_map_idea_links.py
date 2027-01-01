@@ -68,14 +68,19 @@ def test_parked_through_resolve_and_reopen_and_invisible_to_sessions(rack):
         assert reply["goals"] == [goal]
         first, other = reply["questions"]
         assert first["idea"] == parked and other["idea"] == second
-        assert first["goals"] == other["goals"] == [goal["id"]]
-        assert first["findings"] == [
+        assert list(first["goals"]) == list(other["goals"]) == [goal["id"]]
+        assert [item["finding"] for item in first["findings"]] == [
             {"id": finding, "title": "Fold tears", "state": state, "actor": "operator", "reason": reason}
         ]
         assert not other["findings"]
+    from tldrack.project_map.idea_routes import check_links_reply
+
+    with pytest.raises(wire.MapInvalid):
+        check_links_reply({**reply, "findings_on": False})
     rack.switch(finding=False)
     hidden = ask(rack, read)
     assert not hidden["findings_on"] and finding not in json.dumps(hidden)
+    assert hidden["questions"][0]["findings"] == [{"link": first["findings"][0]["link"], "finding": None}]
     rack.refused("unknown_ref", attach, headers=OPERATOR)
     rack.switch(finding=True)
     assert ask(rack, read) == reply
@@ -127,6 +132,8 @@ def test_switch_changes_and_a_revision_race_leave_no_link(rack, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(ideas, "_newest", lambda *_args: (0, 0))
         rack.refused("bad_transition", link, headers=OPERATOR)
+    ask(rack, link)
+    token = ask(rack, read)["questions"][0]["goals"][goal["id"]]
     ended = ask(
         rack,
         {
@@ -140,10 +147,11 @@ def test_switch_changes_and_a_revision_race_leave_no_link(rack, monkeypatch):
             "says": says(),
         },
     )["goals"][0]
-    rack.refused("bad_transition", {**link, "goal_rev": ended["rev"]}, headers=OPERATOR)
+    rack.refused("bad_transition", {**link, "goal_rev": ended["rev"], "press": "press-ended"}, headers=OPERATOR)
+    ask(rack, removal(idea, token))
     other = rack.pin(boats, press="press-other")["idea"]
     ask(rack, {**attach, "idea": other["id"], "if_rev": other["rev"]})
-    assert ask(rack, read)["questions"] == [{"idea": idea, "goals": [], "findings": []}]
+    assert ask(rack, read)["questions"] == [{"idea": idea, "goals": {}, "findings": []}]
 
 
 def test_reply_rejects_another_project_missing_goal_and_wrong_selection(rack):
@@ -154,8 +162,84 @@ def test_reply_rejects_another_project_missing_goal_and_wrong_selection(rack):
     reply = ask(rack, {"op": "idea_links", "idea": idea["id"], "project": boats})
     for changed in (
         {"project": "prj-000000000000"},
-        {"questions": [{**reply["questions"][0], "goals": ["goal-000000000000"]}]},
+        {"questions": [{**reply["questions"][0], "goals": {"goal-000000000000": "sha256:" + "1" * 64}}]},
         {"idea": "idea-000000000000"},
     ):
         with pytest.raises(wire.MapInvalid):
             check_links_reply({**reply, **changed})
+
+
+def removal(idea, token, press="press-remove"):
+    return {
+        "op": "remove_idea_link",
+        "project": idea["project"],
+        "idea": idea["id"],
+        "if_rev": idea["rev"],
+        "press": press,
+        "link": token,
+    }
+
+
+@pytest.mark.parametrize("kind", ["goal", "finding"])
+def test_remove_and_restore_only_the_seen_link_even_at_capacity(rack, monkeypatch, kind):
+    project = rack.enroll()["id"]
+    goal = create(rack, project)
+    idea = rack.pin(project)["idea"]
+    read, link, attach = requests(idea, goal, rack.finding())
+    add = link if kind == "goal" else attach
+    events = rack.events()
+
+    def token():
+        row = ask(rack, read)["questions"][0]
+        return row["goals"].get(goal["id"]) if kind == "goal" else next((entry["link"] for entry in row["findings"]), None)
+
+    ask(rack, add)
+    original = token()
+    assert original
+    remove = removal(idea, original)
+    rack.refused("not_operator", remove, session="rs-dev-a", headers=OPERATOR)
+    rack.refused("not_operator", remove)
+    rack.refused("invalid", {**remove, "link": add[kind]}, headers=OPERATOR)
+    rack.refused("stale_rev", {**remove, "if_rev": idea["rev"] + 1}, headers=OPERATOR)
+    assert token() == original
+    assert not ask(rack, remove)["replayed"]
+    assert ask(rack, remove)["replayed"]
+    assert ask(rack, {**remove, "press": "press-again"})["replayed"]
+    assert ask(rack, add)["replayed"]
+    assert token() is None
+    assert not ask(rack, {**add, "press": "press-restore"})["replayed"]
+    restored = token()
+    assert restored and restored != original
+    assert ask(rack, {**remove, "press": "press-old"})["replayed"]
+    assert token() == restored
+    with monkeypatch.context() as patch:
+        patch.setattr(wire, "MAP_REPLY_MAX", 3)
+        assert not ask(rack, removal(idea, restored, "press-full"))["replayed"]
+        rack.refused("full", {**add, "press": "press-too-many"}, headers=OPERATOR)
+    assert token() is None
+    assert rack.events() == events
+    with rack.map.store.db.read() as conn:
+        rows = conn.execute("SELECT action FROM map_idea_links WHERE project = ? ORDER BY event", (project,))
+        assert [row[0] for row in rows] == ["linked", "removed", "linked", "removed"]
+
+
+def test_remove_an_unavailable_finding_without_reading_or_disclosing_it(rack, monkeypatch):
+    from tldrack.project_map import ideas
+
+    project = rack.enroll()["id"]
+    idea = rack.pin(project)["idea"]
+    found = rack.finding(description="The paper tears")
+    read, _, attach = requests(idea, create(rack, project), found)
+    ask(rack, attach)
+    with rack.runs.db.write() as conn:
+        conn.execute("UPDATE lead_steps SET worker_lineage = NULL WHERE run_id = ? AND step_id = 'S2'", (rack.run_id,))
+    reply = ask(rack, read)
+    (entry,) = reply["questions"][0]["findings"]
+    assert entry["finding"] is None
+    assert found not in json.dumps(reply) and "The paper tears" not in json.dumps(reply)
+    rack.switch(finding=False)
+    with monkeypatch.context() as patch:
+        patch.setattr(ideas, "_findings", lambda *_: pytest.fail("removal opened a finding"))
+        assert ask(rack, removal(idea, entry["link"])) == {"ok": True, "replayed": False}
+    rack.switch(finding=True)
+    assert not ask(rack, read)["questions"][0]["findings"]

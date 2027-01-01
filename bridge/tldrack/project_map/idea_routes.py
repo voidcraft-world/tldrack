@@ -45,7 +45,9 @@ def _reply(kept: Kept) -> wire.IdeaReply:
     return {"ok": True, "idea": cast(wire.Idea, kept.item), "replayed": kept.replayed}
 
 
-MAP_IDEA_LINK_OPS = MappingProxyType({"idea_links": "operator", "link_idea": "operator", "attach_finding": "operator"})
+MAP_IDEA_LINK_OPS = MappingProxyType(
+    {"idea_links": "operator", "link_idea": "operator", "attach_finding": "operator", "remove_idea_link": "operator"}
+)
 PRIVATE = "only the operator may change an idea or inspect its goals and findings"
 
 
@@ -68,9 +70,20 @@ class AttachRequest(LinksRequest):
     finding: str
 
 
+class RemoveRequest(LinksRequest):
+    if_rev: int
+    press: str
+    link: str
+
+
 def check_links_request(value: object) -> Mapping[str, Any]:
     op = wire._one_of("request.op", wire._object("request", value).get("op"), tuple(MAP_IDEA_LINK_OPS))
-    shapes = {"idea_links": LinksRequest, "link_idea": LinkRequest, "attach_finding": AttachRequest}
+    shapes = {
+        "idea_links": LinksRequest,
+        "link_idea": LinkRequest,
+        "attach_finding": AttachRequest,
+        "remove_idea_link": RemoveRequest,
+    }
     asked = wire._fields("request", value, shapes[op])
     wire._match("request.project", asked["project"], wire.MAP_PROJECT_ID_RE)
     wire._record_id("request.idea", asked["idea"], "idea")
@@ -82,6 +95,8 @@ def check_links_request(value: object) -> Mapping[str, Any]:
         wire._rev("request.goal_rev", asked["goal_rev"])
     if op == "attach_finding":
         wire._match("request.finding", asked["finding"], FINDING_ID_RE)
+    if op == "remove_idea_link":
+        wire._match("request.link", asked["link"], wire.MAP_DIGEST_RE)
     return asked
 
 
@@ -98,19 +113,26 @@ def check_links_reply(value: object) -> None:
         wire._an_idea(f"{at}.idea", row["idea"])
         if row["idea"]["project"] != reply["project"]:
             raise wire.MapInvalid(f"{at}.idea", "is of this project")
-        goal_routes._goal_ids(f"{at}.goals", row["goals"])
+        for link in wire._object(f"{at}.goals", row["goals"]).values():
+            wire._match(f"{at}.goals", link, wire.MAP_DIGEST_RE)
         if not set(row["goals"]) <= set(ids):
             raise wire.MapInvalid(f"{at}.goals", "are of this project")
-        for place, defect in wire._items(
-            f"{at}.findings", row["findings"], most=wire.MAP_REPLY_MAX if reply["findings_on"] else 0
-        ):
-            found = wire._fields(place, defect, ideas.LinkedFinding)
+        for place, defect in wire._items(f"{at}.findings", row["findings"], most=wire.MAP_REPLY_MAX):
+            entry = wire._fields(place, defect, ideas.FindingLink)
+            wire._match(f"{place}.link", entry["link"], wire.MAP_DIGEST_RE)
+            if entry["finding"] is None:
+                continue
+            if not reply["findings_on"]:
+                raise wire.MapInvalid(f"{place}.finding", "is hidden while its source is off")
+            place += ".finding"
+            found = wire._fields(place, entry["finding"], ideas.LinkedFinding)
             wire._match(f"{place}.id", found["id"], FINDING_ID_RE)
             wire._one_of(f"{place}.state", found["state"], FINDING_STATES)
             for key in ("title", "actor"):
                 wire._line(f"{place}.{key}", found[key], wire.MAP_LINE_MAX)
             wire._maybe(f"{place}.reason", found["reason"], wire._words)
-        wire._distinct(f"{at}.findings", [found["id"] for found in row["findings"]])
+        wire._distinct(f"{at}.findings", [entry["link"] for entry in row["findings"]])
+        wire._distinct(f"{at}.findings", [entry["finding"]["id"] for entry in row["findings"] if entry["finding"]])
     questions = [question["idea"]["id"] for question in reply["questions"]]
     wire._distinct("reply.questions", questions)
     if questions[0] != reply["idea"]:
@@ -135,6 +157,9 @@ OPS = MappingProxyType(
         ),
         "idea_links": Op("operator", check_links_request, for_no_session(ideas.idea_links, PRIVATE), check_links_reply),
         "link_idea": Op("operator", check_links_request, for_no_session(ideas.link_idea, PRIVATE), check_link_receipt),
+        "remove_idea_link": Op(
+            "operator", check_links_request, for_no_session(ideas.remove_idea_link, PRIVATE), check_link_receipt
+        ),
         "attach_finding": Op("operator", check_links_request, for_no_session(ideas.attach_finding, PRIVATE), check_link_receipt),
     }
 )

@@ -542,6 +542,14 @@ def test_while_it_is_off_nothing_is_opened_for_any_op(world, boats, monkeypatch)
         {"op": "preview_features", "project": boats, "if_version": 0, "features": [], "overrides": []},
         {"op": "commit_features", "press": "press-01", "project": boats, "if_version": 0, "features": [], "overrides": []},
         *GOAL_REQUESTS,
+        {
+            "op": "remove_idea_link",
+            "project": boats,
+            "idea": "idea-" + "1" * 12,
+            "if_rev": 1,
+            "press": "press-01",
+            "link": "sha256:" + "1" * 64,
+        },
         {"op": "idea_links", "project": boats, "idea": "idea-" + "1" * 12},
         {
             "op": "link_idea",

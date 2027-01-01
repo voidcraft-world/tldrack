@@ -643,8 +643,8 @@ describe('the Python twins', () => {
     const routes = python('bridge/tldrack/project_map/idea_routes.py');
     const rules = python('bridge/tldrack/project_map/ideas.py');
     assert.deepEqual(table(routes, 'MAP_IDEA_LINK_OPS'), idea_links.MAP_IDEA_LINK_OPS);
-    const requests = { LinksRequest: idea_links.map_idea_links_request_schema, LinkRequest: idea_links.map_link_idea_schema, AttachRequest: idea_links.map_attach_finding_schema };
-    const replies = { LinkedFinding: idea_links.map_linked_finding_schema, Question: idea_links.map_goal_question_schema, IdeaLinks: idea_links.map_idea_links_schema, LinkReceipt: idea_links.map_link_receipt_schema };
+    const requests = { LinksRequest: idea_links.map_idea_links_request_schema, LinkRequest: idea_links.map_link_idea_schema, AttachRequest: idea_links.map_attach_finding_schema, RemoveRequest: idea_links.map_remove_idea_link_schema };
+    const replies = { LinkedFinding: idea_links.map_linked_finding_schema, FindingLink: idea_links.map_finding_link_schema, Question: idea_links.map_goal_question_schema, IdeaLinks: idea_links.map_idea_links_schema, LinkReceipt: idea_links.map_link_receipt_schema };
     for (const [name, { shape }] of Object.entries(requests)) assert.deepEqual(fields(routes, name), Object.keys(shape), name);
     for (const [name, { shape }] of Object.entries(replies)) assert.deepEqual(fields(rules, name), Object.keys(shape), name);
   });

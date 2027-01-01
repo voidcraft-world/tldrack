@@ -28,6 +28,7 @@ const LEAVES = [
   'map-digest',
   'map-features',
   'map-goals',
+  'map-idea-links',
   'map-links',
   'map-near',
   'map-questions',
