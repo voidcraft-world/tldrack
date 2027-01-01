@@ -27,6 +27,7 @@ import * as map_digest from '../src/map-digest.ts';
 import * as map_direction from '../src/map-direction.ts';
 import * as map_features from '../src/map-features.ts';
 import * as map_goals from '../src/map-goals.ts';
+import * as idea_links from '../src/map-idea-links.ts';
 import * as map_links from '../src/map-links.ts';
 import * as map_near from '../src/map-near.ts';
 import * as map_questions from '../src/map-questions.ts';
@@ -637,6 +638,16 @@ describe('the Python twins', () => {
       Current: map_features.map_features_current_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+  });
+
+  it('the operator links an idea to goals and existing findings', () => {
+    const routes = python('bridge/tldrack/project_map/idea_routes.py');
+    const rules = python('bridge/tldrack/project_map/ideas.py');
+    assert.deepEqual(table(routes, 'MAP_IDEA_LINK_OPS'), idea_links.MAP_IDEA_LINK_OPS);
+    const requests = { LinksRequest: idea_links.map_idea_links_request_schema, LinkRequest: idea_links.map_link_idea_schema, AttachRequest: idea_links.map_attach_finding_schema, RemoveRequest: idea_links.map_remove_idea_link_schema };
+    const replies = { LinkedFinding: idea_links.map_linked_finding_schema, FindingLink: idea_links.map_finding_link_schema, Question: idea_links.map_goal_question_schema, IdeaLinks: idea_links.map_idea_links_schema, LinkReceipt: idea_links.map_link_receipt_schema };
+    for (const [name, { shape }] of Object.entries(requests)) assert.deepEqual(fields(routes, name), Object.keys(shape), name);
+    for (const [name, { shape }] of Object.entries(replies)) assert.deepEqual(fields(rules, name), Object.keys(shape), name);
   });
 
   it('the goals of a project: bridge/tldrack/project_map/goal_routes.py and goals.py bounds, patterns, words, ops and fields', () => {

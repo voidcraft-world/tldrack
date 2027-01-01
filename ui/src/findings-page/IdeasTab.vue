@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import { MAP_PAGE_MAX, type Idea, type ProjectRef } from '@tldrack/schemas/project-map.ts';
 import { MAP_PAGE } from '../config/pages.ts';
 import { idea_hash, idea_in_hash, map_hash } from '../project-map/address.ts';
@@ -8,9 +8,13 @@ import { idea_word } from '../project-map/record-words.ts';
 import { same_selection } from '../project-map/selection.ts';
 import { provide_idea_drafts } from '../project-map/idea-drafts.ts';
 import IdeaActions from '../project-map/IdeaActions.vue';
+import SafeLink from './SafeLink.vue';
 import CardQueue from './CardQueue.vue';
 import './lessons.css';
 
+const GoalEditor = defineAsyncComponent(() => import('../project-map/GoalEditor.vue'));
+defineProps<{ has_memory?: boolean }>();
+const expanded = ref(false);
 const emit = defineEmits<{ gone: [] }>();
 provide_idea_drafts();
 const projects = shallowRef<ProjectRef[]>([]);
@@ -49,6 +53,7 @@ function fail(reason: unknown) {
 }
 
 function open(id: string, focus = true) {
+    if (selected.value !== id) expanded.value = false;
     selected.value = id;
     history.replaceState(null, '', idea_hash(project.value, id));
     if (focus) void nextTick(() => heading.value?.focus());
@@ -115,6 +120,7 @@ async function read(more = false, focus = false) {
 }
 
 function pick(id: string) {
+    expanded.value = false;
     history.replaceState(null, '', id ? idea_hash(id) : '#ideas');
     void read();
 }
@@ -160,13 +166,16 @@ onUnmounted(() => {
                     <button v-if="before" type="button" :disabled="busy" @click="read(true)">Read older records</button>
                 </div>
                 <article v-if="idea" :key="idea.id" aria-labelledby="idea-title">
-                    <strong>{{ idea.state === 'proposed' ? 'Draft for review' : idea.state }} · r{{ idea.rev }}</strong>
+                    <strong
+                        >{{ idea.state === 'proposed' ? 'Draft for review' : idea.state }} · r{{ idea.rev }} ·
+                        {{ idea.actor.kind === 'session' ? idea.actor.name : idea.actor.kind }}</strong
+                    >
                     <h3 id="idea-title" ref="heading" tabindex="-1">{{ idea.title }}</h3>
                     <p v-if="idea.reason">Reason · {{ idea.reason }}</p>
                     <p v-if="idea.revisit || idea.state === 'parked'">Revisit when · {{ idea.revisit ?? 'No condition recorded' }}</p>
                     <p v-if="idea.detail">{{ idea.detail }}</p>
                     <p v-if="idea.test">Check · {{ idea.test }}</p>
-                    <p v-if="idea.owner">Owner · {{ idea.owner }}</p>
+                    <p v-if="idea.owner">Owner · <SafeLink :text="idea.owner" /></p>
                     <p v-if="idea.scope">
                         Scope · {{ [...idea.scope.paths, idea.scope.conditions, idea.scope.revision].filter(Boolean).join(' · ') }}
                     </p>
@@ -177,6 +186,17 @@ onUnmounted(() => {
                         <a :href="href(idea.id)">View on map →</a>
                     </nav>
                     <IdeaActions :idea="idea" :project="project" review @refresh="refresh" @failed="fail" />
+                    <details class="lessons__fold" :open="expanded" @toggle="expanded = ($event.target as HTMLDetailsElement).open">
+                        <summary>Goals and linked defects</summary>
+                        <GoalEditor
+                            v-if="expanded"
+                            :key="String(has_memory)"
+                            :idea="idea"
+                            :has_memory="!!has_memory"
+                            @refresh="refresh"
+                            @failed="fail"
+                        />
+                    </details>
                 </article>
             </div>
         </template>

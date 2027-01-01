@@ -99,7 +99,7 @@ function request({ action, fields, rev }: Draft): IdeaPress | null {
         reason: fields.reason || null,
         evidence: [],
         scope: action === 'settle' ? { paths: [], revision: null, conditions: fields.holds ?? '' } : null,
-        revisit: map_idea_reasoned(action) ? fields.revisit || null : null,
+        revisit: map_idea_reasoned(action) ? (fields.revisit ?? props.idea.revisit) || null : null,
     };
 }
 
@@ -207,7 +207,10 @@ onUnmounted(() => pending.abort());
                         />
                     </label>
                 </template>
-                <label v-if="deciding">Reason<textarea v-model="draft.fields.reason" required :maxlength="MAP_TEXT_MAX" /></label>
+                <label v-if="!editing"
+                    >Reason{{ deciding ? '' : ' (optional)'
+                    }}<textarea v-model="draft.fields.reason" :required="deciding" :maxlength="MAP_TEXT_MAX" />
+                </label>
                 <label v-if="draft.action === 'settle'"
                     >Where it holds<textarea v-model="draft.fields.holds" required :maxlength="MAP_TEXT_MAX" />
                 </label>
@@ -216,7 +219,7 @@ onUnmounted(() => pending.abort());
                     <textarea
                         :required="draft.action === 'park'"
                         :maxlength="MAP_TEXT_MAX"
-                        :value="draft.fields.revisit ?? (editing ? idea?.revisit : '') ?? ''"
+                        :value="draft.fields.revisit ?? idea?.revisit ?? ''"
                         @input="draft.fields.revisit = ($event.target as HTMLTextAreaElement).value"
                     />
                 </label>
