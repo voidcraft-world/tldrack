@@ -19,7 +19,7 @@ from typing import Any
 
 from tldrack.lead.close import merge_proof
 from tldrack.lessons import compare, outcome
-from tldrack.project_map import assignment, metrics, reply_sample, trial, wire
+from tldrack.project_map import assignment, metrics, reply_sample, trial
 from tldrack.project_map.ops import MapCall
 from tldrack.project_map.store import MapRefused, project_of_record_in
 
@@ -209,10 +209,6 @@ def _measure(record: outcome.RunRecord, step: Row, arm: Counter[str]) -> str:
     arm["repeated"] += int(len(heads) > 1)
     proof = merge_proof(step)
     if not proof or step["state"] != "closed" or step["closed_at"] is None:
-        return outcome.UNKNOWN
-    facts = step.get("close_facts") or {}
-    claim = facts.get("claim") or facts.get("merged_head")
-    if isinstance(claim, str) and wire.MAP_COMMIT_RE.fullmatch(claim) and claim != proof["head"]:
         return outcome.UNKNOWN
     spawned = next((event["at"] for event in events if event["kind"] == "spawned"), step["spawned_at"])
     if spawned is not None and proof["at"] is not None and proof["at"] >= spawned:
