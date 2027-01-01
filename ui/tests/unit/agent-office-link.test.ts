@@ -170,6 +170,11 @@ describe('the projection a rack relays', () => {
             ],
             machines: [],
         });
+        const moved = office_rack({ ...source, profile_availability: { state: { paused: [], order: ['two', 'one'] } } });
+        assert.equal(moved.board?.accounts[0]?.label, 'P1');
+        assert.equal(moved.board?.accounts[0]?.out, 'signed out');
+        const paused = office_rack({ ...source, profile_availability: { state: { paused: ['one'] } } });
+        assert.deepEqual(paused.board?.accounts.map(account => account.label), ['P2', 'P1']);
         assert.equal('board' in office_rack({ sessions: [row('a')], focused: null, reachable: true }), false);
     });
 });
