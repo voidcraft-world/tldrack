@@ -249,3 +249,11 @@ def test_missing_oversize_and_incomplete_inputs(tmp_path, monkeypatch):
     assert codex_models(str(tmp_path)) == []
     assert override_args(("--model", "--", "prompt"), "claude", None, None) == ("--model", "--", "prompt")
     assert override_args(("-c", "--effort=low"), "claude", None, "high") == ("-c", "--effort", "high")
+
+
+@pytest.mark.parametrize("body", [None, [], {}, {"profile": None}, {"profile": ["codex"]}, {"profile": "missing"}])
+def test_a_save_that_names_no_known_profile_is_refused(tmp_path, body):
+    store = ProfileLaunchSettings(profiles(tmp_path), tmp_path / "defaults.json")
+    with pytest.raises(ValueError, match="^Choose a Claude or Codex launch profile$"):
+        store.save(body)
+    assert not list(tmp_path.iterdir())

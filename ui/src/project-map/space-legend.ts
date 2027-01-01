@@ -1,4 +1,4 @@
-import type { SpaceMark, SpacePlot } from './space-layout.ts';
+import { HISTORY_GAP, type SpaceMark, type SpacePlot } from './space-layout.ts';
 
 export const SPACE_KEY = {
     change: { glyph: '■', label: 'Change' },
@@ -13,12 +13,13 @@ export const SPACE_KEY = {
 /** Keep every selectable citation in the flat view. Count a shared entry once across the visible features. */
 export function space_legend({ places, paths, coverage, partial }: SpacePlot) {
     const seen = new Map<string, SpaceMark['kind']>();
-    const rows = places.map(({ id, name, marks, gaps }) => {
+    const rows = places.map(({ id, name, marks, gaps, undated }) => {
         const entries = marks.map(({ entry, at, kind, title, state, sources }) => {
             seen.set(entry, kind);
             return { entry, at, kind, ...SPACE_KEY[kind], title, state, sources };
         });
-        return { id, name, entries, unknown: gaps.length ? { ...SPACE_KEY.unknown, gaps } : null };
+        const undated_label = (gaps.includes(HISTORY_GAP) ? 'at least ' : '') + undated + ' with no known date';
+        return { id, name, entries, undated, undated_label, unknown: gaps.length ? { ...SPACE_KEY.unknown, gaps } : null };
     });
     const counts = { change: 0, decision: 0, experiment: 0, verification: 0, issue: 0 };
     for (const kind of seen.values()) counts[kind]++;

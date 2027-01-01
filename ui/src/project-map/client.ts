@@ -17,7 +17,20 @@ import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 type Request =
     | Extract<
           MapRequestInput,
-          { op: 'history' | 'projects' | 'runs' | 'select' | 'tree' | 'source' | 'enrolled' | 'enroll' | 'configure' | 'reconcile' }
+          {
+              op:
+                  | 'search'
+                  | 'history'
+                  | 'projects'
+                  | 'runs'
+                  | 'select'
+                  | 'tree'
+                  | 'source'
+                  | 'enrolled'
+                  | 'enroll'
+                  | 'configure'
+                  | 'reconcile';
+          }
       >
     | IdeaPress;
 type Reply<Op extends Request['op']> = ReturnType<(typeof map_reply_schemas)[Op]['parse']>;
