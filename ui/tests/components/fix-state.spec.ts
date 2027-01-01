@@ -37,7 +37,7 @@ beforeEach(() => {
 afterEach(() => page?.unmount());
 
 test.each<[FixHeld | null, boolean]>([
-    ['pull_open', true], ['pull_closed', true], ['pull_elsewhere', true], ['no_account', false], ['failed', false], [null, false],
+    ['pull_open', true], ['pull_closed', true], ['pull_elsewhere', true], ['pull_unknown', true], ['no_account', false], ['failed', false], [null, false],
 ])('a job held by %s offers START NOW: %s, in a row and where it is open', async (held, offers) => {
     for (const place of [{ row: true }, { full: true }]) {
         const wrapper = state(make_job(1, SUBJECT, { held }), place);

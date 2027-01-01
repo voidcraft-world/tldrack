@@ -77,12 +77,12 @@ class FixService:
 
         return _answer(count)
 
-    def decided(self, finding: str, decision: str) -> None:
+    def decided(self, finding: str) -> None:
         """A decision about a finding is stored (`finding_routes.py`), and what was queued for its problem goes with it. Whatever comes of
-        this, the decision stands, so nothing here refuses it."""
+        this, the decision stands, so nothing here refuses it: when it fails here, the engine's next look does the same."""
         stopped = 0
         try:
-            stopped = self.engine.store.decided(finding, decision)
+            stopped = self.engine.store.decided(finding)
         except sqlite3.Error as err:
             self.engine.rack.log(f"fixes: the queued jobs of a decided problem could not be stopped ({type(err).__name__})")
         if stopped:

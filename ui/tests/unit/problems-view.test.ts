@@ -131,6 +131,19 @@ describe('where it was found', () => {
         assert.deepEqual(only_in_pulls(only({ ...solved, state: 'open' }, again(1009))).sort(), [PULL, NEXT]);
     });
 
+    test('a resolve takes only the reports of its own finding, and only while it stands', () => {
+        const NEXT = 'https://github.com/example/shop/pull/13';
+        const joined = { same_as: id_of(1) };
+        // The one that was resolved was seen elsewhere, and was joined to one that nobody resolved and that is older than that.
+        const solved = { ...joined, state: 'resolved' as const, decided_at: 1005 };
+        assert.deepEqual(only_in_pulls(only(reviewed(1, { pull: NEXT }), reviewed(2, solved))), [NEXT]);
+        assert.deepEqual(only_in_pulls(only(reviewed(1, { pull: NEXT }), finding(2, { ...solved, repeats: 2 }))), [NEXT]);
+        // REOPEN said that the fix was wrong, and then a review saw it too: it is still where a session saw it.
+        assert.deepEqual(only_in_pulls(only(finding(1, { decided_at: 1005 }), reviewed(2, { ...joined, created_at: 1009 }))), []);
+        // Each was resolved, and nothing came after: then every report counts.
+        assert.deepEqual(only_in_pulls(only(reviewed(1, { state: 'resolved', decided_at: 1005 }), reviewed(2, { ...solved, pull: NEXT }))).sort(), [PULL, NEXT]);
+    });
+
     test('its review is that of the report being read, else of another, else of a repeat, and nothing else leads anywhere', () => {
         const other = { ...reviewer, audit_id: 'audit-ba9876543210' };
         const two = only(reviewed(1), reviewed(2, { same_as: id_of(1), author: other, submission_id: null }));

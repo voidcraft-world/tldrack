@@ -778,7 +778,8 @@ def test_fix_on_a_problem_that_was_put_off_still_starts(fixes):
     assert fixes.store.jobs([job])[job]["state"] == "starting" and len(fixes.plugin.made) == 1
 
 
-def test_a_decision_stands_when_the_jobs_cannot_be_read(fixes, monkeypatch):
+@pytest.mark.parametrize("decision", ["dismiss", "defer"])
+def test_a_decision_stands_when_the_jobs_cannot_be_read(fixes, monkeypatch, decision):
     finding = fixes.reported()
     (job,) = fixes.pressed(finding)
 
@@ -789,11 +790,11 @@ def test_a_decision_stands_when_the_jobs_cannot_be_read(fixes, monkeypatch):
     logged: list[str] = []
     fixes.engine.rack = replace(fixes.engine.rack, log=logged.append)
     fixes.woken.clear()
-    fixes.decided(decide("dismiss", finding, 1))
+    fixes.decided(decide(decision, finding, 1))
     assert logged == ["fixes: the queued jobs of a decided problem could not be stopped (OperationalError)"]
     assert fixes.woken == ["engine"]  # which stops it
     fixes.engine.advance()
-    assert fixes.store.jobs([job])[job]["state"] == "stopped"
+    assert fixes.store.jobs([job])[job]["state"] == "stopped" and fixes.plugin.made == []
 
 
 def test_only_the_reports_of_a_pull_request_name_one_in_the_brief(fixes):

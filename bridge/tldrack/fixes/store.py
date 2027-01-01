@@ -138,8 +138,8 @@ class Said(NamedTuple):
 
 
 class Outlook(NamedTuple):
-    """What queued jobs are about, as it stands now. `over`: the jobs whose subject can have none any more, because it was
-    decided since FIX was pressed. `pulls`: of each other job whose problem was only ever seen in pull requests, those. One that the
+    """What queued jobs are about, as it stands now. `over`: the jobs that were decided since FIX was pressed (`_Subjects.is_over`).
+    `pulls`: of each other job whose problem was only ever seen in pull requests, those. One that the
     operator had started now waits for none."""
 
     over: list[str]
@@ -233,7 +233,7 @@ class _Subjects:
     """What a job can be about, as it stands on one connection. A problem is known by any of its findings, and a lesson is alone."""
 
     def __init__(self, conn: sqlite3.Connection) -> None:
-        self.problems, self.lessons = FindingProblems(conn), LessonSubjects(conn)
+        self._conn, self.problems, self.lessons = conn, FindingProblems(conn), LessonSubjects(conn)
 
     def head(self, subject: str) -> str:
         return subject if wire.fix_is_lesson(subject) else self.problems.head(subject)
@@ -254,11 +254,34 @@ class _Subjects:
         """Whether a job about a known subject still has something to do."""
         return wire.fix_can_start(self.standings([subject])[subject])
 
+    def is_over(self, job: StoredJob) -> bool:
+        """Whether a job that is queued is to get no session: its subject has nothing left to do, or LATER put its problem aside since
+        FIX was pressed. FIX can be pressed on a problem that is put aside, and then it starts. This is asked at every look, so a
+        LATER holds whatever came between it and the job: a start that was under way and failed, or a bridge that stopped."""
+        subject = job["subject"]
+        if not self.can_start(subject):
+            return True
+        if wire.fix_is_lesson(subject) or self.problems.state(subject) != "deferred":
+            return False
+        return self.problems.deferred_since(subject, _pressed_at_rev(self._conn, job), job["at"])
+
     def takes_a_claim(self, subject: str) -> bool:
         return self._of(subject).takes_a_claim(subject)
 
     def _of(self, subject: str) -> FindingProblems | LessonSubjects:
         return self.lessons if wire.fix_is_lesson(subject) else self.problems
+
+
+def _pressed_at_rev(conn: sqlite3.Connection, job: StoredJob) -> int:
+    """The rev that the subject of a job had when FIX was pressed: the press that made the job names it, and was refused otherwise."""
+    (rev,) = conn.execute(
+        "SELECT json_extract(asked.value, '$[1]') FROM fix_presses p, json_each(p.made) made,"
+        " json_each(CASE json_type(p.body) WHEN 'object' THEN json_extract(p.body, '$.subjects') ELSE p.body END) asked"
+        " WHERE json_extract(made.value, '$[1]') = 'queued' AND json_extract(made.value, '$[2]') = ?"
+        " AND json_extract(asked.value, '$[0]') = ?",
+        (job["id"], job["subject"]),
+    ).fetchone()
+    return int(rev)
 
 
 def problem_revs(conn: sqlite3.Connection, subject: str) -> dict[str, int]:
@@ -343,15 +366,13 @@ class FixStore:
                 )
             return known_job(conn, job_id)
 
-    def decided(self, finding: str, decision: str) -> int:
-        """The operator has decided about a finding, and that is stored. Stop the queued jobs of its problem when it has nothing left
-        to do, as `let_go` does, and also when LATER put it aside: FIX can be pressed on such a problem, but one that was pressed before
-        is not what they want any more. One that has started is left to STOP. How many."""
+    def decided(self, finding: str) -> int:
+        """The operator has decided about a finding, and that is stored. Stop the queued jobs of its problem that are over with it, as
+        `let_go` would at the next look. One that has started is left to STOP. How many."""
         with self.db.write() as conn:
             subjects = _Subjects(conn)
-            put_aside = decision == "defer" and subjects.problems.state(finding) != "open"
             queued = [job for job in _about(conn, subjects.ids(finding)) if job["state"] == "queued"]
-            return self._stop_each(conn, [job for job in queued if put_aside or not subjects.can_start(job["subject"])])
+            return self._stop_each(conn, [job for job in queued if subjects.is_over(job)])
 
     def set_limit(self, limit: int) -> int:
         """How many jobs are at work at once, from now on. A lower one stops nothing."""
@@ -378,7 +399,7 @@ class FixStore:
         with self.db.read() as conn:
             conn.execute("BEGIN")
             subjects = _Subjects(conn)
-            over = [job["id"] for job in queued if not subjects.can_start(job["subject"])]
+            over = [job["id"] for job in queued if subjects.is_over(job)]
             problems = [job for job in queued if job["id"] not in over and not wire.fix_is_lesson(job["subject"])]
             at_once = {
                 row["id"] for row in conn.execute("SELECT id FROM fix_jobs WHERE state = 'queued' AND start_now IS NOT NULL")
@@ -387,11 +408,11 @@ class FixStore:
         return Outlook(over, {job: links for job, links in pulls.items() if links})
 
     def let_go(self, ids: Collection[str]) -> int:
-        """Stop each of these that is queued still and has nothing left to do (`outlook`). How many."""
+        """Stop each of these that is queued still and is over (`outlook`). How many."""
         with self.db.write() as conn:
             subjects = _Subjects(conn)
             jobs = _jobs(conn.execute(f"{_JOB} WHERE id IN {_among(ids)} AND state = 'queued' ORDER BY seq", tuple(ids)))
-            return self._stop_each(conn, [job for job in jobs if not subjects.can_start(job["subject"])])
+            return self._stop_each(conn, [job for job in jobs if subjects.is_over(job)])
 
     def claim(self, job_id: str | None = None) -> Claimed | None:
         """Take the oldest queued job, or only this one, and move it to `starting`. None: it is not queued, or the most jobs
@@ -403,7 +424,7 @@ class FixStore:
             among, held = where(("id = ?", job_id), ("state = ?", "queued"))
             subjects = _Subjects(conn)
             for job in _jobs(conn.execute(f"{_JOB}{among} ORDER BY seq", held)):
-                if not subjects.can_start(job["subject"]):
+                if subjects.is_over(job):
                     self._move(conn, job, "stop")
                     continue
                 lineage, session = self.new_lineage(), self.name_of(job["id"])

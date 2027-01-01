@@ -227,8 +227,9 @@ describe('a job', () => {
 
   it('waits for the pull request its problem came in with, and says whether that can still land', () => {
     const held = (note: string) => reply_to<{ jobs: [{ job: fixes.FixJob }] }>(note).jobs[0].job;
-    const said = ['The job waits for the pull request', 'The job waits still', 'It waits until that branch is merged'].map(held);
-    assert.deepEqual(said.map(({ state, held }) => [state, held]), [['queued', 'pull_open'], ['queued', 'pull_closed'], ['queued', 'pull_elsewhere']]);
+    const said = ['The job waits until GitHub says it', 'The job waits for the pull request', 'The job waits still', 'It waits until that branch is merged'].map(held);
+    assert.deepEqual(said.map(({ state, held }) => [state, held]), [['queued', 'pull_unknown'], ['queued', 'pull_open'], ['queued', 'pull_closed'], ['queued', 'pull_elsewhere']]);
+    assert.deepEqual(said.map(({ held }) => held).toSorted(), fixes.FIX_PULL_HOLDS.toSorted());
   });
 
   it('waits for no pull request once the operator has it started now, and still for what else holds it', () => {

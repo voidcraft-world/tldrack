@@ -11,7 +11,7 @@ import { FIX_HELD, FIX_SUBJECTS_MAX, type FixJob, type FixStart } from '@tldrack
 
 import { CLOSE_AT_ONCE, FIX_EVERY_POLLS, create_fix_jobs, new_press, send_starts, sent_text as sent_text_of, type FixJobs, type SentStarts } from '../../src/findings-page/fix-jobs.ts';
 import {
-    finished_jobs, job_text, jobs_of, merge_press, needs_operator, open_pulls, pick_start, read_picks, repository_name, row_can_stop, short_text as short_text_of, start_presses, start_rows, start_text,
+    finished_jobs, is_out_of_reach, job_text, jobs_of, merge_press, needs_operator, open_pulls, pick_start, read_picks, repository_name, row_can_stop, short_text as short_text_of, start_presses, start_rows, start_text,
     subject_fixes, waits_for_pull, type StartPicks, type StartRow, type SubjectFix,
 } from '../../src/findings-page/fix-rows.ts';
 import { LESSON_WORDS, PROBLEM_WORDS } from '../../src/findings-page/fix-words.ts';
@@ -415,6 +415,13 @@ describe('a press', () => {
         assert.deepEqual(bridge.actions, [2, 3].map((seq) => ({ action: 'start_now', job: job(seq).id })));
         bridge.instead = [Response.json({ ok: false, code: 'bad_state', state: 'stopped', error: 'it is over' }, { status: 422 })];
         assert.deepEqual(await desk.start_now(job(2)), { ok: false, text: 'Nothing was done: it is over' });
+    });
+
+    test('a job whose pull request GitHub has not told of says so, and is no alarm', () => {
+        const job = make_job(1, id_of(1), { held: 'pull_unknown' });
+        assert.equal(job_text(job), 'queued: GitHub has not said yet whether the pull request it was found in is merged');
+        assert.deepEqual([waits_for_pull(job), is_out_of_reach(job), needs_operator(job)], [true, false, false]);
+        assert.equal(needs_operator({ ...job, held: 'pull_closed' }), true);
     });
 
     test('a job is asked to finish by itself and taken back, and one whose merge was sent is left', async () => {

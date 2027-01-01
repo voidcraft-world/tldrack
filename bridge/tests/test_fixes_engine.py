@@ -445,7 +445,9 @@ def test_a_job_waits_while_its_pull_request_is_open_and_starts_once_that_landed(
     _found, job = fix_of(world, reviewer())
     others = queued(world.store, world.path, 2)
     world.advance()
-    assert held(world, job) == ("queued", None) and [start.job for start in world.starts] == others  # the older one holds up none
+    assert (
+        held(world, job) == ("queued", "pull_unknown") and [start.job for start in world.starts] == others
+    )  # the older one holds up none
     looks(world)
     assert held(world, job) == ("queued", "pull_open")
     world.github[ITS_PULL] = LANDED
@@ -481,19 +483,39 @@ def test_it_says_what_it_waits_for_also_when_it_is_nobodys_turn_and_no_account_i
     assert held(world, job) == ("queued", "pull_open") and held(world, behind) == ("queued", "no_account")
 
 
-@pytest.mark.parametrize("decision, starts", [("dismiss", 0), ("resolve", 0), ("defer", 1)])
-def test_a_problem_that_was_decided_while_its_job_waited_gets_no_session(world, decision, starts):
+@pytest.mark.parametrize("decision", ["dismiss", "resolve", "defer"])
+def test_a_problem_that_was_decided_while_its_job_waited_gets_no_session(world, decision):
     world.github = {ITS_PULL: OPEN}
     found, job = fix_of(world, reviewer())
     looks(world)
     FindingStore(RackDb(world.path)).decide_problem(FindingDecision(decision, found, 1, reason="It is on purpose"))
     changed = world.changed
     looks(world)
-    assert world.job(job)["state"] == ("queued" if starts else "stopped")
-    assert world.changed == changed + (not starts)  # the open pages are told
+    assert world.job(job)["state"] == "stopped"
+    assert world.changed == changed + 1  # the open pages are told
     world.github[ITS_PULL] = LANDED
     looks(world, LAST_PAUSE)
-    assert len(world.starts) == starts and len(world.looked) == 1 + starts
+    assert world.starts == [] and len(world.looked) == 1
+
+
+@pytest.mark.parametrize("fails", ["the plugin says so", "the bridge was killed"])
+def test_later_while_a_session_is_made_that_never_comes_starts_no_second_one(world, fails):
+    world.at_once = False
+    found, job = fix_of(world, agent(lineage_of(0xA), "rs-dev-a"))
+    world.advance()
+    world.clock.now += 1
+    FindingStore(RackDb(world.path), clock=world.clock).transition(FindingDecision("defer", found, 1, reason="Later"))
+    assert world.store.decided(found) == 0 and world.job(job)["state"] == "starting"  # one that has started is left to STOP
+    if fails == "the plugin says so":
+        world.being_made[job] = "error"
+    else:
+        world.bridge()
+        world.advance()
+    world.advance(START_GRACE_SECONDS)
+    assert held(world, job) == ("stopped", None) and world.lines == []
+    world.advance(RETRY_SECONDS)
+    world.advance(RETRY_SECONDS)
+    assert len(world.starts) == 1
 
 
 @pytest.mark.parametrize(
@@ -536,9 +558,9 @@ SPENT, GONE = unknown("failed"), unknown("not_readable")
         (ELSEWHERE, OPEN, "pull_open"),
         (CLOSED, ELSEWHERE, "pull_elsewhere"),
         (ELSEWHERE, GONE, "pull_elsewhere"),
-        (ELSEWHERE, SPENT, None),
-        (CLOSED, SPENT, None),
-        (GONE, SPENT, None),
+        (ELSEWHERE, SPENT, "pull_unknown"),
+        (CLOSED, SPENT, "pull_unknown"),
+        (GONE, SPENT, "pull_unknown"),
         (CLOSED, GONE, "starts"),
     ],
 )
@@ -558,12 +580,35 @@ def test_where_github_can_never_be_asked_the_job_starts(world, reason):
     assert len(world.starts) == 1
 
 
+@pytest.mark.parametrize("reason", ["no_gh", "signed_out", "not_readable"])
+def test_a_job_that_github_never_said_anything_of_is_not_kept_by_that(world, reason):
+    world.github = {ITS_PULL: unknown("failed")}
+    _found, job = fix_of(world, reviewer())
+    for _ in range(3):
+        looks(world, LAST_PAUSE)
+    world.bridge()
+    looks(world)
+    assert held(world, job) == ("queued", "pull_unknown") and world.starts == []
+    world.github[ITS_PULL] = unknown(reason)
+    looks(world, LAST_PAUSE)
+    assert [start.job for start in world.starts] == [job]
+
+
+def test_a_job_that_github_never_said_anything_of_can_be_started_now(world):
+    world.github = {ITS_PULL: unknown("later")}
+    _found, job = fix_of(world, reviewer())
+    looks(world)
+    assert held(world, job) == ("queued", "pull_unknown") and world.store.start_now(job)["held"] is None
+    looks(world)
+    assert [start.job for start in world.starts] == [job]
+
+
 @pytest.mark.parametrize("reason", ["later", "too_slow", "failed"])
 def test_an_answer_that_did_not_come_is_told_as_what_was_said_before(world, reason):
     world.github = {ITS_PULL: unknown(reason)}
     _found, job = fix_of(world, reviewer())
     looks(world)
-    assert held(world, job) == ("queued", None)
+    assert held(world, job) == ("queued", "pull_unknown")
     for known, said in (
         (CLOSED, "pull_closed"),
         (unknown(reason), "pull_closed"),
@@ -629,6 +674,58 @@ def test_a_problem_that_came_back_in_another_pull_request_waits_for_that_one(wor
     world.github[OTHER_PULL] = LANDED
     looks(world, LAST_PAUSE)
     assert len(world.starts) == 1
+
+
+def pressed(world: World, found: str) -> str:
+    """FIX on this problem as it stands now. The job."""
+    finding = FindingStore(RackDb(world.path)).detail(read_request(f"id={found}")).finding
+    assert finding is not None
+    (one,) = world.store.start("press-000009", [Asked(found, finding.rev, BOX)], [BOX]).subjects
+    assert one.job is not None
+    return one.job["id"]
+
+
+@pytest.mark.parametrize("how", ["repeated", "grouped"])
+@pytest.mark.parametrize("first", [agent(lineage_of(0xA), "rs-dev-a"), reviewer()], ids=["a session", "a landed pull request"])
+@pytest.mark.parametrize("when", ["before FIX", "while the job waits"])
+def test_a_problem_whose_fix_was_wrong_waits_for_no_pull_request_that_has_it_too(world, first, how, when):
+    store, other = FindingStore(RackDb(world.path), clock=world.clock), reviewer(OTHER_PULL, "audit-000000000691")
+    world.github, world.profile = {ITS_PULL: LANDED, OTHER_PULL: OPEN}, None
+    found = store.capture(report("sub-label-01"), first).id
+    world.clock.now += 60
+    resolved(world, found, 1)
+    world.clock.now += 60
+    store.transition(FindingDecision("reopen", found, 2, reason="The fix was wrong"))
+    world.clock.now += 60
+    job = pressed(world, found) if when == "while the job waits" else None
+    looks(world)
+    if how == "grouped":
+        again = store.capture(report("sub-label-02"), other).id
+        store.link(FindingLink(again, 1, "repeat", found))
+    else:
+        store.capture(report("sub-label-02", repeats=found), other)
+    job = job or pressed(world, found)
+    world.profile = "claude-1"
+    looks(world, LAST_PAUSE)
+    looks(world, LAST_PAUSE)
+    assert [start.job for start in world.starts] == [job]
+
+
+def test_what_was_resolved_says_nothing_of_the_finding_it_is_grouped_under(world):
+    """One was seen in an open pull request only. The other was fixed after that, where it had landed."""
+    store = FindingStore(RackDb(world.path), clock=world.clock)
+    found = store.capture(report("sub-label-01"), reviewer(OTHER_PULL, "audit-000000000691")).id
+    fixed = store.capture(report("sub-label-02"), reviewer()).id
+    world.clock.now += 60
+    resolved(world, fixed, 1)
+    store.link(FindingLink(fixed, 2, "repeat", found))
+    world.github = {ITS_PULL: LANDED, OTHER_PULL: OPEN}
+    job = pressed(world, found)
+    looks(world)
+    assert held(world, job) == ("queued", "pull_open") and world.looked == [[OTHER_PULL]]
+    world.github[OTHER_PULL] = LANDED
+    looks(world, LAST_PAUSE)
+    assert [start.job for start in world.starts] == [job]
 
 
 def test_a_problem_that_was_reopened_with_no_new_report_is_where_it_was_found(world):

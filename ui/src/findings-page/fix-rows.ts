@@ -26,6 +26,7 @@
  * Pure: it runs under bare `node --test`.
  */
 import {
+    FIX_PULL_HOLDS,
     FIX_SUBJECTS_MAX,
     FIX_UNSETTLED,
     fix_job_holds,
@@ -195,6 +196,7 @@ const HELD_WORDS: Readonly<Record<FixHeld, string>> = {
     pull_open: 'starts once the pull request it was found in is merged',
     pull_closed: 'the pull request it was found in was closed, so it may be not a bug',
     pull_elsewhere: 'the pull request it was found in was merged into another branch, and is not in the default branch yet',
+    pull_unknown: 'GitHub has not said yet whether the pull request it was found in is merged',
 };
 const SESSION_WORDS = {
     busy: '',
@@ -210,13 +212,15 @@ export function job_text({ state, held, session }: FixJob): string {
     return state === 'working' && session?.now ? SESSION_WORDS[session.now] : '';
 }
 
-const PULL_HOLDS: readonly (FixHeld | null)[] = ['pull_open', 'pull_closed', 'pull_elsewhere'];
+/** What passes by itself. GitHub is asked again for as long as it has not said. */
+const CALM_HOLDS: readonly (FixHeld | null)[] = [null, 'pull_open', 'pull_unknown'];
 /** The job waits for the pull request that its subject was found in. Once that is closed, nothing but the operator starts it. */
-export const waits_for_pull = ({ state, held }: FixJob): boolean => state === 'queued' && PULL_HOLDS.includes(held);
+export const waits_for_pull = ({ state, held }: FixJob): boolean =>
+    state === 'queued' && (FIX_PULL_HOLDS as readonly (FixHeld | null)[]).includes(held);
 export const is_out_of_reach = (job: FixJob): boolean => waits_for_pull(job) && job.held === 'pull_closed';
 /** Something is wrong, or the operator has to answer: what is said of the job is drawn to be seen. */
 export const needs_operator = (job: FixJob): boolean =>
-    (job.held !== null && job.held !== 'pull_open') || job.session?.now === 'asks' || finish_step(job)?.stage === 'ready';
+    !CALM_HOLDS.includes(job.held) || job.session?.now === 'asks' || finish_step(job)?.stage === 'ready';
 
 /**
  * The presses on a job. `word` is what is said beside its pull request. STOP of a ready job sets it aside, and a row offers that

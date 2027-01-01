@@ -236,9 +236,11 @@ points at the same repository, and leaves it empty otherwise.
 
 **A bug in an open pull request.** A review can find a bug in a pull request that has not landed, so the default branch does not
 have it yet. FIX on such a problem is accepted, and its agent starts once the pull request is merged. The job goes on waiting, and the
-row says why, when the pull request is closed instead, or is merged into another branch and is not in the default branch yet.
+row says why, when the pull request is closed instead, or is merged into another branch and is not in the default branch yet, or
+when GitHub has not said where it stands.
 **START NOW** has the agent start without that pull request, as soon as there is room for it, and a restart of the bridge does not
-undo that. **LATER** and **NOT A BUG** end the job. A problem that was also reported from anywhere else waits for nothing.
+undo that. **LATER** and **NOT A BUG** end the job. A problem that was also reported from anywhere else waits for nothing. A report
+that was resolved does not count once the problem is reported again, unless you pressed **REOPEN** first because the fix was wrong.
 
 | The row says | What it means | What you can press |
 |---|---|---|

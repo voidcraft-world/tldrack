@@ -139,17 +139,17 @@ export const found_by = ({ findings: [{ author, run }] }: Problem): FoundBy =>
 export const seen_in_pulls = ({ findings }: Problem): string[] => [...new Set(findings.flatMap(({ pull }) => pull ?? []))];
 
 /**
- * The pull requests that it was seen in, when it was seen nowhere else; else none. Of one that came back only what was reported since
- * it was resolved counts: owned by `bridge/tldrack/findings.py` `FindingProblems.pulls` — see the note there. This is as far as the
- * page has read: who sent a repeat is in the history only, so one that counts and has a repeat is not said to be. What its fix
- * waits for is the bridge's to say: owned by `schemas/src/fixes.ts` (`FIX_HELD`).
+ * The pull requests that it was seen in, when it was seen nowhere else; else none. A report that its own finding was resolved after
+ * does not count while another does: owned by `bridge/tldrack/findings.py` `FindingProblems.pulls` — see the note there. This is as
+ * far as the page has read. Who sent a repeat is in the history only, so one that counts and has a repeat is not said to be. So is
+ * what was done before REOPEN, so each report of a reopened finding counts. What its fix waits for is the bridge's to say: owned by
+ * `schemas/src/fixes.ts` (`FIX_HELD`).
  */
 export function only_in_pulls(problem: Problem): string[] {
-    const resolved = Math.max(
-        ...problem.findings.map(({ state, decided_at }) => (state === 'resolved' ? (decided_at ?? -Infinity) : -Infinity))
+    const stand = problem.findings.filter(
+        ({ state, decided_at, created_at, seen_at = created_at }) => state !== 'resolved' || seen_at > (decided_at ?? -Infinity)
     );
-    const since = problem.findings.filter(({ created_at, seen_at = created_at }) => seen_at > resolved);
-    const counts = since.length ? since : problem.findings;
+    const counts = stand.length ? stand : problem.findings;
     const is_only = counts.every(({ author, pull, repeats }) => author.kind === 'reviewer' && Boolean(pull) && repeats === 0);
     return is_only ? [...new Set(counts.flatMap(({ pull }) => pull ?? []))] : [];
 }

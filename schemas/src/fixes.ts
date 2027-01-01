@@ -208,14 +208,16 @@ export function fix_job_holds(state: FixState, standing: FixStanding): boolean {
 
 /**
  * Why a queued job did not start when its turn came. `no_account`: none can run a turn now. `no_worktrees`: the worktree
- * plugin is not there. `not_served`: the plugin does not serve its repository. `failed`: the start itself did. The last three are of a
+ * plugin is not there. `not_served`: the plugin does not serve its repository. `failed`: the start itself did. The last four are of a
  * problem that was only ever seen in pull requests, by their reviewer, so the default branch has nothing to fix yet: `pull_open`
  * while one of them is open. Else `pull_elsewhere` when one was merged into another branch and is not in the default branch yet: if
- * that branch is squashed or rebased, GitHub never says that it is. `pull_closed` when every one was closed and not merged. None of
- * them keeps another job waiting, and `start_now` ends each.
+ * that branch is squashed or rebased, GitHub never says that it is. `pull_closed` when every one was closed and not merged.
+ * `pull_unknown` while GitHub has not said of one where it stands. None of them keeps another job waiting, and `start_now` ends each.
  */
-export const FIX_HELD = ['no_account', 'no_worktrees', 'not_served', 'failed', 'pull_open', 'pull_closed', 'pull_elsewhere'] as const;
+export const FIX_HELD = ['no_account', 'no_worktrees', 'not_served', 'failed', 'pull_open', 'pull_closed', 'pull_elsewhere', 'pull_unknown'] as const;
 export type FixHeld = (typeof FIX_HELD)[number];
+/** The holds that end when a pull request lands, or when the operator says `start_now`. */
+export const FIX_PULL_HOLDS = ['pull_open', 'pull_closed', 'pull_elsewhere', 'pull_unknown'] as const satisfies readonly FixHeld[];
 
 /** What a job's session does now: `asks` is a question or a permission it waits for, `gone` is no session. */
 export const FIX_SESSION_STATES = ['busy', 'asks', 'idle', 'gone'] as const;

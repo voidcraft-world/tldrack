@@ -9,8 +9,8 @@ WHAT EACH ANSWER MEANS for a job whose problem was seen in these pull requests (
 
 1. One has landed: the job starts.
 2. One is open: `pull_open`.
-3. GitHub did not answer this time about one: the job waits, and says what it said before. An unknown is never told as open or
-   closed.
+3. GitHub did not answer this time about one: the job waits, and says what it said before, or `pull_unknown` when that was nothing. An
+   unknown is never told as open or closed.
 4. One was merged into another branch: `pull_elsewhere`. When that branch is squashed or rebased, GitHub never says that it landed.
 5. Every one was closed and never merged: `pull_closed`. The job waits still, because a closed one can be opened again, and only the
    operator can say that the problem is no bug.
@@ -18,7 +18,8 @@ WHAT EACH ANSWER MEANS for a job whose problem was seen in these pull requests (
 
 WHAT WAS ONCE ANSWERED STANDS until GitHub answers otherwise. A login that ran out, another account or a `gh` that is being upgraded
 says nothing new of a pull request that was open, and a start cannot be taken back. So an unknown is only looked at where no answer
-ever came, and it never lets a job go that is held for its pull request by now: a bridge before this one had the answer.
+ever came, and it never lets a job go that is held for its pull request by now: a bridge before this one had the answer. `pull_unknown`
+is no answer, and holds nothing in that way.
 
 START NOW is the operator's way out of every wait here. The store leaves such a job out (`FixStore.outlook`).
 
@@ -36,23 +37,17 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import NamedTuple
 
 from tldrack.fixes.landed import CLOSED, ELSEWHERE, LANDED, OPEN, Answer, next_pause
 from tldrack.fixes.wire import FIX_PULL_HOLDS
 from tldrack.session_engine import SessionEngine
 
+#: Held, and GitHub never said where the pull request stands. Every other word of FIX_PULL_HOLDS is an answer.
+_NEVER_SAID = "pull_unknown"
 #: The reasons of an unknown that another try can change. Every other one is of the link, the machine or the login.
 _TRY_AGAIN = ("too_slow", "later", "failed")
 
 Ask = Callable[[Collection[str]], Mapping[str, Answer]]
-
-
-class Wait(NamedTuple):
-    """Whether a job waits for its pull requests, and the word of `FIX_HELD` for it: None while nobody can say one."""
-
-    holds: bool
-    held: str | None = None
 
 
 @dataclass
@@ -93,23 +88,24 @@ class PullWaits(SessionEngine):
         if new:
             self.wake()
 
-    def waits(self, links: Collection[str], before: str | None) -> Wait:
-        """Whether a job whose problem was only seen in these waits for them. `before`: why it is held by now."""
+    def waits(self, links: Collection[str], before: str | None) -> str | None:
+        """Why a job whose problem was only seen in these waits for them, as a word of FIX_PULL_HOLDS, or None: it can start. `before`:
+        why it is held by now."""
         with self._lock:
             pulls = [self._pulls.get(link, _Pull()) for link in links]
         answers = [pull.known or pull.answer for pull in pulls]
         if LANDED in answers:
-            return Wait(False)
+            return None
         if OPEN in answers:
-            return Wait(True, "pull_open")
-        was = before if before in FIX_PULL_HOLDS else None
+            return "pull_open"
+        was = before if before in FIX_PULL_HOLDS and before != _NEVER_SAID else None
         if any(answer is None or answer.reason in _TRY_AGAIN for answer in answers):
-            return Wait(True, was)
+            return was or _NEVER_SAID
         if ELSEWHERE in answers:
-            return Wait(True, "pull_elsewhere")
+            return "pull_elsewhere"
         if all(answer == CLOSED for answer in answers):
-            return Wait(True, "pull_closed")
-        return Wait(was is not None, was)
+            return "pull_closed"
+        return was
 
     # ── This thread's ──
 

@@ -6,7 +6,7 @@
   "schemas/src/closed-sessions.ts": "d5c33f2ae1364888367a4f67a14796f3df5350105cceebc395e35515a65b75cd",
   "schemas/src/decide.ts": "4bf463cc6203fc22cd51179065970ba9db6656d7fdaeccec36c5dd25346495d0",
   "schemas/src/findings.ts": "752996b7b3a33d39477ea9094c847c898f53af32b876e359e6e134ec138b17e2",
-  "schemas/src/fixes.ts": "29bf0e1e5932bdde6ca5bc752b4a5dd275f243fd8ec8fa48c4fbf49871a08d35",
+  "schemas/src/fixes.ts": "8ca71f79ca77bdf5b7bc6042020f5b7c0a0e4f9afe2df250a49dfe939e70fcce",
   "schemas/src/launch-directories.ts": "56ba83ba07a51b434cf5a6d8bbe04fcf106064c37f80a00c1eadd024dd03b288",
   "schemas/src/laya-review.ts": "79caa164dd91432ece999420c3f595ed5158cea7ca8e7bb1e6a3b653e8260ad6",
   "schemas/src/lead.ts": "240b1f646095dc6c5e7be942b5269adbd416dbc99a3e75b110c382c311ded511",

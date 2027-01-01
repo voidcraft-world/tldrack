@@ -970,25 +970,51 @@ class FindingProblems:
         return (FindingSighting(row["id"], row["at"], json.loads(row["said"])) for row in rows)
 
     def pulls(self, finding_id: str) -> tuple[str, ...]:
-        """The pull requests that the problem of a known finding was ONLY ever seen in. None when any report of it came from
+        """The pull requests that the problem of a known finding was ONLY ever seen in. None when a report of it that counts came from
         somewhere else: then it may be on the default branch already. Only an audit's report names one (`FindingProducer`).
 
-        Of a problem that was resolved only what was reported since counts: what was seen before that was fixed, and says nothing of
-        where it came back. The history is asked, because REOPEN clears the state. With no report since, the fix was none, and every
-        report counts."""
-        ids = compact_json(self.ids(finding_id))
-        reports = self._conn.execute(
-            "SELECT created_at AS at, json_extract(made, '$.pull') AS pull FROM findings WHERE id IN (SELECT value FROM json_each(?))"
-            " UNION ALL SELECT e.at, json_extract(e.entry, '$.pull') FROM finding_entries e JOIN findings f ON f.seq = e.finding"
-            " WHERE f.id IN (SELECT value FROM json_each(?)) AND e.rev > 1 AND e.producer_kind IS NOT NULL"
-            " AND substr(e.digest, 1, ?) <> ?",
-            (ids, ids, len(_CLAIM), _CLAIM),
-        ).fetchall()
-        if all(report["pull"] is None for report in reports):
-            return ()
-        resolved = max((move.at for move in self.moves(finding_id) if move.decision == "resolve"), default=float("-inf"))
-        found = {report["pull"] for report in reports if report["at"] > resolved} or {report["pull"] for report in reports}
-        return () if None in found else tuple(sorted(found))
+        A REPORT COUNTS unless its own finding was resolved after it, and that resolve still stands: what was seen before a fix says
+        nothing of where the problem came back. A REOPEN before anything new was reported of the problem says that there was no fix, so
+        what was seen before it counts again. One that comes after a new report only takes the problem up again. Each finding is
+        asked for itself: one that was resolved and then grouped under another says nothing of that other one. When no report
+        counts, every one does.
+
+        The history is asked, in the order it was written, because REOPEN clears the state."""
+        rows = self._conn.execute(
+            "SELECT f.id AS finding, CASE WHEN e.producer_kind IS NULL THEN json_extract(e.entry, '$.decision') END AS decision,"
+            " e.rev = 1 OR (e.producer_kind IS NOT NULL AND substr(e.digest, 1, ?) <> ?) AS is_report,"
+            " json_extract(CASE e.rev WHEN 1 THEN f.made ELSE e.entry END, '$.pull') AS pull"
+            " FROM finding_entries e JOIN findings f ON f.seq = e.finding"
+            " WHERE f.id IN (SELECT value FROM json_each(?)) ORDER BY e.rowid",
+            (len(_CLAIM), _CLAIM, compact_json(self.ids(finding_id))),
+        )
+        pulls: list[str | None] = []
+        counts: dict[str, set[int]] = {}  # of each finding: its reports that count, as their places in `pulls`
+        undoable: dict[str, set[int]] = {}  # and those that a REOPEN of it would have count again
+        for row in rows:
+            finding = row["finding"]
+            if row["is_report"]:
+                undoable.clear()
+                counts.setdefault(finding, set()).add(len(pulls))
+                pulls.append(row["pull"])
+            elif row["decision"] == "resolve":
+                undoable[finding] = counts.pop(finding, set())
+            elif row["decision"] == "reopen":
+                counts.setdefault(finding, set()).update(undoable.pop(finding, ()))
+        found = {pulls[each] for of_one in counts.values() for each in of_one} or set(pulls)
+        return tuple(sorted(pull for pull in found if pull is not None)) if None not in found else ()
+
+    def deferred_since(self, finding_id: str, rev: int, at: int) -> bool:
+        """Whether the problem of a known finding was deferred after this finding was at `rev`, in the second `at`. A decision on a
+        problem is stored on each finding of it that it applies to. Of this one its rev says the order for sure. Of the others only
+        the time does, and one in that same second counts as the earlier."""
+        later = self._conn.execute(
+            "SELECT 1 FROM finding_entries e JOIN findings f ON f.seq = e.finding WHERE f.id IN (SELECT value FROM json_each(?))"
+            " AND e.producer_kind IS NULL AND json_extract(e.entry, '$.decision') = 'defer'"
+            " AND CASE f.id WHEN ? THEN e.rev > ? ELSE e.at >= ? END LIMIT 1",
+            (compact_json(self.ids(finding_id)), finding_id, rev, at + 1),
+        )
+        return later.fetchone() is not None
 
     def seen(self, finding_id: str) -> list[float]:
         """When each report of the problem of a known finding came, the oldest first. No report is read."""

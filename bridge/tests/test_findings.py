@@ -234,6 +234,33 @@ def test_a_problem_is_of_its_pull_requests_while_every_report_of_it_came_from_on
     assert problem_pulls(store, head) == () == problem_pulls(store, member)
 
 
+@pytest.mark.parametrize(
+    "steps, counts",
+    [
+        ("1 resolve 2", "2"),
+        ("1 resolve 2 reopen", "2"),
+        ("1 resolve reopen 2", "12"),
+        ("1 resolve", "1"),
+        ("1 resolve reopen resolve 2", "2"),
+        ("1 resolve 2 reopen resolve reopen", "2"),
+        ("1 resolve 2 reopen resolve", "12"),
+        ("1 defer 2", "12"),
+        ("1 defer reopen 2", "12"),
+        ("1 dismiss reopen 2", "12"),
+    ],
+)
+def test_a_report_that_was_resolved_counts_again_only_when_the_problem_was_reopened_before_the_next(store, steps, counts):
+    """Each number is a report from a pull request of its own, all in one moment: what counts is the order they were written in."""
+    pulls = {number: producer_of(step["producer"]) for number, step in zip("12", EXCHANGE["pulls"]["steps"], strict=True)}
+    found = ""
+    for rev, step in enumerate(steps.split()):
+        if step in pulls:
+            found = store.capture(report(f"audit-label-{rev}", **({"repeats": found} if found else {})), pulls[step]).id
+        else:
+            store.transition(FindingDecision(step, found, rev, "Because"))
+    assert problem_pulls(store, found) == tuple(pulls[number].pull for number in counts)
+
+
 def test_a_note_that_was_promoted_is_of_no_pull_request(path, store):
     note(path)
     promoted = store.promote(FindingPromotion(NOTE, 1)).id

@@ -3286,7 +3286,7 @@ def build_status_handler(
             turn_of=running_turn,
             summaries=lambda: checklists.summaries() if checklists is not None else {},
             landed=landed_fixes,
-            decided=lambda finding, decision: fix_service.decided(finding, decision) if fix_service is not None else None,
+            decided=lambda finding: fix_service.decided(finding) if fix_service is not None else None,
         )
         if rack_db is not None
         else None

@@ -19,7 +19,15 @@ from test_findings import agent, report
 from test_shared_memory import Clock, HeldDb
 
 from tldrack import findings, rack_db
-from tldrack.findings import FINDING_CLAIMS_MAX, FindingDecision, FindingFixClaim, FindingLink, FindingRefused, FindingStore
+from tldrack.findings import (
+    FINDING_CLAIMS_MAX,
+    FindingDecision,
+    FindingFixClaim,
+    FindingLink,
+    FindingMember,
+    FindingRefused,
+    FindingStore,
+)
 from tldrack.fixes import wire
 from tldrack.fixes.engine import FixEngine, Rack, wire_job
 from tldrack.fixes.finishes import FixFinishes
@@ -324,17 +332,17 @@ def test_a_job_that_is_held_can_be_claimed_given_back_and_stopped(path, why):
     assert store.stop(job)["held"] is None
 
 
-@pytest.mark.parametrize("decision, starts", [("dismiss", False), ("resolve", False), ("defer", True)])
-def test_a_claim_gives_no_session_to_a_problem_that_was_decided_meanwhile(path, decision, starts):
+@pytest.mark.parametrize("decision", ["dismiss", "resolve", "defer"])
+def test_a_claim_gives_no_session_to_a_problem_that_was_decided_meanwhile(path, decision):
     store = store_at(path)
     first, second = queued(store, path, 2)
     subject = store.jobs([first])[first]["subject"]
     FindingStore(RackDb(path)).decide_problem(FindingDecision(decision, subject, 1, reason="It is on purpose"))
-    assert store.outlook(store.queue().queued).over == ([] if starts else [first])
+    assert store.outlook(store.queue().queued).over == [first]
     claimed = store.claim()
-    assert claimed is not None and claimed.job == (first if starts else second)
-    assert store.jobs([first])[first]["state"] == ("starting" if starts else "stopped")
-    assert [move[0] for move in moves(path, first)] == ["start", "claim" if starts else "stop"]
+    assert claimed is not None and claimed.job == second
+    assert store.jobs([first])[first]["state"] == "stopped"
+    assert [move[0] for move in moves(path, first)] == ["start", "stop"]
     assert store.claim(first) is None
 
 
@@ -364,7 +372,7 @@ def test_a_decision_ends_the_queued_jobs_of_its_problem_and_of_no_other(path, de
     for each in (subject, busy):
         if each == subject or decision != "reopen":
             decisions.transition(FindingDecision(decision, each, 2 if decision == "reopen" else 1, reason="Because"))
-            store.decided(each, decision)
+            store.decided(each)
     states = {job: store.jobs([job])[job]["state"] for job in (about, other, at_work)}
     assert states == {about: rest, other: "queued", at_work: "starting"}
 
@@ -376,9 +384,51 @@ def test_later_on_one_report_of_a_problem_that_is_still_open_ends_no_job(path):
     member = decisions.capture(report("sub-member-01"), agent(lineage_of(0xA), "rs-dev-a")).id
     decisions.link(FindingLink(member, 1, "repeat", subject))
     decisions.transition(FindingDecision("defer", member, 2, reason="Not now"))
-    assert store.decided(member, "defer") == 0
+    assert store.decided(member) == 0
     decisions.transition(FindingDecision("defer", subject, 1, reason="Not now"))
-    assert store.decided(member, "defer") == 1 and store.jobs([job])[job]["state"] == "stopped"
+    assert store.decided(member) == 1 and store.jobs([job])[job]["state"] == "stopped"
+
+
+@pytest.mark.parametrize("finish", [False, True])
+@pytest.mark.parametrize("grouped", [False, True])
+def test_later_ends_only_a_job_that_was_pressed_before_it_also_in_the_same_second(path, grouped, finish):
+    """FIX on a problem that is put aside starts, and the time in a job has whole seconds only."""
+    store, decisions = store_at(path), FindingStore(RackDb(path), clock=Clock())
+    subject, other = problems(path, 2)
+    if grouped:
+        decisions.link(FindingLink(other, 1, "repeat", subject))
+    decisions.clock.now = store.clock.now + 0.4
+
+    def decides(decision: str, rev: int) -> None:
+        members = tuple(FindingMember(other, rev + 1) for _ in range(grouped))
+        decisions.decide_problem(FindingDecision(decision, subject, rev, "Because", members))
+
+    decides("defer", 1)
+    (one,) = store.start("press-000001", [Asked(subject, 2, BOX)], [BOX], finish=finish).subjects
+    assert one.job is not None
+    # A press that finds the job names it too, and says nothing of when it was asked for.
+    again = store.start("press-000002", [Asked(subject, 2, BOX), Asked(problems(path)[0], 1, BOX)], [BOX]).subjects
+    assert again[0].outcome == "has_job"
+    queued_now = store.queue().queued
+    assert store.outlook(queued_now).over == [] and store.decided(subject) == 0
+    decides("reopen", 2)
+    assert store.outlook(queued_now).over == []
+    decides("defer", 3)
+    assert store.outlook(queued_now).over == [one.job["id"]]
+    assert store.claim(one.job["id"]) is None and store.jobs([one.job["id"]])[one.job["id"]]["state"] == "stopped"
+
+
+def test_later_on_what_was_grouped_under_a_problem_that_is_put_aside_ends_its_job(path):
+    store, decisions = store_at(path), FindingStore(RackDb(path), clock=Clock())
+    subject = problems(path)[0]
+    decisions.transition(FindingDecision("defer", subject, 1, reason="Not now"))
+    (one,) = store.start("press-000001", [Asked(subject, 2, BOX)], [BOX]).subjects
+    decisions.clock.now += 60
+    member = decisions.capture(report("sub-member-01"), agent(lineage_of(0xA), "rs-dev-a")).id
+    decisions.link(FindingLink(member, 1, "repeat", subject))
+    assert store.outlook(store.queue().queued).over == []
+    decisions.transition(FindingDecision("defer", member, 2, reason="Not now"))
+    assert one.job is not None and store.outlook(store.queue().queued).over == [one.job["id"]]
 
 
 def test_a_start_now_keeps_the_hold_that_is_of_no_pull_request_and_its_first_time(path):
