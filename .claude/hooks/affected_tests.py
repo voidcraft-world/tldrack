@@ -43,7 +43,8 @@ file (a parent `pyproject.toml`, a `conftest.py`, a `vitest.config.ts`) is in th
 tracked tier below, and listing them one by one is the game the snapshot replaced. Every file whose trust rests on its content (an untracked file
 the agent wrote, a manifest) is read once, checked, and those same bytes are what
 the copy holds, so nothing can be swapped between the check and the run. The snapshot and every piece of the hook's state live in the user
-cache (`$XDG_CACHE_HOME/tldrack/edit-hook/`), so nothing that lands in the tree can
+cache (`$XDG_CACHE_HOME/tldrack/edit-hook/`, one directory a checkout, deleted by
+`sweep_caches` once the checkout is gone), so nothing that lands in the tree can
 forge them, and no Python the hook starts reads bytecode from the tree (`-I -B`,
 modules compiled from source, `PYTHONPYCACHEPREFIX`).
 
@@ -179,12 +180,9 @@ from typing import Any
 STARTED = time.time()  # before projects.py compiles: as close as the hook can see to when its tool ended
 
 ROOT = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path(__file__).resolve().parents[2]).resolve()
-CACHE = (
-    Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-    / "tldrack"
-    / "edit-hook"
-    / hashlib.sha256(str(ROOT).encode()).hexdigest()[:16]
-)
+CACHES = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "tldrack" / "edit-hook"
+CACHE = CACHES / hashlib.sha256(str(ROOT).encode()).hexdigest()[:16]
+CHECKOUT = "checkout"  # in each cache: the path of the checkout it serves, which its own name only hashes
 STATE = CACHE / "state"
 STAMPS = STATE / "stamps.json"
 AUTHORED = STATE / "authored.json"
@@ -219,6 +217,11 @@ POLL_S = 0.25
 FALLBACK_WINDOW_S = 600
 PRE_FRESH_S = 600  # a permission prompt can hold an Edit between its two halves
 PRUNE_S = 6 * 3600
+SWEEP_S = 6 * 3600
+SWEEP_BUDGET_S = 15  # one call's share of a long sweep; the next call goes on from there
+UNNAMED_IDLE_S = 7 * 86400  # a cache from before CHECKOUT was written: judged by its age alone
+CACHE_NAME = re.compile(r"[0-9a-f]{16}")
+DOOMED = ".gone-"
 MAX_SIGNATURES = 8
 MAX_SUSPECT_FILES = 6
 
@@ -1582,6 +1585,70 @@ def prune() -> None:
             box.rmdir()  # only an empty one goes
 
 
+def name_checkout() -> None:
+    """Say whose cache this is, so a sweep can tell when that checkout is gone."""
+    path = CACHE / CHECKOUT
+    with contextlib.suppress(OSError):
+        if not path.exists():
+            CACHE.mkdir(parents=True, exist_ok=True)
+            path.write_text(str(ROOT))
+
+
+def cache_in_use(cache: Path) -> bool:
+    """A runner holds one of the cache's flocks. One that cannot be read counts as held."""
+    for path in (cache / "state").glob("*.flock"):
+        try:
+            with path.open("rb") as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+    return False
+
+
+def abandoned(cache: Path, now: float) -> bool:
+    """The checkout `cache` serves is gone, and no runner is still finishing in it."""
+    try:
+        checkout = (cache / CHECKOUT).read_text().strip()
+    except FileNotFoundError:
+        checkout = ""
+    except (OSError, ValueError):
+        return False
+    if checkout:
+        gone = not os.path.lexists(checkout)
+    else:
+        written = [path.lstat().st_mtime for path in (cache, cache / "state", cache / "state" / "stamps.json") if path.exists()]
+        gone = now - max(written) > UNNAMED_IDLE_S
+    return gone and not cache_in_use(cache)
+
+
+def sweep_caches(budget: float = SWEEP_BUDGET_S) -> None:
+    """Delete the caches of checkouts that are gone. A cache holds a copy of the tree and its venvs, about 90 MB, and
+    nothing else knows it is there once `git worktree remove` has run. Renamed first, so a checkout made again at the
+    same path starts a new cache and never one half deleted."""
+    began, done = time.time(), CACHES / "swept"
+    with contextlib.suppress(OSError):
+        if began - done.stat().st_mtime < SWEEP_S:
+            return
+    try:
+        with (CACHES / "sweep.flock").open("w") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            for cache in sorted(CACHES.iterdir()):
+                if time.time() - began > budget:
+                    return
+                if cache == CACHE or cache.is_symlink() or not cache.is_dir():
+                    continue
+                if CACHE_NAME.fullmatch(cache.name):
+                    if not abandoned(cache, began):
+                        continue
+                    cache = cache.rename(CACHES / f"{DOOMED}{cache.name}-{uuid.uuid4().hex[:8]}")
+                elif not cache.name.startswith(DOOMED):
+                    continue
+                shutil.rmtree(cache, ignore_errors=True)
+            done.touch()
+    except OSError:
+        return  # another call is sweeping, or the directory is not ours to change: a cache is never worth an error
+
+
 def live_waiter(name: str) -> bool:
     """Another call waits on this queue and has the time to run it: it reports sooner than our next pass."""
     need, now = needed(name), time.time()
@@ -1731,12 +1798,16 @@ def main(argv: list[str]) -> int:
     session = safe_id(payload.get("session_id")) or NOBODY
     call = safe_id(payload.get("tool_use_id")) or f"pid{os.getpid()}-{uuid.uuid4().hex[:12]}"
     deadline = began + DEADLINE_S
+    name_checkout()
     waiting = claim(payload, session, call, began, deadline)
     if waiting or session == NOBODY or not any((MAIL / session).glob("*.json")):
         settle(waiting, call, deadline)  # mail left for this session goes out now; the queue keeps for the next call
     for name in waiting:
         (DONE / f"{call}@{name}").unlink(missing_ok=True)
-    return deliver(session)
+    code = deliver(session)
+    if not code:  # a report goes out at once; the sweep keeps for a call with nothing to say
+        sweep_caches()
+    return code
 
 
 if __name__ == "__main__":

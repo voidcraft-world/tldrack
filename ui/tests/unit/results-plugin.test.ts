@@ -1,6 +1,6 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -9,6 +9,7 @@ import { RESULTS_DIR, RESULTS_MODULE, STUDIES_DIR, STUDY_MODULE, bench_results, 
 /** A folder of results files, each `{}`: the plugin reads names only. */
 function folder(...names: string[]): string {
     const dir = mkdtempSync(join(tmpdir(), 'bench-results-'));
+    after(() => rmSync(dir, { recursive: true, force: true }));
     for (const name of names) writeFileSync(join(dir, name), '{}');
     return dir;
 }
