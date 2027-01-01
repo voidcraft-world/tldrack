@@ -4,11 +4,15 @@ import {
     MAP_TRIAL_OPENS_MAX,
     type MapPilotSummary,
     type MapTrialBatchReply,
+    type MapTrialPlace,
     type MapTrialRating,
     type MapTrialReply,
     type MapTrialRequest,
 } from '@tldrack/schemas/map-trial.ts';
 import type { MapRecord } from '@tldrack/schemas/project-map.ts';
+import { session_address } from '../agent-rack/rack-focus.ts';
+import { RACK_PAGE } from '../config/pages.ts';
+import { is_valid_session_name } from '../engine/terminal/session-name.ts';
 import { new_press } from '../utils/new-press.ts';
 import { MapFailure } from './client.ts';
 import { map_hash } from './address.ts';
@@ -30,6 +34,14 @@ const heading = ref<HTMLElement>();
 const position = ref(0);
 const turn = computed(() => inventory.value?.reading[position.value]);
 const case_info = computed(() => inventory.value?.decisions.find((item) => item.id === turn.value?.case));
+const places = computed(() => state.value?.places ?? batch.value?.places ?? {});
+const place = computed(() => turn.value && places.value[turn.value.case]);
+const session_link = computed(() => {
+    const session = place.value?.session;
+    return session && is_valid_session_name(session) ? session_address(RACK_PAGE, session) : null;
+});
+const evidence = ref(false);
+const show_results = computed(() => !turn.value || evidence.value);
 const seconds = ref<number | ''>('');
 const opens = ref<number | ''>('');
 const chosen = ref<number | ''>('');
@@ -64,6 +76,12 @@ const omissions = computed(() => {
 });
 const repeated = computed(() => inventory.value?.decisions.filter((row) => row.same_as !== null).length);
 const points = (value: number) => (value / 100).toFixed(2);
+
+function short_place(where: MapTrialPlace | undefined) {
+    const name = where?.run ? [where.run, where.step].join(' ').trim() : where?.session;
+    if (!name) return 'Place unknown';
+    return name.length > 15 ? name.slice(0, 7) + '…' + name.slice(-7) : name;
+}
 
 function average_time(total: number, count: number, unit: string) {
     const mean = total / count;
@@ -163,6 +181,8 @@ function withdraw() {
 function reset_inputs() {
     seconds.value = opens.value = chosen.value = rating.value = changed.value = '';
     rate_selection.value = false;
+    evidence.value = false;
+    notice.value = '';
 }
 
 // A retry after a lost receipt must reuse the same press.
@@ -225,8 +245,8 @@ onUnmounted(() => controller.abort());
         </template>
         <template v-if="state">
             <p>
-                Only this project on this machine. The rack keeps case IDs, reading times, source counts and your optional ratings. Only you
-                see the comparison.
+                Only this project on this machine. The rack keeps case IDs, reading times, source counts and optional feedback. Only you see
+                the comparison.
             </p>
             <p>Starts so far · {{ state.begun }}. Withdrawing erases the batch and all pilot data except this count.</p>
             <fieldset :disabled="!!busy">
@@ -275,7 +295,7 @@ onUnmounted(() => controller.abort());
             </fieldset>
             <template v-if="state.rules">
                 <p>
-                    {{ state.kept.readings }} readings · {{ state.kept.ratings }} records rated · {{ state.kept.replied }} replies to
+                    {{ state.kept.readings }} readings · {{ state.kept.ratings }} feedback entries · {{ state.kept.replied }} replies to
                     {{ state.kept.drawn }} sampled turns
                 </p>
                 <p v-if="!batch">Check evidence to refresh the inventory and see comparisons.</p>
@@ -290,23 +310,17 @@ onUnmounted(() => controller.abort());
                     </p>
                     <p v-if="inventory.gap">Some project history is missing.</p>
                     <p v-if="inventory.left_out">{{ inventory.left_out }} decisions omitted from the list.</p>
-                    <p v-if="repeated">{{ repeated }} duplicate decisions counted with an earlier case.</p>
-                    <p v-for="item in omissions" :key="item.label">{{ item.count }} · {{ item.label }}</p>
+                    <p v-if="repeated">Duplicate decisions counted with an earlier case · {{ repeated }}</p>
+                    <p v-for="item in show_results ? omissions : []" :key="item.label">{{ item.count }} · {{ item.label }}</p>
                     <p v-if="!inventory.reading.length || omissions.some((item) => item.label === lacks.investigation)">
                         Work before the map was enabled has no turn cards. If little work has happened since, decisions may lack an earlier
                         investigation.
                     </p>
-                    <template v-if="batch">
-                        <p v-if="!batch.later.length">No later changes recorded.</p>
-                        <p v-for="(change, index) in batch.later" :key="index">
-                            {{ change.id }} · {{ later[change.what] }} {{ change.rev === null ? '' : '· revision ' + change.rev }}
-                        </p>
-                    </template>
                 </section>
                 <details v-if="turn || props.selected">
-                    <summary>Record a comparison reading or rate a next question</summary>
+                    <summary>Manual feedback</summary>
                     <fieldset :disabled="!!busy">
-                        <legend>Manual feedback</legend>
+                        <legend>{{ turn ? 'Comparison reading' : 'Rate a next question' }}</legend>
                         <template v-if="turn && inventory">
                             <p>
                                 Read cases in order in the assigned view. Decide whether to pursue, defer or stop and why. Log only readings
@@ -314,28 +328,35 @@ onUnmounted(() => controller.abort());
                             </p>
                             <label
                                 >Case and view
-                                <select v-model="position" @change="reset_inputs">
+                                <select v-model="position" class="cases" @change="reset_inputs">
                                     <option v-for="(item, i) in inventory.reading" :key="item.case" :value="i">
-                                        {{ i + 1 }} · {{ views[item.view] }} · {{ item.case }}
+                                        {{ i + 1 }} · {{ views[item.view] }} · {{ short_place(places[item.case]) }}
                                     </option>
                                 </select>
                             </label>
-                            <p v-if="turn.view === 'close'">Read the ordinary close in the rack. Open the evidence only after deciding.</p>
-                            <p v-else-if="turn.view === 'return'">Use the project recap above. Open the evidence only after deciding.</p>
-                            <p v-else>Read the result card for this case before checking the decision.</p>
-                            <p class="links">
-                                <a
-                                    v-for="[id] in case_info?.outcomes"
-                                    :key="id"
-                                    target="_blank"
-                                    rel="noopener"
-                                    :href="map_hash({ project, ref: id, known_at: null })"
-                                    >Result · {{ id }}</a
-                                >
-                                <a target="_blank" rel="noopener" :href="map_hash({ project, ref: turn.case, known_at: null })"
-                                    >Check case · {{ turn.case }}</a
-                                >
+                            <p class="identity">{{ turn.case }}</p>
+                            <div v-if="place" class="place">
+                                <div v-if="place.run">
+                                    <strong>{{ place.run }}</strong> · {{ place.title ?? 'Run title unknown' }}
+                                </div>
+                                <div v-if="place.step">
+                                    <strong>{{ place.step }}</strong> · {{ place.name }}
+                                </div>
+                                <div v-else-if="place.run">Step unknown</div>
+                                <div v-if="place.session">Session · {{ place.session }}</div>
+                                {{ new Date(place.at * 1000).toLocaleString() }}
+                            </div>
+                            <p v-else>The place and date of this case are unknown.</p>
+                            <p v-if="turn.view === 'close'">
+                                <template v-if="place">
+                                    Read the ordinary close in the rack for
+                                    {{ place.step ? place.run + ' · ' + place.step : (place.session ?? place.run) }}.
+                                    <a v-if="session_link" :href="session_link" target="_blank" rel="noopener">Open session if live</a>
+                                </template>
+                                <template v-else>Skip this reading if you cannot locate the ordinary close in the rack.</template>
                             </p>
+                            <p v-else-if="turn.view === 'return'">Use the project recap above.</p>
+                            <p v-else>Read the result card for this case before checking the decision.</p>
                             <form @submit.prevent="record">
                                 <label
                                     >Reading seconds (up to {{ state.rules.seconds }})
@@ -350,11 +371,27 @@ onUnmounted(() => controller.abort());
                                 /></label>
                                 <button>Save reading</button>
                             </form>
+                            <button :aria-expanded="evidence" @click="evidence = !evidence">
+                                {{ evidence ? 'Hide evidence' : 'Open the evidence after deciding' }}
+                            </button>
+                            <p v-if="evidence">
+                                <a
+                                    v-for="[id] in case_info?.outcomes"
+                                    :key="id"
+                                    target="_blank"
+                                    rel="noopener"
+                                    :href="map_hash({ project, ref: id, known_at: null })"
+                                    >Result · {{ id }}</a
+                                >
+                                <a target="_blank" rel="noopener" :href="map_hash({ project, ref: turn.case, known_at: null })"
+                                    >Check case · {{ turn.case }}</a
+                                >
+                            </p>
                         </template>
-                        <label v-if="props.selected && turn"
+                        <label v-if="props.selected && turn && evidence"
                             ><input v-model="rate_selection" type="checkbox" /> Rate the current selection instead</label
                         >
-                        <form @submit.prevent="rate">
+                        <form v-if="show_results" @submit.prevent="rate">
                             <p>
                                 Rate {{ rate_selection || !turn ? props.selected?.title : turn.case }}. A new rating replaces the last one.
                                 Saving both fields blank removes it.
@@ -381,7 +418,16 @@ onUnmounted(() => controller.abort());
                         </form>
                     </fieldset>
                 </details>
-                <template v-if="summary">
+                <template v-if="batch && show_results">
+                    <p v-if="!batch.later.length">No later changes recorded.</p>
+                    <details v-else :key="turn?.case">
+                        <summary>Later changes across all cases · {{ batch.later.length }}</summary>
+                        <p v-for="(change, index) in batch.later" :key="index">
+                            {{ change.id }} · {{ later[change.what] }} {{ change.rev === null ? '' : '· revision ' + change.rev }}
+                        </p>
+                    </details>
+                </template>
+                <template v-if="summary && show_results">
                     <section aria-label="Reading comparison">
                         <h3>{{ summary.reviewed }} distinct decisions reviewed</h3>
                         <p>
@@ -508,6 +554,23 @@ onUnmounted(() => controller.abort());
     padding: 16px;
     border: 1px solid var(--line);
     background: var(--rack-base);
+    overflow-wrap: anywhere;
+}
+.pilot select.cases {
+    display: block;
+    width: 100%;
+    font:
+        600 15px/1.4 system-ui,
+        sans-serif;
+}
+.identity {
+    margin-top: 0;
+    font: 14px var(--fui-mono);
+}
+.place {
+    padding: 10px;
+    background: var(--rack-surface);
+    border-left: 2px solid var(--fui-accent);
 }
 .pilot p {
     max-width: 80ch;
@@ -558,7 +621,7 @@ fieldset:disabled button {
 label {
     display: block;
 }
-.links a {
+.pilot a {
     display: block;
     color: var(--fui-accent);
     padding: 8px 0;

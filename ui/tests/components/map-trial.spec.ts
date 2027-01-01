@@ -57,25 +57,57 @@ afterEach(() => {
 });
 
 test('only deliberate feedback from this comparison is recorded, with blanks left unanswered', async () => {
-    const { view, requests } = await panel();
+    const { view, requests, press } = await panel();
     expect(requests).toEqual([{ op: 'trial', project }]);
     await view.get('details').trigger('click');
-    const [reading, rating] = view.findAll('form');
-    await reading!.trigger('submit');
+    const reading = view.get('form');
+    await reading.trigger('submit');
     expect(requests).toHaveLength(1);
-    const [time, opens] = reading!.findAll('input');
+    const [time, opens] = reading.findAll('input');
     await time!.setValue(32);
     await opens!.setValue(0);
-    await reading!.trigger('submit');
+    await reading.trigger('submit');
     await flushPromises();
     const first = trial.batch!.reading[0]!;
     expect(requests[1]).toMatchObject({ op: 'record_exposure', ...first, seconds: 32, opens: 0, chosen_after: null, begun: 1 });
     expect(view.text()).toContain('Reading counted');
-    await rating!.get('select').setValue('useful');
-    await rating!.trigger('submit');
+    await press('Open the evidence');
+    const rating = view.findAll('form')[1]!;
+    await rating.get('select').setValue('useful');
+    await rating.trigger('submit');
     await flushPromises();
     expect(requests[3]).toMatchObject({ op: 'rate_result', record: first.case, rating: 'useful', changed: null, begun: 1 });
     expect(requests[3]!.press).not.toBe(requests[1]!.press);
+});
+
+test('each view names the work without revealing the answer, including two cases on one step', async () => {
+    const { view, press } = await panel();
+    await press('Check evidence');
+    const select = view.get('select');
+    expect(select.findAll('option').map((option) => option.text())).toEqual([
+        '1 · Project recap · R0101-ab12 S12',
+        '2 · Result card · boats-1',
+        '3 · Ordinary close · R0101-ab12 S12',
+        '4 · Result card · Place unknown',
+    ]);
+    for (const [index, item] of trial.batch!.reading.entries()) {
+        await select.setValue(String(index));
+        expect(view.get('.identity').text()).toBe(item.case);
+        expect(view.text()).not.toMatch(/contradicted|decided|outcome|rating|already answered|no longer visible|check case/i);
+        expect(view.find('a[href*="record="]').exists()).toBe(false);
+        if (index === 0) expect(view.text()).toContain('Use the project recap');
+        if (index === 1) expect(view.text()).toContain('Session · boats-1');
+        if (index === 2) {
+            expect(view.text()).toContain('Read the ordinary close in the rack for R0101-ab12 · S12');
+            expect(view.get('.place').text()).toContain('Check the folds');
+            expect(view.get('.place').text()).toContain(new Date(1797000000000).toLocaleString());
+            expect(view.get('a').attributes('href')).toBe('index.html#session=boats-12');
+        }
+        if (index === 3) expect(view.text()).toContain('place and date of this case are unknown');
+        await press('Open the evidence');
+        expect(view.text()).toContain('Check case · ' + item.case);
+        expect(view.text()).toContain('decided');
+    }
 });
 
 test('comparison includes losses, later changes and uncertainty alongside the point estimate', async () => {
@@ -105,6 +137,7 @@ test('comparison includes losses, later changes and uncertainty alongside the po
         ],
     });
     await press('Check evidence');
+    await press('Open the evidence');
     for (const text of [
         'Excerpt delivery and map lookups are unknown',
         '6 without a match',
@@ -149,6 +182,7 @@ test('an answer from another project or a malformed aggregate clears the evidenc
 test('a measured excerpt differs from an assignment with no size', async () => {
     const { view, press } = await panel(reply('Equal rates from two small groups'));
     await press('Check evidence');
+    await press('Open the evidence');
     expect(view.text()).toContain('327 UTF-8 bytes');
     expect(view.text()).toContain('Delivery unconfirmed for 1 of 2');
     expect(view.text()).toContain('Steps with a map lookup (crossover) · 1');
@@ -159,6 +193,7 @@ test('unmeasured excerpts never appear as zero bytes', async () => {
     results.excerpt.exposure = { lookup: 1, sized: 0, bytes: 0 };
     const { view, press } = await panel(results);
     await press('Check evidence');
+    await press('Open the evidence');
     expect(view.text()).toContain('Delivery unconfirmed for 2 of 2 assignments without a recorded size');
     expect(view.text()).not.toContain('UTF-8 bytes');
 });

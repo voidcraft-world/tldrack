@@ -29,7 +29,8 @@
           "drawn": 0,
           "replied": 0
         },
-        "comparing": false
+        "comparing": false,
+        "places": {}
       }
     },
     {
@@ -121,7 +122,8 @@
           "quiet": [],
           "reading": []
         },
-        "later": []
+        "later": [],
+        "places": {}
       }
     },
     {
@@ -270,7 +272,33 @@
             }
           ]
         },
-        "later": []
+        "later": [],
+        "places": {
+          "decision-000000000002": {
+            "run": "R0101-ab12",
+            "title": "Paper boats",
+            "step": "S12",
+            "name": "Check the folds",
+            "session": "boats-12",
+            "at": 1797000000
+          },
+          "result-0000000000c1": {
+            "run": null,
+            "title": null,
+            "step": null,
+            "name": null,
+            "session": "boats-1",
+            "at": 1797000300
+          },
+          "decision-000000000003": {
+            "run": "R0101-ab12",
+            "title": "Paper boats",
+            "step": "S12",
+            "name": "Check the folds",
+            "session": "boats-12",
+            "at": 1797000000
+          }
+        }
       }
     },
     {
@@ -573,7 +601,33 @@
           "drawn": 2,
           "replied": 1
         },
-        "comparing": false
+        "comparing": false,
+        "places": {
+          "decision-000000000002": {
+            "run": "R0101-ab12",
+            "title": "Paper boats",
+            "step": "S12",
+            "name": "Check the folds",
+            "session": "boats-12",
+            "at": 1797000000
+          },
+          "result-0000000000c1": {
+            "run": null,
+            "title": null,
+            "step": null,
+            "name": null,
+            "session": "boats-1",
+            "at": 1797000300
+          },
+          "decision-000000000003": {
+            "run": "R0101-ab12",
+            "title": "Paper boats",
+            "step": "S12",
+            "name": "Check the folds",
+            "session": "boats-12",
+            "at": 1797000000
+          }
+        }
       }
     },
     {
@@ -733,7 +787,33 @@
             "what": "gone",
             "rev": null
           }
-        ]
+        ],
+        "places": {
+          "decision-000000000002": {
+            "run": "R0101-ab12",
+            "title": "Paper boats",
+            "step": "S12",
+            "name": "Check the folds",
+            "session": "boats-12",
+            "at": 1797000000
+          },
+          "result-0000000000c1": {
+            "run": null,
+            "title": null,
+            "step": null,
+            "name": null,
+            "session": "boats-1",
+            "at": 1797000300
+          },
+          "decision-000000000003": {
+            "run": "R0101-ab12",
+            "title": "Paper boats",
+            "step": "S12",
+            "name": "Check the folds",
+            "session": "boats-12",
+            "at": 1797000000
+          }
+        }
       }
     },
     {
@@ -803,7 +883,8 @@
           "drawn": 0,
           "replied": 0
         },
-        "comparing": false
+        "comparing": false,
+        "places": {}
       }
     },
     {
@@ -1533,6 +1614,54 @@
       ],
       "value": 0,
       "refused_at": "reply.begun"
+    },
+    {
+      "why": "a case place with an invalid outcome",
+      "step": "What is kept so far",
+      "of": "reply",
+      "at": [
+        "places",
+        "decision-000000000002",
+        "outcome"
+      ],
+      "value": "spoiler",
+      "refused_at": "reply.places.decision-000000000002"
+    },
+    {
+      "why": "a case place with an invalid step",
+      "step": "What is kept so far",
+      "of": "reply",
+      "at": [
+        "places",
+        "decision-000000000002",
+        "step"
+      ],
+      "value": "bad step",
+      "refused_at": "reply.places.decision-000000000002.step"
+    },
+    {
+      "why": "a case place with an invalid session",
+      "step": "What is kept so far",
+      "of": "reply",
+      "at": [
+        "places",
+        "decision-000000000002",
+        "session"
+      ],
+      "value": "two\nlines",
+      "refused_at": "reply.places.decision-000000000002.session"
+    },
+    {
+      "why": "a case place with an invalid run",
+      "step": "What is kept so far",
+      "of": "reply",
+      "at": [
+        "places",
+        "decision-000000000002",
+        "run"
+      ],
+      "value": null,
+      "refused_at": "reply.places.decision-000000000002"
     }
   ]
 }
