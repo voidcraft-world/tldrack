@@ -6,7 +6,7 @@ import { is_local_access_blocked, LOCAL_ACCESS_DENIED_HINT, LOCAL_ACCESS_LOCKED_
 import { FINDINGS_PAGE } from '../config/pages.ts';
 import { track_visits } from './pilot-visit.ts';
 import { provide_idea_drafts } from './idea-drafts.ts';
-import { idea_hash, map_hash, parse_map_address, PICK_PROJECT, type MapAddress, type MapCell, type MapPanels } from './address.ts';
+import { idea_hash, map_hash, parse_map_address, PICK_PROJECT, type MapAddress } from './address.ts';
 import { take_map_run } from '../agent-rack/map-open.ts';
 import { map_call, MapFailure } from './client.ts';
 import {
@@ -19,7 +19,7 @@ import {
     shown_project,
     type MapView,
     type RunRow,
-    type TimelinePoint,
+    map_navigation,
 } from './selection.ts';
 import type { TracePosition } from './tree-layout.ts';
 import { record_words } from './record-words.ts';
@@ -77,10 +77,7 @@ const SourceDrawer = defineAsyncComponent(() => import('./SourceDrawer.vue'));
 const ReadingDigest = defineAsyncComponent(() => import('./ReadingDigest.vue'));
 const CardList = defineAsyncComponent(() => import('./CardList.vue'));
 const LinkInspector = defineAsyncComponent(() => import('./LinkInspector.vue'));
-const inspecting = ref(false);
 const FeatureTimeline = defineAsyncComponent(() => import('./FeatureTimeline.vue'));
-const timeline = shallowRef<TimelinePoint>();
-const cell = shallowRef<MapCell>();
 const timeline_filter = ref('');
 const timeline_button = ref<HTMLButtonElement>();
 let timeline_opener: HTMLElement | undefined;
@@ -113,6 +110,8 @@ const status = ref<keyof typeof messages | null>('loading');
 const view = shallowRef<MapView | null>(null);
 const others = computed(() => view.value?.records?.filter((item) => item.id !== view.value?.record?.id) ?? []);
 const address = computed<MapAddress>(() => view.value?.selection ?? PICK_PROJECT);
+const navigation = map_navigation(() => address.value);
+const { cell, timeline, inspecting } = navigation;
 watch(
     () => address.value.project,
     (project, _, cleanup) => {
@@ -259,27 +258,13 @@ function trace_result(): void {
     trace.value = { selection: address.value };
 }
 
-function select_cell(next?: MapCell) {
-    if (!next) {
-        if (cell.value) history.back();
-        return;
-    }
-    const state = { ...history.state, path: map_hash(address.value), cell: next };
-    if (cell.value) history.replaceState(state, '');
-    else history.pushState(state, '');
-    cell.value = next;
-}
-
 function select_feature(feature: string | null) {
     timeline_opener = document.activeElement instanceof HTMLButtonElement ? document.activeElement : undefined;
     timeline_filter.value = '';
-    const point = { feature, cutoff: null, known_only: false };
-    history.pushState({ ...history.state, path: map_hash(address.value), timeline: 0, point }, '');
-    timeline.value = point;
+    navigation.select_feature(feature);
 }
 
-function close_timeline() {
-    timeline.value = undefined;
+function restore_timeline_focus() {
     const opener = timeline_opener;
     void nextTick(() => {
         const current = main.value?.querySelector<HTMLButtonElement>('[data-column][aria-current="true"]');
@@ -287,31 +272,19 @@ function close_timeline() {
     });
 }
 
-function inspect_link() {
-    if (inspecting.value) return history.back();
-    history.pushState({ ...history.state, path: map_hash(address.value), links: true }, '');
-    inspecting.value = true;
-}
-
-// Several entries share a fragment. Carry only the place, never labels, search text or evidence.
 function restore_panels() {
-    const { project, reading, pilot, ref, known_at } = address.value;
-    const state: MapPanels = history.state ?? {};
-    const matches = project && !reading && !pilot && state.path === map_hash(address.value);
-    const next = matches && !ref && known_at === null ? state.cell : undefined;
-    if (next && project) recap_project.value = project;
-    if (!next || !cell.value || next.id !== cell.value.id || next.column !== cell.value.column || next.days !== cell.value.days)
-        cell.value = next;
-    inspecting.value = !!(matches && ref && known_at === null && state.links);
+    navigation.restore();
+    if (cell.value && address.value.project) recap_project.value = address.value.project;
     if (inspecting.value) collapsed.value = false;
-    if (matches && state.timeline === 0) timeline.value = state.point;
 }
 
 function popped(): void {
     // A different fragment goes through refresh first, including its project access check.
-    if (view.value && map_hash(address.value) === location.hash && !timeline.value) {
+    if (view.value && map_hash(address.value) === location.hash) {
+        const was_open = timeline.value;
         const links = inspecting.value;
         restore_panels();
+        if (was_open && !timeline.value) restore_timeline_focus();
         if (links && !inspecting.value) void nextTick(() => links_button.value?.focus());
     }
     if (assigned.value && !history.state?.pilot_recap) {
@@ -361,11 +334,11 @@ function more_runs(): void {
 }
 
 function back(): void {
-    if (assigned.value || trace.value || inspecting.value || cell.value || can_go_back.value) history.back();
+    if (assigned.value || trace.value || timeline.value || inspecting.value || cell.value || can_go_back.value) history.back();
 }
 
 function reset_details(reloading?: MapAddress | null): void {
-    timeline.value = undefined;
+    navigation.reset();
     // Across a hidden tab keep only opaque ids. Both the selection and the path
     // have to pass their own fresh read before the event can be shown again.
     if (trace.value && history.state?.trace && reloading && !reloading.reading && same_selection(trace.value.selection, reloading)) {
@@ -384,7 +357,6 @@ function reset_details(reloading?: MapAddress | null): void {
     }
     drawer.value = undefined;
     checked.value.clear();
-    inspecting.value = false;
     focused_record.value = 0;
     detail.value = '';
     settings.value = undefined;
@@ -478,7 +450,6 @@ async function refresh(): Promise<void> {
             pilot_open.value = false;
             recap_opener = undefined;
             timeline_filter.value = '';
-            cell.value = undefined;
             searching.value = false;
             collapsed.value = false;
             return_scroll = 0;
@@ -769,7 +740,7 @@ onUnmounted(() => {
                         ref="recap"
                         :project="address.project"
                         :cell="cell"
-                        @cell="select_cell"
+                        @cell="navigation.select_cell"
                         @feature="select_feature"
                         @select="from_recap"
                         @inspect="inspect"
@@ -787,7 +758,9 @@ onUnmounted(() => {
                         @select="select_record"
                         :project="address.project"
                         :known_at="address.known_at"
-                        @close="close_timeline"
+                        @scrub="navigation.scrub"
+                        @inspect="navigation.select_decision"
+                        @close="back"
                         @failed="fail"
                     />
                     <section aria-label="Indexed runs">
@@ -939,7 +912,7 @@ onUnmounted(() => {
                                             Commit · {{ view.record.proof.commit }}
                                         </p>
                                         <template v-if="address.known_at === null">
-                                            <button ref="links_button" :aria-expanded="inspecting" @click="inspect_link">
+                                            <button ref="links_button" :aria-expanded="inspecting" @click="navigation.inspect_link">
                                                 Inspect links
                                             </button>
                                             <LinkInspector

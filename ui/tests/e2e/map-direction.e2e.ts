@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import type { TimelineRequest } from '@tldrack/schemas/map-timeline.ts';
+import pilot from '../../../schemas/tests/fixtures/map-trial.json' with { type: 'json' };
 import { MAP_PAGE } from '../../src/config/pages.ts';
 import {
     UI_TIMEOUT_MS, close_step, launched_lead, spawned_worker, open_page, origin_repository, restart_bridge, second_repository, set_feature, start_rack, stop_rack,
@@ -40,6 +41,10 @@ test('a feature, an unassigned report and its live corrections share Back withou
     await page.route('**/map', async (route) => {
         const body = route.request().postDataJSON();
         ops.push(body.op);
+        if (body.op === 'trial') {
+            const { reply } = pilot.exchange.find((item) => item.note === 'What is kept so far')!;
+            return route.fulfill({ json: { ...reply, project: { id: project, label: 'Kitchen' } } });
+        }
         if (body.op === 'projects') {
             return route.fulfill({ json: { projects: [project, other].map((id) => ({ id, label: 'Kitchen' })) } });
         }
@@ -161,5 +166,23 @@ test('a feature, an unassigned report and its live corrections share Back withou
     await open.tap();
     await dialog.getByText('This reference is no longer available.').waitFor();
     assert.equal(await dialog.locator('[data-shown]').count(), 0);
+    const before_reading = ops.length;
+    await page.goto(result + '&reading=1');
+    await page.getByText('Show full map').waitFor();
+    await report.waitFor();
+    const extras = page.locator('.direction-grid, #timeline-title, [aria-label="Project search"]');
+    assert.equal(await extras.count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Feature timeline' }).count(), 0);
+
+    const alone = new URL(result);
+    alone.hash = 'project=' + project + '&pilot=1';
+    await page.goto(alone.href);
+    await page.getByText('Manual feedback', { exact: true }).tap();
+    await page.getByLabel('Case and view').selectOption('3');
+    await page.getByText('Open project recap').tap();
+    await page.getByRole('region', { name: 'Project recap' }).getByText(/Changes since review/).waitFor();
+    assert.equal(await extras.count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Feature timeline' }).count(), 0);
+    assert.deepEqual(ops.slice(before_reading).filter((op) => ['project_direction', 'timeline_at', 'search', 'runs'].includes(op)), []);
     assert.ok(!ops.includes('acknowledge_through'));
 });

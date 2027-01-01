@@ -1,6 +1,5 @@
 import { MAP_PROJECT_ID_RE, MAP_RECORD_ID_RE } from '@tldrack/schemas/project-map-ids.ts';
 import type { MapSelection } from '@tldrack/schemas/project-map.ts';
-import type { TimelinePoint } from './selection.ts';
 import type { Column } from './direction.ts';
 import { open_map_window } from '../agent-rack/map-open.ts';
 
@@ -8,14 +7,6 @@ export interface MapCell {
     id: string | null;
     column: Column;
     days: number;
-}
-
-export interface MapPanels {
-    path?: string;
-    cell?: MapCell;
-    links?: boolean;
-    timeline?: number;
-    point?: TimelinePoint;
 }
 
 /** No project means the picker. A source locator or run name never travels in a link. */

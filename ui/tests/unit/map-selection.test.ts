@@ -6,7 +6,8 @@ import fixture from '../../../schemas/tests/fixtures/project-map.json' with { ty
 import { set_bridge_origin } from '../../src/config/bridge-origin.ts';
 import { map_call, MapFailure } from '../../src/project-map/client.ts';
 import { record_words } from '../../src/project-map/record-words.ts';
-import { load_map } from '../../src/project-map/selection.ts';
+import type { MapAddress } from '../../src/project-map/address.ts';
+import { load_map, map_navigation, timeline_selection } from '../../src/project-map/selection.ts';
 import { read_source, revision_status, select_result } from '../../src/project-map/evidence.ts';
 
 set_bridge_origin('https://bridge.test');
@@ -154,4 +155,58 @@ test('an idea cites its origin even when the pinned result is its only other evi
     assert.equal(record_words(merge), 'merge');
     const card = select_result({ ...idea, origin: source.id, evidence: [report.id] }, first);
     assert.deepEqual(card.sources.map(({ id }) => id), [report.id, source.id]);
+});
+
+test('one project history restores the exact cell, cutoff, decision and links, never in a restricted view', () => {
+    const entries: unknown[] = [null];
+    const stack = {
+        get state() { return entries.at(-1); },
+        pushState(state: unknown) { entries.push(structuredClone(state)); },
+        replaceState(state: unknown) { entries[entries.length - 1] = structuredClone(state); },
+        back() { entries.pop(); },
+    };
+    const overview = { project: project.id, ref: null, known_at: null };
+    let address: MapAddress = overview;
+    const nav = map_navigation(() => address, stack);
+    const cell = { id: 'feature-000000000001', days: 7, column: 'prior' } as const;
+    nav.select_cell({ ...cell, column: 'current' });
+    nav.select_cell(cell);
+    nav.select_feature(cell.id);
+    nav.scrub({ feature: null, cutoff: 42, known_only: true });
+    nav.select_decision(report.id, null);
+    nav.select_decision(report.id, null, source.id);
+    assert.equal(nav.timeline.value?.citation, source.id);
+    stack.back();
+    nav.restore();
+    assert.deepEqual(timeline_selection(project.id, null, nav.timeline.value), {
+        op: 'timeline_at', project: project.id, ref: report.id, file: null, cutoff: 42, feature: null, known_at: 42,
+    });
+    stack.back();
+    nav.restore();
+    assert.equal(nav.timeline.value?.ref, null);
+    assert.equal(nav.timeline.value?.cutoff, 42);
+    for (const restricted of [
+        { ...overview, project: 'prj-0000000000ff' }, { ...overview, pilot: true }, { ...overview, ref: report.id, reading: true },
+    ]) {
+        address = restricted;
+        nav.restore();
+        if (address.reading || address.pilot) nav.select_feature(null);
+        assert.equal(nav.timeline.value, undefined);
+        assert.equal(nav.cell.value, undefined);
+    }
+    address = overview;
+    stack.back();
+    nav.restore();
+    assert.deepEqual(nav.cell.value, cell);
+    nav.select_cell();
+    nav.restore();
+    assert.deepEqual(entries, [null]);
+    address = { ...overview, ref: report.id };
+    nav.inspect_link();
+    nav.reset();
+    nav.restore();
+    assert.equal(nav.inspecting.value, true);
+    nav.inspect_link();
+    nav.restore();
+    assert.equal(nav.inspecting.value, false);
 });

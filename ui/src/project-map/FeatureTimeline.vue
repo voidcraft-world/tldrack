@@ -12,10 +12,16 @@ import { timeline_selection, type TimelinePoint } from './selection.ts';
 const DecisionTree = defineAsyncComponent(() => import('./DecisionTree.vue'));
 const SourceDrawer = defineAsyncComponent(() => import('./SourceDrawer.vue'));
 const props = defineProps<{ project: string; known_at: number | null; point: TimelinePoint }>();
-const emit = defineEmits<{ select: [id: string]; close: []; failed: [error: unknown] }>();
+const emit = defineEmits<{
+    select: [id: string];
+    inspect: [ref: string, file: string | null, citation?: string];
+    scrub: [point: Pick<TimelinePoint, 'feature' | 'cutoff' | 'known_only'>];
+    close: [];
+    failed: [error: unknown];
+}>();
 const dialog = ref<HTMLDialogElement>();
 const back = ref<HTMLButtonElement>();
-const selection = shallowRef(timeline_selection(props.project, props.known_at, props.point));
+const selection = computed(() => timeline_selection(props.project, props.known_at, props.point));
 const reply = shallowRef<TimelineReply>();
 const cut = timeline_reader();
 const busy = ref(false);
@@ -44,12 +50,12 @@ const rows = computed(() => {
 });
 const tree = computed(() => reply.value?.tree);
 const card = computed(() => tree.value?.page.records.find((r) => r.id === selection.value.ref));
-const cited = shallowRef<SourceRef>();
+const cited = computed(() => tree.value?.page.sources.find((source) => source.id === props.point.citation));
 const drawer = computed(
     () => selection.value.file ?? cited.value?.id ?? (selection.value.ref?.startsWith('decision-') ? selection.value.ref : null)
 );
 const checked = new Map<string, SourceRef>();
-const places: { opener: HTMLElement; top: number; selection: TimelineRequest }[] = [];
+const places: { opener: HTMLElement; top: number }[] = [];
 const { on } = use_section_switches(
     (path) => bridge_origin() + path,
     ['project_map', 'shared_memory', 'adversarial_review', 'lead_lessons', 'playbooks']
@@ -60,18 +66,12 @@ const stop = on_local_access_change((state) => {
 watch(on, (enabled, previous) => {
     if (enabled && (previous || !enabled.includes('project_map'))) {
         reply.value = undefined;
-        cited.value = undefined;
-        if (!enabled.includes('project_map') || places.length) emit('failed', new MapFailure('off'));
+        if (!enabled.includes('project_map') || props.point.ref) emit('failed', new MapFailure('off'));
         else void load(selection.value);
     }
 });
 
 async function load(request: TimelineRequest) {
-    selection.value = request;
-    if (!request.ref && history.state?.timeline === 0) {
-        const point = { feature: request.feature, cutoff: request.cutoff, known_only: known_only.value };
-        history.replaceState({ ...history.state, point }, '');
-    }
     lost.value = false;
     busy.value = true;
     try {
@@ -90,14 +90,11 @@ async function load(request: TimelineRequest) {
     }
 }
 
-function scrub(cutoff: number | null) {
-    void load({ ...selection.value, cutoff, known_at: props.known_at ?? (known_only.value ? cutoff : null) });
+function scrub(cutoff: number | null, known_only = props.point.known_only) {
+    emit('scrub', { feature: props.point.feature, cutoff, known_only });
 }
-const known_only = ref(props.known_at !== null || props.point.known_only);
-watch(known_only, () => scrub(through.value));
 function change_feature(event: Event) {
-    dates.value = [];
-    void load({ ...selection.value, feature: (event.target as HTMLSelectElement).value || null, cutoff: null, known_at: props.known_at });
+    emit('scrub', { feature: (event.target as HTMLSelectElement).value || null, cutoff: null, known_only: props.point.known_only });
 }
 function change_date(event: Event) {
     scrub(end_of_day((event.target as HTMLInputElement).value, now.value));
@@ -105,56 +102,47 @@ function change_date(event: Event) {
 function slide(event: Event) {
     scrub(dates.value[(event.target as HTMLInputElement).valueAsNumber]);
 }
-function remember(event: MouseEvent) {
-    places.push({ opener: event.currentTarget as HTMLElement, top: dialog.value?.scrollTop ?? 0, selection: selection.value });
-    history.pushState({ ...history.state, timeline: places.length }, '');
-}
-async function inspect(event: MouseEvent, record: string, file: string | null = null) {
-    remember(event);
-    const request = { ...selection.value, ref: record, file };
-    await load(request);
-    if (!drawer.value && selection.value === request) {
-        dialog.value?.scrollTo(0, 0);
-        back.value?.focus();
-    }
+function inspect(event: MouseEvent, record: string, file: string | null = null, citation?: string) {
+    places.push({ opener: event.currentTarget as HTMLElement, top: dialog.value?.scrollTop ?? 0 });
+    emit('inspect', record, file, citation);
 }
 function citation(source: SourceRef, event: MouseEvent) {
-    remember(event);
-    cited.value = source;
+    if (props.point.ref) inspect(event, props.point.ref, null, source.id);
 }
-function close() {
-    if (history.state?.timeline !== undefined) history.back();
-    else emit('close');
-}
-async function popped() {
-    const prior = places.pop();
-    if (!prior || history.state?.timeline !== places.length) {
-        dialog.value?.close();
-        emit('close');
-        return;
+
+watch(
+    () => props.point,
+    async (point, previous) => {
+        if (point.feature !== previous.feature) dates.value = [];
+        const returning = (previous.citation && !point.citation) || (previous.ref && !point.ref);
+        const prior = returning ? places.pop() : undefined;
+        const request = selection.value;
+        if (!point.citation && (!previous.citation || !point.ref)) await load(request);
+        await nextTick();
+        if (props.point !== point || !dialog.value) return;
+        if (prior) {
+            dialog.value.scrollTop = prior.top;
+            (prior.opener.isConnected ? prior.opener : back.value)?.focus({ preventScroll: true });
+        } else if (point.ref && !drawer.value) {
+            dialog.value.scrollTo(0, 0);
+            back.value?.focus();
+        }
     }
-    if (cited.value) cited.value = undefined;
-    else await load(prior.selection);
-    await nextTick();
-    if (dialog.value) dialog.value.scrollTop = prior.top;
-    (prior.opener.isConnected ? prior.opener : back.value)?.focus({ preventScroll: true });
-}
+);
 onMounted(() => {
-    window.addEventListener('popstate', popped);
     dialog.value?.showModal();
     void load(selection.value);
 });
 onUnmounted(() => {
     cut.cancel();
     stop();
-    window.removeEventListener('popstate', popped);
 });
 </script>
 
 <template>
-    <dialog ref="dialog" aria-labelledby="timeline-title" @cancel.prevent="close" @keydown.esc.stop>
+    <dialog ref="dialog" aria-labelledby="timeline-title" @cancel.prevent="emit('close')" @keydown.esc.stop>
         <div class="heading">
-            <button ref="back" autofocus @click="close">← {{ selection.ref ? 'Timeline' : 'Map' }}</button>
+            <button ref="back" autofocus @click="emit('close')">← {{ selection.ref ? 'Timeline' : 'Map' }}</button>
             <h2 id="timeline-title">Feature timeline</h2>
             <span v-if="reply">Feature version {{ reply.version }}</span>
         </div>
@@ -200,7 +188,8 @@ onUnmounted(() => {
                 {{ through === null ? 'Latest evidence' : 'Through ' + stamp(through) }} · {{ dates.length }} stops · merges when available
             </p>
             <label v-if="known_at === null" class="known"
-                ><input type="checkbox" v-model="known_only" /> Only what the map knew by this time</label
+                ><input type="checkbox" :checked="point.known_only" @change="scrub(through, !point.known_only)" /> Only what the map knew by
+                this time</label
             >
             <p v-else>Known by {{ stamp(known_at) }}</p>
             <div v-if="reply" v-show="!busy">
@@ -279,7 +268,7 @@ onUnmounted(() => {
             :cited="cited"
             :dated="reply"
             @access_lost="emit('failed', $event)"
-            @close="close"
+            @close="emit('close')"
         />
     </dialog>
 </template>

@@ -1,3 +1,4 @@
+import { computed, shallowRef } from 'vue';
 import {
     MAP_PAGE_MAX,
     MAP_REPLY_MAX,
@@ -9,7 +10,7 @@ import {
     type ProjectRef,
 } from '@tldrack/schemas/project-map.ts';
 import type { TimelineRequest } from '@tldrack/schemas/map-timeline.ts';
-import { PICK_PROJECT, type MapAddress } from './address.ts';
+import { map_hash, PICK_PROJECT, type MapAddress, type MapCell } from './address.ts';
 import { map_call, MapFailure } from './client.ts';
 
 export type RunRow = Pick<MapRun, 'run' | 'record'> & Partial<Pick<MapRun, 'source' | 'title'>>;
@@ -26,12 +27,70 @@ export interface MapView {
     records?: MapRecord[];
 }
 
-export type TimelinePoint = Pick<TimelineRequest, 'feature' | 'cutoff'> & { known_only: boolean };
+export type TimelinePoint = Pick<TimelineRequest, 'feature' | 'cutoff' | 'ref' | 'file'> & { known_only: boolean; citation?: string };
+interface Panels {
+    cell?: MapCell;
+    links?: boolean;
+    point?: TimelinePoint;
+}
+
+// Several entries share a fragment. Carry only the place, never labels, search text or evidence.
+// A pop restores choices only after the enclosing project and record have been checked.
+export function map_navigation(address: () => MapAddress, stack: Pick<History, 'state' | 'back' | 'pushState' | 'replaceState'> = history) {
+    const panels = shallowRef<Panels>({});
+    const cell = computed(() => panels.value.cell);
+    const timeline = computed(() => panels.value.point);
+    const inspecting = computed(() => !!panels.value.links);
+
+    function reset() {
+        panels.value = {};
+    }
+    function restore() {
+        const current = address();
+        const { project, reading, pilot, ref, known_at } = current;
+        const state = stack.state;
+        if (!project || reading || pilot || state?.path !== map_hash(current) || !state.panels) return reset();
+        const saved: Panels = state.panels;
+        const next = !ref && known_at === null ? saved.cell : undefined;
+        const old = cell.value;
+        panels.value = {
+            cell: next && old && next.id === old.id && next.column === old.column && next.days === old.days ? old : next,
+            links: !!ref && known_at === null && saved.links === true,
+            point: saved.point,
+        };
+    }
+    function write(next: Panels, replace = false) {
+        const current = address();
+        if (!current.project || current.reading || current.pilot) return;
+        const state = { ...stack.state, path: map_hash(current), panels: next };
+        if (replace) stack.replaceState(state, '');
+        else stack.pushState(state, '');
+        panels.value = next;
+    }
+    function select_cell(next?: MapCell) {
+        if (next) write({ cell: next }, !!cell.value);
+        else if (cell.value) stack.back();
+    }
+    function select_feature(feature: string | null) {
+        write({ ...panels.value, point: { feature, cutoff: null, known_only: false, ref: null, file: null } });
+    }
+    function scrub(point: Pick<TimelinePoint, 'feature' | 'cutoff' | 'known_only'>) {
+        write({ ...panels.value, point: { ...point, ref: null, file: null } }, true);
+    }
+    function select_decision(ref: string, file: string | null, citation?: string) {
+        if (timeline.value) write({ ...panels.value, point: { ...timeline.value, ref, file, citation } });
+    }
+    function inspect_link() {
+        if (inspecting.value) stack.back();
+        else write({ links: true });
+    }
+    return { cell, timeline, inspecting, select_cell, select_feature, scrub, select_decision, inspect_link, reset, restore };
+}
 
 export function timeline_selection(project: string, known_at: number | null, point?: TimelinePoint): TimelineRequest {
-    const cutoff = point?.cutoff ?? null;
+    const { feature = null, cutoff = null, ref = null, file = null } = point ?? {};
     known_at ??= point?.known_only ? cutoff : null;
-    return { op: 'timeline_at', project, known_at, feature: point?.feature ?? null, cutoff, ref: null, file: null };
+    return { op: 'timeline_at', project, known_at, feature, cutoff, ref, file };
 }
 
 export function same_selection(a: MapAddress, b: MapAddress): boolean {
