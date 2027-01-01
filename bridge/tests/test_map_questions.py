@@ -595,19 +595,17 @@ def test_the_result_that_followed_the_question_is_named_when_the_same_session_we
         later[title] = world.write(boats, title, changes, outcome=f"{title}, done.")
     reply = world.asks(boats)
     assert reply["questions"][0]["id"] == card
-    shown = [later[title] for title in ("Cotton in brine", "Linen in brine", "Spare pump", "Stencil", "Pier clock")]
-    assert newer(reply) == named(*((ref, "session") for ref in shown), count=6)
-    assert set(shown) <= {record["id"] for record in reply["records"]}
+    assert newer(reply) == named(*((ref, "session") for ref in later.values()))
+    assert set(later.values()) <= {record["id"] for record in reply["records"]}
 
 
-@pytest.mark.parametrize("past", [-1, 0, 1, 7])
-def test_the_first_after_the_question_and_always_the_newest_are_named_and_all_are_counted(world, boats, past):
+@pytest.mark.parametrize("came", [4, 5, 6, 20, 21, 27])
+def test_the_first_after_the_question_and_always_the_newest_are_named_and_all_are_counted(world, boats, came):
     cotton(world, boats)
-    most = questions.MAP_NEWER_MAX
-    later = [world.write(boats, f"Turn {number}", None) for number in range(most + past)]
+    later = [world.write(boats, f"Turn {number}", None) for number in range(came)]
     told = newer(world.asks(boats))
-    shown = later if past <= 0 else [*later[: most - 1], later[-1]]
-    assert told == named(*((ref, "session") for ref in shown), count=len(later))
+    shown = later if came <= 20 else [*later[:19], later[-1]]
+    assert told == named(*((ref, "session") for ref in shown), count=came)
 
 
 def test_the_run_behind_each_result_that_is_named_is_read_again(world, boats):

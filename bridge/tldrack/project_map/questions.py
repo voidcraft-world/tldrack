@@ -30,7 +30,8 @@ somebody says anew is later. That a card was settled since, which opening it doe
 
 Of more than MAP_NEWER_MAX the first ones after the question are named, and always the newest. Who asks something tends to go on with it
 before turning to other work, so what answers it is more likely among the first, and the newest alone can be about anything. The newest
-says where that work is now. This choice is by order and never by words, so it can miss: the count says that there are more.
+says where that work is now. This choice is by order and never by words, so past the bound it can miss: the count says that there are more.
+What a page shows of them before a press is its own, and no reason to name fewer: one that it was not told of cannot be opened there.
 
 `visible_records` and `audience_projection` come before anything is counted or ranked: owned by `visibility.py`, see the note there.
 This is a question of a project, never a control of a rack row: those are `tldrack/next_step.py`'s, and neither reads the other.
@@ -55,7 +56,7 @@ MAP_QUESTION_KINDS = ("contrary", "criterion", "next_decision", "missing_check",
 MAP_CHECK_KINDS = ("test", "repeat", "compare", "weakest", "proof")
 MAP_LEADS_TO = ("change", "replace", "reopen", "settle", "decline", "keep")
 MAP_NEWER_BY = ("session", "step")
-MAP_NEWER_MAX = 5
+MAP_NEWER_MAX = 20
 MAP_LEFT_OUT = ("routine", "no_check", "no_scope", "answered", "parked", "proposed", "unavailable")
 #: The facts that order questions, and the values of each, the one that comes first first.
 MAP_QUESTION_ORDER: Mapping[str, tuple[str, ...]] = MappingProxyType(

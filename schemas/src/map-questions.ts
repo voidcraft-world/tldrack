@@ -67,8 +67,8 @@ export const MAP_AHEAD_BY = ['near', 'consequence', 'cost', 'newest'] as const;
 export type MapAheadBy = (typeof MAP_AHEAD_BY)[number];
 /** Whose a newer result is: the session that asked, or another one on the same step. */
 export const MAP_NEWER_BY = ['session', 'step'] as const;
-/** Newer results that one question names. */
-export const MAP_NEWER_MAX = 5;
+/** Newer results that one question names. A page may show fewer of them until a press, and says so. */
+export const MAP_NEWER_MAX = 20;
 
 const count_schema = z.int().min(0).max(MAP_REV_MAX);
 const words_schema = map_result_schema.shape.outcome.unwrap();
