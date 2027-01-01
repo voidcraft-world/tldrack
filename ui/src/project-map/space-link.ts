@@ -8,6 +8,7 @@ export function space_link() {
     return {
         grid: shallowRef<{ page?: MapDirectionReply; history?: MapFeatureHistoryReply }>(),
         tree: shallowRef<string[]>(),
+        stops: new Map<string | null, { project: string; version: number; known_at: number | null; dates: number[] }>(),
         scene: shallowRef<{
             selection?: SceneSelection;
             sources: string[];

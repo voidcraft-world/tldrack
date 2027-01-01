@@ -92,13 +92,17 @@ async function load(request: TimelineRequest) {
     try {
         const result = await cut.load(request);
         if (!result || document.hidden || selection.value !== request) return;
-        if (request.cutoff === null) dates.value = stops(result.events);
-        else if (!dates.value.length) {
-            // Forward and a linked feature change can start at a cutoff. Recover only stop times,
-            // keeping the same observation limit and showing events from the dated reply alone.
-            const full = await cut.load({ ...request, cutoff: null, ref: null, file: null });
-            if (!full || document.hidden || selection.value !== request) return;
-            dates.value = stops(full.version === result.version ? full.events : result.events);
+        // Forward remounts the dialog with a dated reply. Reuse only slider times from the
+        // same feature and observation scope, after the bridge has checked access again.
+        const { project, feature, known_at, cutoff } = request;
+        const { version } = result;
+        const saved = link?.stops.get(feature);
+        if (cutoff === null) {
+            dates.value = stops(result.events);
+            link?.stops.set(feature, { project, version, known_at, dates: dates.value });
+        } else if (!dates.value.length) {
+            dates.value =
+                saved?.project === project && saved.version === version && saved.known_at === known_at ? saved.dates : stops(result.events);
         }
         reply.value = result;
         now.value = result.read_at;

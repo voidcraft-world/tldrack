@@ -158,8 +158,15 @@ test('the linked timeline opens in view and Forward restores later stops', async
     assert.equal(await dialog.getByLabel('Through date').inputValue(), date);
     await page.goBack();
     await slider.waitFor({ state: 'detached' });
+    const reads: (number | null)[] = [];
+    page.on('request', (request) => {
+        if (new URL(request.url()).pathname !== '/map') return;
+        const body = request.postDataJSON();
+        if (body.op === 'timeline_at') reads.push(body.cutoff);
+    });
     await page.goForward();
     await slider.waitFor();
+    assert.deepEqual(reads, [direction.entries[1].at]);
     assert.ok(visible);
     assert.equal(await slider.getAttribute('max'), '1');
     assert.equal(await slider.inputValue(), '0');
