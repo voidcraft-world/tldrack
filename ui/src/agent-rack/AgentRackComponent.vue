@@ -173,7 +173,7 @@ const LaunchDirectorySettings = defineAsyncComponent(() => import('./LaunchDirec
 import { attention_rows, is_directory_heading, is_session } from './attention-rows.ts';
 import IslandMark from './IslandMark.vue';
 import { auto_branch } from './auto-branch.ts';
-import { fork_eligible, fork_offers, lead_launch_value, type ForkOffers } from './launch-fork.ts';
+import { fork_eligible } from './launch-fork.ts';
 import {
     chat_query,
     focus_snippet,
@@ -953,24 +953,15 @@ function chip_launchable(chip: LaunchChip): boolean {
 /** COORDINATOR on the fork: a bridge that answers `/lead/state` can launch one (`RackPayload.lead`). */
 const lead_available = computed<boolean>(() => payload.value?.lead !== undefined);
 
-/** RUNNER on the fork: the session this launch starts is opted into the script runner trial (experimental). */
-const runner_on = computed<boolean>(() => payload.value?.script_runner === true);
-
-/** COORDINATOR, RUNNER and COORDINATOR+RUNNER: when each is drawn is owned by `launch-fork.ts` — see the note there. */
-function chip_offers(chip: LaunchChip): ForkOffers {
-    return fork_offers({
-        lead_available: lead_available.value,
-        runner_on: runner_on.value,
-        eligible: chip.kind === 'auto' ? available_profiles.value.some(fork_eligible) : !!chip.profile && fork_eligible(chip.profile),
-    });
+/** COORDINATOR on this chip: owned by `launch-fork.ts` — see the note there. */
+function chip_offers_lead(chip: LaunchChip): boolean {
+    if (!lead_available.value) return false;
+    return chip.kind === 'auto' ? available_profiles.value.some(fork_eligible) : !!chip.profile && fork_eligible(chip.profile);
 }
-const chip_offers_lead = (chip: LaunchChip): boolean => chip_offers(chip).lead;
-const chip_offers_runner = (chip: LaunchChip): boolean => chip_offers(chip).runner;
-const chip_offers_lead_runner = (chip: LaunchChip): boolean => chip_offers(chip).lead_runner;
 
-/** A chip forks while it has somewhere besides MAIN to offer: 🏝, COORDINATOR, RUNNER, or more than one. */
+/** A chip forks while it has somewhere besides MAIN to offer: 🏝, COORDINATOR, or both. */
 function chip_forks(chip: LaunchChip): boolean {
-    return worktrees_available.value || chip_offers_lead(chip) || chip_offers_runner(chip);
+    return worktrees_available.value || chip_offers_lead(chip);
 }
 
 function close_fork(): void {
@@ -1035,27 +1026,11 @@ function launch_island(chip: LaunchChip): void {
     send('worktree', undefined, JSON.stringify(request));
 }
 
-/** MAIN (or HERE), opted into the script runner trial. */
-function launch_runner(chip: LaunchChip): void {
+function launch_lead(chip: LaunchChip): void {
     close_fork();
-    if (frozen.value || !chip_offers_runner(chip)) return;
-    send(
-        'new',
-        undefined,
-        JSON.stringify({
-            profile: chip.id ?? AUTO_PROFILE_ID,
-            runner_trial: true,
-            ...(launch_directory.value ? { cwd: launch_directory.value.path } : {}),
-        })
-    );
-}
-
-/** COORDINATOR, or with `runner_trial` COORDINATOR+RUNNER: a coordinator in the script runner trial, its workers never. */
-function launch_lead(chip: LaunchChip, runner_trial = false): void {
-    close_fork();
-    if (frozen.value || !repository_launch.value) return;
-    if (!(runner_trial ? chip_offers_lead_runner(chip) : chip_offers_lead(chip))) return;
-    send('lead', undefined, lead_launch_value(chip.id ?? AUTO_PROFILE_ID, runner_trial));
+    if (frozen.value || !repository_launch.value || !chip_offers_lead(chip)) return;
+    // One JSON string, re-validated on every hop (`lead-client.ts::parse_lead_launch_request`).
+    send('lead', undefined, JSON.stringify({ profile: chip.id ?? AUTO_PROFILE_ID }));
 }
 
 /** The chip whose fork is open wears the create accent. */
@@ -1139,8 +1114,6 @@ function chip_title(chip: LaunchChip): string {
     const places = [launch_directory.value?.label ?? 'MAIN (the main checkout)'];
     if (worktrees_available.value) places.push('🏝 (its own worktree)');
     if (chip_offers_lead(chip)) places.push('COORDINATOR (it runs workers)');
-    if (chip_offers_runner(chip)) places.push('RUNNER (in the script runner trial)');
-    if (chip_offers_lead_runner(chip)) places.push('COORDINATOR+RUNNER (a coordinator in the trial)');
     const parts = [
         places.length > 1
             ? `Start ${chip_what(chip)} — then ${places.slice(0, -1).join(', ')} or ${places[places.length - 1]}`
@@ -1170,22 +1143,6 @@ function main_title(chip: LaunchChip): string {
 function island_title(chip: LaunchChip): string {
     if (!island_launch.value) return island_hint.value;
     return `Start ${chip_what(chip)} in its own worktree, on a new branch — its edits land there, not in main`;
-}
-
-function runner_title(chip: LaunchChip): string {
-    const who = chip.kind === 'auto' ? 'a new session on the freest eligible account' : chip_what(chip);
-    return (
-        `Start ${who} in ${launch_directory.value?.path ?? 'the main checkout'} in the script runner trial ` +
-        '(experimental): it is told it may hand the rack one Node script (tldrack run). Sessions started anywhere else are not.'
-    );
-}
-
-function lead_runner_title(chip: LaunchChip): string {
-    if (!repository_launch.value) return repository_hint.value;
-    return (
-        `${lead_title(chip)} In the script runner trial (experimental): the coordinator may also hand the rack one Node ` +
-        'script (tldrack run). Its workers are not in the trial.'
-    );
 }
 
 function lead_title(chip: LaunchChip): string {
@@ -2770,28 +2727,6 @@ onUnmounted(() => {
                                     @click="launch_lead(chip)"
                                 >
                                     COORDINATOR
-                                </button>
-                                <!-- Only while the operator has the script runner on, on an eligible chip: `chip_offers_runner`. -->
-                                <button
-                                    v-if="chip_offers_runner(chip)"
-                                    type="button"
-                                    class="rack__fork-btn"
-                                    :disabled="frozen"
-                                    :title="runner_title(chip)"
-                                    @click="launch_runner(chip)"
-                                >
-                                    RUNNER
-                                </button>
-                                <!-- Only where COORDINATOR and RUNNER both are: `launch-fork.ts`. -->
-                                <button
-                                    v-if="chip_offers_lead_runner(chip)"
-                                    type="button"
-                                    class="rack__fork-btn"
-                                    :disabled="frozen || !repository_launch"
-                                    :title="lead_runner_title(chip)"
-                                    @click="launch_lead(chip, true)"
-                                >
-                                    COORDINATOR+RUNNER
                                 </button>
                             </span>
                         </span>

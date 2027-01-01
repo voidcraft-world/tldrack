@@ -5,10 +5,8 @@ import { script_runs_reply_schema, script_run_trace_reply_schema } from '@tldrac
 import ScriptRunsBar from '../../src/agent-rack/ScriptRunsBar.vue';
 import ScriptRunTimeline from '../../src/agent-rack/ScriptRunTimeline.vue';
 import SessionInspector from '../../src/agent-rack/SessionInspector.vue';
-import TrialArmsBar from '../../src/agent-rack/TrialArmsBar.vue';
 import { row_action, type ScriptRunDetail, type ScriptRunsView } from '../../src/agent-rack/script-runs-client.ts';
 import { ring_head } from '../../src/agent-rack/script-run-timeline.ts';
-import type { TrialArm, TrialArmsView } from '../../src/agent-rack/trial-arms-client.ts';
 
 const fixture = JSON.parse(readFileSync('../schemas/tests/fixtures/script-run-trace.json', 'utf8'));
 const { runs } = script_runs_reply_schema.parse(fixture.list);
@@ -58,37 +56,6 @@ test('trace selection toggles, memory links respect visibility and source is sho
     expect(trace.find('.trace__code b').exists()).toBe(false);
     await trace.get('.trace__source-toggle').trigger('click');
     expect(trace.emitted('act')).toEqual([['source-open'], ['source-close']]);
-});
-
-test('the trial distinguishes a missing cost from zero and keeps its comparison after refresh fails', async () => {
-    const arm: TrialArm = {
-        conversations: 1, by_cohort: { lead: 1, worker: 0, plain: 0 }, outside_sample: 0, transcripts_missing: 0,
-        ids_not_in_ledger: 0, ids_outside_window: 0, calls: 2, matched: 1, unmatched: 1, coverage: 0.5,
-        observed_bytes: 1024, rack_bytes: { lower: 100, estimate: 120, upper: 140 }, share: 0.12, turns: 3,
-        cost: { costed: 0, missing: 1, partial: 0, usd: 0 }, runner: { conversations: 1, calls: 2 },
-        per_conversation: { rack_calls: 2, rack_bytes: 120, turns: 3, usd: null },
-    };
-    const off = { ...arm, per_conversation: { ...arm.per_conversation, usd: 0 }, cost: { ...arm.cost, costed: 1, missing: 0 } };
-    const trial: TrialArmsView = {
-        open: true, sample: 'phase2', status: 'ready', error: null,
-        report: {
-            sample: 'phase2', sample_rule: 'Active sessions', trial_start: 60, indexed_at: 150,
-            logged_conversations: 2, window: { start: 0, end: 120, days: 1 }, arms: { on: arm, off },
-            pre_trial: 0, unassigned: 0, crossed: 0, reconcile: { conversations: 3, accounted: 2, ok: false },
-        },
-    };
-    const view = mount(TrialArmsBar, { props: { trial } });
-    expect(view.text()).toContain('MISMATCH');
-    const cost = view.findAll('tr').find(row => row.text().includes('COST'));
-    expect(cost?.text()).toContain('—');
-    expect(cost?.text()).toContain('$0.00');
-    const [, all, refresh] = view.findAll('.trial__tool');
-    await all.trigger('click');
-    await refresh.trigger('click');
-    expect(view.emitted('act')).toEqual([['all'], ['refresh']]);
-    await view.setProps({ trial: { ...trial, status: 'failed', error: 'Offline' } });
-    expect(view.get('[role=status]').text()).toContain('Offline');
-    expect(view.get('table').text()).toContain('1 UNMATCHED');
 });
 
 test('inspection switches between a live session, a replay and a failed read without keeping stale evidence', async () => {

@@ -13,9 +13,6 @@
  * NO PANEL while every section of the page is off, or before the switches were read. With one on, whatever it is, there is
  * a panel, because its button is the rack's way to that section.
  *
- * `runner_on` is the page's one reading of the script runner's switch: the LAUNCH fork's RUNNER is drawn from it
- * (`RackPayload.script_runner`).
- *
  * Off the first paint: owned by `shared-memory-client.ts` — see the note there. Free of the DOM, like `devices-client.ts`:
  * it runs under bare `node --test`.
  */
@@ -37,7 +34,6 @@ import {
 
 import { SECTION_SWITCHES, type PageTabId } from '../findings-page/page-tabs.ts';
 import { create_feature_switches } from './feature-switches.ts';
-import { SCRIPT_RUNNER_FEATURE } from './launch-fork.ts';
 import { watch_page_return } from './page-return.ts';
 import { count_of, create_section_reads, type SectionCount, type SectionReadsDeps } from './section-reads.ts';
 import type { SectionBrowserDeps, SectionOwnerDeps } from './switched-section.ts';
@@ -59,8 +55,6 @@ export interface ReviewCountsView {
 export interface ReviewCountsOwner {
     /** Undefined while there is no panel (file header). */
     view: () => ReviewCountsView | undefined;
-    /** The script runner is on for this rack. Off, and not read yet, are false. */
-    runner_on: () => boolean;
     dispose: () => void;
 }
 
@@ -136,7 +130,6 @@ export function create_review_counts_owner(deps: SectionOwnerDeps): ReviewCounts
     switches.start();
     return {
         view: () => (switches.state()?.length ? { findings: findings.view(), lessons: lessons.view() } : undefined),
-        runner_on: () => is_on(SCRIPT_RUNNER_FEATURE),
         dispose: () => {
             stop_return();
             switches.stop();

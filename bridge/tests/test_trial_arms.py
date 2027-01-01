@@ -21,7 +21,7 @@ from tldrack.ledger.reader import read_trial_arms
 from tldrack.ledger.side_ledgers import SESSION_COSTS_SOURCE, SideLedger, side_ledgers
 from tldrack.ledger.store import connect
 from tldrack.ledger.trial_arms import compare, render
-from tldrack.rack_script.trial_arms import SIDE_LEDGER_SOURCE, TrialArmLog
+from tldrack.rack_script.trial_arms import SIDE_LEDGER_SOURCE, parse_line
 from tldrack.session_costs import FORGET_SESSION_SECONDS, SessionCostStore
 
 
@@ -42,50 +42,34 @@ class Clock:
 # ── the arm log ─────────────────────────────────────────────────────────────
 
 
-def test_a_conversation_is_logged_once_per_arm_and_the_file_is_read_back(tmp_path: Path):
-    path = tmp_path / "trial-arms.jsonl"
-    log = TrialArmLog(path, clock=Clock(BASE))
-    assert log.note("conv-alpha-1", "on", "rs-dev-a") is True
-    assert log.note("conv-alpha-1", "on", "rs-dev-a-renamed") is False  # a rename is the same conversation
-    assert log.note("conv-beta-22", "off", "rs-dev-b") is True
-    # Seen in the other arm (it should not happen): logged, so the report can count it as crossed.
-    assert log.note("conv-alpha-1", "off", "rs-dev-a") is True
-    lines = [json.loads(line) for line in path.read_text().splitlines()]
-    assert lines[0] == {"at": BASE, "session_id": "conv-alpha-1", "arm": "on", "tmux": "rs-dev-a"}
-    assert len(lines) == 3
-    # A restarted bridge reads what it already wrote and adds nothing twice.
-    again = TrialArmLog(path)
-    assert again.note("conv-alpha-1", "on", "rs-dev-a") is False
-    assert again.note("conv-beta-22", "off", None) is False
+def log_arm(path: Path, at: float, conversation: str, arm: str, tmux: str | None) -> None:
+    """One line as the trial wrote it. Nothing in the bridge writes one any more (rack_script/trial_arms.py)."""
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"at": at, "session_id": conversation, "arm": arm, "tmux": tmux}, separators=(",", ":")) + "\n")
 
 
 @pytest.mark.parametrize(
-    "conversation, arm, session",
+    ("row", "read"),
     [
-        (None, "on", "rs-dev-a"),
-        ("short", "on", "rs-dev-a"),  # not a conversation id's shape
-        ("conv/../../x", "on", "rs-dev-a"),
-        ("conv-alpha-1", "maybe", "rs-dev-a"),
-        ("conv-alpha-1", None, "rs-dev-a"),
+        ({"session_id": "conv-alpha-1", "arm": "on"}, ("conv-alpha-1", "on")),
+        ({"session_id": "conv-beta-22", "arm": "off", "tmux": None}, ("conv-beta-22", "off")),
+        ({"session_id": "short", "arm": "on"}, None),  # not a conversation id's shape
+        ({"session_id": "conv/../../x", "arm": "on"}, None),
+        ({"session_id": "conv-alpha-1", "arm": "maybe"}, None),
+        ({"arm": "on"}, None),
+        (["conv-alpha-1", "on"], None),
     ],
 )
-def test_the_log_takes_a_conversation_id_and_an_arm_word_and_nothing_else(tmp_path: Path, conversation, arm, session):
-    path = tmp_path / "trial-arms.jsonl"
-    assert TrialArmLog(path).note(conversation, arm, session) is False
-    assert not path.exists()
+def test_a_line_reads_as_a_conversation_id_and_an_arm_word_or_as_nothing(row, read):
+    assert parse_line(json.dumps(row)) == read
+    assert parse_line(b"\xff not json") is None
 
 
-def test_a_session_name_that_is_not_one_is_logged_as_none(tmp_path: Path):
-    path = tmp_path / "trial-arms.jsonl"
-    TrialArmLog(path).note("conv-alpha-1", "on", "not a name; rm -rf")
-    assert json.loads(path.read_text())["tmux"] is None
-
-
-def test_the_arm_log_is_one_of_the_ledgers_side_sources(tmp_path: Path, monkeypatch):
+def test_the_kept_arm_log_is_one_of_the_ledgers_side_sources(tmp_path: Path, monkeypatch):
     path = tmp_path / "arms.jsonl"
     monkeypatch.setenv("TLDRACK_TRIAL_ARMS_PATH", str(path))
-    assert SIDE_LEDGER_SOURCE not in {s.source for s in side_ledgers([], [])}  # absent until written
-    TrialArmLog(path).note("conv-alpha-1", "on", "rs-dev-a")
+    assert SIDE_LEDGER_SOURCE not in {s.source for s in side_ledgers([], [])}  # a rack that never had the trial
+    log_arm(path, BASE, "conv-alpha-1", "on", "rs-dev-a")
     assert SideLedger(SIDE_LEDGER_SOURCE, path) in side_ledgers([], [])
 
 
@@ -147,9 +131,8 @@ def make_trial_ledger(tmp_path: Path) -> tuple[Path, Path, Path]:
         write(project / f"{name}.jsonl", rows)
 
     arms_path = tmp_path / "state" / "trial-arms.jsonl"
-    clock = Clock(BASE + 100)
-    arms = TrialArmLog(arms_path, clock=clock)
-    for conversation, arm, session in (
+    arms_path.parent.mkdir(parents=True, exist_ok=True)
+    logged = (
         ("conv-on-lead", "on", "rs-dev-a"),
         ("conv-on-lead-2", "on", "rs-dev-a"),
         ("conv-off-work", "off", "rs-dev-b"),
@@ -158,9 +141,9 @@ def make_trial_ledger(tmp_path: Path) -> tuple[Path, Path, Path]:
         ("conv-crossed", "on", "rs-dev-e"),
         ("conv-crossed", "off", "rs-dev-e"),
         ("conv-not-yet", "on", "rs-dev-f"),  # logged, never ingested
-    ):
-        assert arms.note(conversation, arm, session)
-        clock.at += 1
+    )
+    for n, line in enumerate(logged):
+        log_arm(arms_path, BASE + 100 + n, *line)
 
     costs_path = tmp_path / "state" / "session-costs.json"
     costs = SessionCostStore(costs_path, clock=Clock(BASE + 400))
@@ -193,7 +176,7 @@ def test_codex_runner_conversations_include_their_turns(tmp_path: Path):
     write(root / "sessions" / "2026" / "11" / "01" / "rollout-conv-codex.jsonl", rows)
     ledger = tmp_path / "ledger"
     arms = tmp_path / "arms.jsonl"
-    assert TrialArmLog(arms).note("conv-codex", "on", "rs-dev-c")
+    log_arm(arms, BASE, "conv-codex", "on", "rs-dev-c")
     ingest(ledger, roots=[Root("codex", "codex", root, ("sessions",))], side=[SideLedger(SIDE_LEDGER_SOURCE, arms)])
     on = report(ledger)["arms"]["on"]
     assert on["conversations"] == on["turns"] == 1

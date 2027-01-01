@@ -265,14 +265,14 @@ def test_merge_empty_inputs():
     ],
 )
 def test_parse_reads_who_is_attached(raw, attached, ttys):
-    line = TMUX_FIELD_SEP.join((raw, "", "", " ", "", "", "1700000000", "", _pane("vc-1", attached, "1", "1", "x\x1fy")))
+    line = TMUX_FIELD_SEP.join((raw, "", " ", "", "", "1700000000", "", _pane("vc-1", attached, "1", "1", "x\x1fy")))
     panes = parse_tmux_panes(line)
     assert panes["vc-1"]["client_ttys"] == ttys and panes["vc-1"]["title"] == "x\x1fy"
     assert pane_clients(panes) == ({"vc-1": ttys} if ttys else {})
 
 
 def test_a_listing_that_leaves_out_who_is_attached_says_so():
-    line = TMUX_FIELD_SEP.join(("", "", "", " ", "", "", "1700000000", "", _pane("vc-1", "1", "1", "1", "x")))
+    line = TMUX_FIELD_SEP.join(("", "", " ", "", "", "1700000000", "", _pane("vc-1", "1", "1", "1", "x")))
     panes = parse_tmux_panes(line)
     assert "client_ttys" not in panes["vc-1"] and pane_clients(panes) is None
 
@@ -432,7 +432,7 @@ def test_parse_reads_the_full_live_format_with_the_permission_mode_leading():
     assert parsed["launch_permission_mode"] == "auto"
     assert parsed["created_at"] == 1700000000
     assert parsed["title"] == "⠹ a title"
-    assert TMUX_PANE_FORMAT.count(TMUX_FIELD_SEP) == 14
+    assert TMUX_PANE_FORMAT.count(TMUX_FIELD_SEP) == 13
     assert (TMUX_FIELD_SEP + "#{@vc_permission_mode}" + TMUX_FIELD_SEP) in TMUX_PANE_FORMAT
     unset = TMUX_FIELD_SEP.join(("", "", "1700000000", "", _pane("vc-1", "0", "1", "1", "x")))
     assert "launch_permission_mode" not in parse_tmux_panes(unset)["vc-1"]
@@ -864,14 +864,14 @@ def test_pane_cache_serves_within_ttl_refreshes_on_a_miss_and_after_rename():
 
 @pytest.mark.parametrize("command", ["", "bash", "-zsh", "/bin/sh", "codex", "claude", "2.1.345", "agy"])
 def test_shells_and_unreported_agents_are_not_jobs(command):
-    line = TMUX_FIELD_SEP.join((command, "", " ", "", "", "1700000000", "", _pane("demo", "0", "1", "1", "python")))
+    line = TMUX_FIELD_SEP.join((command, " ", "", "", "1700000000", "", _pane("demo", "0", "1", "1", "python")))
     assert "inferred_job" not in merge_snapshot(parse_tmux_panes(line), [])[0]
 
 
 @pytest.mark.parametrize("attached", ["0", "1"])
 def test_explicit_job_follows_the_active_pane_even_while_watched(attached):
     def pane(command, active):
-        return TMUX_FIELD_SEP.join((command, "", " ", "", "", "1700000000", "", _pane("batch", attached, "1", active, "log")))
+        return TMUX_FIELD_SEP.join((command, " ", "", "", "1700000000", "", _pane("batch", attached, "1", active, "log")))
 
     assert TMUX_PANE_FORMAT.split(TMUX_FIELD_SEP)[1].startswith("#{?pane_start_command,")
     panes = parse_tmux_panes(pane("", "0") + "\n" + pane("python3.14", "1"))

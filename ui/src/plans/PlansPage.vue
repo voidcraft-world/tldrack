@@ -8,9 +8,7 @@
  *   are read only then: owned by `plan-library.ts` — see the note there.
  * - **Coordinator**: START COORDINATOR starts a coordinator that already has the plan, so it does not ask for one. It
  *   starts an agent on an account, so it takes two presses: the first opens RUN AS, the second picks the model
- *   and starts it (`plans-model.ts` `run_as_options`). While the operator has the script runner
- *   on, COORDINATOR+RUNNER beside it starts that same coordinator in the runner's trial (when it is drawn: owned by
- *   `agent-rack/launch-fork.ts` — see the note there). While they have adversarial review on, RUN AS also offers reviews
+ *   and starts it (`plans-model.ts` `run_as_options`). While they have adversarial review on, RUN AS also offers reviews
  *   for that one run, none chosen (`LaunchReviews.vue`). With any chosen the second press starts nothing: it asks for a
  *   third, under exactly what may run and the most it can use, and any change to that takes the question back. That is said
  *   from one reading of the plan's steps, and nothing can be confirmed while the list says there is a newer one.
@@ -26,7 +24,7 @@
  *   as it takes: Enter is a new line there, and ⌘ or Ctrl with Enter sends. How a long one reaches
  *   the agent whole: owned by `bridge/tldrack/plan_ask.py` — see the note there.
  *
- * Nothing is kept in the page. `plans-feed.ts` reads the plans, the runs, the sessions and the runner's switch, each on its own, and
+ * Nothing is kept in the page. `plans-feed.ts` reads the plans, the runs and the sessions, each on its own, and
  * owns what may be offered before all of them are here. `review-client.ts` reads whether reviews are on, so a reload shows the same; the saved directories are read when a
  * form opens. Only the last session and
  * directory picked are remembered, in this browser. What is a tile and who is on it: `plans-model.ts`.
@@ -62,7 +60,6 @@ import {
     initial_target,
     lead_plan_request,
     matching_directories,
-    offers_lead_runner,
     picked_targets,
     plan_directories,
     plan_tiles,
@@ -108,11 +105,11 @@ const view = shallowRef<PlansView>(feed.view());
 const plans = computed(() => view.value.plans);
 const lead = computed(() => view.value.lead);
 const sessions = computed(() => view.value.sessions ?? []);
-/** All that START COORDINATOR stands on was read: that no run is on this plan, what it can run as, and whether COORDINATOR+RUNNER
- *  is beside it. Until then neither can be pressed, and nobody is said to be on the plan (`plans-feed.ts` § NOT READ IS NOT "NONE"). */
+/** All that START COORDINATOR stands on was read: that no run is on this plan, and what it can run as.
+ *  Until then it cannot be pressed, and nobody is said to be on the plan (`plans-feed.ts` § NOT READ IS NOT "NONE"). */
 const settled = (key: string): boolean => {
-    const { run_known, sessions, profiles, runner_on } = view.value;
-    return run_known(key) && !!sessions && !!profiles && runner_on !== undefined;
+    const { run_known, sessions, profiles } = view.value;
+    return run_known(key) && !!sessions && !!profiles;
 };
 /** Reviews are on, as the rack's REVIEW button knows it: the same reader says so (`review-client.ts`), on its own pace.
  *  While they are off nothing of a run's reviews can be chosen. */
@@ -169,11 +166,10 @@ function remember_done(path: string, event: Event): void {
     else done_open.value.delete(path);
 }
 
-/** The plan whose RUN AS row is open, which of its two buttons opened it, and what is chosen in it. It opens with no
+/** The plan whose RUN AS row is open, and what is chosen in it. It opens with no
  *  review ticked, and closing it forgets them. */
 const run_as = ref<{
     key: string;
-    runner_trial: boolean;
     picks: ReviewPicks;
     /** The RUN AS choice that waits for the third press, and everything the page said when it was picked. Only ever set
      *  beside chosen reviews. */
@@ -212,7 +208,6 @@ watch(reviews_on, (on) => {
 function pick_reviews(picks: ReviewPicks): void {
     if (run_as.value) run_as.value = { ...run_as.value, picks, confirming: null };
 }
-const lead_runner = computed(() => offers_lead_runner(lead.value, view.value.runner_on === true));
 
 // ── NEW PLAN / IMPORT PLAN ──────────────────────────────────────────────────
 
@@ -334,13 +329,12 @@ async function copy_path(tile: PlanTile): Promise<void> {
     notice.value = { text: `Copied ${tile.plan.path}`, bad: false, copy: null };
 }
 
-const choosing = (tile: PlanTile, runner_trial: boolean): boolean =>
-    run_as.value?.key === tile.plan.key && run_as.value.runner_trial === runner_trial;
+const choosing = (tile: PlanTile): boolean => run_as.value?.key === tile.plan.key;
 
-/** START COORDINATOR, or with `runner_trial` its COORDINATOR+RUNNER: open RUN AS for it, or close it again. */
-function choose_run_as(tile: PlanTile, runner_trial = false): void {
+/** START COORDINATOR: open RUN AS for it, or close it again. */
+function choose_run_as(tile: PlanTile): void {
     arm.disarm();
-    run_as.value = choosing(tile, runner_trial) ? null : { key: tile.plan.key, runner_trial, picks: NO_REVIEWS, confirming: null };
+    run_as.value = choosing(tile) ? null : { key: tile.plan.key, picks: NO_REVIEWS, confirming: null };
 }
 
 /** The second press: start what the first one named, on the model this one names. With reviews chosen it only asks. */
@@ -358,15 +352,13 @@ function press_confirmed(tile: PlanTile): void {
 }
 
 async function lead_plan(tile: PlanTile, choice: RunAs, reviews: AskedReviews | null): Promise<void> {
-    const runner_trial = !!run_as.value?.runner_trial;
     run_as.value = null;
-    const result = await post_lead_launch(base_url, lead_plan_request(tile.plan.key, runner_trial, choice, reviews?.choice));
+    const result = await post_lead_launch(base_url, lead_plan_request(tile.plan.key, choice, reviews?.choice));
     const as = choice.pair || choice.profile ? ` as ${choice.label}` : '';
-    const trial = runner_trial ? ' in the script runner trial' : '';
     const allowed = reviews ? ` ${reviews.scope.most}` : '';
     notice.value = result.ok
         ? {
-              text: `Coordinator started${as}${trial}: ${result.session}. It is on the rack now, and it already has this plan.${
+              text: `Coordinator started${as}: ${result.session}. It is on the rack now, and it already has this plan.${
                   result.unconfirmed ? ` ${result.unconfirmed}.` : allowed
               }`,
               bad: !!result.unconfirmed,
@@ -600,8 +592,8 @@ const armed = (kind: 'forget', tile: PlanTile): boolean => arm.armed.value === `
                         <button
                             type="button"
                             class="plans__btn"
-                            :class="{ 'plans__btn--open': choosing(tile, false) }"
-                            :aria-expanded="tile.run ? undefined : choosing(tile, false)"
+                            :class="{ 'plans__btn--open': choosing(tile) }"
+                            :aria-expanded="tile.run ? undefined : choosing(tile)"
                             :disabled="!!tile.run || !settled(tile.plan.key)"
                             :title="
                                 tile.run
@@ -613,18 +605,6 @@ const armed = (kind: 'forget', tile: PlanTile): boolean => arm.armed.value === `
                             @click="choose_run_as(tile)"
                         >
                             {{ tile.run ? `COORDINATOR ${tile.run.id}` : 'START COORDINATOR' }}
-                        </button>
-                        <!-- Only while the runner is on and no run is on the plan yet: `plans-model.ts` `offers_lead_runner`. -->
-                        <button
-                            v-if="lead_runner && !tile.run && settled(tile.plan.key)"
-                            type="button"
-                            class="plans__btn"
-                            :class="{ 'plans__btn--open': choosing(tile, true) }"
-                            :aria-expanded="choosing(tile, true)"
-                            title="Start a coordinator with this plan, in the script runner trial (experimental): it may also hand the rack one Node script (tldrack run). Its workers are not in the trial."
-                            @click="choose_run_as(tile, true)"
-                        >
-                            COORDINATOR+RUNNER
                         </button>
                         <button type="button" class="plans__btn" title="Copy the plan file's path" @click="copy_path(tile)">
                             COPY PATH

@@ -641,9 +641,6 @@ class On:
     def session_on(self, session: str) -> bool:
         return True
 
-    def arm(self, session: str) -> str | None:
-        return None if not self.rack_on() else "on" if self.session_on(session) else "off"
-
 
 def cli(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess:
     return subprocess.run(
@@ -684,7 +681,7 @@ def test_api_prints_the_types_once_the_bridge_says_this_pane_may_run(monkeypatch
 
 @pytest.mark.parametrize("bridge_up", [True, False])
 def test_api_prints_nothing_while_the_runner_is_off_or_unknown(monkeypatch, bridge_up):
-    """A session the runner is off for never learns the API from here (rack_script/trial.py)."""
+    """A session the runner is off for never learns the API from here (rack_script/access.py)."""
     from test_script_runner import serve
 
     if bridge_up:

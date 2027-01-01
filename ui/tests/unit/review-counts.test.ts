@@ -98,15 +98,12 @@ const switches = (on: readonly string[]) => ({ features: ALL.map((key) => ({ key
 
 /** The owner over a scripted bridge (`section-rack.ts`), every switch still unread. */
 function rack() {
-    let runner_on = (): boolean => false;
     const r = section_rack('', (deps) => {
         const owner = create_review_counts_owner(deps);
-        runner_on = owner.runner_on;
         return { ...owner, act: () => {} };
     });
     return {
         ...r,
-        runner_on: () => runner_on(),
         /** The next answer about the switches. */
         switch_to: (on: readonly string[]) => r.answer('/features', switches(on)),
     };
@@ -142,7 +139,6 @@ describe('when the bridge is asked', () => {
             await r.switch_to(on);
             assert.deepEqual(r.owner.view(), view, on.join());
             assert.deepEqual(r.paths(1), (on as readonly string[]).includes('lead_lessons') ? ['/lessons/counts'] : [], on.join());
-            assert.equal(r.runner_on(), (on as readonly string[]).includes('script_runner'));
         }
     });
 
@@ -222,7 +218,6 @@ test('with every switch on, the rack asks for counts and review statuses, and fo
         await settle();
         const payload = last as RackPayload | null;
         assert.deepEqual(payload?.review_counts, { findings: ready(problems(2, 0, 1)), lessons: ready(lessons(0, 1)) });
-        assert.equal(payload?.script_runner, true);
         const parts = ['/findings', '/lessons', '/memory', '/reviews', '/script-runs', '/ledger'];
         const of_parts = [...new Set(asked.filter((path) => parts.some((part) => path === part || path.startsWith(`${part}/`))))].sort();
         // `/reviews` holds ids, counts and times, for the line under a session's row: owned by `review-client.ts`.

@@ -6,7 +6,7 @@
  * `script-run-timeline.ts`. This file decides WHEN to ask, and what a late answer is worth.
  *
  * THE SWITCH FIRST, THEN THE RING. The runner is experimental and off on every install until the operator switches
- * it on for their own rack (`bridge/tldrack/features.py`, key `script_runner`; `rack_script/trial.py` owns who may
+ * it on for their own rack (`bridge/tldrack/features.py`, key `script_runner`; `rack_script/access.py` owns who may
  * then run). The page reads that switch from `GET /features` (`feature-switch.ts`) and asks nothing of
  * `/script-runs*` unless it says on: with the runner off the page sends ZERO script-run requests and grows no
  * section. A bridge that does not know the switch is off; one that knows it but refuses the ring (403, switched off
@@ -54,13 +54,12 @@ import {
 } from '@tldrack/schemas/script-runs.ts';
 
 import { create_feature_switch } from './feature-switch.ts';
-import { SCRIPT_RUNNER_FEATURE } from './launch-fork.ts';
 import { watch_page_return } from './page-return.ts';
 import { order_runs, ring_head, type RingHead } from './script-run-timeline.ts';
 import { poller_io, type BaseUrl, type FetchImpl, type PollerIoDeps } from './worktree-client.ts';
 
-/** `SCRIPT_RUNNER_FEATURE`, the switch's key in `GET /features`: owned by `launch-fork.ts` — see the note there. */
-export { SCRIPT_RUNNER_FEATURE };
+/** The runner's switch, as `GET /features` keys it (`bridge/tldrack/features.py`). */
+export const SCRIPT_RUNNER_FEATURE = 'script_runner';
 /** The owner's one clock: the fastest anything is read. */
 const SCRIPT_RUNS_TICK_MS = 1_000;
 /** How often the ring is read when nothing open is moving. */

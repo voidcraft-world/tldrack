@@ -6,7 +6,7 @@ bridge runs nothing. It answers seven routes, each behind the Host and Origin gu
 - `POST /script-runs/start {timeout_s, source, script_bytes, script_sha256?, script_path?}` asks to run. The caller is its pane
   (`X-VC-Pane`), resolved by the bridge, never a name the body sent. Allowed, the run is recorded
   and gets its id: **201** `{ok, run}`. Refused: **403** with `code` `runner_off` (the rack's switch),
-  `session_off` (this session is not in the trial) or `no_pane` (not called from an agent's pane);
+  `session_off` (this session is not a LEAD) or `no_pane` (not called from an agent's pane);
   **429** `busy` past `MAX_RUNNING` runs at once; **400** a body outside the contract.
 - `POST /script-runs/end {run, outcome, exit_code, signal, seconds, result_bytes, stdout_bytes,
   stderr_bytes, context_bytes?}` records how it ended. Only the pane that started a run ends it (a
@@ -25,8 +25,8 @@ bridge runs nothing. It answers seven routes, each behind the Host and Origin gu
 - `GET /script-runs/source?run=<id>` is the script text that run ran, capped at `SOURCE_MAX_BYTES`.
 
 ONE DOOR. `RunnerAccess` is the only thing asked whether the runner is on. Production builds
-`trial.RunnerSwitch`: the rack's `script_runner` switch, then the asking session's own opt-in, both
-read at every ask (`trial.py` owns why each, and why the opt-in is bound to lineage). A store built
+`access.RunnerSwitch`: the rack's `script_runner` switch, then whether the asking session leads, both
+read at every ask (`access.py` owns why each). A store built
 with no access is `RunnerOff`, so a test-built handler refuses like a fresh install. A run that ENDS
 after the switch went off is still recorded: the end finishes a record, it runs nothing.
 
@@ -49,7 +49,7 @@ leaves a run that is read as `lost` once its deadline and `LOST_GRACE_SECONDS` h
 row reads as running forever. A late end still lands and replaces `lost` with what happened.
 
 THE RING is in memory, `RECENT_MAX` runs. It starts empty at a bridge restart, as the status store
-does; the trial's comparison reads the session ledger, never this. When it is full the oldest
+does. When it is full the oldest
 FINISHED run makes room, so a run still going is never forgotten before its end arrives. A run's
 trace is part of it and leaves with it.
 """
@@ -121,14 +121,11 @@ def runs_root() -> Path:
 
 class RunnerAccess(Protocol):
     """Whether the runner is on: for the rack (`rack_on`, the recent-runs read), and for one session
-    (`session_on`, asked at every start), and which arm of the trial a session is in (`arm`, logged at
-    its prompt: `trial_arms.py`). The one seam the switches plug into."""
+    (`session_on`, asked at every start and every prompt). The one seam the switches plug into."""
 
     def rack_on(self) -> bool: ...
 
     def session_on(self, session: str) -> bool: ...
-
-    def arm(self, session: str) -> str | None: ...
 
 
 class RunnerOff:
@@ -139,10 +136,6 @@ class RunnerOff:
 
     def session_on(self, session: str) -> bool:
         return False
-
-    def arm(self, session: str) -> str | None:
-        """In neither arm of the trial: with the runner off there is no comparison (`trial.py` § Which arm)."""
-        return None
 
 
 def timeout_error(value: object) -> str | None:
@@ -202,7 +195,7 @@ class ScriptRuns:
             return refusal(403, NO_PANE, "run scripts from an agent's pane: the bridge could not tell which session asks")
         session = caller[1]
         if not self.access.session_on(session):
-            return refusal(403, SESSION_OFF, f"the script runner is off for {session}: it was not launched into the trial")
+            return refusal(403, SESSION_OFF, f"the script runner is off for {session}: only a coordinator may use it")
         return 200, {"ok": True, "session": session}
 
     def start(self, caller: tuple[str, str] | None, body: Mapping[str, Any]) -> tuple[int, dict]:

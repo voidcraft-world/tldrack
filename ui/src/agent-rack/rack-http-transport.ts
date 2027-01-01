@@ -281,7 +281,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
         on_change: () => emit(),
         wanted: () => !document.hidden,
     });
-    /** What waits for the operator, and whether the script runner is on. Loaded off the first paint: owned by
+    /** What waits for the operator. Loaded off the first paint: owned by
      *  `review-counts.ts` — see the note there. */
     let review_counts: ReviewCountsOwner | null = null;
     /** The reviews that the rows draw, the same way: owned by `review-client.ts` — see the note there. */
@@ -424,7 +424,6 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
             settings_asking: Object.fromEntries(
                 (ingestor.last_snapshot()?.settings_requests ?? []).flatMap(({ lineage, id }) => (lineage ? [[lineage, id]] : []))
             ),
-            script_runner: review_counts?.runner_on(),
             for_you_rev: ingestor.last_snapshot()?.for_you_rev,
             playbooks_heard,
             diagnostics: ingestor.last_snapshot()?.diagnostics,

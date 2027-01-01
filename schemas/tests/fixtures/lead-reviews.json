@@ -101,12 +101,12 @@
   "launches": [
     {"note": "manual only: a new lead", "request": {"profile": "auto"}},
     {"note": "manual only: LEAD THIS PLAN", "request": {"profile": "auto", "plan": "a1a1a1a1a1a1a1a1"}},
-    {"note": "manual only: a model pair and the runner trial, which allow no review", "request": {"profile": "claude-1", "plan": "a1a1a1a1a1a1a1a1", "runner_trial": true, "model": "opus", "worker_model": null}},
+    {"note": "manual only: a model pair, which allows no review", "request": {"profile": "claude-1", "plan": "a1a1a1a1a1a1a1a1", "model": "opus", "worker_model": null}},
     {"note": "manual only: a resume", "request": {"profile": "auto", "resume": "R1222-a592"}},
     {"note": "chosen steps", "request": {"profile": "auto", "plan": "a1a1a1a1a1a1a1a1", "reviews": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": false, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}}},
     {"note": "the final review alone", "request": {"profile": "auto", "plan": "a1a1a1a1a1a1a1a1", "reviews": {"plan_version": 1766400000.25, "steps": [], "final": true, "model": "opus", "calls_max": 1, "list_usd_max": 2, "wait_seconds": 300}}},
     {"note": "both", "request": {"profile": "auto", "plan": "a1a1a1a1a1a1a1a1", "reviews": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}}},
-    {"note": "both, below every limit", "request": {"profile": "auto", "plan": "a1a1a1a1a1a1a1a1", "reviews": {"plan_version": 1766400000.25, "steps": ["1.5"], "final": true, "model": "opus", "calls_max": 2, "list_usd_max": 0.5, "wait_seconds": 60}, "runner_trial": true}}
+    {"note": "both, below every limit", "request": {"profile": "auto", "plan": "a1a1a1a1a1a1a1a1", "reviews": {"plan_version": 1766400000.25, "steps": ["1.5"], "final": true, "model": "opus", "calls_max": 2, "list_usd_max": 0.5, "wait_seconds": 60}}}
   ],
   "invalid_choices": [
     {"why": "a step twice", "reviews": {"plan_version": 1766400000.25, "steps": ["1.2", "1.2"], "final": false, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}},

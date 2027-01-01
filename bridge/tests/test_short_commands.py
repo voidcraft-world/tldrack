@@ -144,7 +144,7 @@ def test_a_read_that_hangs_is_given_up(fake_tmux, monkeypatch):
 
 # -- what a snapshot asks ----------------------------------------------------
 
-ROW = "\x1f".join(("{clients}", "", "", " ", "", "", "", "", "vc-1", "{attached}", "1", "1", "/", "", "a title"))
+ROW = "\x1f".join(("{clients}", "", " ", "", "", "", "", "vc-1", "{attached}", "1", "1", "/", "", "a title"))
 
 
 def handler_for(tmp_path):

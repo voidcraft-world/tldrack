@@ -36,8 +36,7 @@ export const PAGE_TABS = [
     },
     { id: 'reviews', label: 'REVIEWS', needs: ADVERSARIAL_REVIEW, about: 'Reports from a second model that tried to prove work wrong.' },
     { id: 'memory', label: 'MEMORY', needs: SHARED_MEMORY, about: 'The notes that the rack’s agents share.' },
-    { id: 'trial', label: 'TRIAL', needs: SCRIPT_RUNNER, about: 'Sessions with the script runner beside sessions without it.' },
-    { id: 'script-runs', label: 'SCRIPT RUNS', needs: SCRIPT_RUNNER, about: 'The scripts that sessions ran lately.' },
+    { id: 'script-runs', label: 'SCRIPT RUNS', needs: SCRIPT_RUNNER, about: 'The scripts that coordinators ran lately.' },
 ] as const;
 
 export type PageTab = (typeof PAGE_TABS)[number];

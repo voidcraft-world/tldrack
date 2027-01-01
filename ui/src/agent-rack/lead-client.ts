@@ -474,8 +474,6 @@ export interface LeadLaunchRequest {
     resume?: string;
     /** START COORDINATOR: the key of a mirrored plan the new coordinator starts on (`plan-client.ts`). */
     plan?: string;
-    /** COORDINATOR+RUNNER: the coordinator starts in the script runner trial (`launch-fork.ts`). */
-    runner_trial?: true;
     /** RUN AS: this launch's model pair over the standing one; absent leaves it (`bridge/tldrack/lead/models.py`). */
     model?: string | null;
     worker_model?: string | null;
