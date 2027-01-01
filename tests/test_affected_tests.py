@@ -1375,3 +1375,61 @@ def test_no_test_outlives_the_hook_that_started_it(root, stop):
     finally:
         with contextlib.suppress(ProcessLookupError):
             os.kill(test, signal.SIGKILL)
+
+
+# ── caches of checkouts that are gone ───────────────────────────────────────
+
+
+def cache_for(hook: types.ModuleType, name: str, checkout: Path | None, *, idle_s: float = 0) -> Path:
+    cache = hook.CACHES / name
+    (cache / "snapshots").mkdir(parents=True)
+    (cache / "state").mkdir()
+    (cache / "snapshots" / "copy.py").write_text("x\n")
+    if checkout is not None:
+        (cache / hook.CHECKOUT).write_text(str(checkout))
+    for path in (cache / "state", cache):
+        os.utime(path, (time.time() - idle_s,) * 2)
+    return cache
+
+
+def test_a_call_names_its_checkout_and_deletes_the_cache_of_one_that_is_gone(root, monkeypatch):
+    hook = load_hook(root, monkeypatch)
+    gone = cache_for(hook, "a" * 16, root.parent / "removed-worktree")
+    live = cache_for(hook, "b" * 16, root)
+    assert call_hook(root, bash()) == 0
+    assert (hook.CACHE / hook.CHECKOUT).read_text() == str(root.resolve())
+    assert not gone.exists() and live.exists() and hook.CACHE.exists()
+
+
+def test_a_cache_with_no_name_goes_only_after_a_week_idle(root, monkeypatch):
+    hook = load_hook(root, monkeypatch)
+    old = cache_for(hook, "a" * 16, None, idle_s=hook.UNNAMED_IDLE_S + 60)
+    recent = cache_for(hook, "b" * 16, None, idle_s=86400)
+    hook.sweep_caches()
+    assert not old.exists() and recent.exists()
+
+
+def test_a_sweep_leaves_a_held_cache_and_anything_it_does_not_know(root, monkeypatch):
+    hook = load_hook(root, monkeypatch)
+    held = cache_for(hook, "a" * 16, root.parent / "removed")
+    stranger = cache_for(hook, "notes", root.parent / "removed")
+    outside = root.parent / "outside"
+    outside.mkdir()
+    (hook.CACHES / ("c" * 16)).symlink_to(outside)
+    with (held / "state" / "node--ui.flock").open("w") as handle:
+        hook.fcntl.flock(handle, hook.fcntl.LOCK_EX)
+        hook.sweep_caches()
+    assert held.exists() and stranger.exists() and outside.exists()
+
+
+def test_a_sweep_out_of_time_goes_on_at_the_next_call_and_then_rests(root, monkeypatch):
+    hook = load_hook(root, monkeypatch)
+    gone = cache_for(hook, "a" * 16, root.parent / "removed")
+    half = cache_for(hook, f"{hook.DOOMED}{'b' * 16}-12345678", None)
+    hook.sweep_caches(budget=-1)
+    assert gone.exists() and half.exists()
+    hook.sweep_caches()
+    assert not gone.exists() and not half.exists()
+    later = cache_for(hook, "c" * 16, root.parent / "removed")
+    hook.sweep_caches()
+    assert later.exists(), "swept a moment ago: the next sweep is hours away"
