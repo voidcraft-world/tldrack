@@ -40,7 +40,7 @@ EXCHANGE = json.loads((FIXTURES / "project-map.json").read_text(encoding="utf-8"
 #: a closed branch (`test_map_revisit.py`).
 _GOALS = [
     step
-    for name in ("map-goals", "map-cases", "map-revisit")
+    for name in ("map-goals", "map-cases", "map-revisit", "map-proposals")
     for step in json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))["exchange"]
 ]
 GOAL_REQUESTS = list({step["request"]["op"]: step["request"] for step in _GOALS}.values())
@@ -724,10 +724,7 @@ def test_the_rack_asks_the_map_nothing(world, boats, monkeypatch):
 
 def test_every_part_of_the_map_has_its_line_and_two_of_them_cannot_have_one_op():
     waiting = {part for part, ops in routes.MODULES.items() if not ops}
-    assert waiting == {
-        "batch_history",
-        "proposals",
-    }
+    assert waiting == {"batch_history"}
     with pytest.raises(ValueError, match="two ops"):
         routes.registry({**routes.MODULES, "tree": {"select": routes.OPS["select"]}})
     with pytest.raises(ValueError, match="nobody may ask"):

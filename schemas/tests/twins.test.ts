@@ -32,6 +32,7 @@ import * as map_goals from '../src/map-goals.ts';
 import * as idea_links from '../src/map-idea-links.ts';
 import * as map_links from '../src/map-links.ts';
 import * as map_near from '../src/map-near.ts';
+import * as map_proposals from '../src/map-proposals.ts';
 import * as map_questions from '../src/map-questions.ts';
 import * as map_return from '../src/map-return.ts';
 import * as map_revisit from '../src/map-revisit.ts';
@@ -804,6 +805,48 @@ describe('the Python twins', () => {
       DismissRequest: map_revisit.map_dismiss_revisit_request_schema,
       RevisitsReply: map_revisit.map_revisits_reply_schema,
       Receipt: map_revisit.map_revisit_receipt_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+  });
+
+  it('a follow-up as a text to hand on: bridge/tldrack/project_map/proposal_routes.py and proposals.py bounds, words, ops and fields', () => {
+    const wire = python('bridge/tldrack/project_map/proposal_routes.py');
+    const rules = python('bridge/tldrack/project_map/proposals.py');
+    assert.equal(integer(wire, 'MAP_PROPOSALS_MAX'), map_proposals.MAP_PROPOSALS_MAX);
+    for (const name of ['MAP_TARGETS_MAX', 'MAP_PROPOSAL_EVIDENCE_MAX', 'MAP_PROPOSAL_TEXT_MAX'] as const) assert.equal(integer(rules, name), map_proposals[name], name);
+    for (const name of ['MAP_PROPOSAL_ACTS', 'MAP_PROPOSAL_SIDES', 'MAP_PART_BLOCKED', 'MAP_TEXT_BLOCKED', 'MAP_PROPOSAL_BROKEN'] as const) {
+      assert.deepEqual(tuple(rules, name), [...map_proposals[name]], name);
+    }
+    assert.equal(pattern(rules, 'MAP_PROPOSAL_ID_RE'), map_proposals.MAP_PROPOSAL_ID_RE.source);
+    assert.deepEqual(table(wire, 'MAP_PROPOSAL_OPS'), map_proposals.MAP_PROPOSAL_OPS);
+    const in_rules = {
+      QuestionRef: map_proposals.map_question_ref_schema,
+      TargetRef: map_proposals.map_target_ref_schema,
+      TargetOption: map_proposals.map_target_option_schema,
+      Target: map_proposals.map_target_schema,
+      Part: map_proposals.map_proposal_part_schema,
+      ProposalCase: map_proposals.map_proposal_case_schema,
+      ProposalGoal: map_proposals.map_proposal_goal_schema,
+      Evidence: map_proposals.map_proposal_evidence_schema,
+      Asked: map_proposals.map_also_asked_schema,
+      Other: map_proposals.map_other_proposal_schema,
+      KeptEvidence: map_proposals.map_kept_evidence_schema,
+      KeptTarget: map_proposals.map_kept_target_schema,
+      Says: map_proposals.map_proposal_says_schema,
+      Proposal: map_proposals.map_proposal_schema,
+    };
+    for (const [name, { shape }] of Object.entries(in_rules)) assert.deepEqual(fields(rules, name), Object.keys(shape), name);
+    const shapes = {
+      PreviewRequest: map_proposals.map_preview_followup_request_schema,
+      ApproveRequest: map_proposals.map_approve_text_request_schema,
+      DeclineRequest: map_proposals.map_decline_text_request_schema,
+      ProposalsRequest: map_proposals.map_proposals_request_schema,
+      Parts: map_proposals.map_proposal_parts_schema,
+      TextState: map_proposals.map_text_state_schema,
+      PreviewReply: map_proposals.map_preview_followup_reply_schema,
+      ProposalsReply: map_proposals.map_proposals_reply_schema,
+      Receipt: map_proposals.map_proposal_receipt_schema,
+      Current: map_proposals.map_proposals_current_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
   });

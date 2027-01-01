@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue';
 import type { MapGoal } from '@tldrack/schemas/map-goals.ts';
 import type { MapCaseGroup } from '@tldrack/schemas/map-cases.ts';
 import { case_words } from './case-client.ts';
@@ -8,7 +8,10 @@ import { MAP_LINE_MAX, type MapRecord, type SourceRef } from '@tldrack/schemas/p
 import IdeaActions from './IdeaActions.vue';
 import RevisitList from './RevisitList.vue';
 import RevisitNotice from './RevisitNotice.vue';
+import { CHECKS, OUTCOMES } from './question-words.ts';
 import { record_words } from './record-words.ts';
+
+const ProposalPreview = defineAsyncComponent(() => import('./ProposalPreview.vue'));
 
 const props = defineProps<{ reply: MapQuestionsReply; reading?: boolean; goal?: MapGoal }>();
 defineEmits<{
@@ -38,6 +41,20 @@ const options = computed(
             return { ...item, title: target && case_words(target), related, cites };
         }) ?? []
 );
+/** The option whose question is being made a text to hand on. An earlier moment has none: what is approved is how things are now. */
+const handing = ref<string>();
+const handed = computed(() => options.value.find((item) => item.case === handing.value)?.related);
+const can_hand = computed(() => props.reply.comparison?.as_of === null);
+const hand_buttons = new Map<string, HTMLElement>();
+watch(
+    () => props.reply,
+    () => (handing.value = undefined)
+);
+function stop_handing() {
+    const button = handing.value ? hand_buttons.get(handing.value) : undefined;
+    handing.value = undefined;
+    void nextTick(() => button?.focus());
+}
 const kinds = {
     contrary: 'Contrary evidence',
     criterion: 'Changed criterion',
@@ -45,21 +62,6 @@ const kinds = {
     missing_check: 'Missing proof',
     idea: 'Open idea',
     revisit: 'Closed, and something came since',
-};
-const checks = {
-    test: 'Check',
-    repeat: 'Repeat under these conditions',
-    compare: 'Compare against',
-    weakest: 'What the check needs to cover',
-    proof: 'Recover or repeat',
-};
-const outcomes = {
-    change: 'Change course',
-    replace: 'Replace the prior choice',
-    reopen: 'Reopen the question',
-    settle: 'Consider settling the idea',
-    decline: 'Consider declining it',
-    keep: 'Keep the current choice',
 };
 const ahead = {
     near: 'Closer to your last inspection',
@@ -162,7 +164,7 @@ function suggestion(q: MapQuestion) {
                     <p v-if="item.related">
                         Related question · {{ item.related.question }}
                         <template v-if="item.related.check.text"
-                            ><br />{{ checks[item.related.check.kind] }} · {{ item.related.check.text }}</template
+                            ><br />{{ CHECKS[item.related.check.kind] }} · {{ item.related.check.text }}</template
                         >
                     </p>
                     <p>Cost · {{ item.related?.order.cost === 'read' ? 'Review existing evidence' : 'Unknown' }}</p>
@@ -179,11 +181,29 @@ function suggestion(q: MapQuestion) {
                         · {{ case_words(cite.reading.case) }}<br />
                         {{ cite.reading.reason }} · Inspect reading →
                     </button>
+                    <button
+                        v-if="item.related && can_hand"
+                        :ref="(el) => el && hand_buttons.set(item.case, el as HTMLElement)"
+                        :aria-expanded="handing === item.case"
+                        @click="handing === item.case ? stop_handing() : (handing = item.case)"
+                    >
+                        Prepare a handoff
+                    </button>
                     <p v-if="item.kind === 'conflict'">
                         A passing result alone leaves the contradiction open. Review whether the contrary reading still applies.
                     </p>
                 </article>
             </div>
+            <ProposalPreview
+                v-if="handed && can_hand"
+                :key="handing"
+                :project="reply.project.id"
+                :goal="goal.id"
+                :question="{ id: handed.id, kind: handed.kind, ref: handed.at_stake.ref }"
+                @close="stop_handing"
+                @evidence="(id, group, record) => $emit('evidence', id, group, record)"
+                @failed="$emit('failed', $event)"
+            />
             <p v-if="options.length > 1">
                 <b>What would change the order?</b> Current support for “{{ options[0].title }}” with no remaining contradiction moves “{{
                     options[1].title
@@ -256,11 +276,11 @@ function suggestion(q: MapQuestion) {
                     <p v-if="q.at_stake.text !== q.question && q.kind !== 'next_decision'"><b>At stake</b> · {{ q.at_stake.text }}</p>
                     <p v-if="q.why_now.text"><b>Why now</b> · {{ q.why_now.text }}</p>
                     <p>
-                        <b>{{ checks[q.check.kind] }}</b> · {{ q.check.text ?? 'Not specified' }}
+                        <b>{{ CHECKS[q.check.kind] }}</b> · {{ q.check.text ?? 'Not specified' }}
                     </p>
                     <div class="outcomes">
                         <p v-for="outcome in q.outcomes" :key="outcome.leads_to">
-                            <b>{{ outcomes[outcome.leads_to] }}{{ outcome.text && outcome.text === q.stop ? ' and stop if' : '' }}</b>
+                            <b>{{ OUTCOMES[outcome.leads_to] }}{{ outcome.text && outcome.text === q.stop ? ' and stop if' : '' }}</b>
                             <span v-if="outcome.text"> · {{ outcome.text }}</span>
                         </p>
                     </div>

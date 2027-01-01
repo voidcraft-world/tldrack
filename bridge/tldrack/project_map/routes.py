@@ -39,6 +39,7 @@ from tldrack.project_map import (
     hint_routes,
     idea_routes,
     near_routes,
+    proposal_routes,
     question_routes,
     reads,
     return_routes,
@@ -101,8 +102,8 @@ MODULES: Mapping[str, Mapping[str, Op]] = MappingProxyType(
         "cases": case_routes.OPS,
         # Which closed branches are worth another look, and which of these notices the operator dismissed (revisit.py).
         "revisits": revisit_routes.OPS,
-        # What was proposed for a project.
-        "proposals": _NONE,
+        # One follow-up of a goal as a text to hand on, and what the operator approved or declined of them (proposals.py).
+        "proposals": proposal_routes.OPS,
     }
 )
 

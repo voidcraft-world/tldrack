@@ -66,6 +66,22 @@ def repeats_a_lesson(
         raise CannotTell from None
 
 
+def repeats_any(known: Callable[[], Iterable[Known]], text: str) -> bool:
+    """The same of `text` that goes to any worker: whether it repeats one of these lessons, whoever was given it."""
+    try:
+        return any(_repeats(lesson, text) for lesson in known())
+    except Exception:  # noqa: BLE001 — as above
+        raise CannotTell from None
+
+
+def copies_words(text: str, private: Iterable[str], public: Iterable[str]) -> bool:
+    """Whether `text` has RUN words in a row of one of `private`, in the same reading as a lesson's, that none of `public` has. A shorter
+    text is no quote here: a title of two words is anybody's."""
+    ways, told = (_line(_words(text)), _line(_words(spaced(text)))), [_line(_words(each)) for each in public]
+    runs = {_line(run) for each in private for run in _runs(each) if len(run) >= RUN}
+    return any(run in way for run in runs if not any(run in each for each in told) for way in ways)
+
+
 def _repeats(lesson: Known, text: str) -> bool:
     told = [_words(lesson["id"])[-1:], *_runs(lesson["lesson"])]  # the id without its L: whatever stands between the two
     return any(_line(run) in way for way in (_line(_words(text)), _line(_words(spaced(text)))) for run in told)

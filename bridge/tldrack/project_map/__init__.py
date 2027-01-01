@@ -42,6 +42,8 @@ Who owns what here:
   operator alone, and the Python twin of `schemas/src/map-cases.ts`.
 - `revisit.py`: which closed branches something contrary came against since, and what the operator dismissed of that. `revisit_routes.py`:
   its ops, for the operator alone, and the Python twin of `schemas/src/map-revisit.ts`.
+- `proposals.py`: one follow-up of a goal as a text that the operator can hand on, what of it a worker may see, and whether an approved one
+  still holds. `proposal_routes.py`: its ops, for the operator alone, and the Python twin of `schemas/src/map-proposals.ts`.
 - `ideas.py`: an idea that the operator or a session keeps, and each decision about it.
 - `ops.py`: what an op is. `enrollment.py`, `reads.py` and `idea_routes.py`: the ops there are.
 - `cards.py`: what a turn says came of its own work, and how that is kept. `card_routes.py`: who may say it, and how one is read. The

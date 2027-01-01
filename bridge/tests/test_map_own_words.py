@@ -37,8 +37,8 @@ HONEST = {
 }
 
 
-def lesson_of(rack, cue=CUE, lesson=LESSON):
-    """A kept lesson on src/fold.py, with lessons on."""
+def lesson_of(rack, cue=CUE, lesson=LESSON, kept_as=None):
+    """A kept lesson on src/fold.py, with lessons on. `kept_as`: what the operator made of the draft on keeping it."""
     rack.rack.switches.save({"set": {LEAD_LESSONS: True}})
     store = rack.map.tried.lessons
     object.__setattr__(store, "clock", rack.clock)
@@ -48,7 +48,7 @@ def lesson_of(rack, cue=CUE, lesson=LESSON):
     with rack.runs.db.write() as conn:
         conn.execute("UPDATE lead_runs SET spawn_cap = 99")
         made = store._draft(conn, rack.run_id, BOATS, 1, answer, evidence, int(rack.clock.now))["id"]
-    decide(store, "keep", made, 1)
+    store.decide({"action": "keep", "id": made, "if_rev": 1, **({"lesson": kept_as} if kept_as else {})})
     return made
 
 

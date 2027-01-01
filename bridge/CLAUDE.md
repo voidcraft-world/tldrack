@@ -403,6 +403,7 @@ What one project's LEAD runs led to, who decided what, and what is open (wire: `
 - **A session reads the one project it works in**, and hears `unknown_project` of any other. Owned by `tldrack/project_map/access.py` — see the note there.
 - **A worker's or LEAD's reply is the same bytes with a lesson and without it**: findings, reviews and lessons are never stored here, only ops of the operator's read them. Owned by `tldrack/project_map/visibility.py`.
 - **Only the operator settles an idea (`ideas.py`), moves a feature (`features.py`) or reads or changes a goal (`goals.py`).**
+- **Only the operator sees, approves or declines a follow-up's text, and approving starts nothing**: owned by `proposals.py`.
 - **Text of the map stays on this route**: never in a log, push, snapshot, event, hook reply or refusal.
 - **A card is what a turn says came of its own work** (`tldrack turn result`): whose it is and which turn is proved, never asked. Owned by `tldrack/project_map/card_routes.py` — see the note there.
 - **Opening a card settles it; its turn's words are the operator's alone**: owned by `card_links.py`.

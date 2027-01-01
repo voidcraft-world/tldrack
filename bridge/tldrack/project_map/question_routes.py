@@ -19,13 +19,14 @@ refreshes the recap. It is a cue, so each one that is shown takes a slot of the 
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
-from dataclasses import replace
+from collections.abc import Callable, Collection, Iterable, Mapping
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, TypedDict, cast
 
 from tldrack.project_map import case_routes, coverage, goal_routes, revisit, revisit_routes, wire
 from tldrack.project_map.access import visible_records
+from tldrack.project_map.goals import Goal
 from tldrack.project_map.ops import MapCall, Op
 from tldrack.project_map.questions import (
     MAP_CHECK_KINDS,
@@ -365,37 +366,19 @@ def _ahead_by(first: Question, after: Question) -> str | None:
 def _answer(call: MapCall, asked: QuestionsRequest) -> QuestionsReply:
     if not audience_of(call.caller, lambda _: False).operator:
         raise MapRefused("not_operator", NOT_A_SESSION)
-    store, index, project = call.rack.store, call.rack.index, call.project.id
     if "since" in asked:
-        store.read_as_of(project, rev=asked["since"])  # refused here when it is ahead, before a run is opened
+        call.rack.store.read_as_of(call.project.id, rev=asked["since"])  # refused here when it is ahead, before a run is opened
     opened: set[str] = set()
     cues = revisit.Cues(call) if asked.get("revisits") else None
     while True:
-        call.check_on()
-        evidence = revisit.Against(coverage.board_of(call, asked.get("known_at"))) if "goal" in asked else None
-        goal = (evidence, evidence.board.goal(asked["goal"])) if evidence else None
-        candidates = revisit.revisit_candidates(call, evidence) if cues is not None else None
-        standing = candidates.standing if candidates else []
-        if goal is not None:
-            standing = [each for each in standing if any(item["id"] == asked["goal"] for item in each.notice["goals"])]
-        may = cues.may_show(standing) if cues else []
-        view = evidence.view if evidence else store.read_as_of(project)
-        runs = {run.source: run for run in index.runs_of(project)}
-        of_runs = index.sources_of(project)
-        focus = _focus(call, view) if view.known_at is None else None
-        found = next_questions(view, of_runs, focus, _invited(candidates, may), goal=goal)
-        if view.known_at is not None:
+        seen = look(call, asked.get("goal"), asked.get("known_at"), may=cues.may_show if cues else None, opened=opened)
+        view, found, candidates = seen.view, seen.found, seen.candidates
+        chosen = [
+            each for question in found.shown if question["kind"] == "revisit" for each in seen.may if each.ref == question["id"]
+        ]
+        if cues is None or cues.take(chosen):
             break
-        behind = [run for run in _runs_behind(call, found, runs) if run.source not in opened]
-        if not behind:
-            chosen = [
-                each for question in found.shown if question["kind"] == "revisit" for each in may if each.ref == question["id"]
-            ]
-            if cues is None or cues.take(chosen):
-                break
-        for run in behind:
-            opened.add(run.source)
-            _read_again(call, run)
+    of_runs, runs = seen.of_runs, seen.runs
     answered = _answered_since(view, of_runs, found, asked["since"]) if "since" in asked else []
     named = [ref for question in found.shown for ref in named_by(question)]
     named += [ref for each in answered for ref in (each["question"], each["by"])]
@@ -424,7 +407,57 @@ def _answer(call: MapCall, asked: QuestionsRequest) -> QuestionsReply:
     return cast(QuestionsReply, reply)
 
 
-def _invited(candidates: revisit.Candidates | None, may: Iterable[revisit.Candidate]) -> Invited | None:
+@dataclass(frozen=True)
+class Look:
+    """What a project asks now, every run behind it read. `goal` and its `evidence` are there when it was asked of one. `may`: the closed
+    branches that may be asked about, of all `candidates`."""
+
+    view: MapView
+    found: Found
+    of_runs: Collection[str]
+    runs: Mapping[str, IndexedRun]
+    evidence: revisit.Against | None
+    goal: Goal | None
+    candidates: revisit.Candidates | None
+    may: list[revisit.Candidate]
+
+
+def look(
+    call: MapCall,
+    goal: str | None,
+    known_at: int | None = None,
+    *,
+    may: Callable[[list[revisit.Candidate]], list[revisit.Candidate]] | None = None,
+    opened: set[str] | None = None,
+) -> Look:
+    """Read and rank until every run behind the choice was read (module note). `may` is asked which closed branches may come, and without it
+    none does. `opened` has the runs that a request read already. It takes no slot of a day."""
+    store, index, project = call.rack.store, call.rack.index, call.project.id
+    opened = set() if opened is None else opened
+    while True:
+        call.check_on()
+        evidence = revisit.Against(coverage.board_of(call, known_at)) if goal is not None else None
+        of = (evidence, evidence.board.goal(goal)) if evidence and goal is not None else None
+        candidates = revisit.revisit_candidates(call, evidence) if may is not None else None
+        standing = candidates.standing if candidates else []
+        if goal is not None:
+            standing = [each for each in standing if any(item["id"] == goal for item in each.notice["goals"])]
+        shown = may(standing) if may is not None else []
+        view = evidence.view if evidence else store.read_as_of(project)
+        runs = {run.source: run for run in index.runs_of(project)}
+        of_runs = index.sources_of(project)
+        focus = _focus(call, view) if view.known_at is None else None
+        found = next_questions(view, of_runs, focus, invited(candidates, shown), goal=of)
+        behind = [run for run in _runs_behind(call, found, runs) if run.source not in opened] if view.known_at is None else []
+        if not behind:
+            return Look(view, found, of_runs, runs, evidence, of[1] if of else None, candidates, shown)
+        for run in behind:
+            opened.add(run.source)
+            read_again(call, run)
+
+
+def invited(candidates: revisit.Candidates | None, may: Iterable[revisit.Candidate]) -> Invited | None:
+    """What `next_questions` is given of the closed branches that `may` be asked about."""
     if candidates is None:
         return None
     shown = list(may)
@@ -458,7 +491,7 @@ def _runs_behind(call: MapCall, found: Found, runs: Mapping[str, IndexedRun]) ->
     return behind.values()
 
 
-def _read_again(call: MapCall, run: IndexedRun) -> None:
+def read_again(call: MapCall, run: IndexedRun) -> None:
     with call.rack.reading:
         opened = read_indexed(call, run)
     if opened is not None and opened.full is not None:
