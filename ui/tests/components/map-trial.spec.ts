@@ -10,7 +10,7 @@ const trial = map_trial_reply_schema.parse(reply('What is kept so far'));
 const summary = map_summary_reply_schema.parse(reply('No measured outcomes'));
 const project = trial.project.id;
 
-async function panel(results: unknown = summary) {
+async function panel(results: unknown = summary, places = trial.places) {
     const requests: Record<string, unknown>[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
         if (!init?.body) return Response.json({ secret: 'a'.repeat(32) });
@@ -19,7 +19,7 @@ async function panel(results: unknown = summary) {
         requests.push(body);
         switch (body.op) {
             case 'trial':
-                return Response.json(requests.at(-2)?.op === 'withdraw_trial' ? reply('Nothing is left but that there was one') : trial);
+                return Response.json(requests.at(-2)?.op === 'withdraw_trial' ? reply('Nothing is left but that there was one') : { ...trial, places });
             case 'trial_batch':
                 return Response.json(reply('A question was answered since'));
             case 'pilot_summary':
@@ -81,7 +81,11 @@ test('only deliberate feedback from this comparison is recorded, with blanks lef
 });
 
 test('each view names the work without revealing the answer, including two cases on one step', async () => {
-    const { view, press } = await panel();
+    const places = structuredClone(trial.places);
+    for (const where of Object.values(places)) {
+        if (where !== 'multiple' && where.run) where.title = 'Choose canvas';
+    }
+    const { view, press } = await panel(summary, places);
     await press('Check evidence');
     expect(view.text()).toContain('3 distinct decisions · 1 quiet case · 2 of 2 workers represented');
     expect(view.text()).toContain('2 readings · 1 feedback entry · 1 reply to 2 sampled turns');
@@ -95,7 +99,7 @@ test('each view names the work without revealing the answer, including two cases
     for (const [index, item] of trial.batch!.reading.entries()) {
         await select.setValue(String(index));
         expect(view.get('.identity').text()).toBe(item.case);
-        expect(view.text()).not.toMatch(/contradicted|decided|outcome|rating|already answered|no longer visible|check case/i);
+        expect(view.text()).not.toMatch(/contradicted|decided|outcome|rating|already answered|no longer visible|check case|choose canvas|check the folds/i);
         const links = view.findAll('a[href*="record="]');
         if (item.view === 'return') {
             expect(view.text()).toContain('Use the project recap');
@@ -108,29 +112,44 @@ test('each view names the work without revealing the answer, including two cases
         if (item.view === 'close') {
             expect(links).toHaveLength(0);
             expect(view.text()).toContain('Read the ordinary close in the rack for R0101-ab12 · S12');
-            expect(view.get('.place').text()).toContain('Check the folds');
             expect(view.get('.place').text()).toContain(new Date(1797000000000).toLocaleString());
             expect(view.get('a').attributes('href')).toBe('index.html#session=boats-12');
         }
         if (index === 3) {
-            expect(view.text()).toContain('place and date of this case are unknown');
+            expect(view.text()).toContain('No visible step or session');
             expect(view.text()).toContain('No result card is available');
             expect(links).toHaveLength(0);
         }
         await press('Open the evidence');
         expect(view.text()).toContain('Check case · ' + item.case);
         expect(view.text()).toContain('decided');
+        if (item.view !== 'card') {
+            expect(view.get('.place').text()).toContain('Choose canvas');
+            expect(view.get('.place').text()).toContain('Check the folds');
+        }
     }
 });
 
+test('a close with several possible steps still advises skipping', async () => {
+    const { view } = await panel(summary, { 'decision-000000000003': 'multiple' });
+    await view.get('select').setValue('2');
+    expect(view.text()).toContain('several steps');
+    expect(view.text()).toContain('Skip this reading');
+    expect(view.find('a').exists()).toBe(false);
+});
+
 test('the assigned card opens before deciding while the case stays closed', async () => {
-    const { view, press } = await panel();
+    const place = { run: 'R0101-ab12', title: 'Choose canvas', step: 'S4', name: 'Blue won', session: null, at: 1797000000 };
+    const { view, press } = await panel(summary, { 'decision-000000000001': place });
     await view.get('select').setValue('3');
+    expect(view.text()).not.toMatch(/Choose canvas|Blue won/);
     const links = () => view.findAll('a[href*="record="]').map((link) => link.attributes('href'));
-    const result = '#project=' + project + '&record=result-0000000000b1';
+    const result = '#project=' + project + '&record=result-0000000000b1&reading=1';
     expect(links()).toEqual([result]);
     expect(view.text()).not.toContain('Check case');
     await press('Open the evidence');
+    expect(view.get('.place').text()).toContain('Blue won');
+    expect(view.get('.place').text()).toContain('Choose canvas');
     expect(links()).toEqual([result, '#project=' + project + '&record=decision-000000000001']);
 });
 

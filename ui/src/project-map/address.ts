@@ -3,10 +3,11 @@ import type { MapSelection } from '@tldrack/schemas/project-map.ts';
 import { open_map_window } from '../agent-rack/map-open.ts';
 
 /** No project means the picker. A source locator or run name never travels in a link. */
-export type MapAddress = MapSelection | { project: null; ref: null; known_at: null };
+export type MapAddress = (MapSelection | { project: null; ref: null; known_at: null }) & { reading?: boolean };
 export const PICK_PROJECT = { project: null, ref: null, known_at: null } as const;
 
-function valid_address({ project, ref, known_at }: MapAddress): boolean {
+function valid_address({ project, ref, known_at, reading }: MapAddress): boolean {
+    if (reading && (typeof ref !== 'string' || !ref.startsWith('result-') || known_at !== null)) return false;
     if (project === null) return ref === null && known_at === null;
     return (
         typeof project === 'string' &&
@@ -23,12 +24,14 @@ export function parse_map_address(hash: string): MapAddress | null {
     const fields = new URLSearchParams(hash.slice(1));
     if (fields.size !== new Set(fields.keys()).size || fields.toString() !== hash.slice(1)) return null;
     for (const key of fields.keys()) {
-        if (!['project', 'record', 'at'].includes(key)) return null;
+        if (!['project', 'record', 'at', 'reading'].includes(key)) return null;
     }
     const project = fields.get('project');
     const at = fields.get('at');
     if (project === null || (at !== null && !/^(0|[1-9][0-9]*)$/.test(at))) return null;
-    const address = { project, ref: fields.get('record'), known_at: at === null ? null : Number(at) };
+    const reading = fields.get('reading');
+    if (reading !== null && reading !== '1') return null;
+    const address = { project, ref: fields.get('record'), known_at: at === null ? null : Number(at), ...(reading && { reading: true }) };
     return valid_address(address) ? address : null;
 }
 
@@ -38,6 +41,7 @@ export function map_hash(address: MapAddress): string {
     const fields = new URLSearchParams({ project: address.project });
     if (address.ref !== null) fields.set('record', address.ref);
     if (address.known_at !== null) fields.set('at', String(address.known_at));
+    if (address.reading) fields.set('reading', '1');
     return '#' + fields.toString();
 }
 

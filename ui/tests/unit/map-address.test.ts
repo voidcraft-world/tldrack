@@ -17,6 +17,16 @@ test('the picker and each kind of selection round-trip without labels or paths',
     assert.equal(map_hash(selection), `#project=${project}&record=${record}&at=0`);
 });
 
+test('comparison readings round-trip only on live result links', () => {
+    const address = { project, ref: record, known_at: null, reading: true };
+    const hash = map_hash(address);
+    assert.equal(hash, `#project=${project}&record=${record}&reading=1`);
+    assert.deepEqual(parse_map_address(hash), address);
+    for (const invalid of [hash + '&at=0', hash + '&reading=1', hash.replace('=1', '=0'), hash.replace('result-', 'idea-'), `#project=${project}&reading=1`])
+        assert.equal(parse_map_address(invalid), null);
+    assert.throws(() => map_hash({ ...address, ref: null }), TypeError);
+});
+
 test('a malformed or ambiguous fragment never selects a wider scope', () => {
     const base = `#project=${project}`;
     for (const hash of [

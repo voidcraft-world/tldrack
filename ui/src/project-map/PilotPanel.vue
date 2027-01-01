@@ -40,10 +40,11 @@ const result_links = computed(() => {
     const results = decision?.outcomes ?? inventory.value?.quiet.filter(([ref]) => ref === id) ?? [];
     return results
         .filter(([ref]) => !batch.value?.later.some((change) => change.id === ref && change.what === 'gone'))
-        .map(([ref]) => ({ id: ref, href: map_hash({ project, ref, known_at: null }) }));
+        .map(([ref]) => ({ id: ref, href: map_hash({ project, ref, known_at: null, reading: turn.value?.view === 'card' }) }));
 });
 const places = computed(() => state.value?.places ?? batch.value?.places ?? {});
-const place = computed(() => turn.value && places.value[turn.value.case]);
+const case_place = computed(() => turn.value && places.value[turn.value.case]);
+const place = computed(() => (case_place.value === 'multiple' ? undefined : case_place.value));
 const session_link = computed(() => {
     const session = place.value?.session;
     return session && is_valid_session_name(session) ? session_address(RACK_PAGE, session) : null;
@@ -85,7 +86,8 @@ const omissions = computed(() => {
 const repeated = computed(() => inventory.value?.decisions.filter((row) => row.same_as !== null).length);
 const points = (value: number) => (value / 100).toFixed(2);
 
-function short_place(where: MapTrialPlace | undefined) {
+function short_place(where: MapTrialPlace | 'multiple' | undefined) {
+    if (where === 'multiple') return 'Place unknown';
     const name = where?.run ? [where.run, where.step].join(' ').trim() : where?.session;
     if (!name) return 'Place unknown';
     return name.length > 15 ? name.slice(0, 7) + '…' + name.slice(-7) : name;
@@ -351,16 +353,19 @@ onUnmounted(() => controller.abort());
                             <p class="identity">{{ turn.case }}</p>
                             <div v-if="place" class="place">
                                 <div v-if="place.run">
-                                    <strong>{{ place.run }}</strong> · {{ place.title ?? 'Run title unknown' }}
+                                    <strong>{{ place.run }}</strong>
+                                    <span v-if="evidence"> · {{ place.title ?? 'Run title unknown' }}</span>
                                 </div>
                                 <div v-if="place.step">
-                                    <strong>{{ place.step }}</strong> · {{ place.name }}
+                                    <strong>{{ place.step }}</strong>
+                                    <span v-if="evidence"> · {{ place.name }}</span>
                                 </div>
                                 <div v-else-if="place.run">Step unknown</div>
                                 <div v-if="place.session">Session · {{ place.session }}</div>
                                 {{ new Date(place.at * 1000).toLocaleString() }}
                             </div>
-                            <p v-else>The place and date of this case are unknown.</p>
+                            <p v-else-if="case_place === 'multiple'">Place unknown. The work spans several steps.</p>
+                            <p v-else>Place unknown. No visible step or session identifies this case.</p>
                             <p v-if="turn.view === 'close'">
                                 <template v-if="place">
                                     Read the ordinary close in the rack for

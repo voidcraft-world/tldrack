@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import fixture from '../../../schemas/tests/fixtures/map-trial.json' with { type: 'json' };
 import { MAP_PAGE } from '../../src/config/pages.ts';
-import { UI_TIMEOUT_MS, open_page, origin_repository, set_feature, start_rack, stop_rack } from './harness.ts';
+import { UI_TIMEOUT_MS, ended_run, open_page, origin_repository, set_feature, start_rack, stop_rack } from './harness.ts';
 
 before(() => start_rack({ reviewer: 'double' }));
 after(() => stop_rack());
@@ -77,6 +77,12 @@ test('consent and withdrawal stay local to the project, on a keyboard and by tou
     await t.test('the ordinary close fits at 390 pixels without revealing the answer', async () => {
         await open.tap();
         await page.setViewportSize({ width: 390, height: 844 });
+        const { run } = await ended_run('menu', 'Change the weekly menu?');
+        await page.reload();
+        await page.locator('.map-run', { hasText: run }).tap();
+        await page.getByText('Trace result →').waitFor();
+        const result = new URLSearchParams(new URL(page.url()).hash.slice(1)).get('record');
+        assert.match(result!, /^result-/);
         await page.route('**/map', async (route) => {
             const { op, project } = route.request().postDataJSON();
             const note = new Map([
@@ -86,7 +92,9 @@ test('consent and withdrawal stay local to the project, on a keyboard and by tou
             ]).get(op);
             if (!note) return route.continue();
             const { reply } = fixture.exchange.find((item) => item.note === note)!;
-            await route.fulfill({ json: { ...reply, project: { id: project, label: 'Paper boats' } } });
+            // Use this rack's real result in the fixture's quiet reading.
+            const data = JSON.stringify({ ...reply, project: { id: project, label: 'Paper boats' } });
+            await route.fulfill({ contentType: 'application/json', body: data.replaceAll('result-0000000000c1', result!) });
         });
         await open.tap();
         await pilot.getByText('Check evidence', { exact: true }).tap();
@@ -103,10 +111,32 @@ test('consent and withdrawal stay local to the project, on a keyboard and by tou
             })
         );
         assert.ok(await pilot.evaluate((el) => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth));
-        assert.doesNotMatch(await pilot.innerText(), /decided|contradicted|rating|outcome|check case/i);
+        assert.doesNotMatch(await pilot.innerText(), /decided|contradicted|rating|outcome|check case|check the folds|who reads the column/i);
         await pilot.getByText('Open the evidence after deciding').tap();
         await pilot.getByText(/Check case ·/).waitFor();
+        await pilot.getByText(/Check the folds/).waitFor();
         await cases.selectOption({ index: 0 });
-        assert.equal(await pilot.getByText(/Check case ·/).count(), 0);
+        assert.equal(await pilot.getByText(/Check case ·|Check the folds/).count(), 0);
+    });
+
+    await t.test('an assigned card stays a comparison in a new tab and on reload until the reader asks for the map', async () => {
+        await pilot.getByLabel('Case and view').selectOption({ index: 1 });
+        const [card] = await Promise.all([page.waitForEvent('popup'), pilot.getByRole('link', { name: /Result ·/ }).tap()]);
+        card.setDefaultTimeout(UI_TIMEOUT_MS);
+        for (const width of [390, 1440]) {
+            await card.setViewportSize({ width, height: 844 });
+            if (width === 1440) await card.reload();
+            await card.getByText('Open report').waitFor();
+            assert.doesNotMatch(await card.locator('body').innerText(), /The menu run|Trace result|Related records|IDEAS|weekly menu/i);
+            assert.equal(await card.locator('a').count(), 0);
+        }
+        await card.getByText('Open report').tap();
+        await card.getByRole('dialog').getByText(/The weekly menu reads it/).waitFor();
+        await card.keyboard.press('Escape');
+        await card.getByRole('dialog').waitFor({ state: 'hidden' });
+        await card.getByText('Show full map').tap();
+        await card.getByText('Trace result →').waitFor();
+        await card.locator('.map-run', { hasText: 'The menu run' }).waitFor();
+        await card.close();
     });
 });

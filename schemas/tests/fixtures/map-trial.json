@@ -1101,6 +1101,16 @@
   ],
   "accepted": [
     {
+      "why": "several steps behind a case",
+      "step": "What is kept so far",
+      "of": "reply",
+      "at": [
+        "places",
+        "decision-000000000002"
+      ],
+      "value": "multiple"
+    },
+    {
       "why": "no choice was made",
       "step": "One case is read in the view that it was given",
       "of": "request",

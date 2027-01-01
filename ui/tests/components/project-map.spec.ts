@@ -282,11 +282,12 @@ async function open_card(
     record: typeof report,
     tried = () => Promise.resolve(new Response(null, { status: 501 })),
     enabled = switches,
-    known_at: number | null = null
+    known_at: number | null = null,
+    reading = false
 ) {
     HTMLDialogElement.prototype.showModal = vi.fn();
     const selection = { project, ref: record.id, known_at };
-    visit(selection);
+    visit({ ...selection, reading });
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
         if (String(url).endsWith('/features')) return Response.json({ features: enabled.map((key) => ({ key, on: true })) });
         if (String(url).endsWith('/decision-secret')) return Response.json({ secret });
@@ -316,6 +317,35 @@ async function open_card(
     await vi.dynamicImportSettled();
     return page;
 }
+
+test.each([report, merge])('a comparison keeps only the assigned result $title and its own report', async (record) => {
+    const page = await open_card(record, undefined, switches, null, true);
+    expect(page.text()).toContain(record.title);
+    expect(page.text()).not.toMatch(/Conflict|Related records|Trace result|Source actions|IDEAS|Indexed runs|Sources|Plan context/i);
+    expect(page.find('a, .map-run, .related, .idea-actions').exists()).toBe(false);
+    for (const other of sample.records) {
+        if (other.id === record.id) continue;
+        expect(page.text()).not.toContain(other.title);
+        if (other.kind === 'result' && other.outcome) expect(page.text()).not.toContain(other.outcome);
+        if (other.kind === 'decision' && other.answer) expect(page.text()).not.toContain(other.answer);
+    }
+    if (record === report) {
+        await page.get('article button').trigger('click');
+        await vi.dynamicImportSettled();
+        await flushPromises();
+        expect(page.get('dialog pre').text()).toBe(hostile);
+        expect(page.find('.idea-actions').exists()).toBe(false);
+        expect(page.text()).not.toContain('Source actions');
+        await page.get('dialog button').trigger('click');
+        await vi.waitFor(() => expect(page.find('dialog').exists()).toBe(false));
+    }
+    await page.get('aside button').trigger('click');
+    await flushPromises();
+    expect(location.hash).toBe(map_hash({ project, ref: record.id, known_at: null }));
+    expect(page.text()).toContain('Related records');
+    expect(page.text()).toContain('Trace result');
+    page.unmount();
+});
 
 test('a report has limits, a conflicting claim and inert selectable proof, and Back restores the exact citation', async () => {
     const page = await open_card(report);
