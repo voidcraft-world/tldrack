@@ -28,17 +28,19 @@ Memory only, and nothing of a command's text is kept.
 
 from __future__ import annotations
 
+import re
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
-from tldrack.activity import NAMES_COMMAND
 from tldrack.findings import FINDING_STAMP_RE
 from tldrack.ledger.claude_fold import INTERRUPT_PREFIX
 from tldrack.transcript import _entry_text
 
+#: `tldrack turn result`, with whatever options of `tldrack` stand between. What the activity hides is wider: owned by `activity.py`.
+NAMES_COMMAND = re.compile(r"\btldrack(?:\s+-\S+)*\s+turn\s+result\b")
 #: Hooks after which nothing that a turn started speaks for it. A compaction starts a session in the middle of a turn, and the next
 #: call is a witness of its own.
 ENDS = frozenset({"SessionStart", "SessionEnd", "Stop", "StopFailure", "Interrupt"})
