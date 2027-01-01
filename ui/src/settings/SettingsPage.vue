@@ -105,7 +105,6 @@ import { bridge_origin } from '../config/bridge-origin.ts';
 import { unlock_local_access } from '../engine/terminal/local-network-gate.ts';
 import LaunchModelsCard from './LaunchModelsCard.vue';
 import DirectoriesTab from './DirectoriesTab.vue';
-import ProfilesTab from './ProfilesTab.vue';
 import BridgeDown from './BridgeDown.vue';
 import type { SettingsRequestsOwner, SettingsRequestsView } from '../agent-rack/settings-requests-client.ts';
 import { fetch_features, PLUGINS_GROUP } from './features-client.ts';
@@ -147,6 +146,7 @@ const panels = {
     'terminal-fx': defineAsyncComponent(() => import('./TerminalFxTab.vue')),
     layout: defineAsyncComponent(layout_tab),
 };
+const ProfilesTab = defineAsyncComponent(() => import('./ProfilesTab.vue'));
 const SettingsRequestCard = defineAsyncComponent(() => import('../agent-rack/SettingsRequestCard.vue'));
 const bridge = provide_page_bridge();
 const origin = bridge_origin();

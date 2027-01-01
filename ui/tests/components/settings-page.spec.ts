@@ -63,6 +63,15 @@ test('another bridge process hears this browser’s settings again, also after o
     page.unmount();
 });
 
+test('opening Profiles from the rack shows the code beside the configured name', async () => {
+    const { page } = await open_settings('profiles', {
+        'GET /snapshot': () => Response.json({ profiles: [{ id: 'first', label: 'Writing', kind: 'claude', cli_found: true }] }),
+        'GET /profile-availability': () => Response.json({ paused: [], error: null }),
+    });
+    expect(page.get('.st-account strong').text()).toBe('P1 · Writing');
+    page.unmount();
+});
+
 test('keyboard search, tab focus and mobile navigation follow the same selected section', async () => {
     const { page, writes } = await open_settings('help');
     const search = page.get<HTMLInputElement>('input[type=search]');

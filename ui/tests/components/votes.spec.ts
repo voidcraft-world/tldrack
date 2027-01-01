@@ -43,7 +43,7 @@ test('the button opens the panel and flips nothing; each switch asks for one vot
     const view = mount(VotesSwitch, { props: { votes: view_of('off', 'off') }, attachTo: document.body });
     const button = view.get('.votes__button');
     const panel = view.get('#rack-votes');
-    expect(button.text()).toBe('Votes off');
+    expect(button.attributes('aria-label')).toBe('Votes off');
     expect(panel.isVisible()).toBe(false);
     await button.trigger('click');
     expect(button.attributes('aria-expanded')).toBe('true');
@@ -62,7 +62,7 @@ test('the button opens the panel and flips nothing; each switch asks for one vot
     expect(panel.text()).toContain('Turning on.');
     await view.setProps({ votes: view_of('off', 'waiting_for_batch') });
     expect([kev!.element.checked, opus!.element.checked]).toEqual([false, true]);
-    expect(button.text()).toBe('Opus');
+    expect(button.attributes('aria-label')).toBe('Opus');
     await kev!.setValue(true);
     expect(view.emitted('press')?.[2]).toEqual(['{"voter":"kev","on":true}']);
 

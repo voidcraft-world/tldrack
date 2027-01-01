@@ -374,8 +374,10 @@ from tldrack.project_map.card_prompt import CardPrompts
 from tldrack.project_map.card_routes import CardRoutes
 from tldrack.project_map.cards import MAP_CARD_ROUTE
 from tldrack.project_map.cli import map_group
+from tldrack.project_map.history_sources import Coordinator, HistoryOwners, PrIndex
 from tldrack.project_map.ops import MapRack, TriedStores
 from tldrack.project_map.routes import MapRoutes
+from tldrack.project_map.scope import Repository
 from tldrack.project_map.store import MapStore
 from tldrack.project_map.wire import MAP_BODY_MAX_BYTES, MAP_ROUTE
 from tldrack.snapshot import (
@@ -3540,6 +3542,7 @@ def build_status_handler(
     card_prompts: CardPrompts | None = None
     map_assignment: MapAssignment | None = None
     if rack_db is not None and plans is not None:
+        map_books = PlaybookStore(rack_db)
         map_store = MapStore(rack_db, lambda: lead_service.served_repositories() if lead_service is not None else None)
         # What only the operator is shown beside a tree (project_map/visibility.py), each kind under the switch of its own part.
         tried_switches = {"finding": SHARED_MEMORY, "review": ADVERSARIAL_REVIEW, "lesson": LEAD_LESSONS}
@@ -3549,8 +3552,26 @@ def build_status_handler(
             LessonStore(rack_db, rack_db.path.parent / "runs"),
             on=lambda kind: switches.on(tried_switches[kind]),
         )
+
+        def saved_pull_index(repository: Repository) -> PrIndex | None:
+            """The worktree plugin's saved list of one repository's pull requests. None while no such plugin is mounted."""
+            saved = getattr(capability("worktree"), "pull_request_index", None)
+            return saved(repository.key) if callable(saved) else None
+
         map_rack = MapRack(
-            map_store, LeadRuns(rack_db), plans, on=lambda: switches.on(PROJECT_MAP), ledger=ledger_dir, tried=tried_stores
+            map_store,
+            LeadRuns(rack_db),
+            plans,
+            on=lambda: switches.on(PROJECT_MAP),
+            ledger=ledger_dir,
+            tried=tried_stores,
+            # Whoever else holds evidence of a project (project_map/history_sources.py), each only while its own part is on.
+            owners=lambda: HistoryOwners(
+                index=saved_pull_index,
+                books=lambda: map_books if switches.on(PLAYBOOKS) else None,
+                ledger=decisions,
+                coordinator=cast("Coordinator | None", capability("coordinator")),
+            ),
         )
         map_routes = MapRoutes(map_rack, log=lambda message: click.echo(message, err=True))
         card_prompts = CardPrompts(map_rack)
@@ -7667,6 +7688,7 @@ def load_rack_plugins(
         feature_on=features.on if features is not None else lambda _key: False,
         tree_use=tree_use,
         operator_refusal=operator_refusal,
+        saved_directories=LaunchDirectories(start_dir).folders,
         changed=changed if changed is not None else ChangeRelay(),
         subscription_calls=subscription_calls,
         offer_settings=(setting_offers if setting_offers is not None else SettingOffers()).offer,

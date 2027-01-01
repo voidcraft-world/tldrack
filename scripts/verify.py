@@ -117,6 +117,7 @@ def source_checks() -> list[Check]:
         *scans(),
         Check("duplicates", (PY, "scripts/duplication.py", "--strict")),
         Check("context", (PY, "scripts/context_budget.py", "--check")),
+        Check("url-checks", (PY, "scripts/url_checks.py")),
     ]
 
 

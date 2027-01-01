@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import type { TimelineReply } from '@tldrack/schemas/map-timeline.ts';
 import type { MapRecord, SourceRef } from '@tldrack/schemas/project-map.ts';
 import { DECISIONS_PAGE, PLANS_PAGE } from '../config/pages.ts';
 import { is_local_access_blocked } from '../engine/terminal/local-network-gate.ts';
@@ -11,6 +12,7 @@ const TurnWords = defineAsyncComponent(() => import('./TurnWords.vue'));
 
 const props = defineProps<{
     reading?: boolean;
+    dated?: TimelineReply;
     result?: string;
     project: string;
     id: string;
@@ -28,6 +30,9 @@ const reply = shallowRef<Awaited<ReturnType<typeof read_source>>>();
 const current = computed(() => reply.value?.source);
 const cited = computed(() => props.cited ?? current.value);
 
+const dated_event = computed(() => props.dated?.events.find((event) => event.record === props.dated?.selection.ref));
+const file = computed(() => dated_event.value?.files.find((item) => item.id === props.dated?.selection.file));
+
 const owner = computed(() => {
     const source = current.value;
     if (!source || ['missing', 'unavailable'].includes(source.coverage.state)) return null;
@@ -44,6 +49,13 @@ async function check_source(): Promise<void> {
     try {
         const result = await read_source(props.project, props.id, props.cited, pending.signal);
         if (pending.signal.aborted) return;
+        if (props.dated) {
+            const revision = props.cited?.revision;
+            if (!revision || result.source.revision !== revision || result.source.latest !== revision || !result.excerpt) {
+                failure.value = 'The cited report is no longer available at this revision.';
+                return;
+            }
+        }
         reply.value = result;
         emit('checked', result.source);
     } catch (error) {
@@ -81,16 +93,41 @@ function retry(): void {
 
 onMounted(() => {
     dialog.value?.showModal();
-    void check_source();
+    if (!props.dated || props.cited?.locator.kind === 'report') void check_source();
 });
 onUnmounted(() => pending.abort());
 </script>
 
 <template>
     <dialog ref="dialog" aria-labelledby="source-heading" @cancel.prevent="$emit('close')" @keydown.esc.stop>
-        <button ref="back" autofocus @click="$emit('close')">← Back to {{ record ? 'result' : reading ? 'recap' : 'runs' }} · Esc</button>
-        <h2 id="source-heading">Source</h2>
-        <div v-if="failure">
+        <button ref="back" autofocus @click="$emit('close')">
+            ← Back to {{ dated ? (cited ? 'tree' : 'timeline') : record ? 'result' : reading ? 'recap' : 'runs' }} · Esc
+        </button>
+        <h2 id="source-heading">{{ dated ? (file?.path ?? cited?.title ?? dated_event?.source.title ?? 'Dated source') : 'Source' }}</h2>
+        <template v-if="dated">
+            <p v-if="file?.symbol">Symbol · {{ file.symbol }}</p>
+            <p v-if="cited">{{ Object.values(cited.locator).join(' · ') }}</p>
+            <p>
+                Revision <code>{{ (cited ? cited.revision : dated_event?.revision) ?? 'Unknown' }}</code>
+            </p>
+            <p v-if="dated.selection.cutoff !== null">Through {{ new Date(dated.selection.cutoff * 1000).toLocaleString() }}</p>
+            <template v-if="dated.excerpt">
+                <p>File at merge{{ dated.excerpt.cut ? ' · truncated' : '' }}</p>
+                <pre>{{ dated.excerpt.text }}</pre>
+            </template>
+            <p v-else-if="file">Historical file unavailable. Use the path and revision above to locate it.</p>
+            <template v-else-if="!cited && dated_event">
+                <p>{{ Object.values(dated_event.source.locator).join(' · ') }} · {{ dated_event.source.state }}</p>
+                <p>{{ dated_event.detail ?? 'No answer recorded.' }}</p>
+            </template>
+            <template v-else-if="cited?.locator.kind === 'report'">
+                <p v-if="failure" role="alert">{{ failure }}</p>
+                <p v-else-if="!reply" role="status">Checking report revision…</p>
+                <pre v-else-if="reply.excerpt">{{ reply.excerpt.text }}{{ reply.excerpt.cut ? '…' : '' }}</pre>
+            </template>
+            <p v-else>Only the dated citation is shown here.</p>
+        </template>
+        <div v-else-if="failure">
             <p role="alert">{{ failure }}</p>
             <button @click="retry">Retry</button>
         </div>

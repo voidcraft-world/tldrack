@@ -92,6 +92,7 @@ import { bridge_origin, set_bridge_origin } from '../config/bridge-origin.ts';
 import { MULTI_TERMINAL_FLAGS } from '../config/multi-terminal-flags.ts';
 import { TTYD_FRAME_SANDBOX, is_in_place, terminal_arg_of, terminal_src, ttyd_url } from '../engine/terminal/multi-terminal-layout.ts';
 import { is_service_row } from '../engine/terminal/service-sessions.ts';
+import { ordered_profiles, profile_codes } from '../engine/terminal/profile-codes.ts';
 import { held_pane_arg, reviewable_lineage } from '../engine/terminal/rack-view.ts';
 import type { ReviewsCommand } from './review-client.ts';
 import {
@@ -693,7 +694,14 @@ function on_office_repo(value: string): void {
 const canvas_agent = computed(() => payload.value?.sessions.find((row) => row.session === payload.value?.focused) ?? null);
 const canvas_lead = computed(() => led_run(payload.value?.lead, canvas_agent.value?.lead));
 const step_alert = computed(() => (canvas_agent.value?.live ? step_warning(payload.value?.lead, canvas_agent.value.lead) : null));
-const terminal_profile = computed(() => payload.value?.profiles?.find((p) => p.id === canvas_agent.value?.profile)?.label);
+const terminal_profile = computed(() => {
+    const state = payload.value?.profile_availability?.state;
+    const profiles = ordered_profiles(payload.value?.profiles ?? [], state?.order);
+    const profile = profiles.find((p) => p.id === canvas_agent.value?.profile);
+    if (!profile) return undefined;
+    const codes = profile_codes(profiles, state?.paused);
+    return { name: profile.label, code: codes.get(profile.id) ?? profile.label };
+});
 const alert_height = useDevicePixelRail(32, () => 32).width;
 const canvas_map_stale = computed(() => payload.value?.reachable !== true || payload.value?.attached === false);
 const fx_agent = computed(() => {
@@ -1279,7 +1287,7 @@ onBeforeUnmount(() => {
                 <template v-else-if="canvas_agent">
                     <strong :title="focused_name">{{ focused_name }}</strong>
                     <span v-if="canvas_agent.context_left != null">{{ canvas_agent.context_left }}% context left</span>
-                    <b>{{ terminal_profile }}</b>
+                    <b :title="terminal_profile?.name">{{ terminal_profile?.code }}</b>
                     <button v-if="canvas_agent.playbook" type="button" @click="open_board(canvas_agent.playbook)">Back to playbook</button>
                     <button v-if="inspectable" type="button" aria-haspopup="dialog" @click="inspect_session = inspectable">Details</button>
                 </template>

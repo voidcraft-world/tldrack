@@ -4,6 +4,8 @@ import { PAUSED_COHORT_LABEL, is_paused_family } from '../engine/terminal/paused
 
 interface SidebarFolds {
     directories?: ReadonlyMap<string, boolean>;
+    /** Which asks a folded directory's head counts, `asks` when left out: owned by `family-fold.ts` (`fold_asks`) — see the note there. */
+    asks?: (row: RackRow) => boolean;
     services?: boolean;
     completed?: boolean;
     paused?: boolean;
@@ -20,7 +22,10 @@ export function is_directory_heading(row: RackRow): boolean {
     return row.kind === 'cohort' && row.cohort?.startsWith(DIRECTORY_PREFIX) === true;
 }
 
-/** An ask moves a family to the front of its directory, even when folded. Keep the parent's
+/** An ask moves a family to the front of its directory. A folded directory hides every session, one that asks too: the
+ * operator pressed it, and a family held out for an ask made the toggle look broken (2027-01-01). Its head then says how
+ * many it hides and how many of those need the operator, by `folds.asks`: not a worker's ended turn that its live
+ * coordinator answers. The bands below still let an ask out. Keep the parent's
  * directory across worktrees, falling back to the first known worker for a missing parent.
  * Search, stars and rename order use the full list by omitting folds. */
 export function attention_rows(
@@ -67,22 +72,22 @@ export function attention_rows(
     for (const [label, group] of projects) {
         const cohort = DIRECTORY_PREFIX + label;
         const folded = folds.directories?.get(cohort) === true;
-        // An ask stays out of the fold, so a folded directory can look open: its head says how many it holds back.
-        const hidden = folded ? group.rest.filter(is_session).length : 0;
+        const members = [...group.first, ...group.rest];
+        const hidden_asks = folded ? members.filter((row) => is_session(row) && (folds.asks ?? asks)(row)).length : 0;
         result.push(
             {
                 kind: 'cohort',
                 cohort,
                 text: label,
                 cohort_count: group.count,
-                ...(hidden ? { cohort_hidden: hidden } : {}),
+                ...(folded && group.count ? { cohort_hidden: group.count } : {}),
+                ...(hidden_asks ? { cohort_asks: hidden_asks } : {}),
                 dim: false,
                 focused: false,
                 actions: [],
             },
-            ...group.first
+            ...(folded ? [] : members)
         );
-        if (!folded) result.push(...group.rest);
     }
     function append_band(label: string, members: RackRow[], folded?: boolean): void {
         if (!members.length) return;

@@ -376,6 +376,49 @@ def test_follow_up_refuses_a_head_that_does_not_descend_from_the_pr(store, publi
     assert pushes == [] and git(origin, "rev-parse", "refs/heads/lead/s1") == h1
 
 
+# ── a rewritten branch is refused at `ready` ───────────────────────────────
+
+
+def rewrite(path, base):
+    git(path, "reset", "-q", "--hard", base)
+    (path / "code").write_text("rewritten\n")
+    git(path, "commit", "-am", "rewrite")
+    return git(path, "rev-parse", "HEAD")
+
+
+def report_of(head, **fields):
+    return {"branch": "lead/s1", "stage": "ready", "head": head, **fields}
+
+
+def test_a_rebased_head_is_refused_with_the_way_back(store, published):
+    path, _origin, base, h1, h2 = published
+    group, _member, _managed = follow_up_fixture(store, published)
+    assert runner.rewritten(group, report_of(h2), path, "main") is None, "a commit on top is a follow-up"
+    said = runner.rewritten(group, report_of(rewrite(path, base)), path, "main")
+    assert said is not None and f"git reset --hard {h1}" in said and "git merge origin/main" in said
+    # The way back, as it is said: the new commit goes on top of what is published.
+    lost = git(path, "rev-parse", "HEAD")
+    git(path, "reset", "-q", "--hard", h1)
+    git(path, "cherry-pick", "-X", "theirs", lost)
+    assert runner.rewritten(group, report_of(git(path, "rev-parse", "HEAD")), path, "main") is None
+
+
+def test_only_a_proven_rewrite_is_refused(store, published):
+    path, origin, base, h1, _h2 = published
+    group, member, _managed = follow_up_fixture(store, published)
+    diverged = rewrite(path, base)
+    assert runner.rewritten(group, report_of(diverged, stage="blocked"), path, "main") is None
+    assert runner.rewritten(group, report_of(diverged, branch="lead/s9"), path, "main") is None
+    first = {**group, "workers": [{**member, "pr_url": None}]}
+    assert runner.rewritten(first, report_of(diverged), path, "main") is None, "nothing is published yet"
+    unknown = {**group, "workers": [{**member, "pr_head": "d" * 40}]}
+    assert runner.rewritten(unknown, report_of(diverged), path, "main") is None, "git cannot say"
+    git(path, "push", "-q", "--force", "origin", f"{diverged}:refs/heads/lead/s1")
+    assert runner.rewritten(group, report_of(diverged), path, "main") is None, "the record is old: origin has it"
+    git(path, "remote", "set-url", "origin", str(origin) + ".gone")
+    assert runner.rewritten(group, report_of(diverged), path, "main") is None, "origin does not answer"
+
+
 @pytest.mark.parametrize("state", ["MERGED", "CLOSED"])
 def test_follow_up_on_a_finished_pr_records_it_and_never_pushes(store, published, monkeypatch, state):
     _path, origin, _base, h1, _h2 = published

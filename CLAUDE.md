@@ -13,8 +13,8 @@ before editing. Coordinate overlaps, rebase on `main`, run affected tests and op
 
 | Directory | Holds |
 |---|---|
-| `bridge/` | The rack's server. Python package and CLI `tldrack`, a host built on the public bridge core |
-| `plugins/` | `worktree`, `laya`, `agent-canvas`, `coordinator`, `claude-skills`, `devices`, `phone-link` |
+| `bridge/` | The rack's server: Python package and CLI `tldrack`, a host on the public bridge core |
+| `plugins/` | `worktree`, `laya`, `agent-canvas`, `coordinator`, `claude-skills`, `code-map`, `devices`, `phone-link` |
 | `ui/` | One Vite + Vue app: the rack, Laya review, the diagram, evals. npm `@tldrack/ui` |
 | `schemas/` | The zod contracts the rack reads. npm `@tldrack/schemas` |
 | `lab/` | Laya's training, golden set, gate, bench and verifier card |

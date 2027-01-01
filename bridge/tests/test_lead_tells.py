@@ -14,7 +14,7 @@ from lead_fakes import CLAUDE_BOX, build, launch_and_start, ok, worker_appears
 
 from tldrack import mission_cli
 from tldrack.lead import cli as lead_cli
-from tldrack.lead.tells import DELIVERED, QUEUED, REFUSED
+from tldrack.lead.tells import DELIVERED, KEPT_MAX, QUEUED, REFUSED
 from tldrack.pane_typist import STALE_SECONDS, PaneTypist
 
 DRAFT = CLAUDE_BOX.replace("\n❯", "\n❯ the operator is typing", 1)
@@ -252,20 +252,53 @@ def test_a_refused_supersede_changes_nothing(rack):
     assert [f"T-{item['id']}" for item in service.typist.pending(worker)] == [first["id"]], "the earlier tell still waits"
 
 
-def test_an_answer_taken_back_or_gone_stale_opens_its_question_again(rack):
+def test_an_answer_taken_back_opens_its_question_again(rack):
     service, fake, lead, run_id, worker = rack
     fake.panes[worker] = DRAFT
-    dropped_q, stale_q = ask(service, run_id, worker), ask(service, run_id, worker)
+    dropped_q = ask(service, run_id, worker)
     _, dropped = told(service, lead, {"step": "S1", "text": "use 410", "question": dropped_q})
     assert ok(service.handle("drop", {"queued": dropped["id"]}, lead))["reopened"] == [dropped_q]
     assert state_of(service, dropped_q) == "open"
-    _, stale = told(service, lead, {"step": "S1", "text": "use 404", "question": stale_q})
-    assert state_of(service, stale_q) == "resolved"
+    _, again = told(service, lead, {"step": "S1", "text": "use 404, still", "question": dropped_q})
+    assert again["outcome"] == QUEUED, "the lead may answer it again"
+
+
+def test_an_answer_outlives_the_limit_that_drops_a_plain_tell(rack):
+    service, fake, lead, run_id, worker = rack
+    clear, fake.panes[worker] = fake.panes.get(worker), DRAFT
+    _, plain = told(service, lead, {"step": "S1", "text": "by the way"})
+    asked = [ask(service, run_id, worker) for _ in range(KEPT_MAX + 1)]
+    answers = [told(service, lead, {"step": "S1", "text": f"answer {n}", "question": q})[1] for n, q in enumerate(asked)]
+    assert all(one["keep"] for one in answers), "answers count for no KEPT_MAX"
+    _, kept = told(service, lead, {"step": "S1", "text": "a review note", "keep": True})
+    assert kept["outcome"] == QUEUED, "and take no room from the kept tells"
     service._clock.now += STALE_SECONDS["tell"] + 1
     service.tick()
-    assert state_of(service, stale_q) == "open" and receipt(service, lead, stale["id"])["dropped"] == "stale"
-    _, again = told(service, lead, {"step": "S1", "text": "use 404, still", "question": stale_q})
-    assert again["outcome"] == QUEUED, "the lead may answer it again"
+    assert receipt(service, lead, plain["id"])["dropped"] == "stale"
+    assert {receipt(service, lead, one["id"])["now"] for one in answers} == {QUEUED}
+    assert {state_of(service, q) for q in asked} == {"resolved"}
+    if clear is None:
+        del fake.panes[worker]
+    else:
+        fake.panes[worker] = clear
+    for _ in range(len(asked) + 1):
+        service.tick()
+    assert {receipt(service, lead, one["id"])["now"] for one in answers} == {DELIVERED}
+
+
+def test_ready_is_refused_once_with_what_the_lead_said_meanwhile(rack):
+    service, fake, lead, run_id, worker = rack
+    fake.panes[worker] = DRAFT
+    qid = service.runs.ask(run_id, "S1", worker, "410 or 404?", blocking=False, assumption="404")["id"]
+    _, answer = told(service, lead, {"step": "S1", "text": "use 410", "question": qid})
+    ready = {"head": "a" * 40, "title": "Step", "body": "Tested."}
+    status, said = service.handle("ready", ready, worker)
+    assert status == 409 and said["error"].endswith("use 410") and "`ready` again" in said["error"]
+    assert receipt(service, lead, answer["id"])["now"] == QUEUED, "shown in an error is not delivered"
+    told(service, lead, {"step": "S1", "text": "and log it"})
+    status, said = service.handle("ready", ready, worker)
+    assert status == 409 and "and log it" in said["error"] and "use 410" not in said["error"], "only what is new"
+    ok(service.handle("ready", ready, worker))
 
 
 def test_receipts_survive_a_restart_and_ids_are_never_reused(rack):

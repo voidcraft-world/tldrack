@@ -370,6 +370,22 @@ test('a search temporarily reveals folded rows and Enter carries the query to hi
     expect(names()).toEqual([]);
 });
 
+test('a folded directory hides a session that asks, and its head says one needs you', async () => {
+    const { view, names } = list();
+    const session = (name: string, state: string) => ({ session: name, live: true, state, repo: 'project' });
+    await update({ sessions: [session('quiet', 'free'), session('asks', 'free')] } as never);
+    await view.get('.row__directory-toggle').trigger('click');
+    expect(view.find('.row__directory-asks').exists()).toBe(false);
+    // An ask that arrives under the fold changes the head, not the list.
+    await update({ sessions: [session('quiet', 'free'), session('asks', 'attention')] } as never);
+    expect(names()).toEqual([]);
+    expect(view.get('.row__directory-hidden').text()).toBe('2 hidden');
+    expect(view.get('.row__directory-asks').text()).toBe('1 needs you');
+    await view.get('.row__directory-toggle').trigger('click');
+    expect(names()).toEqual(['asks', 'quiet']);
+    expect(view.find('.row__directory-asks').exists()).toBe(false);
+});
+
 test('a stage chip shows only the sessions whose branch stands there, and lets go when the last one leaves', async () => {
     const { view, names } = list();
     const tree = (stage: string, more = {}) => ({ path: '~/w/x', label: null, title: 'Worktree', stage, ...more });
@@ -470,10 +486,67 @@ test('a vanished row or a cancelled rename invalidates a pending kill confirmati
     expect(send.mock.calls.filter(([a]) => a === 'kill').map(([, name]) => name)).toEqual(['alpha']);
 });
 
+test('active profiles stay consecutive across launches, usage and every session row', async () => {
+    const { view } = list();
+    const shell = rows.profiles![0]!;
+    const accounts = ['First', 'Second', 'Third'].map((label) => ({
+        ...shell, id: label.toLowerCase(), label, kind: 'claude' as const,
+    }));
+    const [first, second, third] = accounts;
+    const profiles = [first!, shell, second!, third!];
+    const sessions = rows.sessions.map((row, i) => ({ ...row, profile: i ? 'third' : 'second' }));
+    const launch_pick = { id: 'third', label: 'Third', reason: 'free', spent: false };
+    const labels = (selector: string) => view.findAll(selector).map((node) => node.text());
+    await update({ profiles, sessions, launch_pick });
+    expect(labels('.rack__chip-label')).toEqual(['P1', 'P2', 'P3']);
+    const row_codes = () => Object.fromEntries(view.findAll('.row--session').map(row => [row.get('.row__name').text(), row.get('.row__profile').text()]));
+    expect(row_codes()).toEqual({ alpha: 'P2', beta: 'P3' });
+    expect(view.get('.row__profile[title="Launched as Second"]').text()).toBe('P2');
+    await view.get('.rack__create-toggle').trigger('click');
+    await update({ sessions, launch_pick, profiles: [first!, shell, { ...second!, paused: true },
+        { ...third!, usage: { seven_day: { used_percentage: 24, resets_at: null }, age_seconds: 0 } }] });
+    expect(labels('.rack__chip-label')).toEqual(['P1', 'P2']);
+    expect(row_codes()).toEqual({ alpha: 'P3', beta: 'P2' });
+    expect(view.get('.rack__chip-target').text()).toBe('→ P2');
+    expect(labels('.rack__weekly-profile')).toEqual(['—', '24%']);
+    await view.findAll('.rack__weekly-profile')[1]!.trigger('click');
+    expect(view.get('.usage-dialog strong').text()).toBe('P2 · Third');
+    expect(send.mock.calls.some(([action]) => action === 'new')).toBe(false);
+    await view.get('.usage-dialog').trigger('close');
+    const launch = view.get('[aria-label="Launch P2 Third"]');
+    expect(launch.attributes('title')).toContain('Third');
+    await launch.trigger('click');
+    expect(send).toHaveBeenCalledWith('new', undefined, 'third');
+    await view.get('.rack__profile-edit').trigger('click');
+    expect(view.get('.rack__profiles').text()).toContain('P3 · Second');
+    await update({ profiles, sessions: [rows.sessions[0]!, { ...rows.sessions[1]!, profile: 'shell' }] });
+    expect(row_codes()).toEqual({ alpha: '—', beta: '>_' });
+    view.unmount();
+});
+
+test('a move uses the target position through paused profiles and follows the saved order on every row', async () => {
+    const { view } = list();
+    const profiles = ['one', 'paused', 'two'].map(id => ({ ...rows.profiles![0], id, label: id, kind: 'claude' as const }));
+    const sessions = rows.sessions.map((row, i) => ({ ...row, profile: i ? 'two' : 'one' }));
+    const render = (order: string[]) => update({ profiles, sessions,
+        profile_availability: { state: { paused: ['paused'], order, error: null }, error: null, saving: false, saved: false },
+    });
+    await render(['one', 'paused', 'two']);
+    await view.get('[data-profile-id="one"] button').trigger('keydown', { key: 'ArrowRight', altKey: true });
+    expect(send).toHaveBeenCalledWith('profile_move', undefined, JSON.stringify({ profile: 'one', position: 3 }));
+    await render(['paused', 'two', 'one']);
+    expect(view.get('.rack__chip-label').text()).toBe('P1');
+    expect(view.get('.row__profile[title="Launched as two"]').text()).toBe('P1');
+    expect(view.get('.row__profile[title="Launched as one"]').text()).toBe('P2');
+    expect(view.get('.rack__tile').attributes('data-profile-id')).toBe('two');
+    view.unmount();
+});
+
 test('the launch tooltip distinguishes the plan, AUTO weight and five-hour exemption', async () => {
     const { view } = list();
     const profile = { ...rows.profiles![0], id: 'a', label: 'A', kind: 'claude' as const, subscription: 'max', capacity: 0.5 };
     await update({ profiles: [{ ...profile, five_hour_limit: false }] });
+    await view.get('.rack__create-toggle').trigger('click');
     expect(view.get('.rack__chip').attributes('title')).toContain('claude max · AUTO weight ×0.5 · no 5h cap');
     await update({ profiles: [profile] });
     expect(view.get('.rack__chip').attributes('title')).not.toContain('no 5h cap');
@@ -497,6 +570,25 @@ test('a project image keeps the fold action, accessible name and text fallback',
     expect(toggle.text()).toContain('project');
     await toggle.trigger('click');
     expect(names()).toHaveLength(2);
+});
+
+test('a refreshed directory heading keeps its image when one session worked in another project', async () => {
+    const { view } = list();
+    const path = '/work/project';
+    const directories = [
+        { label: 'Project', path, icon: 'data:image/png;base64,one' },
+        { label: 'Other', path: '/work/other', icon: 'data:image/png;base64,two' },
+    ];
+    const state = { directories, default_path: path, bridge_path: path };
+    const launch_directories = { state, saving: false, error: null, saved: false };
+    const sessions = rows.sessions.map((row) => ({ ...row, cwd: path }));
+    await update({ sessions, launch_directories });
+    const heading = () => view.get('.row__directory-toggle img').attributes('src');
+    expect(heading()).toBe(directories[0].icon);
+    const work_tree = { by: 'cd' as const, main: directories[1].path, path: '/trees/fix', branch: 'fix' };
+    await update({ sessions: [sessions[0], { ...sessions[1], work_tree }], launch_directories });
+    expect(heading()).toBe(directories[0].icon);
+    expect(view.get('[aria-label="New session in Project"] img').attributes('src')).toBe(heading());
 });
 
 test('launch requests name the chosen profile and directory, then a detached feed disables them', async () => {
@@ -996,10 +1088,13 @@ test('rack views keep one terminal, profile usage, both lower sections and the p
         await input.trigger('keydown.enter');
     };
     expect(view.get('.terminal-info').text()).toContain('68% context left');
+    expect(view.get('.terminal-info b').text()).toBe('P1');
+    expect(view.get('.terminal-info b').attributes('title')).toBe('A');
     expect(view.get('.rack__weekly-profile--current').text()).toContain('41%');
     await click('.workspace button:nth-child(2)');
     await nextTick();
     expect(view.get('.rack-window__list').isVisible()).toBe(false);
+    expect(view.get('.focus-usage .rack__chip-label').text()).toBe('P1');
     await click('.focus-usage .rack__weekly-profile');
     expect(view.get('.usage-dialog').text()).toContain('15% used');
     await click('.usage-dialog button');

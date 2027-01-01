@@ -68,6 +68,23 @@ def test_open_group_grows_by_join_and_a_fixed_one_refuses_with_409(plugin, monke
     assert capabilities["task_group_modes"] is True and capabilities["create_respawn"] is True
 
 
+def test_a_refused_ready_leaves_the_last_report_as_it_was(plugin, monkeypatch):
+    from worktree import plugin as plugin_mod
+    from worktree.task_groups import new_group
+
+    monkeypatch.setattr(plugin._group_runner, "start", lambda: None)
+    parent = {"parent_id": str(uuid.uuid4()), "parent_name": "lead"}
+    workers = [{"branch": "lead/s1"}]
+    made = {"label": "Run", "start_sha": "a" * 40, "membership": "open", "release": "each", "workers": workers}
+    group = plugin._groups.create(new_group(made, parent))
+    report = {"id": group["id"], "branch": "lead/s1", "stage": "ready", "validated": True, "title": "Step", "body": "Tested."}
+    assert plugin.handle_post("/group-report", {}, {**report, "head": "b" * 40})[0] == 200
+    monkeypatch.setattr(plugin_mod, "rewritten", lambda *_: "this branch was rebased")
+    code, said = plugin.handle_post("/group-report", {}, {**report, "head": "c" * 40})
+    assert (code, said) == (409, {"error": "this branch was rebased"})
+    assert plugin._groups.get(group["id"])["workers"][0]["head"] == "b" * 40
+
+
 def test_invalid_group_never_starts_worker(plugin, monkeypatch):
     monkeypatch.setattr(plugin._group_runner, "start", lambda: (_ for _ in ()).throw(AssertionError("started")))
     assert plugin.handle_post("/group-report", {}, {"id": "missing", "stage": "ready"})[0] == 400

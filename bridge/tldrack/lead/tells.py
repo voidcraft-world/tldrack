@@ -32,8 +32,15 @@ settle or drop lands between the parts:
            writes a refused receipt. Only a tell that did not end refused leaves a `told` event.
   answer   after the flush, read the line's row: delivered, dropped (refused) or waiting (queued).
 
+── AN ANSWER IS KEPT ─────────────────────────────────────────────────────────
+A worker that asked with `--assume` works on, so its pane is busy and the answer waits. Dropped at the 20-minute limit,
+it never arrived, and the worker built what the lead had ruled out. So a tell that answers a question waits until it
+is delivered, as `--keep-until-delivered` does. The lead can still replace it or take it back, and the step's end drops
+it. It counts for no `KEPT_MAX`: a question takes one answer, so the worker's questions bound them. What a worker that
+finishes first is told: owned by lead/service.py § READY WITH A TELL UNREAD — see the note there.
+
 A question is resolved only by an answer that was queued. When that answer's line is dropped before
-it arrives (superseded, taken back, stale, the name reused), the question opens again (`reopen`), so
+it arrives (superseded, taken back, the name reused), the question opens again (`reopen`), so
 the lead sees it in `lead status` and may answer it again instead of being told it is settled. A
 refused answer never touches the question at all.
 """
@@ -54,7 +61,7 @@ SUPERSEDED = "superseded"
 STEP_ID_MAX = 64
 TELL_KIND = "tell"
 #: The kept tells (lead/service.py § A TELL WHILE ITS WORKER SPAWNS) one worker may have waiting at once: no age
-#: limit clears them, so the lead does, with `--supersede` or `lead drop`.
+#: limit clears them, so the lead does, with `--supersede` or `lead drop`. Answers are not among them (§ AN ANSWER IS KEPT).
 KEPT_MAX = 3
 #: The receipts whose tell resolved a question and whose line was dropped since (`reopen`).
 ANSWERS_DROPPED = (
@@ -154,9 +161,11 @@ class Tells:
                     self._reopen(conn)
                 if question:
                     self._check_question(conn, run["id"], question)
-                if keep:
+                if keep and not question:
                     self._check_kept(conn, session)
-                item_id = self.typist.queue(session, lineage, TELL_KIND, line, after=after, keep=keep, conn=conn)
+                item_id = self.typist.queue(
+                    session, lineage, TELL_KIND, line, after=after, keep=keep or bool(question), conn=conn
+                )
                 self._record(
                     conn,
                     item_id,
@@ -185,7 +194,7 @@ class Tells:
     def _check_kept(conn: sqlite3.Connection, session: str) -> None:
         waiting = conn.execute(
             "SELECT COUNT(*) FROM typed_queue WHERE session = ? AND kind = ? AND keep = 1 AND delivered_at IS NULL "
-            "AND dropped IS NULL",
+            "AND dropped IS NULL AND id NOT IN (SELECT id FROM lead_tells WHERE question IS NOT NULL)",
             (session, TELL_KIND),
         ).fetchone()[0]
         if waiting >= KEPT_MAX:

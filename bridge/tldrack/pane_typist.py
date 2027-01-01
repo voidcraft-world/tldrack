@@ -69,7 +69,8 @@ has moved on, after instructions that replaced it, and the worker cannot tell wh
 (2026-11-27, 76 minutes late). A stale tell is dropped, never typed, and handed to its owner
 (`take_dropped`), which tells the lead so it can say it again if it still holds. A line already in
 the input (`UNSUBMITTED`) is never dropped for age: the worker can see it. A brief keeps the long
-limit: it is the worker's whole task, and nothing replaces it. A MESSAGE waits longer than a tell, because no
+limit: it is the worker's whole task, and nothing replaces it. So does the answer to a worker's own
+question (lead/tells.py § AN ANSWER IS KEPT). A MESSAGE waits longer than a tell, because no
 one instructs its reader and a busy one is the usual case, and far shorter than a day, because it speaks of the
 moment it was sent. The owner can also drop one waiting line itself (`drop`), or every one of a kind (`drop_kind`).
 

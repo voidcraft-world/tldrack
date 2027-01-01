@@ -10,6 +10,17 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I -B \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/ready_gate.py",
+            "timeout": 420,
+            "statusMessage": "Checking what CI would before the hand-over\u2026"
+          }
+        ]
       }
     ],
     "PostToolUse": [

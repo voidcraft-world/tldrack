@@ -12,6 +12,7 @@ from test_events import Stream
 from test_memory_routes import PANE_OF, build_rack
 
 from tldrack.activity import WORDED_COMMANDS, classify_activity, worded_names
+from tldrack.permission_ledger import PermissionLedger
 
 CARD = '{"title": "Walrus kites", "outcome": "The marzipan flew", "next": null}'
 WORDS = ("walrus", "marzipan", "kites")
@@ -236,3 +237,25 @@ def test_no_word_of_a_card_is_in_any_of_the_three(bridge, lane, command):
 def test_another_command_is_in_all_three_as_it_was(bridge, lane):
     _, details = readouts(bridge, lane, "git log --grep 'walrus kites'")
     assert len(details) >= 3 and set(details) == {"bash: git log --grep 'walrus kites'"}
+
+
+# ── The permission ledger ─────────────────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("command", FORMS.values(), ids=FORMS)
+def test_no_word_of_a_card_is_in_the_permission_ledger(tmp_path, command):
+    path = tmp_path / "ledger.jsonl"
+    payload = {"tool_name": "Bash", "tool_input": {"command": command, "description": "File the card"}}
+    PermissionLedger(path).request(SESSION, payload, profile=None, kind="claude", tool_events=None)
+    stored = path.read_text()
+    row = json.loads(stored)
+    assert (row["summary"], row["pattern"]) == ("tldrack turn result", "Bash tldrack")
+    assert not [word for word in WORDS if word in stored.lower()]
+
+
+def test_the_ledger_keeps_a_search_for_the_name_as_it_was(tmp_path):
+    path = tmp_path / "ledger.jsonl"
+    payload = {"tool_name": "Bash", "tool_input": {"command": "grep -rn 'tldrack turn result' docs"}}
+    PermissionLedger(path).request(SESSION, payload, profile=None, kind="claude", tool_events=None)
+    row = json.loads(path.read_text())
+    assert (row["summary"], row["pattern"]) == ("grep -rn 'tldrack turn result' docs", "Bash grep")

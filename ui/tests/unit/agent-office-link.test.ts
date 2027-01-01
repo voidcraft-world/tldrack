@@ -165,11 +165,16 @@ describe('the projection a rack relays', () => {
         assert.ok(message?.type === 'office:rack');
         assert.deepEqual(message.rack.board, {
             accounts: [
-                { label: 'ONE', five_hour: null, week: 41, out: null },
-                { label: 'TWO', five_hour: null, week: null, out: 'signed out' },
+                { label: 'P1', five_hour: null, week: 41, out: null },
+                { label: 'P2', five_hour: null, week: null, out: 'signed out' },
             ],
             machines: [],
         });
+        const moved = office_rack({ ...source, profile_availability: { state: { paused: [], order: ['two', 'one'] } } });
+        assert.equal(moved.board?.accounts[0]?.label, 'P1');
+        assert.equal(moved.board?.accounts[0]?.out, 'signed out');
+        const paused = office_rack({ ...source, profile_availability: { state: { paused: ['one'] } } });
+        assert.deepEqual(paused.board?.accounts.map(account => account.label), ['P2', 'P1']);
         assert.equal('board' in office_rack({ sessions: [row('a')], focused: null, reachable: true }), false);
     });
 });
@@ -573,4 +578,17 @@ test('only matched project icons cross the office channel and invalid images fal
     assert.equal(read(Array(17).fill(['app', icon])), undefined);
     directories.push({ label: 'Another', path: '/elsewhere/app', icon });
     assert.equal(office_rack({ ...source, sessions: [...source.sessions, row('another', { cwd: '/elsewhere/app' })] }).icons, undefined);
+});
+
+test('the office uses the project being displayed even when the only agent edited a different repository', () => {
+    const path = '/code/app';
+    const directories = [{ label: 'App', path, icon: 'app-image' }, { label: 'Docs', path: '/code/docs', icon: 'docs-image' }];
+    const work_tree = { by: 'edited' as const, main: '/code/docs', path: '/trees/doc-fix', branch: 'doc-fix' };
+    const signs = (cwd: string) => office_rack({
+        sessions: [row('one', { repo: 'app', cwd, work_tree })],
+        launch_directories: { state: { directories, default_path: path, bridge_path: path } },
+        reachable: true, focused: 'one',
+    }).icons;
+    assert.deepEqual(signs('/code/app/src'), [['app', 'app-image']]);
+    assert.equal(signs('/elsewhere/app'), undefined);
 });

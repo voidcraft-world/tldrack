@@ -34,9 +34,11 @@ OPERATOR = {**PAGE, SECRET_HEADER: "s" * 43}
 BOATS, KITES = "boats-0a0a0a0a", "kites-0b0b0b0b"
 #: Words that only a source of the other project, or of a run, has.
 SECRET_WORDS = "walrus-ledger"
-EXCHANGE = json.loads(
-    (Path(__file__).resolve().parents[2] / "schemas/tests/fixtures/project-map.json").read_text(encoding="utf-8")
-)["exchange"]
+FIXTURES = Path(__file__).resolve().parents[2] / "schemas/tests/fixtures"
+EXCHANGE = json.loads((FIXTURES / "project-map.json").read_text(encoding="utf-8"))["exchange"]
+#: One request for each op of the goals (`test_map_goals.py`).
+_GOALS = json.loads((FIXTURES / "map-goals.json").read_text(encoding="utf-8"))["exchange"]
+GOAL_REQUESTS = list({step["request"]["op"]: step["request"] for step in _GOALS}.values())
 
 
 class World(RunWorld):
@@ -538,7 +540,37 @@ def test_while_it_is_off_nothing_is_opened_for_any_op(world, boats, monkeypatch)
         },
         {"op": "features", "project": boats},
         {"op": "preview_features", "project": boats, "if_version": 0, "features": [], "overrides": []},
+        {"op": "project_direction", "project": boats},
+        {"op": "feature_history", "project": boats, "feature": None},
+        {"op": "timeline_at", "project": boats, "feature": None, "cutoff": None, "known_at": None, "ref": None, "file": None},
         {"op": "commit_features", "press": "press-01", "project": boats, "if_version": 0, "features": [], "overrides": []},
+        *GOAL_REQUESTS,
+        {
+            "op": "remove_idea_link",
+            "project": boats,
+            "idea": "idea-" + "1" * 12,
+            "if_rev": 1,
+            "press": "press-01",
+            "link": "sha256:" + "1" * 64,
+        },
+        {"op": "idea_links", "project": boats, "idea": "idea-" + "1" * 12},
+        {
+            "op": "link_idea",
+            "project": boats,
+            "idea": "idea-" + "1" * 12,
+            "if_rev": 1,
+            "press": "press-01",
+            "goal": "goal-" + "2" * 12,
+            "goal_rev": 2,
+        },
+        {
+            "op": "attach_finding",
+            "project": boats,
+            "idea": "idea-" + "1" * 12,
+            "if_rev": 1,
+            "press": "press-01",
+            "finding": "f-" + "3" * 12,
+        },
         *(step["request"] for step in EXCHANGE if step["request"]["op"] in ("pin", "propose", "decide", "edit")),
     ]
     assert {asked["op"] for asked in every} == set(routes.OPS)
@@ -688,8 +720,8 @@ def test_the_rack_asks_the_map_nothing(world, boats, monkeypatch):
 def test_every_part_of_the_map_has_its_line_and_two_of_them_cannot_have_one_op():
     waiting = {part for part, ops in routes.MODULES.items() if not ops}
     assert waiting == {
-        *("batch_history", "history"),
-        *("timeline", "goals", "proposals"),
+        "batch_history",
+        "proposals",
     }
     with pytest.raises(ValueError, match="two ops"):
         routes.registry({**routes.MODULES, "tree": {"select": routes.OPS["select"]}})

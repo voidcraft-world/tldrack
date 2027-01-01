@@ -114,6 +114,13 @@ class LaunchDirectories:
         with self._lock:
             return {**self._read(), "bridge_path": self.bridge_path}
 
+    def folders(self) -> list[dict[str, str]]:
+        """Each saved folder's label and path, for a plugin; `[]` while the list cannot be read."""
+        try:
+            return [{"label": row["label"], "path": row["path"]} for row in self.view()["directories"]]
+        except ValueError:
+            return []
+
     def save(self, body: object) -> dict:
         value = parse_directories(body)
         for row in value["directories"]:

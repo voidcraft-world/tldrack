@@ -45,6 +45,14 @@ close or after it reads exactly like one the bridge made (runs.py `merged_overla
 before this rule that says `delivered: "by hand"` is proof too: its PR was seen merged at the tree's HEAD.
 Every other historical close waits for verification, so a restart never ticks an unproven step.
 
+── AN ASSUMPTION HOLDS NO STEP ───────────────────────────────────────────────
+A lead asked the operator about a problem that a step had found and did not own, said what the work does meanwhile,
+and named the step. The step's pull request merged, and the step stayed open for over an hour, with every step after it
+waiting, until the lead took the decision back and asked it again with no step. So only a BLOCKING decision holds the
+close of a step it names. One with an assumption does not: the work goes on under it, the close included, and an answer
+that contradicts it reopens the step from `closed` as from any other state (runs.py `REOPENABLE`). A worker's own open
+question still holds the step, blocking or not: closing ends the session that the answer is for.
+
 ── A DIRTY TREE, NAMED ───────────────────────────────────────────────────────
 A worker that saved its report but left an untracked file behind read `close` on NEXT, the close was refused
 `dirty` with no word of what, and the lead had nothing to tell its worker: a dead end. So the `dirty`

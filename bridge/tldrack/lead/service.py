@@ -61,6 +61,15 @@ it only once the watcher has proven the worker, a live row whose parent is the r
   kept tell whose step closes is dropped then (`STEP_ENDED`), because no clock will. Since nothing clears
   them by itself, a step holds at most `KEPT_MAX` waiting kept tells (lead/tells.py); one more is refused
   with its own receipt, and `--supersede` or `lead drop` makes room.
+
+── READY WITH A TELL UNREAD ──────────────────────────────────────────────────
+A tell is typed once its worker's turn ends, and a worker ends its turn with `ready`. So what the lead said during
+that turn arrived after the work was reported, and was fixed in another round. The bridge knows what still waits, so
+`ready` and `report` refuse while a tell does, and the refusal is the tell itself, word for word.
+
+Each tell refuses once (`_unread`). The worker has read it then, and a pane that cannot be typed into (a draft in its
+input box) must not keep finished work back. The line stays queued and is typed later like any other: what a worker was
+shown in an error is no proof for a receipt.
 """
 
 from __future__ import annotations
@@ -479,6 +488,8 @@ class LeadService:
         # (run, step) → the lock a spawn of that step holds from its claim to its brief, and a tell to it takes:
         # neither lands inside the other (§ A TELL WHILE ITS WORKER SPAWNS). Taken before `_typing`, never after it.
         self._spawns: dict[tuple[str, str], threading.Lock] = {}
+        #: The tells each step's worker was shown by a refusal (§ READY WITH A TELL UNREAD). A restart shows one again.
+        self._unread: dict[tuple[str, str], set[int]] = {}
         self._group_locks: dict[str, threading.Lock] = {}
         # run → its spawns in flight, and the runs whose base is moving: never both (`_base_settled`, `_base_moving`).
         self._spawning: dict[str, int] = {}
@@ -2504,7 +2515,7 @@ class LeadService:
         lineage = (row or {}).get("lineage") or {}
         children = running_descendants(live.values()).get(step.get("worker_session") or "", 0) if row else 0
         questions = [q["id"] for q in self.runs.questions(run["id"]) if q["step_id"] == step["step_id"]]
-        questions += self.inbox.open_for_step(run["id"], step["step_id"])
+        questions += self.inbox.open_for_step(run["id"], step["step_id"], blocking_only=True)
         tree = self._trees(run.get("repo")).get(step.get("branch") or "") or {}
         path = Path(tree["path"]) if tree.get("path") else None
         facts = CloseFacts(
@@ -3191,8 +3202,9 @@ class LeadService:
         self.tells.reopen()
         with self._lock:  # no step of an ended run spawns again, nor takes a tell (§ A TELL WHILE ITS WORKER SPAWNS)
             self._group_locks.pop(run["id"], None)
-            for key in [k for k in self._spawns if k[0] == run["id"]]:
-                del self._spawns[key]
+            for kept in (self._spawns, self._unread):
+                for key in [k for k in kept if k[0] == run["id"]]:
+                    del kept[key]
         # The key goes with the run, and no rebind brings it back (lead/keys.py § WHEN IT CHANGES).
         self.keys.revoke(run["lead_identity"], ENDED)
         self._refresh_roles(self._live())  # with this the last open run, no tick would take its role off the lead's row
@@ -3509,6 +3521,21 @@ class LeadService:
         self.runs.update_step(run["id"], step["step_id"], progress=said)
         return 200, {"ok": True, "stage": stage}
 
+    def _refuse_unread(self, run: Mapping, step: Mapping, verb: str) -> None:
+        """Raise with every tell this worker has not been given yet, each once (§ READY WITH A TELL UNREAD)."""
+        waiting = {item["id"]: item["text"] for item in self.typist.pending(step["worker_session"]) if item["kind"] == TELL_KIND}
+        with self._lock:
+            shown = self._unread.setdefault((run["id"], step["step_id"]), set())
+            new = [item_id for item_id in waiting if item_id not in shown]
+            shown.update(new)
+        if new:
+            said = "\n\n".join(waiting[item_id] for item_id in new)
+            raise LeadError(
+                f"not reported: your lead wrote while you worked. Read this, change what it changes, then `{verb}` again. "
+                f"It may be typed to you once more later: do not act on it twice.\n\n{said}",
+                409,
+            )
+
     def verb_ready(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run, step = self._worker(caller, self._live())
         if step["kind"] != "change":
@@ -3516,6 +3543,7 @@ class LeadService:
         head = payload.get("head")
         if not isinstance(head, str) or not SHA_RE.fullmatch(head):
             raise LeadError("ready needs the full tested commit (the CLI reads HEAD for you)")
+        self._refuse_unread(run, step, "ready")
         body = {"stage": "ready", "validated": True, "head": head, "title": payload.get("title"), "body": payload.get("body")}
         status, answer = self._report_stage(run, step, body)
         if status < 400:
@@ -3538,6 +3566,7 @@ class LeadService:
         text = payload.get("text")
         if not isinstance(text, str):
             raise LeadError("the report text is required (the CLI reads the file)")
+        self._refuse_unread(run, step, "report")
         saved = self.runs.save_report(run["id"], step["step_id"], text, self.run_root / run["id"] / "reports")
         self.reviews.notify("report", run, step, f"sha256:{saved['report_sha256']}")
         return 200, {"ok": True, "report": saved["report_path"]}

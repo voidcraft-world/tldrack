@@ -23,6 +23,10 @@ NOT_A_SESSION = "what a result was tried against is the operator's: no session's
 
 def _tree(call: MapCall, asked: wire.TreeRequest) -> wire.TreeReply:
     page = select_page(call, wire.SelectRequest(**asked, limit=wire.MAP_REPLY_MAX))
+    return tree_reply(page)
+
+
+def tree_reply(page: wire.SelectReply) -> wire.TreeReply:
     tree = decision_tree(page)
     if tree is None:
         raise MapRefused("unknown_ref", NO_REF)

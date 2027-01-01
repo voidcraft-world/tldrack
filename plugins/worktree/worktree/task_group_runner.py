@@ -9,6 +9,15 @@ A follow-up head is pushed WITHOUT `--force`, after proving the open PR's head i
 ancestor: an agent can add commits to its PR, never rewrite what a reviewer has seen.
 Its title and body follow the report too, but only over the text the last report left there:
 a description somebody edited on GitHub since is theirs, and stays (`pr_text_kept`).
+
+── A REWRITTEN BRANCH IS REFUSED TO ITS WORKER ───────────────────────────────
+That refusal used to be made on the runner's tick, after `ready` had answered ok. A worker that had rebased or amended
+its published branch ended its turn on that ok, and its follow-up never reached the pull request. So the report asks
+first (`rewritten`), and its answer says how to get back on the published history.
+
+Only a proof refuses. The recorded `pr_head` can be old, when somebody pushed the branch by hand, so a head that does
+not contain it is held against what origin has now. An object this checkout lacks and an origin that does not answer
+prove nothing: the report is stored, and the tick decides as before.
 """
 
 from __future__ import annotations
@@ -98,6 +107,35 @@ def fast_forward(path, branch, previous, head):
         raise ValueError(FOLLOW_UP_REFUSAL)
     # No force: the remote refuses a non-fast-forward even if the PR moved after the read.
     checked(["git", "push", "--no-follow-tags", "origin", f"{head}:refs/heads/{branch}"], path, pr.NETWORK_TIMEOUT_SECONDS)
+
+
+def contains(repo, older, head):
+    """Is `older` in the history of `head`? None when git cannot say."""
+    code, _, _ = pr._run(["git", "merge-base", "--is-ancestor", older, head], repo, pr.PROBE_TIMEOUT_SECONDS)
+    return {0: True, 1: False}.get(code)
+
+
+def rewritten(group, body, repo, base) -> str | None:
+    """Why this `ready` can never reach its worker's open pull request, or None (§ A REWRITTEN BRANCH)."""
+    worker = next((w for w in group["workers"] if w["branch"] == body.get("branch")), None)
+    head = str(body.get("head") or "")
+    if worker is None or body.get("stage") != "ready" or not SHA.fullmatch(head) or not follows_open_pr(group, worker):
+        return None
+    if not SHA.fullmatch(str(worker.get("pr_head") or "")) or contains(repo, worker["pr_head"], head) is not False:
+        return None
+    branch = worker.get("publication_branch") or worker["branch"]
+    code, out, _ = pr._run(
+        ["git", "ls-remote", "--exit-code", "origin", f"refs/heads/{branch}"], repo, pr.PROBE_TIMEOUT_SECONDS, env=QUIET
+    )
+    published = out.split()[0] if code == 0 and out.split() else ""
+    if not SHA.fullmatch(published) or contains(repo, published, head) is not False:
+        return None
+    return (
+        f"nothing was published: {head[:12]} does not contain {published[:12]}, which the open pull request already has, so "
+        "this branch was rebased, amended or reset. A published branch only moves forward. Get back on it: "
+        f"`git reset --hard {published}`, `git merge origin/{base}` if you need newer {base}, `git cherry-pick` your new "
+        f"commits (they are still in `git log {head[:12]}`), test, then `ready` again"
+    )
 
 
 def publish(group, worker, managed, base):

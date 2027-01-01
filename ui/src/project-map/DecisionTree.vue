@@ -11,12 +11,18 @@ import { map_call, MapFailure } from './client.ts';
 import { same_selection } from './selection.ts';
 import { path_evidence, revision_status, unread_answers } from './evidence.ts';
 
-const props = defineProps<{ card: MapRecord; page: MapSelectReply; resume?: TracePosition; checked: ReadonlyMap<string, SourceRef> }>();
+const props = defineProps<{
+    snapshot?: MapTreeReply;
+    card: MapRecord;
+    page: MapSelectReply;
+    resume?: TracePosition;
+    checked: ReadonlyMap<string, SourceRef>;
+}>();
 const emit = defineEmits<{ refresh: []; failed: [error: unknown]; inspect: [source: SourceRef, event: MouseEvent, record: MapRecord] }>();
 const pending = new AbortController();
 const tree = shallowRef<MapTreeReply>();
 const model = computed(() => tree.value && layout_branches(tree.value));
-const tried = use_tried(tree);
+const tried = use_tried(computed(() => (props.snapshot ? undefined : tree.value)));
 const other_sources = computed(() => {
     const answer = tried.value;
     if (!model.value || !answer) return [];
@@ -86,7 +92,7 @@ onMounted(async () => {
     const { page, card } = props;
     const { signal } = pending;
     try {
-        const reply = await map_call({ op: 'tree', ...page.selection, ref: card.id, rev: page.rev }, signal);
+        const reply = props.snapshot ?? (await map_call({ op: 'tree', ...page.selection, ref: card.id, rev: page.rev }, signal));
         if (signal.aborted) return;
         if (
             !same_selection(reply.page.selection, page.selection) ||
@@ -303,7 +309,7 @@ function show_record(id: string) {
                             />
                         </template>
                         <IdeaActions
-                            v-if="item.record.kind === 'idea' && page.selection.known_at === null"
+                            v-if="!snapshot && item.record.kind === 'idea' && page.selection.known_at === null"
                             :project="item.record.project"
                             :idea="item.record"
                             @refresh="emit('refresh')"

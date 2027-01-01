@@ -1783,14 +1783,34 @@ CREATE TRIGGER map_link_preserve BEFORE UPDATE ON map_link_events
 BEGIN SELECT RAISE(ABORT, 'a link correction is never edited'); END;
 """
 
+#: The operator's links never move the map revision: owned by project_map/ideas.py — see the note there.
+_SCHEMA_V51 = """
+CREATE TABLE map_idea_links (
+    event INTEGER PRIMARY KEY,
+    action TEXT NOT NULL CHECK (action IN ('linked', 'removed')),
+    project TEXT NOT NULL REFERENCES map_projects(id),
+    idea TEXT NOT NULL,
+    target TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    press TEXT NOT NULL,
+    asked TEXT NOT NULL,
+    UNIQUE (project, press)
+);
+CREATE INDEX map_idea_links_pair ON map_idea_links(project, idea, target, event);
+CREATE TRIGGER map_idea_links_keep BEFORE DELETE ON map_idea_links
+BEGIN SELECT RAISE(ABORT, 'an idea link event is never removed'); END;
+CREATE TRIGGER map_idea_links_preserve BEFORE UPDATE ON map_idea_links
+BEGIN SELECT RAISE(ABORT, 'an idea link event is never edited'); END;
+"""
+
 #: A message from one session to another, keyed by its `typed_queue` id: owned by session_tell.py — see the note there. The
 #: line's own row says what became of it (pane_typist.py § SUBMITTED), so nothing here repeats that. `press` is the sender's
 #: name for one send and `asked` the target as it was written, so that a send repeated is answered once; `code` is why one was
 #: refused, NULL for one that was queued, and a refused press may be tried again. `text` is the whole message, and `file` the
 #: name of the file that carried one too long for a line. `times`: how often the same was refused, for its newest row stands for
-#: all of them. `session_tell_presses` has the further names of a message: each press that repeated it. Limits are counted here by lineage, so that no restart or rename
-#: resets them: a row that a limit still counts is not pruned.
-_SCHEMA_V51 = """
+#: all of them. `session_tell_presses` has the further names of a message: each press that repeated it. Limits are counted here
+#: by lineage, so that no restart or rename resets them: a row that a limit still counts is not pruned.
+_SCHEMA_V52 = """
 CREATE TABLE session_tells (
     id INTEGER PRIMARY KEY,
     press TEXT NOT NULL,
@@ -1872,6 +1892,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V49,
     _SCHEMA_V50,
     _SCHEMA_V51,
+    _SCHEMA_V52,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

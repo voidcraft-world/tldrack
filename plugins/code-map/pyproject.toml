@@ -1,0 +1,13 @@
+[project]
+name = "code-map"
+version = "0.1.0"
+description = "Every git-tracked file of a saved repository with its size, line count and language, for the rack's Code page"
+requires-python = ">=3.10,<4"
+# It runs inside the bridge's environment and needs only the standard library.
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest>=9.1.1,<10"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

@@ -431,15 +431,16 @@ class Inbox:
                 )
             }
 
-    def open_for_step(self, run_id: str, step_id: str) -> list[str]:
-        """Keys of open or deferred decisions that link this step (the verified close's check 5)."""
+    def open_for_step(self, run_id: str, step_id: str, *, blocking_only: bool = False) -> list[str]:
+        """Keys of open or deferred decisions that link this step. `blocking_only`: those that hold its close, and why
+        the others do not: owned by lead/close.py § AN ASSUMPTION HOLDS NO STEP — see the note there."""
         with self.db.read() as conn:
             return [
                 r[0]
                 for r in conn.execute(
                     "SELECT d.key FROM decision_steps s JOIN decisions d ON d.key = s.decision_key "
-                    "WHERE d.run_id = ? AND s.step_id = ? AND d.state = 'open'",
-                    (run_id, step_id),
+                    "WHERE d.run_id = ? AND s.step_id = ? AND d.state = 'open' AND d.blocking >= ?",
+                    (run_id, step_id, int(blocking_only)),
                 )
             ]
 
