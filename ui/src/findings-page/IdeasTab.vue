@@ -4,6 +4,7 @@ import { MAP_PAGE_MAX, type Idea, type ProjectRef } from '@tldrack/schemas/proje
 import { MAP_PAGE } from '../config/pages.ts';
 import { idea_hash, idea_in_hash, map_hash } from '../project-map/address.ts';
 import { map_call, MapFailure } from '../project-map/client.ts';
+import { idea_word } from '../project-map/record-words.ts';
 import { same_selection } from '../project-map/selection.ts';
 import { provide_idea_drafts } from '../project-map/idea-drafts.ts';
 import IdeaActions from '../project-map/IdeaActions.vue';
@@ -22,7 +23,7 @@ const cards = computed(() =>
         kind: 'idea' as const,
         key: item.id,
         line: item.title,
-        word: item.state === 'proposed' ? 'Draft' : item.state,
+        word: idea_word(item.state),
         hue: item.state === 'proposed' ? ('warn' as const) : ('work' as const),
         meta: 'r' + item.rev,
     }))

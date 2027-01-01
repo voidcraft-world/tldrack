@@ -105,6 +105,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from tldrack import checkouts, paths, plan_doc
+from tldrack.activity import clip
 from tldrack.atomic_store import atomic_write, replace_file
 from tldrack.lead.state_reuse import Once
 from tldrack.plan_doc import PlanError
@@ -261,6 +262,8 @@ class PlanStore:
         #: By key, for the rows held and no other: each row's mark, and its title and counts once a list asked for them.
         self._marks: dict[str, str] = {}
         self._headlines: dict[str, dict] = {}
+        #: By key, who holds a step of that plan and how far it is (`running`), kept as `_headlines` is.
+        self._holders: dict[str, dict[str, dict]] = {}
         for key in self._plans:
             self._touch(key)
         #: The keys whose page file was there when somebody was last told.
@@ -444,12 +447,14 @@ class PlanStore:
         """The row at `key` is another one from here on: every write that changes a row calls this, under the lock."""
         self._marks[key] = secrets.token_hex(8)
         self._headlines.pop(key, None)
+        self._holders.pop(key, None)
         self._moved = True
 
     def _forget(self, key: str) -> None:
         self._plans.pop(key, None)
         self._marks.pop(key, None)
         self._headlines.pop(key, None)
+        self._holders.pop(key, None)
         self._pages.discard(key)
         self._moved = True
         try:
@@ -655,3 +660,34 @@ class PlanStore:
             return None
         with self._lock:
             return next((self._row(key) for key, row in self._plans.items() if lineage_id in row["followers"]), None)
+
+    def running(self) -> dict[tuple[str, str], dict]:
+        """By `(lineage id, session name)`, the sessions that run a plan: each follows it and holds a step that is `doing`.
+        The value is a row's progress shape, `current` being the step held. Both halves are asked for because a claim names a
+        session and a follower is one: a new session under a reused name did not claim the step. A plan marked complete is
+        run by nobody."""
+        with self._lock:
+            return {
+                (follower, name): progress
+                for key, row in self._plans.items()
+                if row["followers"] and row["completed_at"] is None
+                for name, progress in self._held_steps(key).items()
+                for follower in row["followers"]
+            }
+
+    def _held_steps(self, key: str) -> dict[str, dict]:
+        """The caller holds the lock."""
+        held = self._holders.get(key)
+        if held is None:
+            plan = self._plans[key]["plan"]
+            count = plan_doc.progress(plan)
+            held = {}
+            for step in plan["steps"]:
+                by = (step.get("claim") or {}).get("by")
+                if step["state"] == "doing" and by:
+                    current = clip(f"{step['id']} {step['title']}")
+                    held.setdefault(
+                        by, {"done": count["done"], "total": count["owed"], "current": current, "title": clip(plan["title"])}
+                    )
+            self._holders[key] = held
+        return held

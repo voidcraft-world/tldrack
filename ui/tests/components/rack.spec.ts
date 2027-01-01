@@ -198,6 +198,27 @@ test('dedicated launches have searchable role marks alongside status, with the c
     view.unmount();
 });
 
+test('a planner that holds a step of a plan wears the crown until it holds none, and a coordinator stays one', async () => {
+    const { view } = list();
+    const row = { session: 'vc-2', live: true, display: 'busy', state: 'busy', repo: 'project', lineage: { id: 'vc-2', purpose: 'plan' } };
+    const show = (more: object) => update({ sessions: [...rows.sessions, to_rack_session({ ...row, ...more } as never)] });
+    const mark = () => view.get('.row__role-mark');
+    const drawn = () => mark().get('path').attributes('d');
+    const plan_run = { done: 4, total: 11, current: '4.2 Test and deploy', title: 'Shelf progress' };
+    await show({});
+    const pencil = drawn();
+    expect(mark().attributes('title')).toBe('Planner');
+    await show({ plan_run });
+    expect(mark().attributes('aria-label')).toBe('Running a plan');
+    expect(mark().attributes('title')).toBe('Running a plan · Now: 4.2 Test and deploy · 4 of 11 steps of Shelf progress done');
+    expect(drawn()).not.toBe(pencil);
+    await show({ plan_run, lead: { run: null, open_decisions: 0 } });
+    expect(mark().attributes('title')).toBe('Coordinator session');
+    await show({});
+    expect(mark().attributes('title')).toBe('Planner');
+    view.unmount();
+});
+
 test("a playbook step's session has the step's title until it is renamed, and its mark opens the board on that run", async () => {
     const { view, names } = list();
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
@@ -815,6 +836,45 @@ test('a rack run waits for a project choice and a miss names that project withou
     expect(page.find('article, #map-runs').exists()).toBe(false);
     expect(location.hash).toBe('');
     page.unmount();
+});
+
+test('a second press keeps the project this window shows, and a run it does not hold asks again', async () => {
+    const projects = [{ id: 'prj-aaaaaaaaaaaa', label: 'Paper boats' }, { id: 'prj-bbbbbbbbbbbb', label: 'Gliders' }];
+    const chosen = projects[1];
+    const held = { source: 'src-aaaaaaaaaaaaaaaa', run: 'R0101-abcd', title: 'Fold a glider', started_at: 1, ended_at: 2, read: false, record: null };
+    vi.mocked(fetch).mockImplementation(async (_input, init) => {
+        const { op } = JSON.parse(String(init?.body));
+        return Response.json(op === 'projects' ? { projects } : { project: chosen, runs: [held], next_before: null });
+    });
+    vi.stubGlobal('open', vi.fn(() => ({ sessionStorage, location, focus: vi.fn() })));
+    // Each press loads the named window again, at an address with no project.
+    const press = async (run: string) => {
+        history.replaceState(null, '', '/');
+        expect(open_project_map(new MouseEvent('click'), run)).toBe(true);
+        const page = mount(ProjectMapPage);
+        await flushPromises();
+        return page;
+    };
+    const asked = await press(held.run);
+    expect(asked.text()).toContain('Choose the project for this run.');
+    await asked.get('select').setValue(chosen.id);
+    await flushPromises();
+    expect(asked.get('#map-runs').text()).toContain(held.title);
+    asked.unmount();
+
+    const again = await press(held.run);
+    expect(again.get('#map-runs').text()).toContain(held.title);
+    expect(location.hash).toBe('#project=' + chosen.id);
+    again.unmount();
+
+    const other = await press('R0101-beef');
+    expect(other.text()).toContain('Choose the project for this run.');
+    expect(other.find('#map-runs').exists()).toBe(false);
+    other.unmount();
+    const after = await press(held.run);
+    expect(after.text(), 'the picker shows no project, so none is kept').toContain('Choose the project for this run.');
+    after.unmount();
+    history.replaceState(null, '', '/');
 });
 
 test('MARK COMPLETE on the opened plan sends the state asked for, and nothing once the rack is frozen', async () => {

@@ -321,6 +321,7 @@ const summary_counts = computed(() =>
 
 const role_icons = {
     coordinator: mdiCrown,
+    runner: mdiCrown,
     plan: mdiFileEdit,
     fix: mdiWrench,
     skill: mdiLightningBolt,
@@ -3089,7 +3090,7 @@ onUnmounted(() => {
                                     class="row__role-mark"
                                     role="img"
                                     :aria-label="AGENT_ROLE_LABELS[row.agent_role]"
-                                    :title="AGENT_ROLE_LABELS[row.agent_role]"
+                                    :title="[AGENT_ROLE_LABELS[row.agent_role], row.agent_role_detail].filter(Boolean).join(' · ')"
                                 >
                                     <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="role_icons[row.agent_role]" /></svg>
                                 </span>
@@ -4928,7 +4929,8 @@ span.mark__open-work {
     opacity: 1;
     pointer-events: auto;
 }
-.row__main[data-agent-role='coordinator'] {
+.row__main[data-agent-role='coordinator'],
+.row__main[data-agent-role='runner'] {
     --rack-role: #ffda78;
 }
 .row__main[data-agent-role='plan'] {

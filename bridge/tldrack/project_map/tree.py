@@ -5,6 +5,10 @@ event itself is old. Filtering today's page would lose the earlier state of a qu
 
 Each record appears once. The edges and citations are references by id, even when two paths meet or a path comes back
 to itself. A contrary result stays on the path alongside what it challenges. It cannot undo an operator's decision.
+
+A STEP THAT THE LEAD ABANDONED has no record, for it came to nothing and the operator decided nothing. Its source says so and why, and
+each one of the path's own runs is among the sources. That it is of the same run is all that this says: no link is made, and what
+rests on it is not followed.
 """
 
 from __future__ import annotations
@@ -109,13 +113,19 @@ def decision_tree(reply: wire.SelectReply) -> DecisionTree | None:
         question = cast(wire.Decision | wire.Idea, record)
         status = branch_status(question, reply)
         grounds = wire.branch_grounds(question, status, reply)
-        if status in ("open", "unknown"):
+        if status in wire.BRANCH_WAITS:
             right.append(Branch(question, status, grounds))
         elif grounds:
             left.append(Branch(question, status, grounds))
         else:
             center.append(record)
 
+    runs = {source["locator"]["run"] for source in reply["sources"] if source["id"] in seen and "run" in source["locator"]}
+    shown = [
+        source
+        for source in reply["sources"]
+        if source["id"] in seen or ("abandoned" in source and source["locator"]["run"] in runs)
+    ]
     edges = [edge for edge in reply["edges"] if edge["from_id"] in seen and edge["to_id"] in seen]
     return DecisionTree(
         anchor=anchor,
@@ -123,7 +133,7 @@ def decision_tree(reply: wire.SelectReply) -> DecisionTree | None:
         left=tuple(left),
         right=tuple(right),
         edges=tuple(sorted(edges, key=lambda edge: (edge["rev"], edge["id"]))),
-        sources=tuple(sorted((source for source in reply["sources"] if source["id"] in seen), key=lambda source: source["id"])),
+        sources=tuple(sorted(shown, key=lambda source: source["id"])),
         absent=tuple(sorted((item for item in reply["absent"] if item["id"] in seen), key=lambda item: item["id"])),
         coverage=tuple(sorted(reply["coverage"], key=lambda area: area["kind"])),
     )

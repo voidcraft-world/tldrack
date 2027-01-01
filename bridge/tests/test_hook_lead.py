@@ -46,3 +46,42 @@ def test_lead_edits_are_denied_and_worker_questions_go_to_the_lead(tmp_path):
     # Legacy (step 6.8): /snapshot still carries the worker's block under its old key, for one release.
     assert service.row_fields({"session": worker}) == {"worker": fields, "crew": fields}
     assert service.row_fields({"session": "vc-7"}) == {}
+
+
+def test_the_row_of_an_idle_lead_names_the_run_it_ended_last_by_its_lineage_alone(tmp_path):
+    service, fake, clock = build(tmp_path)
+    lead, first = launch_and_start(service, fake, steps=())
+    row = next(r for r in fake.rows if r["session"] == lead)
+    plain = fake.row("vc-7", "88888888-8888-4888-8888-888888888888")
+    unused = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+    never = next(r for r in fake.rows if r["session"] == unused)
+
+    def told(of, by=service):
+        by.meet(fake.rows)  # as a snapshot does; with no run open, no tick reads the roles
+        return by.row_fields(of)
+
+    assert told(row)["lead"]["run"] == first and "last_run" not in told(row)["lead"], "an open run has no other beside it"
+    ok(service.handle("end", {"report": "done"}, lead))
+    idle = {"run": None, "last_run": first, "open_decisions": 0, "merge": "manual", "stalled": None, "hold": None}
+    assert told(row) == {"lead": idle}, "its id alone, and nothing that reads as a live run"
+    assert told(plain) == {}
+    assert told(never)["lead"]["run"] is None and "last_run" not in told(never)["lead"], "a lead that never led"
+
+    clock.sleep(60)
+    later = {"lead_identity": row["lineage"]["id"], "lead_session": lead, "profile": "a", "plan_path": None, "plan_text": "# p"}
+    other = service.runs.start(title="T2", run_dir=lambda run: tmp_path / run, **later)["id"]
+    service.tick()
+    assert told(row)["lead"]["run"] == other and "last_run" not in told(row)["lead"]
+    service.runs.end(other, None)
+    restarted, _, _ = build(tmp_path, clock, fake=fake, db=service.runs.db)
+    restarted.tick()
+    assert told(row, restarted)["lead"] == {**idle, "last_run": other}, "the last of several, after a restart too"
+
+    # The lead is closed and its name is free: a session that takes it has led nothing, a coordinator included.
+    fake.drop(lead)
+    newer = fake.row(lead, "99999999-9999-4999-8999-999999999999")
+    assert "last_run" not in restarted.row_fields(newer)["lead"], "not even before the roles are read again"
+    assert told(newer, restarted) == {}
+    restarted.runs.note_lead("99999999-9999-4999-8999-999999999999", lead, None)
+    restarted._met = None
+    assert told(newer, restarted)["lead"]["run"] is None and "last_run" not in told(newer, restarted)["lead"]

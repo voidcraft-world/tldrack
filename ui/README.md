@@ -77,9 +77,13 @@ Older or stock ttyd pages still get the rack-driven effects.
 The Canvas strip and `office.html` share one renderer. FIT floats over the scene.
 Each team or project occupies a labeled group of hexagonal tiles. Low Tide opens on a grassy
 shoreline. White Tiles puts the same islands in a bright tiled room with cutaway walls.
-Each screen shows the session's rack emoji. A raised, illuminated base means work is running,
-including background jobs. An amber flag means the operator is needed. Idle screens sit directly
-on the tile. These cues remain visible when motion is off.
+Each screen shows the session's rack emoji. A raised, full-size screen means work is running,
+including background jobs. An amber flag means the operator is needed. An idle screen is small and parked
+low. These cues remain visible when motion is off.
+
+An island under an agent means it works in a worktree; one in the main checkout stands on the bare tile. The ground
+shows how far the branch got: bare sand with no open pull request, grass once one is open, and purple ground with
+blossom trees once the work merged or landed. An idle island is low and greyed and keeps its ground. The rule is `island_ground` in `src/engine/terminal/island-status.ts`. Classic desks tint the hull and flag instead.
 
 Use **Scene** to switch among **Low Tide**, **White Tiles** and **Classic desks**. The browser remembers this choice.
 **Quiet** slows work outside the selected or hovered sessions. **Lively** speeds up the activity

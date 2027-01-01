@@ -36,6 +36,7 @@ import {
     UNKNOWN_MODEL_LABEL,
     format_model_label,
     parse_profile_id,
+    parse_progress,
     parse_row_progress,
     type LaunchPick,
     type PortSnapshot,
@@ -739,6 +740,7 @@ export function to_rack_session(row: PortSnapshotRow, profiles?: readonly Profil
     const unknown_service = is_service_row({ session: row.session, inferred_job }) && model_label === UNKNOWN_MODEL_LABEL;
     const profile_model = profiles?.find((p) => p.id === profile)?.model_label ?? null;
     const progress = parse_row_progress(row);
+    const plan_run = parse_progress(row.plan_run, 'plan');
     return {
         session: row.session,
         ...(inferred_job ? { inferred_job: true as const } : {}),
@@ -793,6 +795,7 @@ export function to_rack_session(row: PortSnapshotRow, profiles?: readonly Profil
         ...(row.stuck ? { stuck: row.stuck } : {}),
         // A valid plan, else valid tasks: owned by `parse_row_progress`. None → no chip.
         ...(progress ? { progress } : {}),
+        ...(plan_run ? { plan_run } : {}),
         ...(row.work_done === true && row.open_work !== true
             ? {
                   work_done: {

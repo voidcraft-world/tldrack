@@ -214,7 +214,16 @@ class Coverage(TypedDict):
     reason: str | None
 
 
+class Abandoned(TypedDict):
+    """That the lead gave up a step, when, and why. None where nobody recorded that."""
+
+    at: int | None
+    reason: str | None
+
+
 class SourceRef(TypedDict):
+    """`abandoned` is there only on a step that its lead gave up."""
+
     id: str
     project: str
     locator: dict[str, str]
@@ -224,6 +233,7 @@ class SourceRef(TypedDict):
     observed_at: int
     effective_at: int | None
     coverage: Coverage
+    abandoned: Abandoned
 
 
 class ReportProof(TypedDict):
@@ -783,7 +793,7 @@ def _decide(at: str, value: object) -> DecideRequest:
 
 def check_source(value: object, at: str = "source") -> SourceRef:
     """A source. The one check the browser's schema cannot make is here: its id is of its project and its locator."""
-    source = _fields(at, value, SourceRef)
+    source = _fields(at, value, SourceRef, optional=("abandoned",))
     _match(f"{at}.id", source["id"], MAP_SOURCE_ID_RE)
     _match(f"{at}.project", source["project"], MAP_PROJECT_ID_RE)
     _locator(f"{at}.locator", source["locator"])
@@ -793,6 +803,10 @@ def check_source(value: object, at: str = "source") -> SourceRef:
             _match(f"{at}.{name}", source[name], FINDING_REVISION_RE)
     _dates(at, source)
     _coverage(f"{at}.coverage", source["coverage"])
+    if "abandoned" in source:
+        abandoned = _fields(f"{at}.abandoned", source["abandoned"], Abandoned)
+        _maybe(f"{at}.abandoned.at", abandoned["at"], _at)
+        _maybe(f"{at}.abandoned.reason", abandoned["reason"], _words)
     _happened(at, source)
     kind, revision, latest = source["locator"]["kind"], source["revision"], source["latest"]
     read = _was_read(source["coverage"])
@@ -800,6 +814,8 @@ def check_source(value: object, at: str = "source") -> SourceRef:
         raise MapInvalid(f"{at}.revision", "is the digest of a report that was read, or the commit of a merge or a file")
     if latest is not None and not (read and _pins(kind, latest)):
         raise MapInvalid(f"{at}.latest", "is said of a source that was read, and of no other")
+    if "abandoned" in source and (kind != "step" or (source["abandoned"]["at"] or 0) > source["observed_at"]):
+        raise MapInvalid(f"{at}.abandoned", "is said of a step, once it happened")
     if source["id"] != source_id(source["project"], source["locator"]):
         raise MapInvalid(f"{at}.id", "is not of its project and its locator")
     return cast(SourceRef, source)
@@ -1007,9 +1023,16 @@ def _settlements(question: Decision | Idea, reply: SelectReply) -> set[str]:
     }
 
 
+#: The standings of a branch that nobody closed. They have no grounds.
+BRANCH_WAITS = ("open", "unknown", "proposed")
+
+
 def branch_status(question: Decision | Idea, reply: SelectReply) -> str:
-    """How a question on the checked page can be shown. An inbox answer can be a fact on the path without closing a branch."""
+    """How a question on the checked page can be shown. An inbox answer can be a fact on the path without closing a branch. A draft
+    is no question until the operator takes it for one, so it is never `open`."""
     state = question["state"]
+    if state == "proposed":
+        return state
     if state == "answered" and not can_settle(question):
         return "answered"
     if state in ("parked", "declined"):
@@ -1047,12 +1070,12 @@ def check_tree_reply(value: object) -> TreeReply:
             question = cast(Decision | Idea, row)
             status = branch_status(question, page)
             grounds = branch_grounds(question, status, page)
-            if grounds or status in ("open", "unknown"):
+            if grounds or status in BRANCH_WAITS:
                 expected[row["id"]] = TreeBranch(id=row["id"], status=status, grounds=list(grounds))
     for at, branch in _items("reply.branches", reply["branches"], most=MAP_REPLY_MAX):
         item = _fields(at, branch, TreeBranch)
         _match(f"{at}.id", item["id"], MAP_RECORD_ID_RE)
-        _one_of(f"{at}.status", item["status"], ("settled", "parked", "declined", "open", "unknown"))
+        _one_of(f"{at}.status", item["status"], ("settled", "parked", "declined", *BRANCH_WAITS))
         for place, ref in _items(f"{at}.grounds", item["grounds"], most=MAP_REPLY_MAX):
             _match(place, ref, MAP_RECORD_ID_RE)
         if item != expected.pop(item["id"], None):

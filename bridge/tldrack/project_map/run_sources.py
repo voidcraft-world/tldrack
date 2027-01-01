@@ -15,7 +15,8 @@ WHAT IS A RESULT. A closed step, or one whose merge was verified:
 - every other closed step is a `claim`, and `limits` says what is missing. That a pull request was seen open, or even merged,
   is no proof.
 
-A step that is still at work has no result, and neither has an abandoned one.
+A step that is still at work has no result, and neither has an abandoned one. That the lead abandoned it, when and why is said on the
+step's source.
 
 WHAT IS A DECISION. A row of the inbox that names this run, and nothing else: only the operator can answer one (inbox.py). What a
 worker asked its lead and what the lead told it, a plan's notes, a pull request's text and a turn's last words are not decisions.
@@ -38,6 +39,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from tldrack.checklists import LINEAGE
@@ -52,6 +54,7 @@ from tldrack.project_map.wire import (
     MAP_LINE_MAX,
     MAP_SOURCE_KINDS,
     MAP_TEXT_MAX,
+    Abandoned,
     Coverage,
     MapInvalid,
     Record,
@@ -139,7 +142,8 @@ def run_records(
     for link in links:
         if link["decision_key"] in decisions and link["step_id"] in known:
             decisions[link["decision_key"]]["steps"].append(link["step_id"])
-    reader = _Reader(project, run, now, runs.last_answers(run_id, ("ready",)))
+    given_up = {step["step_id"]: runs.last_event(run_id, step["step_id"], "abandoned") for step in steps if _is_abandoned(step)}
+    reader = _Reader(project, run, now, runs.last_answers(run_id, ("ready",)), given_up)
     reader.read(steps, decisions.values())
     records = sorted(reader.records, key=lambda record: (record["effective_at"], record["id"]))
     return RunRead(
@@ -175,6 +179,10 @@ def turn_source(project: str, conversation: str, turn: str, now: int, ended_at: 
 def has_result(step: Mapping[str, Any]) -> bool:
     """Whether a run's step has a result (module note)."""
     return step["state"] == "closed" or merge_proof(step) is not None
+
+
+def _is_abandoned(step: Mapping[str, Any]) -> bool:
+    return step["state"] == "abandoned" and not has_result(step)
 
 
 def area_of(coverages: Iterable[Coverage]) -> Coverage:
@@ -250,8 +258,9 @@ def _source(
     *,
     revision: str | None = None,
     latest: str | None = None,
+    abandoned: Abandoned | None = None,
 ) -> SourceRef:
-    source = {
+    source: dict[str, Any] = {
         "id": source_id(project, locator),
         "project": project,
         "locator": locator,
@@ -260,6 +269,7 @@ def _source(
         "latest": latest,
         "effective_at": effective_at,
         "coverage": coverage,
+        **({"abandoned": abandoned} if abandoned is not None else {}),
     }
     return check_source(unstored(source, read_at))
 
@@ -286,13 +296,22 @@ def _session(lineage: object, name: object) -> dict[str, str]:
 
 
 class _Reader:
-    """Turns one run's rows into sources and records. `ready` is when each step last said that it was."""
+    """Turns one run's rows into sources and records. `ready` is when each step last said that it was. `given_up` has the event with
+    which the lead abandoned a step."""
 
-    def __init__(self, project: str, run: Mapping[str, Any], now: int, ready: Mapping[str, float | None]) -> None:
+    def __init__(
+        self,
+        project: str,
+        run: Mapping[str, Any],
+        now: int,
+        ready: Mapping[str, float | None],
+        given_up: Mapping[str, Mapping[str, Any] | None] = MappingProxyType({}),
+    ) -> None:
         self.project = project
         self.run = run
         self.now = now
         self.ready = ready
+        self.given_up = given_up
         self.sources: dict[str, SourceRef] = {}
         self.records: list[dict[str, Any]] = []
 
@@ -312,7 +331,15 @@ class _Reader:
         self._keep({"kind": "run", "run": run_id}, shown_line(self.run["title"], f"Run {run_id}"), started)
 
     def part(self, step: Mapping[str, Any]) -> None:
-        self._keep(self._of("step", step), self._title(step), None)
+        self._keep(self._of("step", step), self._title(step), None, abandoned=self._abandoned(step))
+
+    def _abandoned(self, step: Mapping[str, Any]) -> Abandoned | None:
+        if step["step_id"] not in self.given_up:
+            return None
+        event = self.given_up[step["step_id"]]
+        if event is None:
+            return {"at": None, "reason": None}
+        return {"at": self._second(event["at"]), "reason": shown_words((event["detail"] or {}).get("reason"))}
 
     def looked(self, kind: str) -> Coverage:
         if kind in ("turn", "file"):
@@ -337,9 +364,11 @@ class _Reader:
         title: str,
         effective_at: int | None,
         coverage: Coverage = COVERED,
+        *,
+        abandoned: Abandoned | None = None,
         **pinned: str | None,
     ) -> SourceRef:
-        source = _source(self.project, locator, title, self.now, effective_at, coverage, **pinned)
+        source = _source(self.project, locator, title, self.now, effective_at, coverage, abandoned=abandoned, **pinned)
         self.sources[source["id"]] = source
         return source
 

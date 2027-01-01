@@ -192,6 +192,8 @@ export interface RackSession {
     /** The progress chip (`2/5`): a plan's steps, else the agent's own task list. Chosen and validated by
      *  `terminal-status-logic.ts::parse_row_progress`. Absent when neither source holds a list. */
     progress?: RowProgress;
+    /** The plan this session runs, while it holds a step of it: `terminal-status-logic.ts` `plan_run`. */
+    plan_run?: RowProgress;
     /** The pull requests this conversation linked, present only at two or more: a session is usually one
      *  PR, and then its PR button is all the row needs. Owner: `terminal-status-logic.ts::parse_pr_links`. */
     pr_links?: PrLink[];
@@ -259,10 +261,11 @@ export interface RowSegment {
     role?: 'context' | 'message' | 'model' | 'progress';
 }
 
-type AgentRole = 'coordinator' | NonNullable<SessionLineage['purpose']>;
+type AgentRole = 'coordinator' | 'runner' | NonNullable<SessionLineage['purpose']>;
 
 export const AGENT_ROLE_LABELS: Record<AgentRole, string> = {
     coordinator: 'Coordinator session',
+    runner: 'Running a plan',
     plan: 'Planner',
     fix: 'Auto-fix',
     skill: 'Skill run',
@@ -273,6 +276,8 @@ export const AGENT_ROLE_LABELS: Record<AgentRole, string> = {
 export interface RackRow {
     plan_handoff?: true;
     agent_role?: AgentRole;
+    /** What the role is doing now, for its mark's tip, where there is more to say than the role's name. */
+    agent_role_detail?: string;
     inferred_job?: true;
     lead?: SessionLead;
     /** Carried from {@link RackSession.playbook}: its mark opens the board on that run. */
@@ -730,7 +735,7 @@ export function build_rack_rows(input: RackInput): RackRow[] {
                 };
                 const is_focused = entry.session === focused;
                 const row_text = session_row_text(entry, is_focused, usual_model);
-                const agent_role = entry.lead ? 'coordinator' : entry.lineage?.purpose;
+                const agent_role = entry.lead ? 'coordinator' : entry.plan_run ? 'runner' : entry.lineage?.purpose;
                 rows.push({
                     kind: 'session',
                     ...family_fields,
@@ -758,6 +763,7 @@ export function build_rack_rows(input: RackInput): RackRow[] {
                     ...(entry.lead ? { lead: entry.lead } : {}),
                     ...(entry.playbook ? { playbook: entry.playbook } : {}),
                     ...(agent_role ? { agent_role } : {}),
+                    ...(agent_role === 'runner' && entry.plan_run ? { agent_role_detail: progress_title(entry.plan_run) } : {}),
                     ...(entry.pr_links ? { pr_links: entry.pr_links } : {}),
                     ...(entry.starred !== undefined ? { starred: entry.starred } : {}),
                     ...(entry.paused !== undefined ? { paused: entry.paused } : {}),

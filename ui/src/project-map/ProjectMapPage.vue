@@ -7,8 +7,18 @@ import { provide_idea_drafts } from './idea-drafts.ts';
 import { idea_hash, map_hash, parse_map_address, PICK_PROJECT, type MapAddress } from './address.ts';
 import { take_map_run } from '../agent-rack/map-open.ts';
 import { map_call, MapFailure } from './client.ts';
-import { load_map, load_rack_run, NO_FILTER, same_selection, type MapView, type RunRow } from './selection.ts';
+import {
+    keep_shown_project,
+    load_map,
+    load_rack_run,
+    NO_FILTER,
+    same_selection,
+    shown_project,
+    type MapView,
+    type RunRow,
+} from './selection.ts';
 import type { TracePosition } from './tree-layout.ts';
+import { record_words } from './record-words.ts';
 
 provide_idea_drafts();
 const ResultCard = defineAsyncComponent(() => import('./ResultCard.vue'));
@@ -170,6 +180,11 @@ function inspect_citation(source: SourceRef, event: MouseEvent, record = view.va
     inspect(source.id, event, source, record);
 }
 
+// A view of the past shows what was known then. The drawer says what a source is at now, and that stays in the drawer.
+function keep_check(source: SourceRef): void {
+    if (address.value.known_at === null) checked.value.set(source.id, source);
+}
+
 function row_id(row: RunRow): string {
     return row.record?.id ?? row.source ?? row.run;
 }
@@ -281,11 +296,14 @@ async function refresh(): Promise<void> {
     try {
         const launching = rack_run;
         const read = props.load ?? ((address, signal) => load_map(address, signal, pages));
-        const result = launching ? await load_rack_run(requested.project, launching, signal) : await read(requested, signal);
+        const result = launching
+            ? await load_rack_run(requested.project, launching, signal, shown_project())
+            : await read(requested, signal);
         if (signal.aborted || location.hash !== hash) return;
         if (typeof result === 'string') return clear(result);
         if (!matches(result, launching ? result.selection : requested)) return clear('removed');
         if (launching) accept_launch(result, launching);
+        keep_shown_project(result.selection.project);
         const resume = place;
         place = undefined;
         const moved = keep_index && initial_focus !== focus_id.value;
@@ -468,8 +486,9 @@ onUnmounted(() => {
                             >
                                 <span>{{ row.run }}</span>
                                 <strong
-                                    >{{ row.record?.title ?? row.title
-                                    }}<template v-if="!row.record"> · No result or decision · Inspect run</template></strong
+                                    >{{ row.title ?? row.record?.title
+                                    }}<template v-if="!row.record"> · No result or decision · Inspect run</template
+                                    ><small v-else-if="row.title">Opens · {{ row.record.title }}</small></strong
                                 >
                             </button>
                         </div>
@@ -555,7 +574,7 @@ onUnmounted(() => {
                                                 @keydown="move($event, index)"
                                                 @click="select_record(item.id)"
                                             >
-                                                {{ item.kind === 'result' ? item.proof.kind : item.kind }} · {{ item.title }}
+                                                {{ record_words(item) }} · {{ item.title }}
                                             </button>
                                         </div>
                                     </template>
@@ -576,7 +595,7 @@ onUnmounted(() => {
                 :result="view.record?.kind === 'result' ? view.record.id : undefined"
                 @pinned="drawer.pinned = true"
                 :record="drawer.record"
-                @checked="checked.set($event.id, $event)"
+                @checked="keep_check"
                 @access_lost="fail"
                 @close="close_drawer"
             >

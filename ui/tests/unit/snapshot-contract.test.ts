@@ -100,6 +100,7 @@ const SAMPLE: Record<string, unknown> = {
     step_open: true,
     step_done: true,
     plan: { done: 1, total: 4, current: 'Draw the chip', title: 'Shelf progress' },
+    plan_run: { done: 1, total: 4, current: '1.2 Draw the chip', title: 'Shelf progress' },
 };
 
 describe('the /snapshot row contract, from the page', () => {

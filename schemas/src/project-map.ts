@@ -279,6 +279,9 @@ const was_read = ({ state }: MapCoverage) => state === 'covered' || state === 'p
 const NOT_YET = { path: ['effective_at'], message: 'nothing is known before it happened' };
 const happened = ({ effective_at, observed_at }: { effective_at: number | null; observed_at: number }) => effective_at === null || effective_at <= observed_at;
 
+/** That the lead gave up a step of its run, when, and why in the lead's words. Null: nobody recorded that. It is no result, and no decision of the operator's. */
+export const map_abandoned_schema = z.strictObject({ at: at_schema.nullable(), reason: words_schema.nullable() });
+
 export const map_source_schema = z
   .strictObject({
     id: map_source_id_schema,
@@ -292,13 +295,16 @@ export const map_source_schema = z
     observed_at: at_schema,
     effective_at: at_schema.nullable(),
     coverage: map_coverage_schema,
+    /** Only on a step that its lead abandoned. */
+    abandoned: map_abandoned_schema.optional(),
   })
   .refine(happened, NOT_YET)
   .refine(({ locator, coverage, revision }) => (revision === null ? MAP_PINNED_BY[locator.kind] === undefined || !was_read(coverage) : pins(locator.kind, revision)), {
     path: ['revision'],
     message: 'a report that was read has its digest, a merge or a file its commit',
   })
-  .refine(({ locator, coverage, latest }) => latest === null || (was_read(coverage) && pins(locator.kind, latest)), { path: ['latest'], message: 'only a source that was read says what it is at' });
+  .refine(({ locator, coverage, latest }) => latest === null || (was_read(coverage) && pins(locator.kind, latest)), { path: ['latest'], message: 'only a source that was read says what it is at' })
+  .refine(({ locator, abandoned, observed_at }) => abandoned === undefined || (locator.kind === 'step' && (abandoned.at ?? 0) <= observed_at), { path: ['abandoned'], message: 'only a step is abandoned, once it happened' });
 export type SourceRef = z.infer<typeof map_source_schema>;
 
 export type MapFreshness = 'same' | 'changed' | 'unknown';
@@ -850,10 +856,13 @@ export const map_select_reply_schema = select_reply_schema.superRefine((reply, c
   if (wrong !== null) ctx.addIssue({ code: 'custom', path: wrong.path, message: wrong.message });
 });
 
-/** A tree includes the bounded selection across page boundaries. Only side branches need a standing and grounds. */
+/**
+ * A tree includes the bounded selection across page boundaries. Only side branches need a standing and grounds. An idea that waits for
+ * the operator to take it is `proposed`, never `open`. The sources have every step that the lead of the path's run abandoned, linked or not.
+ */
 export const map_tree_branch_schema = z.strictObject({
   id: map_record_id_schema,
-  status: z.enum(['settled', 'parked', 'declined', 'open', 'unknown']),
+  status: z.enum(['settled', 'parked', 'declined', 'open', 'unknown', 'proposed']),
   grounds: list_schema(map_record_id_schema),
 });
 export type MapTreeBranch = z.infer<typeof map_tree_branch_schema>;
@@ -866,6 +875,7 @@ function branch_of(question: Decision | Idea, page: MapSelectReply): MapTreeBran
   const { id, state } = question;
   if (state === 'answered' && !map_can_settle(question)) return null;
   if (state === 'parked' || state === 'declined') return { id, status: state, grounds: [id] };
+  if (state === 'proposed') return { id, status: state, grounds: [] };
   const status = map_question_standing(question, page);
   if (status === 'dropped') return null;
   const closing = new Set(page.edges.filter((e) => e.to_id === id && e.relation === 'settles' && e.standing !== 'suggested').map((e) => e.from_id));

@@ -8,8 +8,9 @@ export const MAP_BLOCKED = 'Could not open PROJECT MAP. Allow popups and site st
 const RUN_KEY = 'tldrack:project-map-run';
 const RUN_ID = /^R\d{4}-[0-9a-f]{4}$/;
 
+/** The run a press on this row opens: the one it is in, else the one it led last. */
 export function session_run(row?: Pick<RackSession, 'lead' | 'worker'> | null): string | null {
-    const lead = row?.lead?.run;
+    const lead = row?.lead?.run ?? row?.lead?.last_run;
     const worker = row?.worker?.run;
     return lead && worker && lead !== worker ? null : (lead ?? worker ?? null);
 }

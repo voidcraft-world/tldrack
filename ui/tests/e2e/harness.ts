@@ -435,6 +435,15 @@ export function origin_repository(slug?: string): void {
     if (slug !== undefined) git_in(root, 'config', 'core.sshCommand', double_file(join('bin', 'ssh')));
 }
 
+/** Serve a second repository beside the rack's own, from the next `restart_bridge` on: a project can be enrolled from each. */
+export function second_repository(name: string): void {
+    const root = rack_repository();
+    const path = join(root, name);
+    mkdirSync(path);
+    repository_at(path);
+    writeFileSync(join(root, 'config', 'settings.json'), JSON.stringify({ plugins: { worktree: { repos: [root, path] } } }));
+}
+
 /** What one worker of `POST /lead/spawn`, or the agent of a playbook step, did with the first words it was given. */
 export interface WorkerBrief {
     /** The program that ran in its pane. */

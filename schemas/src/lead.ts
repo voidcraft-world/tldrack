@@ -484,6 +484,8 @@ export const session_lead_schema = z.object({
     /** The run's armed wait is this session's only background job. */
     wait_only: z.literal(true).optional().catch(undefined),
     run: z.string().min(1).max(40).nullable(),
+    /** The run it led last, only while `run` is null. It is over, so nothing but PROJECT MAP reads it. */
+    last_run: z.string().min(1).max(40).optional().catch(undefined),
     open_decisions: z.number().int().min(0),
     /** LEAD STALLED, or null. Absent on an older bridge, which reads as never stalled; one this page cannot read
      *  is null, never a reason to drop the whole lead row. */
