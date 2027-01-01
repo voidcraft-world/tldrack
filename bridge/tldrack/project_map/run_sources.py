@@ -2,6 +2,7 @@
 
 ONLY WHAT IS STORED. Nothing here asks GitHub or git, and no plan file is opened: a plan is the bridge's mirror of it. The one
 kind of file read is a saved report, the bridge's own copy, because its digest proves nothing until the bytes are hashed again.
+So no result has a `scope` here. Where a merged one worked: owned by `merge_scope.py`, see the note there.
 
 THE PROJECT FIRST. The run's repository is read before anything else of it. A run of another repository is answered as one that
 does not exist. A run that recorded none, from before runs did, is `unproven_scope`: nobody can tell whose it is, so not even
