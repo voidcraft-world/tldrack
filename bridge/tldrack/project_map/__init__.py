@@ -23,6 +23,8 @@ Who owns what here:
 - `digest.py`: which cards are worth reading and how many of them a day shows. `digest_routes.py`: its ops, and the Python twin of
   `schemas/src/map-digest.ts`.
 - `catch_up.py`: changes between two revisions and the history of each run. `catch_up_routes.py`: the twin of `schemas/src/map-catch-up.ts`.
+- `questions.py`: which open question could change what the operator does, and what is left out. `question_routes.py`: its op, and the
+  Python twin of `schemas/src/map-questions.ts`.
 - `trial.py`: the trial of the map in one project, and the finished work that it is judged by.
 - `ideas.py`: an idea that the operator or a session keeps, and each decision about it.
 - `ops.py`: what an op is. `enrollment.py`, `reads.py` and `idea_routes.py`: the ops there are.

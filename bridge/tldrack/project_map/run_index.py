@@ -68,6 +68,11 @@ class RunIndex:
             return whole
         return next((runs[run_id] for run_id, held in self.ids(project, list(runs), node_kind(ref)) if held == ref), None)
 
+    def sources_of(self, project: str) -> set[str]:
+        """Every source that a run of the project can have, and each run's own."""
+        runs = {run.id: run.source for run in self.runs_of(project)}
+        return {*runs.values(), *(ref for _, ref in self.ids(project, list(runs), "source"))}
+
     def landing(self, project: str, run: IndexedRun) -> RunRecord | None:
         """The record a reader of the run starts at: the result of the step that closed last, else the newest decision."""
         steps = [step for step in self.runs.steps(run.id) if has_result(step)]

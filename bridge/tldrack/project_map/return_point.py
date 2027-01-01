@@ -35,7 +35,7 @@ from tldrack.project_map.store import MapRefused, MapStore, MapView, writing
 from tldrack.project_map.wire import SourceRef, node_kind
 
 #: The kinds of source that a LEAD run holds. Whose they are, the run says.
-_OF_A_RUN = ("run", "step", "report", "merge", "decision")
+OF_A_RUN = ("run", "step", "report", "merge", "decision")
 
 #: What a point holds, as the wire has it, with `at`: when it was moved there.
 Held = Mapping[str, Any]
@@ -141,7 +141,7 @@ def still_open(view: MapView, index: RunIndex, ref: str) -> bool:
         if node_kind(ref) == "source"
         else view.items([each for each in _evidence(held) if node_kind(each) == "source"]).values()
     )
-    of_runs = [each["id"] for each in named if cast(SourceRef, each)["locator"]["kind"] in _OF_A_RUN]
+    of_runs = [each["id"] for each in named if cast(SourceRef, each)["locator"]["kind"] in OF_A_RUN]
     return not of_runs or any(index.run_of(view.project["id"], each) is not None for each in of_runs)
 
 

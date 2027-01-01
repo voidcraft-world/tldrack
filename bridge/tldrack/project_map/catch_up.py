@@ -21,16 +21,14 @@ from tldrack.project_map import wire
 from tldrack.project_map.access import NO_REF
 from tldrack.project_map.ops import MapCall
 from tldrack.project_map.reads import read_indexed
-from tldrack.project_map.return_point import ReturnPoints
+from tldrack.project_map.return_point import OF_A_RUN, ReturnPoints
 from tldrack.project_map.run_index import IndexedRun
 from tldrack.project_map.run_sources import shown_line, shown_words
 from tldrack.project_map.store import MapRefused, MapView
-from tldrack.project_map.visibility import WORKER, Audience, Traced, audience_projection
+from tldrack.project_map.visibility import PROJECT, audience_projection, traced
 
 Row = dict[str, Any]
 DIGEST_LIMIT = 3
-# An uncited local record (for instance a pinned idea) is itself the origin.
-_PROJECT = Audience(operator=True, kinds=WORKER.kinds | frozenset(wire.MAP_NODE_KINDS))
 
 
 def _cursor(call: MapCall, run: IndexedRun) -> Row:
@@ -69,10 +67,6 @@ def _step(project: str, run: str, step: str) -> str:
     return wire.source_id(project, {"kind": "step", "run": run, "step": step})
 
 
-def _names(item: Row) -> list[str]:
-    return [item[key] for key in ("from_id", "to_id", "origin") if item.get(key)] + item.get("evidence", [])
-
-
 class Batch:
     def __init__(self, call: MapCall, view: MapView):
         self.call, self.project = call, call.project.id
@@ -82,9 +76,8 @@ class Batch:
         self.items: dict[str, Row] = {}
         self.versions: list[tuple[int, Row]] = []
         self.gap = False
-        scoped = {ref for _, ref in call.rack.index.ids(self.project, list(self.runs.values()), "source")}
-        scoped.update(self.runs)
-        traced = []
+        scoped = call.rack.index.sources_of(self.project)
+        held = []
         plans: set[str] = set()
         for rev, kind, item in view.observations():
             if kind == "history":
@@ -94,21 +87,17 @@ class Batch:
                     self.gap = True
                 continue
             locator = item.get("locator")
-            if locator and locator["kind"] in ("run", "step", "report", "merge", "decision") and item["id"] not in scoped:
+            if locator and locator["kind"] in OF_A_RUN and item["id"] not in scoped:
                 self.gap = True
                 continue
             if item.get("relation") == "delivers" and item["from_id"] in scoped:
                 plans.add(item["to_id"])
-            origins = frozenset([locator["kind"]]) if locator else frozenset()
-            names = frozenset(_names(item))
-            if not origins and not names:
-                origins = frozenset([kind])
-            traced.append(Traced(item["id"], origins, names, (rev, item)))
-        visible = (entry for entry in traced if "plan_step" not in entry.origins or entry.id in plans)
-        for entry in audience_projection(visible, _PROJECT):
+            held.append(traced(item, kind, (rev, item)))
+        visible = (entry for entry in held if "plan_step" not in entry.origins or entry.id in plans)
+        for entry in audience_projection(visible, PROJECT):
             self.versions.append(entry.item)
             self.items[entry.id] = entry.item[1]
-        self.gap |= len(traced) != len(self.versions)
+        self.gap |= len(held) != len(self.versions)
         self.lines: dict[str, str] = {}
         self.groups: dict[str, str] = {}
         self.states: dict[str, str] = {}

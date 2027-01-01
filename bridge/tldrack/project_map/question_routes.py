@@ -1,0 +1,316 @@
+"""The questions of a project that are worth answering next: what is asked, what answers it, and the checks of both.
+
+THE WIRE is `schemas/src/map-questions.ts`, which owns every shape and when a page sends what: see the notes there. This is its Python
+twin. `schemas/tests/twins.test.ts` pins the constants and the fields, and both replay `schemas/tests/fixtures/map-questions.json`. What
+asks a question and what orders them: owned by `questions.py`, see the note there.
+
+THE OPERATOR'S ALONE, because the order rests on what they opened last. So no session's pane is answered. Nothing here keeps anything of
+it or moves that point, and the reply says how near a question is and not what to.
+
+WHAT IS SHOWN WAS JUST READ. The runs that the chosen questions rest on are opened as `select` opens one, and then all is ranked again,
+until every run behind the choice was read. So an answer that came in meanwhile, or a proof that went, changes the choice and not only
+what the page finds when it opens one. A run that no chosen question rests on is as the store has it: `changes_since` reads them all.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import replace
+from types import MappingProxyType
+from typing import Any, TypedDict, cast
+
+from tldrack.project_map import wire
+from tldrack.project_map.access import visible_records
+from tldrack.project_map.ops import MapCall, Op
+from tldrack.project_map.questions import (
+    MAP_CHECK_KINDS,
+    MAP_LEADS_TO,
+    MAP_LEFT_OUT,
+    MAP_QUESTION_KINDS,
+    MAP_QUESTION_ORDER,
+    MAP_QUESTIONS_MAX,
+    Focus,
+    Found,
+    named_by,
+    next_questions,
+)
+from tldrack.project_map.reads import read_indexed, unread_runs
+from tldrack.project_map.return_point import OF_A_RUN, ReturnPoints, still_open
+from tldrack.project_map.run_index import IndexedRun
+from tldrack.project_map.store import MapRefused, MapView
+from tldrack.project_map.visibility import audience_of
+
+MAP_QUESTION_OPS: Mapping[str, str] = MappingProxyType({"next_questions": "operator"})
+MAP_AHEAD_BY = ("near", "consequence", "cost", "newest")
+NOT_A_SESSION = "what to look at next follows what the operator opened last: no session's pane is told"
+
+
+class QuestionsRequest(TypedDict, total=False):
+    op: str
+    project: str
+    since: int
+
+
+class AtStake(TypedDict):
+    text: str
+    ref: str | None
+
+
+class WhyNow(TypedDict):
+    text: str | None
+    ref: str | None
+    since: int
+
+
+class Check(TypedDict):
+    kind: str
+    text: str | None
+    ref: str
+
+
+class Outcome(TypedDict):
+    leads_to: str
+    text: str | None
+
+
+class Order(TypedDict):
+    near: str
+    consequence: str
+    cost: str
+    ahead_by: str | None
+
+
+class Question(TypedDict):
+    id: str
+    kind: str
+    question: str
+    at_stake: AtStake
+    why_now: WhyNow
+    check: Check
+    outcomes: list[Outcome]
+    stop: str | None
+    evidence: list[str]
+    also: list[str]
+    order: Order
+
+
+class LeftOut(TypedDict):
+    why: str
+    count: int
+
+
+class Answered(TypedDict):
+    question: str
+    by: str
+
+
+class QuestionsReply(TypedDict):
+    project: wire.ProjectRef
+    rev: int
+    read_at: int
+    questions: list[Question]
+    answered: list[Answered]
+    left_out: list[LeftOut]
+    unread: int
+    gap: bool
+    sources: list[wire.SourceRef]
+    records: list[wire.Record]
+
+
+# ── The checks ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def check_questions_request(value: object) -> QuestionsRequest:
+    asked = wire._fields("request", value, QuestionsRequest, optional=("since",))
+    wire._one_of("request.op", asked["op"], tuple(MAP_QUESTION_OPS))
+    wire._match("request.project", asked["project"], wire.MAP_PROJECT_ID_RE)
+    if "since" in asked:
+        wire._at("request.since", asked["since"])
+    return cast(QuestionsRequest, asked)
+
+
+def check_questions_reply(value: object) -> QuestionsReply:
+    reply = wire._fields("reply", value, QuestionsReply)
+    project = wire.check_project(reply["project"], "reply.project")["id"]
+    for name in ("rev", "read_at", "unread"):
+        wire._at(f"reply.{name}", reply[name])
+    wire._bool("reply.gap", reply["gap"])
+    held = _held(project, reply)
+    asked = [(at, _question(at, item)) for at, item in wire._items("reply.questions", reply["questions"], most=MAP_QUESTIONS_MAX)]
+    for place, (at, question) in enumerate(asked):
+        if question["why_now"]["since"] > reply["read_at"]:
+            raise wire.MapInvalid(f"{at}.why_now.since", "is not after the time of the view")
+        if any(ref not in held for ref in named_by(question)):
+            raise wire.MapInvalid(at, "names only what is in the reply")
+        if question["order"]["ahead_by"] != (_ahead_by(question, asked[place + 1][1]) if place + 1 < len(asked) else None):
+            raise wire.MapInvalid(f"{at}.order.ahead_by", "is the first fact that puts it before the next")
+    wire._distinct("reply.questions", [repr((each["id"], each["kind"], each["at_stake"]["ref"])) for _at, each in asked])
+    answered = wire._items("reply.answered", reply["answered"], most=wire.MAP_PAGE_MAX)
+    for at, item in answered:
+        said = wire._fields(at, item, Answered)
+        for name in ("question", "by"):
+            wire._match(f"{at}.{name}", said[name], wire.MAP_RECORD_ID_RE)
+            if said[name] not in held:
+                raise wire.MapInvalid(f"{at}.{name}", "is in the reply")
+    wire._distinct("reply.answered", [item["question"] for _at, item in answered])
+    left_out = wire._items("reply.left_out", reply["left_out"], most=len(MAP_LEFT_OUT))
+    for at, item in left_out:
+        said = wire._fields(at, item, LeftOut)
+        wire._one_of(f"{at}.why", said["why"], MAP_LEFT_OUT)
+        wire._rev(f"{at}.count", said["count"])
+    wire._distinct("reply.left_out", [item["why"] for _at, item in left_out])
+    return cast(QuestionsReply, reply)
+
+
+def _held(project: str, reply: Mapping[str, Any]) -> set[str]:
+    held: list[str] = []
+    for name in ("sources", "records"):
+        for at, item in wire._items(f"reply.{name}", reply[name], most=wire.MAP_REPLY_MAX):
+            said = cast("Mapping[str, Any]", wire.check_source(item, at) if name == "sources" else wire.check_record(item, at))
+            if said["project"] != project:
+                raise wire.MapInvalid(f"{at}.project", "is the one project of the reply")
+            if said.get("rev", 0) > reply["rev"]:
+                raise wire.MapInvalid(f"{at}.rev", "is not newer than the view")
+            held.append(said["id"])
+    wire._distinct("reply.records", held)
+    return set(held)
+
+
+def _question(at: str, value: object) -> Question:
+    said = wire._fields(at, value, Question)
+    wire._match(f"{at}.id", said["id"], wire.MAP_RECORD_ID_RE)
+    wire._one_of(f"{at}.kind", said["kind"], MAP_QUESTION_KINDS)
+    wire._words(f"{at}.question", said["question"])
+    stake = wire._fields(f"{at}.at_stake", said["at_stake"], AtStake)
+    wire._words(f"{at}.at_stake.text", stake["text"])
+    if stake["ref"] is not None:
+        wire._match(f"{at}.at_stake.ref", stake["ref"], wire.MAP_RECORD_ID_RE)
+    why = wire._fields(f"{at}.why_now", said["why_now"], WhyNow)
+    wire._maybe(f"{at}.why_now.text", why["text"], wire._words)
+    wire._maybe(f"{at}.why_now.ref", why["ref"], wire._ref)
+    wire._at(f"{at}.why_now.since", why["since"])
+    check = wire._fields(f"{at}.check", said["check"], Check)
+    wire._one_of(f"{at}.check.kind", check["kind"], MAP_CHECK_KINDS)
+    wire._maybe(f"{at}.check.text", check["text"], wire._words)
+    wire._ref(f"{at}.check.ref", check["ref"])
+    outcomes = wire._items(f"{at}.outcomes", said["outcomes"], most=2)
+    for place, item in outcomes:
+        outcome = wire._fields(place, item, Outcome)
+        wire._one_of(f"{place}.leads_to", outcome["leads_to"], MAP_LEADS_TO)
+        wire._maybe(f"{place}.text", outcome["text"], wire._words)
+    wire._maybe(f"{at}.stop", said["stop"], wire._words)
+    for name, most in (("evidence", wire.MAP_EVIDENCE_MAX), ("also", wire.MAP_PAGE_MAX)):
+        refs = wire._items(f"{at}.{name}", said[name], most=most)
+        for place, ref in refs:
+            wire._ref(place, ref)
+        wire._distinct(f"{at}.{name}", [cast(str, ref) for _place, ref in refs])
+    order = wire._fields(f"{at}.order", said["order"], Order)
+    for fact, values in MAP_QUESTION_ORDER.items():
+        wire._one_of(f"{at}.order.{fact}", order[fact], values)
+    if order["ahead_by"] is not None:
+        wire._one_of(f"{at}.order.ahead_by", order["ahead_by"], MAP_AHEAD_BY)
+    if (said["kind"] == "next_decision") != (stake["ref"] is None):
+        raise wire.MapInvalid(f"{at}.at_stake.ref", "is the record at stake, and a card names its decision only in words")
+    if len({item["leads_to"] for _place, item in outcomes}) != 2:
+        raise wire.MapInvalid(f"{at}.outcomes", "are two that lead to different things")
+    if not said["evidence"] or said["evidence"][0] != said["id"]:
+        raise wire.MapInvalid(f"{at}.evidence", "starts with the record that asks")
+    if (order["cost"] == "stated") != (check["kind"] in ("test", "repeat") and check["text"] is not None):
+        raise wire.MapInvalid(f"{at}.order.cost", "is stated when somebody wrote the check down")
+    return cast(Question, said)
+
+
+def _ahead_by(first: Question, after: Question) -> str | None:
+    for fact, values in MAP_QUESTION_ORDER.items():
+        before, then = (values.index(cast("Mapping[str, str]", each["order"])[fact]) for each in (first, after))
+        if before != then:
+            if before > then:
+                raise wire.MapInvalid("reply.questions", "come in the order of what is said of each")
+            return fact
+    since, earlier = first["why_now"]["since"], after["why_now"]["since"]
+    if since < earlier:
+        raise wire.MapInvalid("reply.questions", "come in the order of what is said of each")
+    return "newest" if since > earlier else None
+
+
+# ── What answers ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def _answer(call: MapCall, asked: QuestionsRequest) -> QuestionsReply:
+    if not audience_of(call.caller, lambda _: False).operator:
+        raise MapRefused("not_operator", NOT_A_SESSION)
+    store, index, project = call.rack.store, call.rack.index, call.project.id
+    if "since" in asked:
+        store.read_as_of(project, rev=asked["since"])  # refused here when it is ahead, before a run is opened
+    opened: set[str] = set()
+    while True:
+        call.check_on()
+        view = store.read_as_of(project)
+        runs = {run.source: run for run in index.runs_of(project)}
+        of_runs = index.sources_of(project)
+        found = next_questions(view, of_runs, _focus(call, view))
+        behind = [run for run in _runs_behind(call, found, runs) if run.source not in opened]
+        if not behind:
+            break
+        for run in behind:
+            opened.add(run.source)
+            _read_again(call, run)
+    answered = _answered_since(view, of_runs, found, asked["since"]) if "since" in asked else []
+    named = [ref for question in found.shown for ref in named_by(question)]
+    named += [ref for each in answered for ref in (each["question"], each["by"])]
+    items = [found.items[ref] for ref in dict.fromkeys(named)]
+    return {
+        "project": view.project,
+        "rev": view.rev,
+        "read_at": view.read_at,
+        "questions": cast("list[Question]", found.shown),
+        "answered": answered,
+        "left_out": [{"why": why, "count": count} for why, count in found.left_out.items()],
+        "unread": unread_runs(call, view, list(runs.values())),
+        "gap": found.gap,
+        "sources": cast("list[wire.SourceRef]", [item for item in items if "locator" in item]),
+        "records": cast("list[wire.Record]", [item for item in items if "locator" not in item]),
+    }
+
+
+def _focus(call: MapCall, view: MapView) -> Focus | None:
+    """What the operator opened last, when the project still has it. Only read: `return_point` is who discards what is lost."""
+    held = ReturnPoints(call.rack.store).of(view.project["id"], "focus").held
+    if held is None or not still_open(view, call.rack.index, held["ref"]):
+        return None
+    seen = visible_records(view, held["ref"], limit=wire.MAP_REPLY_MAX, before=None)
+    return Focus(held["ref"], {item["id"] for item in (*seen.records, *seen.sources)})
+
+
+def _runs_behind(call: MapCall, found: Found, runs: Mapping[str, IndexedRun]) -> Iterable[IndexedRun]:
+    """The runs that hold a source which a chosen question names."""
+    by_id = {run.id: run for run in runs.values()}
+    behind: dict[str, IndexedRun] = {}
+    for ref in (ref for question in found.shown for ref in named_by(question)):
+        locator = found.items[ref].get("locator", {})
+        if locator.get("kind") not in OF_A_RUN:
+            continue
+        run = by_id.get(locator["run"]) if "run" in locator else call.rack.index.run_of(call.project.id, ref)
+        if run is not None:
+            behind[run.source] = run
+    return behind.values()
+
+
+def _read_again(call: MapCall, run: IndexedRun) -> None:
+    with call.rack.reading:
+        opened = read_indexed(call, run)
+    if opened is not None and opened.full is not None:
+        raise opened.full
+
+
+def _answered_since(view: MapView, of_runs: Collection[str], found: Found, since: int) -> list[Answered]:
+    """The questions that stood at that revision and have an answer now, whichever of them the page showed."""
+    earlier = next_questions(replace(view, rev=since), of_runs, None).standing
+    by = {name[0]: ref for name, ref in found.answered.items() if name in earlier}
+    newest = sorted(by, key=lambda ref: -found.items[by[ref]]["rev"])
+    return [{"question": ref, "by": by[ref]} for ref in newest[: wire.MAP_PAGE_MAX]]
+
+
+OPS: Mapping[str, Op] = MappingProxyType(
+    {"next_questions": Op(MAP_QUESTION_OPS["next_questions"], check_questions_request, _answer, check_questions_reply)}
+)

@@ -1,0 +1,181 @@
+/**
+ * The question of a project of the map that is worth answering next, and at most two others that are about something else. This file owns
+ * the shapes and what a page may send. `bridge/tldrack/project_map/question_routes.py` is its Python twin, and one exchange defines both:
+ * tests/fixtures/map-questions.json. What asks a question, and what orders them: owned by `bridge/tldrack/project_map/questions.py`, see
+ * the note there.
+ *
+ * - **Ask on a press.** The reply opens the runs that it rests on. Nothing is kept, and where the operator left the project does not move.
+ * - **Every `text` is somebody's own words**, and null when nobody said it. What a kind or a code means is this file's, and a page says it
+ *   in words of its own. It never fills a null with a guess.
+ * - **No questions is an answer.** With nothing in `left_out`, no run `unread` and no `gap`, nothing open could change a decision. Else a
+ *   page says what was left out and why, or what was not read, and not that the project is quiet.
+ * - **Nothing is done with one.** It starts no session, assigns nobody, and settles or promotes no idea. It is not a row's next step
+ *   (`next-step.ts`), which names a control of the rack.
+ * - **It is the operator's alone.** `order.near` follows from what they opened last. The reply does not name that.
+ *
+ * An op of `POST /map` (`project-map.ts`), with the refusals of that, and strict like all of it.
+ */
+import { z } from 'zod';
+
+import {
+  MAP_EVIDENCE_MAX,
+  MAP_PAGE_MAX,
+  MAP_REPLY_MAX,
+  MAP_REV_MAX,
+  map_project_id_schema,
+  map_project_schema,
+  map_record_id_schema,
+  map_record_schema,
+  map_ref_schema,
+  map_result_schema,
+  map_source_schema,
+} from './project-map.ts';
+
+export const MAP_QUESTIONS_MAX = 3;
+/**
+ * `contrary`: a result contradicts something that still holds. `criterion`: what a card was held to has changed since. `next_decision`: a
+ * card names a decision that a further check would change. `missing_check`: the operator decided it, and no proof of it can be opened any
+ * more. `idea`: an idea that the operator keeps open.
+ */
+export const MAP_QUESTION_KINDS = ['contrary', 'criterion', 'next_decision', 'missing_check', 'idea'] as const;
+/**
+ * The smallest check that tells the two outcomes apart. `test`: the one that somebody wrote down. `repeat`: the contrary result again,
+ * under the conditions in `text`. `compare`: hold the result against the words in `text`, which needs no new run. `weakest`: nobody wrote
+ * one down, and `text` is what the card does not show, so what a check has to show. `proof`: bring back what `text` names, or do it again.
+ */
+export const MAP_CHECK_KINDS = ['test', 'repeat', 'compare', 'weakest', 'proof'] as const;
+/** Where an outcome leads. `change`: the decision that is named. `replace`, `reopen`, `settle`, `decline`: what is at stake. `keep`: all stays as it is. */
+export const MAP_LEADS_TO = ['change', 'replace', 'reopen', 'settle', 'decline', 'keep'] as const;
+/**
+ * Why something that asks is not a question here. `routine`: it names no decision that its answer would change. `no_check`: an open idea
+ * with no test. `no_scope`: a contrary result that does not say where it holds. `answered`, `parked`. `proposed`: only sessions ask it.
+ * `unavailable`: a source that it rests on cannot be opened.
+ */
+export const MAP_LEFT_OUT = ['routine', 'no_check', 'no_scope', 'answered', 'parked', 'proposed', 'unavailable'] as const;
+/**
+ * What orders questions, the first fact first, and the values of each in their order.
+ * - `near`: it is about what the operator opened last, it is linked to that, it is not, or nothing was opened.
+ * - `consequence`: something that the operator decided could be wrong, something that is named would be otherwise, or nothing is decided yet.
+ * - `cost`: reading is enough, a check is written down, or nobody said what one takes.
+ */
+export const MAP_QUESTION_ORDER = {
+  near: ['same', 'linked', 'elsewhere', 'unknown'],
+  consequence: ['decided', 'named', 'undecided'],
+  cost: ['read', 'stated', 'unknown'],
+} as const;
+export const MAP_AHEAD_BY = ['near', 'consequence', 'cost', 'newest'] as const;
+export type MapAheadBy = (typeof MAP_AHEAD_BY)[number];
+
+const count_schema = z.int().min(0).max(MAP_REV_MAX);
+const words_schema = map_result_schema.shape.outcome.unwrap();
+const distinct = (refs: readonly string[]) => new Set(refs).size === refs.length;
+const TWICE = { message: 'names something twice' };
+
+/** `since`: the revision of the reply that the page shows. What stood then and has an answer now comes back in `answered`. */
+export const map_questions_request_schema = z.strictObject({ op: z.literal('next_questions'), project: map_project_id_schema, since: count_schema.optional() });
+export type MapQuestionsRequest = z.infer<typeof map_questions_request_schema>;
+/** Who may ask it: see `MAP_OPS`. */
+export const MAP_QUESTION_OPS = { next_questions: 'operator' } as const;
+
+/** What could turn out otherwise. `ref` null: a card names the decision in its own words, and nothing holds it. */
+export const map_at_stake_schema = z.strictObject({ text: words_schema, ref: map_record_id_schema.nullable() });
+/** What raised it, and when that came. `ref` is where to read it. */
+export const map_why_now_schema = z.strictObject({ text: words_schema.nullable(), ref: map_ref_schema.nullable(), since: count_schema });
+/** `ref` is what says it. */
+export const map_question_check_schema = z.strictObject({ kind: z.enum(MAP_CHECK_KINDS), text: words_schema.nullable(), ref: map_ref_schema });
+export const map_question_outcome_schema = z.strictObject({ leads_to: z.enum(MAP_LEADS_TO), text: words_schema.nullable() });
+/** `ahead_by`: the first fact that puts it before the next one. Null: it is the last, or nothing tells the two apart. */
+export const map_question_order_schema = z.strictObject({
+  near: z.enum(MAP_QUESTION_ORDER.near),
+  consequence: z.enum(MAP_QUESTION_ORDER.consequence),
+  cost: z.enum(MAP_QUESTION_ORDER.cost),
+  ahead_by: z.enum(MAP_AHEAD_BY).nullable(),
+});
+
+/**
+ * `id` is the record that asks, and `evidence` starts with it. `outcomes`: what the check can find, first the one that turns the direction.
+ * `stop`: what would make the check unnecessary. Null: nobody said, so one run of the check is where to stop. `also`: the others that ask
+ * the same. How many they are moves nothing.
+ */
+export const map_question_schema = z
+  .strictObject({
+    id: map_record_id_schema,
+    kind: z.enum(MAP_QUESTION_KINDS),
+    question: words_schema,
+    at_stake: map_at_stake_schema,
+    why_now: map_why_now_schema,
+    check: map_question_check_schema,
+    outcomes: z.array(map_question_outcome_schema).max(2),
+    stop: words_schema.nullable(),
+    evidence: z.array(map_ref_schema).max(MAP_EVIDENCE_MAX).refine(distinct, TWICE),
+    also: z.array(map_ref_schema).max(MAP_PAGE_MAX).refine(distinct, TWICE),
+    order: map_question_order_schema,
+  })
+  .refine(({ kind, at_stake }) => (kind === 'next_decision') === (at_stake.ref === null), { path: ['at_stake', 'ref'], message: 'the record at stake. A card names its decision only in words' })
+  .refine(({ outcomes }) => new Set(outcomes.map(({ leads_to }) => leads_to)).size === 2, { path: ['outcomes'], message: 'two that lead to different things' })
+  .refine(({ id, evidence }) => evidence[0] === id, { path: ['evidence'], message: 'starts with the record that asks' })
+  .refine(({ check, order }) => (order.cost === 'stated') === ((check.kind === 'test' || check.kind === 'repeat') && check.text !== null), { path: ['order', 'cost'], message: 'stated when somebody wrote the check down' });
+export type MapQuestion = z.infer<typeof map_question_schema>;
+
+export const map_left_out_schema = z.strictObject({ why: z.enum(MAP_LEFT_OUT), count: count_schema.min(1) });
+/** `by` is what answered it: another record, or the idea itself once the operator closed it. */
+export const map_answered_schema = z.strictObject({ question: map_record_id_schema, by: map_record_id_schema });
+
+const named_by = ({ id, at_stake, why_now, check, evidence, also }: MapQuestion) =>
+  [id, at_stake.ref, why_now.ref, check.ref, ...evidence, ...also].filter((ref) => ref !== null);
+
+/** The first fact that puts `first` before `after`, or null. `wrong`: it is not before it. */
+function ahead_by(first: MapQuestion, after: MapQuestion): MapAheadBy | 'wrong' | null {
+  for (const fact of ['near', 'consequence', 'cost'] as const) {
+    const values: readonly string[] = MAP_QUESTION_ORDER[fact];
+    const apart = values.indexOf(after.order[fact]) - values.indexOf(first.order[fact]);
+    if (apart !== 0) return apart > 0 ? fact : 'wrong';
+  }
+  const newer = first.why_now.since - after.why_now.since;
+  if (newer === 0) return null;
+  return newer > 0 ? 'newest' : 'wrong';
+}
+
+/**
+ * `sources` and `records` are all that the questions and the answers name. What those cite in turn is a selection of its own. `unread` is how
+ * many runs of the project were never opened, and `gap` says that not all of what was read could be looked at.
+ */
+export const map_questions_reply_schema = z
+  .strictObject({
+    project: map_project_schema,
+    rev: count_schema,
+    read_at: count_schema,
+    questions: z.array(map_question_schema).max(MAP_QUESTIONS_MAX),
+    answered: z.array(map_answered_schema).max(MAP_PAGE_MAX),
+    left_out: z.array(map_left_out_schema).max(MAP_LEFT_OUT.length),
+    unread: count_schema,
+    gap: z.boolean(),
+    sources: z.array(map_source_schema).max(MAP_REPLY_MAX),
+    records: z.array(map_record_schema).max(MAP_REPLY_MAX),
+  })
+  .superRefine(({ project, rev, read_at, questions, answered, left_out, sources, records }, ctx) => {
+    const issue = (path: Array<string | number>, message: string) => ctx.addIssue({ code: 'custom', path, message });
+    for (const [name, items] of [['sources', sources], ['records', records]] as const) {
+      for (const [i, item] of items.entries()) {
+        if (item.project !== project.id) return issue([name, i, 'project'], 'one project at a time');
+        if ('rev' in item && item.rev > rev) return issue([name, i, 'rev'], 'newer than the view');
+      }
+    }
+    const held = new Set([...sources, ...records].map(({ id }) => id));
+    if (held.size !== sources.length + records.length) return issue(['records'], 'each is there once');
+    for (const [i, question] of questions.entries()) {
+      if (question.why_now.since > read_at) return issue(['questions', i, 'why_now', 'since'], 'after the time of the view');
+      if (named_by(question).some((ref) => !held.has(ref))) return issue(['questions', i], 'names only what is in the reply');
+      const after = questions[i + 1];
+      const expected = after === undefined ? null : ahead_by(question, after);
+      if (expected === 'wrong') return issue(['questions'], 'in the order of what is said of each');
+      if (question.order.ahead_by !== expected) return issue(['questions', i, 'order', 'ahead_by'], 'the first fact that puts it before the next');
+    }
+    if (!distinct(questions.map(({ id, kind, at_stake }) => [id, kind, at_stake.ref].join(' ')))) return issue(['questions'], 'a question is there once');
+    for (const [i, said] of answered.entries()) {
+      for (const name of ['question', 'by'] as const) if (!held.has(said[name])) return issue(['answered', i, name], 'is in the reply');
+    }
+    if (!distinct(answered.map(({ question }) => question))) return issue(['answered'], 'each is there once');
+    if (!distinct(left_out.map(({ why }) => why))) return issue(['left_out'], 'each is there once');
+  });
+export type MapQuestionsReply = z.infer<typeof map_questions_reply_schema>;

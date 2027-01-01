@@ -294,7 +294,7 @@ def _search(call: MapCall, asked: wire.SearchRequest) -> wire.SearchReply:
         "rev": view.rev,
         "read_at": view.read_at,
         "records": found,
-        "unread": _unread(call, view, call.rack.index.runs_of(project.id)),
+        "unread": unread_runs(call, view, call.rack.index.runs_of(project.id)),
         "next_before": next_before,
     }
 
@@ -321,7 +321,7 @@ def _said(record: wire.Record) -> str:
     return "\n".join(part for part in said if part).casefold()
 
 
-def _unread(call: MapCall, view: MapView, runs: list[IndexedRun]) -> int:
+def unread_runs(call: MapCall, view: MapView, runs: list[IndexedRun]) -> int:
     """How many runs had started by the time that is asked about, and are not in the view."""
     until = view.read_at if view.known_at is None else view.known_at
     sources = [run.source for run in runs if run.started_at <= until]

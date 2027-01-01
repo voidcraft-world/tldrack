@@ -172,6 +172,7 @@ class Rack(Ideas):
             *({"op": op, **of} for op in ("digest", "allocate_slots")),
             {"op": "mark_seen", **of, "card": ref, "rev": 1},
             {"op": "digest_limit", "limit": 0},
+            {"op": "next_questions", **of},
         ]
         headers = {} if session else PAGE
         said = []
@@ -241,6 +242,18 @@ def test_a_finding_and_a_review_change_no_answer_either(rack, boats):
     rack.clock.now = now
     assert len(rack.tried(boats)["rows"]) == 3
     assert {who: rack.everything_for(boats, who) for who in before} == before
+
+
+def test_the_next_question_is_the_same_with_a_lesson_and_without_it_for_the_operator_too(rack, boats):
+    rack.select(boats, rack.run_ref(boats))
+    rack.pin(boats, title="Would wax help?", test="Wax one of two", origin=rack.run_ref(boats))
+    asked = {"op": "next_questions", "project": boats}
+    before = rack.rack.call("POST", "/map", asked, headers=OPERATOR)[1]
+    now = rack.clock.now
+    rack.lesson()
+    rack.clock.now = now
+    after = rack.rack.call("POST", "/map", asked, headers=OPERATOR)[1]
+    assert json.loads(after)["questions"] and after == before
 
 
 @pytest.mark.parametrize("session", ["rs-dev-a", "rs-dev-c"])
