@@ -40,6 +40,20 @@ def test_group_status_round_trip(status, tmp_path, capsys, monkeypatch):
         assert "[red] item" in output
 
 
+def test_android_lint_preserves_the_gradle_cause_before_the_help(monkeypatch):
+    cause = "Could not resolve the lint dependency"
+    stderr = f"FAILURE\n* What went wrong:\n{cause}\n* Try:\n" + "more help " * 100
+    failure = SimpleNamespace(returncode=1, stdout="", stderr=stderr)
+    monkeypatch.setenv("ANDROID_HOME", "sdk")
+    monkeypatch.setattr(quality, "command", lambda *args, **kwargs: failure)
+    with pytest.raises(RuntimeError, match=cause) as error:
+        quality.android()
+    assert "more help" not in str(error.value)
+    failure.stdout, failure.stderr = "SDK directory was missing", ""
+    with pytest.raises(RuntimeError, match="SDK directory was missing"):
+        quality.android()
+
+
 def test_fail_closed_on_incomplete_or_inconsistent_scan(tmp_path):
     for text in [
         "[]",

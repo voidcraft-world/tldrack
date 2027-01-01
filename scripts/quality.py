@@ -281,7 +281,11 @@ def android():
     proc = command(["./gradlew", "lintDebug", "--no-daemon"], project, (0, 1), timeout=480)
     xml = project / "app/build/reports/lint-results-debug.xml"
     if proc.returncode and "Lint found" not in proc.stdout + proc.stderr:
-        raise RuntimeError(proc.stderr[-600:])
+        # Gradle ends with generic help. The dependency or task that failed sits above it.
+        output = proc.stderr.strip() or proc.stdout.strip()
+        _, marker, cause = output.partition("* What went wrong:")
+        detail = cause.partition("* Try:")[0].strip() if marker else output
+        raise RuntimeError(f"Gradle lintDebug exited {proc.returncode}\n{detail[:3000]}")
     rows = []
     for issue in ElementTree.parse(xml).iter("issue"):
         loc = issue.find("location")
