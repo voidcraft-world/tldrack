@@ -112,6 +112,11 @@ def features_for_path(rules: FeatureRules, path: str) -> tuple[str, ...]:
     return tuple(rules.features[place]["id"] for place in sorted(rules._globs.owners(path)))
 
 
+def features_for_record(rules: FeatureRules, record: str) -> tuple[str, ...] | None:
+    """What an override says of a record, in the operator's order. None: none is of it, and its paths say where it belongs."""
+    return rules._said.get(f"record:{record}")
+
+
 class Observed(NamedTuple):
     """A record of the map, with the paths that it is about."""
 
@@ -179,7 +184,7 @@ def place(rules: FeatureRules, seen: Seen) -> Placed:
     order = {feature["id"]: at for at, feature in enumerate(rules.features)}
     records = {}
     for record in seen.records:
-        said = rules._said.get(f"record:{record.id}")
+        said = features_for_record(rules, record.id)
         held = said if said is not None else {feature for path in record.paths for feature in paths[path]}
         records[record.id] = tuple(sorted(held, key=order.__getitem__))
     return Placed(paths, records)
@@ -216,6 +221,15 @@ def rules_of(store: MapStore, project: str, version: int | None = None) -> tuple
         if version is not None and version > latest:
             raise MapRefused("ahead", "the features have no such version yet")
         return _rules(conn, project, latest if version is None else version), latest
+
+
+def version_at(store: MapStore, project: str, at: int) -> int:
+    """The version that was the newest at this time, or 0: there was none yet."""
+    with store.db.read() as conn:
+        row = conn.execute(
+            "SELECT MAX(version) FROM map_feature_versions WHERE project = ? AND at <= ?", (project, at)
+        ).fetchone()
+    return cast(int, row[0] or 0)
 
 
 def slots_of(store: MapStore, project: str) -> dict[str, int]:

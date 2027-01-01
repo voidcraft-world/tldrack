@@ -24,6 +24,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from worktree.auto_cleanup import AUTO_CLEANUP, AutoCleanupLoop, wait_setting
+from worktree.harbor import PrIndexStore
 from worktree.listing import list_worktrees, main_worktree_path
 from worktree.names import display_path
 from worktree.plugin import PLUGIN_NAME, WorktreePlugin, gh_found
@@ -228,6 +229,11 @@ class RepoRouter:
             except Exception as exc:  # noqa: BLE001 — a repository git cannot read now is asked again at the next look
                 self._context.log(f"  worktree: {spec.label}: could not say its pull requests — {type(exc).__name__}")
         return found
+
+    def pull_request_index(self, repo: str) -> PrIndexStore | None:
+        """The saved list of pull requests of the repository with exactly this key, for the bridge's project map. Nothing is fetched."""
+        unit = next((unit for spec, unit in self._units if spec.key == repo), None)
+        return unit.pull_request_index if unit is not None else None
 
     def pull_request_merged(self, url: str, repo: str | None = None) -> None:
         """`WorktreePlugin.pull_request_merged` of the repository with this key (None: the first)."""

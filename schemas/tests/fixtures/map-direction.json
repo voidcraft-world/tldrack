@@ -1,0 +1,4665 @@
+{
+  "about": [
+    "The one exchange of how wide and how deep the work of a project went. schemas/tests/map-direction.test.ts and bridge/tests/test_map_direction.py both replay all of it, and the second holds it to what a store answers. Every name, id and number is invented.",
+    "exchange: a request, its status and the reply. A 200 is read as the reply to its op, anything else as a refusal.",
+    "accepted and refused: the request or the reply of a step (`of`) with the value at `at` changed: set to `value`, or removed (`absent`). `refused_at` is the place that both sides name."
+  ],
+  "exchange": [
+    {
+      "note": "Nothing was done yet",
+      "request": {
+        "op": "project_direction",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 0,
+        "read_at": 8640000,
+        "cutoff": 8640000,
+        "days": 14,
+        "windows": {
+          "current": {
+            "after": 7430400,
+            "through": 8640000
+          },
+          "prior": {
+            "after": 6220800,
+            "through": 7430400
+          }
+        },
+        "version": 2,
+        "partial": false,
+        "coverage": [
+          {
+            "kind": "run",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "step",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "merge",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "report",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "decision",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "plan_step",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "pr",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "finding",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "review",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "lesson",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "fix",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "ledger",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "playbook",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "coordinator",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "idea",
+            "state": "covered",
+            "reason": null
+          }
+        ],
+        "latest": 2,
+        "breadth": {
+          "current": 0,
+          "prior": 0,
+          "of": 2
+        },
+        "totals": {
+          "current": {
+            "changes": 0,
+            "decisions": 0,
+            "experiments": 0,
+            "verifications": 0,
+            "further": 0
+          },
+          "prior": {
+            "changes": 0,
+            "decisions": 0,
+            "experiments": 0,
+            "verifications": 0,
+            "further": 0
+          }
+        },
+        "features": [
+          {
+            "id": "feature-000000000001",
+            "slot": 1,
+            "name": "Hull",
+            "mapped": true,
+            "touch": null,
+            "first_at": null,
+            "last_at": null,
+            "current": {
+              "changes": 0,
+              "decisions": 0,
+              "experiments": 0,
+              "verifications": 0,
+              "further": 0,
+              "entries": []
+            },
+            "prior": {
+              "changes": 0,
+              "decisions": 0,
+              "experiments": 0,
+              "verifications": 0,
+              "further": 0,
+              "entries": []
+            },
+            "exceptions": 0
+          },
+          {
+            "id": "feature-000000000002",
+            "slot": 2,
+            "name": "Sail",
+            "mapped": true,
+            "touch": null,
+            "first_at": null,
+            "last_at": null,
+            "current": {
+              "changes": 0,
+              "decisions": 0,
+              "experiments": 0,
+              "verifications": 0,
+              "further": 0,
+              "entries": []
+            },
+            "prior": {
+              "changes": 0,
+              "decisions": 0,
+              "experiments": 0,
+              "verifications": 0,
+              "further": 0,
+              "entries": []
+            },
+            "exceptions": 0
+          },
+          {
+            "id": "feature-000000000003",
+            "slot": 3,
+            "name": "Flag",
+            "mapped": false,
+            "touch": null,
+            "first_at": null,
+            "last_at": null,
+            "current": {
+              "changes": 0,
+              "decisions": 0,
+              "experiments": 0,
+              "verifications": 0,
+              "further": 0,
+              "entries": []
+            },
+            "prior": {
+              "changes": 0,
+              "decisions": 0,
+              "experiments": 0,
+              "verifications": 0,
+              "further": 0,
+              "entries": []
+            },
+            "exceptions": 0
+          }
+        ],
+        "unassigned": {
+          "current": {
+            "changes": 0,
+            "decisions": 0,
+            "experiments": 0,
+            "verifications": 0,
+            "further": 0,
+            "entries": []
+          },
+          "prior": {
+            "changes": 0,
+            "decisions": 0,
+            "experiments": 0,
+            "verifications": 0,
+            "further": 0,
+            "entries": []
+          },
+          "exceptions": 0
+        },
+        "exceptions": [],
+        "later": 0,
+        "groups": [],
+        "entries": [],
+        "questions": [],
+        "remapping": {
+          "version": 1,
+          "accepted_at": 5227200,
+          "features": [
+            {
+              "id": "feature-000000000001",
+              "slot": 1,
+              "name": "Hull"
+            }
+          ],
+          "breadth": {
+            "current": 0,
+            "prior": 0,
+            "of": 1
+          },
+          "moved": []
+        }
+      }
+    },
+    {
+      "note": "It went on and spread",
+      "request": {
+        "op": "project_direction",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 0,
+        "read_at": 8640000,
+        "cutoff": 8640000,
+        "days": 14,
+        "windows": {
+          "current": {
+            "after": 7430400,
+            "through": 8640000
+          },
+          "prior": {
+            "after": 6220800,
+            "through": 7430400
+          }
+        },
+        "version": 2,
+        "partial": false,
+        "coverage": [
+          {
+            "kind": "run",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "step",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "merge",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "report",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "decision",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "plan_step",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "pr",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "finding",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "review",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "lesson",
+            "state": "unavailable",
+            "reason": "off"
+          },
+          {
+            "kind": "fix",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "ledger",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "playbook",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "coordinator",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "idea",
+            "state": "covered",
+            "reason": null
+          }
+        ],
+        "latest": 2,
+        "breadth": {
+          "current": 2,
+          "prior": 2,
+          "of": 2
+        },
+        "totals": {
+          "current": {
+            "changes": 2,
+            "decisions": 1,
+            "experiments": 1,
+            "verifications": 1,
+            "further": 3
+          },
+          "prior": {
+            "changes": 1,
+            "decisions": 0,
+            "experiments": 1,
+            "verifications": 0,
+            "further": 0
+          }
+        },
+        "features": [
+          {
+            "id": "feature-000000000001",
+            "slot": 1,
+            "name": "Hull",
+            "mapped": true,
+            "touch": "continuing",
+            "first_at": 1771200,
+            "last_at": 7819200,
+            "current": {
+              "changes": 0,
+              "decisions": 1,
+              "experiments": 1,
+              "verifications": 0,
+              "further": 2,
+              "entries": [
+                "entry-59f041707d18",
+                "entry-69d6346c7269"
+              ]
+            },
+            "prior": {
+              "changes": 1,
+              "decisions": 0,
+              "experiments": 1,
+              "verifications": 0,
+              "further": 0,
+              "entries": [
+                "entry-16caa335d66e",
+                "entry-df0bf251d5d0"
+              ]
+            },
+            "exceptions": 1
+          },
+          {
+            "id": "feature-000000000002",
+            "slot": 2,
+            "name": "Sail",
+            "mapped": true,
+            "touch": "continuing",
+            "first_at": 6523200,
+            "last_at": 8078400,
+            "current": {
+              "changes": 1,
+              "decisions": 1,
+              "experiments": 1,
+              "verifications": 1,
+              "further": 3,
+              "entries": [
+                "entry-59f041707d18",
+                "entry-69d6346c7269",
+                "entry-30df933b18cf",
+                "entry-58e32e219fde"
+              ]
+            },
+            "prior": {
+              "changes": 1,
+              "decisions": 0,
+              "experiments": 1,
+              "verifications": 0,
+              "further": 0,
+              "entries": [
+                "entry-16caa335d66e",
+                "entry-df0bf251d5d0"
+              ]
+            },
+            "exceptions": 1
+          },
+          {
+            "id": "feature-000000000003",
+            "slot": 3,
+            "name": "Flag",
+            "mapped": false,
+            "touch": null,
+            "first_at": null,
+            "last_at": null,
+            "current": {
+              "changes": 0,
+              "decisions": 0,
+              "experiments": 0,
+              "verifications": 0,
+              "further": 0,
+              "entries": []
+            },
+            "prior": {
+              "changes": 0,
+              "decisions": 0,
+              "experiments": 0,
+              "verifications": 0,
+              "further": 0,
+              "entries": []
+            },
+            "exceptions": 0
+          }
+        ],
+        "unassigned": {
+          "current": {
+            "changes": 1,
+            "decisions": 0,
+            "experiments": 0,
+            "verifications": 0,
+            "further": 0,
+            "entries": [
+              "entry-d2169a8d2df5"
+            ]
+          },
+          "prior": {
+            "changes": 0,
+            "decisions": 0,
+            "experiments": 0,
+            "verifications": 0,
+            "further": 0,
+            "entries": []
+          },
+          "exceptions": 0
+        },
+        "exceptions": [
+          {
+            "reason": "undated",
+            "entries": 1
+          },
+          {
+            "reason": "planned",
+            "entries": 1
+          }
+        ],
+        "later": 0,
+        "groups": [
+          {
+            "path": "hull/",
+            "entries": 1,
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "entries": 1
+              }
+            ],
+            "unassigned": 0
+          },
+          {
+            "path": "sail/",
+            "entries": 2,
+            "features": [
+              {
+                "feature": "feature-000000000002",
+                "entries": 2
+              }
+            ],
+            "unassigned": 0
+          },
+          {
+            "path": "shop/",
+            "entries": 1,
+            "features": [],
+            "unassigned": 1
+          },
+          {
+            "path": null,
+            "entries": 4,
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "entries": 3
+              },
+              {
+                "feature": "feature-000000000002",
+                "entries": 4
+              }
+            ],
+            "unassigned": 0
+          }
+        ],
+        "entries": [
+          {
+            "id": "entry-16caa335d66e",
+            "kind": "experiment",
+            "title": "Does it float?",
+            "state": "report",
+            "at": 6523200,
+            "window": "prior",
+            "exception": null,
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "by": "linked"
+              },
+              {
+                "feature": "feature-000000000002",
+                "by": "linked"
+              }
+            ],
+            "unplaced": null,
+            "questions": [
+              {
+                "ref": "src-afdcd6ffde6c2db3",
+                "place": 1
+              }
+            ],
+            "paths": [],
+            "path_count": 0,
+            "records": [
+              {
+                "ref": "src-f27e96e57f1d4775",
+                "kind": "report",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S2"
+                },
+                "title": "Does it float?",
+                "state": "report",
+                "at": 6523200,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": null
+              },
+              {
+                "ref": "src-8c5572a13169ab9e",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S2"
+                },
+                "title": "Does it float?",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 2
+          },
+          {
+            "id": "entry-df0bf251d5d0",
+            "kind": "change",
+            "title": "Fold a wide hull",
+            "state": "merge",
+            "at": 6955200,
+            "window": "prior",
+            "exception": null,
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "by": "path"
+              },
+              {
+                "feature": "feature-000000000002",
+                "by": "path"
+              }
+            ],
+            "unplaced": null,
+            "questions": [
+              {
+                "ref": "src-afdcd6ffde6c2db3",
+                "place": 2
+              }
+            ],
+            "paths": [
+              "hull/a.md",
+              "sail/a.md"
+            ],
+            "path_count": 2,
+            "records": [
+              {
+                "ref": "src-e6c9c2003c7e42ed",
+                "kind": "merge",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S3"
+                },
+                "title": "Fold a wide hull",
+                "state": "merge",
+                "at": 6955200,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": "https://github.com/o/boats/pull/3"
+              },
+              {
+                "ref": "src-f9ba834ea3128513",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S3"
+                },
+                "title": "Fold a wide hull",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              },
+              {
+                "ref": "pr-e2ae8a0f0a09",
+                "kind": "pr",
+                "locator": {
+                  "number": 3
+                },
+                "title": "Pull request 3",
+                "state": "merged",
+                "at": 6955200,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": "https://github.com/o/boats/pull/3"
+              }
+            ],
+            "record_count": 3
+          },
+          {
+            "id": "entry-59f041707d18",
+            "kind": "experiment",
+            "title": "Does a wide one float?",
+            "state": "report",
+            "at": 7646400,
+            "window": "current",
+            "exception": null,
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "by": "linked"
+              },
+              {
+                "feature": "feature-000000000002",
+                "by": "linked"
+              }
+            ],
+            "unplaced": null,
+            "questions": [
+              {
+                "ref": "src-afdcd6ffde6c2db3",
+                "place": 3
+              }
+            ],
+            "paths": [],
+            "path_count": 0,
+            "records": [
+              {
+                "ref": "src-99dd36ba1a0e3203",
+                "kind": "report",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S4"
+                },
+                "title": "Does a wide one float?",
+                "state": "report",
+                "at": 7646400,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": null
+              },
+              {
+                "ref": "src-a35e16e4a7c808ac",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S4"
+                },
+                "title": "Does a wide one float?",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 2
+          },
+          {
+            "id": "entry-69d6346c7269",
+            "kind": "decision",
+            "title": "How wide?",
+            "state": "answered",
+            "at": 7819200,
+            "window": "current",
+            "exception": null,
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "by": "linked"
+              },
+              {
+                "feature": "feature-000000000002",
+                "by": "linked"
+              }
+            ],
+            "unplaced": null,
+            "questions": [
+              {
+                "ref": "src-afdcd6ffde6c2db3",
+                "place": 4
+              }
+            ],
+            "paths": [],
+            "path_count": 0,
+            "records": [
+              {
+                "ref": "src-afdcd6ffde6c2db3",
+                "kind": "decision",
+                "locator": {
+                  "decision": "width"
+                },
+                "title": "How wide?",
+                "state": "answered",
+                "at": 7819200,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 1
+          },
+          {
+            "id": "entry-30df933b18cf",
+            "kind": "change",
+            "title": "Cut a sail",
+            "state": "merge",
+            "at": 7992000,
+            "window": "current",
+            "exception": null,
+            "features": [
+              {
+                "feature": "feature-000000000002",
+                "by": "path"
+              }
+            ],
+            "unplaced": null,
+            "questions": [
+              {
+                "ref": "src-1287d7274e739434",
+                "place": 1
+              }
+            ],
+            "paths": [
+              "sail/b.md"
+            ],
+            "path_count": 1,
+            "records": [
+              {
+                "ref": "src-62475a0dab90c33c",
+                "kind": "merge",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S5"
+                },
+                "title": "Cut a sail",
+                "state": "merge",
+                "at": 7992000,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": null
+              },
+              {
+                "ref": "src-e230910bfc4631ba",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S5"
+                },
+                "title": "Cut a sail",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 2
+          },
+          {
+            "id": "entry-58e32e219fde",
+            "kind": "verification",
+            "title": "Task 0",
+            "state": "held",
+            "at": 8078400,
+            "window": "current",
+            "exception": null,
+            "features": [
+              {
+                "feature": "feature-000000000002",
+                "by": "linked"
+              }
+            ],
+            "unplaced": null,
+            "questions": [
+              {
+                "ref": "src-1287d7274e739434",
+                "place": 2
+              }
+            ],
+            "paths": [],
+            "path_count": 0,
+            "records": [
+              {
+                "ref": "review-00010",
+                "kind": "review",
+                "locator": {
+                  "review": "audit-1"
+                },
+                "title": "Task 0",
+                "state": "held",
+                "at": 8078400,
+                "standing": "current",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 1
+          },
+          {
+            "id": "entry-d2169a8d2df5",
+            "kind": "change",
+            "title": "Open a shop",
+            "state": "merge",
+            "at": 8164800,
+            "window": "current",
+            "exception": null,
+            "features": [],
+            "unplaced": "unmatched",
+            "questions": [
+              {
+                "ref": "src-af239cf13f8e0265",
+                "place": 1
+              }
+            ],
+            "paths": [
+              "shop/till.md"
+            ],
+            "path_count": 1,
+            "records": [
+              {
+                "ref": "src-40e551de18a3cfbb",
+                "kind": "merge",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S6"
+                },
+                "title": "Open a shop",
+                "state": "merge",
+                "at": 8164800,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": null
+              },
+              {
+                "ref": "src-af239cf13f8e0265",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S6"
+                },
+                "title": "Open a shop",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 2
+          }
+        ],
+        "questions": [
+          {
+            "ref": "src-afdcd6ffde6c2db3",
+            "kind": "decision",
+            "title": "How wide?"
+          },
+          {
+            "ref": "src-1287d7274e739434",
+            "kind": "plan_step",
+            "title": "Plan 1.1"
+          },
+          {
+            "ref": "src-af239cf13f8e0265",
+            "kind": "step",
+            "title": "Open a shop"
+          }
+        ],
+        "remapping": {
+          "version": 1,
+          "accepted_at": 5227200,
+          "features": [
+            {
+              "id": "feature-000000000001",
+              "slot": 1,
+              "name": "Hull"
+            }
+          ],
+          "breadth": {
+            "current": 1,
+            "prior": 1,
+            "of": 1
+          },
+          "moved": [
+            {
+              "entry": "entry-16caa335d66e",
+              "before": [
+                "feature-000000000001"
+              ],
+              "after": [
+                "feature-000000000001",
+                "feature-000000000002"
+              ]
+            },
+            {
+              "entry": "entry-df0bf251d5d0",
+              "before": [
+                "feature-000000000001"
+              ],
+              "after": [
+                "feature-000000000001",
+                "feature-000000000002"
+              ]
+            },
+            {
+              "entry": "entry-59f041707d18",
+              "before": [
+                "feature-000000000001"
+              ],
+              "after": [
+                "feature-000000000001",
+                "feature-000000000002"
+              ]
+            },
+            {
+              "entry": "entry-69d6346c7269",
+              "before": [
+                "feature-000000000001"
+              ],
+              "after": [
+                "feature-000000000001",
+                "feature-000000000002"
+              ]
+            },
+            {
+              "entry": "entry-30df933b18cf",
+              "before": [
+                "feature-000000000001"
+              ],
+              "after": [
+                "feature-000000000002"
+              ]
+            },
+            {
+              "entry": "entry-58e32e219fde",
+              "before": [
+                "feature-000000000001"
+              ],
+              "after": [
+                "feature-000000000002"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "note": "The same before the sail was apart",
+      "request": {
+        "op": "project_direction",
+        "project": "prj-0a0a0a0a0a0a",
+        "version": 1,
+        "against": 2,
+        "cutoff": 8251200
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 0,
+        "read_at": 8640000,
+        "cutoff": 8251200,
+        "days": 14,
+        "windows": {
+          "current": {
+            "after": 7041600,
+            "through": 8251200
+          },
+          "prior": {
+            "after": 5832000,
+            "through": 7041600
+          }
+        },
+        "version": 1,
+        "partial": false,
+        "coverage": [
+          {
+            "kind": "run",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "step",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "merge",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "report",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "decision",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "plan_step",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "pr",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "finding",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "review",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "lesson",
+            "state": "unavailable",
+            "reason": "off"
+          },
+          {
+            "kind": "fix",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "ledger",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "playbook",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "coordinator",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "idea",
+            "state": "covered",
+            "reason": null
+          }
+        ],
+        "latest": 2,
+        "breadth": {
+          "current": 1,
+          "prior": 1,
+          "of": 1
+        },
+        "totals": {
+          "current": {
+            "changes": 2,
+            "decisions": 1,
+            "experiments": 1,
+            "verifications": 1,
+            "further": 3
+          },
+          "prior": {
+            "changes": 1,
+            "decisions": 0,
+            "experiments": 1,
+            "verifications": 0,
+            "further": 0
+          }
+        },
+        "features": [
+          {
+            "id": "feature-000000000001",
+            "slot": 1,
+            "name": "Hull",
+            "mapped": true,
+            "touch": "continuing",
+            "first_at": 1771200,
+            "last_at": 8078400,
+            "current": {
+              "changes": 1,
+              "decisions": 1,
+              "experiments": 1,
+              "verifications": 1,
+              "further": 3,
+              "entries": [
+                "entry-59f041707d18",
+                "entry-69d6346c7269",
+                "entry-30df933b18cf",
+                "entry-58e32e219fde"
+              ]
+            },
+            "prior": {
+              "changes": 1,
+              "decisions": 0,
+              "experiments": 1,
+              "verifications": 0,
+              "further": 0,
+              "entries": [
+                "entry-16caa335d66e",
+                "entry-df0bf251d5d0"
+              ]
+            },
+            "exceptions": 2
+          }
+        ],
+        "unassigned": {
+          "current": {
+            "changes": 1,
+            "decisions": 0,
+            "experiments": 0,
+            "verifications": 0,
+            "further": 0,
+            "entries": [
+              "entry-d2169a8d2df5"
+            ]
+          },
+          "prior": {
+            "changes": 0,
+            "decisions": 0,
+            "experiments": 0,
+            "verifications": 0,
+            "further": 0,
+            "entries": []
+          },
+          "exceptions": 0
+        },
+        "exceptions": [
+          {
+            "reason": "undated",
+            "entries": 1
+          },
+          {
+            "reason": "planned",
+            "entries": 1
+          }
+        ],
+        "later": 0,
+        "groups": [
+          {
+            "path": "hull/",
+            "entries": 1,
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "entries": 1
+              }
+            ],
+            "unassigned": 0
+          },
+          {
+            "path": "sail/",
+            "entries": 2,
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "entries": 2
+              }
+            ],
+            "unassigned": 0
+          },
+          {
+            "path": "shop/",
+            "entries": 1,
+            "features": [],
+            "unassigned": 1
+          },
+          {
+            "path": null,
+            "entries": 4,
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "entries": 4
+              }
+            ],
+            "unassigned": 0
+          }
+        ],
+        "entries": [
+          {
+            "id": "entry-16caa335d66e",
+            "kind": "experiment",
+            "title": "Does it float?",
+            "state": "report",
+            "at": 6523200,
+            "window": "prior",
+            "exception": null,
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "by": "linked"
+              }
+            ],
+            "unplaced": null,
+            "questions": [
+              {
+                "ref": "src-afdcd6ffde6c2db3",
+                "place": 1
+              }
+            ],
+            "paths": [],
+            "path_count": 0,
+            "records": [
+              {
+                "ref": "src-f27e96e57f1d4775",
+                "kind": "report",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S2"
+                },
+                "title": "Does it float?",
+                "state": "report",
+                "at": 6523200,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": null
+              },
+              {
+                "ref": "src-8c5572a13169ab9e",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S2"
+                },
+                "title": "Does it float?",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 2
+          },
+          {
+            "id": "entry-df0bf251d5d0",
+            "kind": "change",
+            "title": "Fold a wide hull",
+            "state": "merge",
+            "at": 6955200,
+            "window": "prior",
+            "exception": null,
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "by": "path"
+              }
+            ],
+            "unplaced": null,
+            "questions": [
+              {
+                "ref": "src-afdcd6ffde6c2db3",
+                "place": 2
+              }
+            ],
+            "paths": [
+              "hull/a.md",
+              "sail/a.md"
+            ],
+            "path_count": 2,
+            "records": [
+              {
+                "ref": "src-e6c9c2003c7e42ed",
+                "kind": "merge",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S3"
+                },
+                "title": "Fold a wide hull",
+                "state": "merge",
+                "at": 6955200,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": "https://github.com/o/boats/pull/3"
+              },
+              {
+                "ref": "src-f9ba834ea3128513",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S3"
+                },
+                "title": "Fold a wide hull",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              },
+              {
+                "ref": "pr-e2ae8a0f0a09",
+                "kind": "pr",
+                "locator": {
+                  "number": 3
+                },
+                "title": "Pull request 3",
+                "state": "merged",
+                "at": 6955200,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": "https://github.com/o/boats/pull/3"
+              }
+            ],
+            "record_count": 3
+          },
+          {
+            "id": "entry-59f041707d18",
+            "kind": "experiment",
+            "title": "Does a wide one float?",
+            "state": "report",
+            "at": 7646400,
+            "window": "current",
+            "exception": null,
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "by": "linked"
+              }
+            ],
+            "unplaced": null,
+            "questions": [
+              {
+                "ref": "src-afdcd6ffde6c2db3",
+                "place": 3
+              }
+            ],
+            "paths": [],
+            "path_count": 0,
+            "records": [
+              {
+                "ref": "src-99dd36ba1a0e3203",
+                "kind": "report",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S4"
+                },
+                "title": "Does a wide one float?",
+                "state": "report",
+                "at": 7646400,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": null
+              },
+              {
+                "ref": "src-a35e16e4a7c808ac",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S4"
+                },
+                "title": "Does a wide one float?",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 2
+          },
+          {
+            "id": "entry-69d6346c7269",
+            "kind": "decision",
+            "title": "How wide?",
+            "state": "answered",
+            "at": 7819200,
+            "window": "current",
+            "exception": null,
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "by": "linked"
+              }
+            ],
+            "unplaced": null,
+            "questions": [
+              {
+                "ref": "src-afdcd6ffde6c2db3",
+                "place": 4
+              }
+            ],
+            "paths": [],
+            "path_count": 0,
+            "records": [
+              {
+                "ref": "src-afdcd6ffde6c2db3",
+                "kind": "decision",
+                "locator": {
+                  "decision": "width"
+                },
+                "title": "How wide?",
+                "state": "answered",
+                "at": 7819200,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 1
+          },
+          {
+            "id": "entry-30df933b18cf",
+            "kind": "change",
+            "title": "Cut a sail",
+            "state": "merge",
+            "at": 7992000,
+            "window": "current",
+            "exception": null,
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "by": "path"
+              }
+            ],
+            "unplaced": null,
+            "questions": [
+              {
+                "ref": "src-1287d7274e739434",
+                "place": 1
+              }
+            ],
+            "paths": [
+              "sail/b.md"
+            ],
+            "path_count": 1,
+            "records": [
+              {
+                "ref": "src-62475a0dab90c33c",
+                "kind": "merge",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S5"
+                },
+                "title": "Cut a sail",
+                "state": "merge",
+                "at": 7992000,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": null
+              },
+              {
+                "ref": "src-e230910bfc4631ba",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S5"
+                },
+                "title": "Cut a sail",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 2
+          },
+          {
+            "id": "entry-58e32e219fde",
+            "kind": "verification",
+            "title": "Task 0",
+            "state": "held",
+            "at": 8078400,
+            "window": "current",
+            "exception": null,
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "by": "linked"
+              }
+            ],
+            "unplaced": null,
+            "questions": [
+              {
+                "ref": "src-1287d7274e739434",
+                "place": 2
+              }
+            ],
+            "paths": [],
+            "path_count": 0,
+            "records": [
+              {
+                "ref": "review-00010",
+                "kind": "review",
+                "locator": {
+                  "review": "audit-1"
+                },
+                "title": "Task 0",
+                "state": "held",
+                "at": 8078400,
+                "standing": "current",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 1
+          },
+          {
+            "id": "entry-d2169a8d2df5",
+            "kind": "change",
+            "title": "Open a shop",
+            "state": "merge",
+            "at": 8164800,
+            "window": "current",
+            "exception": null,
+            "features": [],
+            "unplaced": "unmatched",
+            "questions": [
+              {
+                "ref": "src-af239cf13f8e0265",
+                "place": 1
+              }
+            ],
+            "paths": [
+              "shop/till.md"
+            ],
+            "path_count": 1,
+            "records": [
+              {
+                "ref": "src-40e551de18a3cfbb",
+                "kind": "merge",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S6"
+                },
+                "title": "Open a shop",
+                "state": "merge",
+                "at": 8164800,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": null
+              },
+              {
+                "ref": "src-af239cf13f8e0265",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S6"
+                },
+                "title": "Open a shop",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 2
+          }
+        ],
+        "questions": [
+          {
+            "ref": "src-afdcd6ffde6c2db3",
+            "kind": "decision",
+            "title": "How wide?"
+          },
+          {
+            "ref": "src-1287d7274e739434",
+            "kind": "plan_step",
+            "title": "Plan 1.1"
+          },
+          {
+            "ref": "src-af239cf13f8e0265",
+            "kind": "step",
+            "title": "Open a shop"
+          }
+        ],
+        "remapping": {
+          "version": 2,
+          "accepted_at": 8251200,
+          "features": [
+            {
+              "id": "feature-000000000001",
+              "slot": 1,
+              "name": "Hull"
+            },
+            {
+              "id": "feature-000000000002",
+              "slot": 2,
+              "name": "Sail"
+            },
+            {
+              "id": "feature-000000000003",
+              "slot": 3,
+              "name": "Flag"
+            }
+          ],
+          "breadth": {
+            "current": 2,
+            "prior": 2,
+            "of": 2
+          },
+          "moved": [
+            {
+              "entry": "entry-16caa335d66e",
+              "before": [
+                "feature-000000000001",
+                "feature-000000000002"
+              ],
+              "after": [
+                "feature-000000000001"
+              ]
+            },
+            {
+              "entry": "entry-df0bf251d5d0",
+              "before": [
+                "feature-000000000001",
+                "feature-000000000002"
+              ],
+              "after": [
+                "feature-000000000001"
+              ]
+            },
+            {
+              "entry": "entry-59f041707d18",
+              "before": [
+                "feature-000000000001",
+                "feature-000000000002"
+              ],
+              "after": [
+                "feature-000000000001"
+              ]
+            },
+            {
+              "entry": "entry-69d6346c7269",
+              "before": [
+                "feature-000000000001",
+                "feature-000000000002"
+              ],
+              "after": [
+                "feature-000000000001"
+              ]
+            },
+            {
+              "entry": "entry-30df933b18cf",
+              "before": [
+                "feature-000000000002"
+              ],
+              "after": [
+                "feature-000000000001"
+              ]
+            },
+            {
+              "entry": "entry-58e32e219fde",
+              "before": [
+                "feature-000000000002"
+              ],
+              "after": [
+                "feature-000000000001"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "note": "Before there was a feature",
+      "request": {
+        "op": "project_direction",
+        "project": "prj-0a0a0a0a0a0a",
+        "version": 0,
+        "days": 30
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 0,
+        "read_at": 8640000,
+        "cutoff": 8640000,
+        "days": 30,
+        "windows": {
+          "current": {
+            "after": 6048000,
+            "through": 8640000
+          },
+          "prior": {
+            "after": 3456000,
+            "through": 6048000
+          }
+        },
+        "version": 0,
+        "partial": false,
+        "coverage": [
+          {
+            "kind": "run",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "step",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "merge",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "report",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "decision",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "plan_step",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "pr",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "finding",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "review",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "lesson",
+            "state": "unavailable",
+            "reason": "off"
+          },
+          {
+            "kind": "fix",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "ledger",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "playbook",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "coordinator",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "idea",
+            "state": "covered",
+            "reason": null
+          }
+        ],
+        "latest": 2,
+        "breadth": {
+          "current": 0,
+          "prior": 0,
+          "of": 0
+        },
+        "totals": {
+          "current": {
+            "changes": 3,
+            "decisions": 1,
+            "experiments": 2,
+            "verifications": 1,
+            "further": 3
+          },
+          "prior": {
+            "changes": 0,
+            "decisions": 0,
+            "experiments": 0,
+            "verifications": 0,
+            "further": 0
+          }
+        },
+        "features": [],
+        "unassigned": {
+          "current": {
+            "changes": 3,
+            "decisions": 1,
+            "experiments": 2,
+            "verifications": 1,
+            "further": 3,
+            "entries": [
+              "entry-16caa335d66e",
+              "entry-df0bf251d5d0",
+              "entry-59f041707d18",
+              "entry-69d6346c7269",
+              "entry-30df933b18cf",
+              "entry-58e32e219fde",
+              "entry-d2169a8d2df5"
+            ]
+          },
+          "prior": {
+            "changes": 0,
+            "decisions": 0,
+            "experiments": 0,
+            "verifications": 0,
+            "further": 0,
+            "entries": []
+          },
+          "exceptions": 2
+        },
+        "exceptions": [
+          {
+            "reason": "undated",
+            "entries": 1
+          },
+          {
+            "reason": "planned",
+            "entries": 1
+          }
+        ],
+        "later": 0,
+        "groups": [
+          {
+            "path": "hull/",
+            "entries": 1,
+            "features": [],
+            "unassigned": 1
+          },
+          {
+            "path": "sail/",
+            "entries": 2,
+            "features": [],
+            "unassigned": 2
+          },
+          {
+            "path": "shop/",
+            "entries": 1,
+            "features": [],
+            "unassigned": 1
+          },
+          {
+            "path": null,
+            "entries": 4,
+            "features": [],
+            "unassigned": 4
+          }
+        ],
+        "entries": [
+          {
+            "id": "entry-16caa335d66e",
+            "kind": "experiment",
+            "title": "Does it float?",
+            "state": "report",
+            "at": 6523200,
+            "window": "current",
+            "exception": null,
+            "features": [],
+            "unplaced": "unknown",
+            "questions": [
+              {
+                "ref": "src-afdcd6ffde6c2db3",
+                "place": 1
+              }
+            ],
+            "paths": [],
+            "path_count": 0,
+            "records": [
+              {
+                "ref": "src-f27e96e57f1d4775",
+                "kind": "report",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S2"
+                },
+                "title": "Does it float?",
+                "state": "report",
+                "at": 6523200,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": null
+              },
+              {
+                "ref": "src-8c5572a13169ab9e",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S2"
+                },
+                "title": "Does it float?",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 2
+          },
+          {
+            "id": "entry-df0bf251d5d0",
+            "kind": "change",
+            "title": "Fold a wide hull",
+            "state": "merge",
+            "at": 6955200,
+            "window": "current",
+            "exception": null,
+            "features": [],
+            "unplaced": "unmatched",
+            "questions": [
+              {
+                "ref": "src-afdcd6ffde6c2db3",
+                "place": 2
+              }
+            ],
+            "paths": [
+              "hull/a.md",
+              "sail/a.md"
+            ],
+            "path_count": 2,
+            "records": [
+              {
+                "ref": "src-e6c9c2003c7e42ed",
+                "kind": "merge",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S3"
+                },
+                "title": "Fold a wide hull",
+                "state": "merge",
+                "at": 6955200,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": "https://github.com/o/boats/pull/3"
+              },
+              {
+                "ref": "src-f9ba834ea3128513",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S3"
+                },
+                "title": "Fold a wide hull",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              },
+              {
+                "ref": "pr-e2ae8a0f0a09",
+                "kind": "pr",
+                "locator": {
+                  "number": 3
+                },
+                "title": "Pull request 3",
+                "state": "merged",
+                "at": 6955200,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": "https://github.com/o/boats/pull/3"
+              }
+            ],
+            "record_count": 3
+          },
+          {
+            "id": "entry-59f041707d18",
+            "kind": "experiment",
+            "title": "Does a wide one float?",
+            "state": "report",
+            "at": 7646400,
+            "window": "current",
+            "exception": null,
+            "features": [],
+            "unplaced": "unknown",
+            "questions": [
+              {
+                "ref": "src-afdcd6ffde6c2db3",
+                "place": 3
+              }
+            ],
+            "paths": [],
+            "path_count": 0,
+            "records": [
+              {
+                "ref": "src-99dd36ba1a0e3203",
+                "kind": "report",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S4"
+                },
+                "title": "Does a wide one float?",
+                "state": "report",
+                "at": 7646400,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": null
+              },
+              {
+                "ref": "src-a35e16e4a7c808ac",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S4"
+                },
+                "title": "Does a wide one float?",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 2
+          },
+          {
+            "id": "entry-69d6346c7269",
+            "kind": "decision",
+            "title": "How wide?",
+            "state": "answered",
+            "at": 7819200,
+            "window": "current",
+            "exception": null,
+            "features": [],
+            "unplaced": "unknown",
+            "questions": [
+              {
+                "ref": "src-afdcd6ffde6c2db3",
+                "place": 4
+              }
+            ],
+            "paths": [],
+            "path_count": 0,
+            "records": [
+              {
+                "ref": "src-afdcd6ffde6c2db3",
+                "kind": "decision",
+                "locator": {
+                  "decision": "width"
+                },
+                "title": "How wide?",
+                "state": "answered",
+                "at": 7819200,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 1
+          },
+          {
+            "id": "entry-30df933b18cf",
+            "kind": "change",
+            "title": "Cut a sail",
+            "state": "merge",
+            "at": 7992000,
+            "window": "current",
+            "exception": null,
+            "features": [],
+            "unplaced": "unmatched",
+            "questions": [
+              {
+                "ref": "src-1287d7274e739434",
+                "place": 1
+              }
+            ],
+            "paths": [
+              "sail/b.md"
+            ],
+            "path_count": 1,
+            "records": [
+              {
+                "ref": "src-62475a0dab90c33c",
+                "kind": "merge",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S5"
+                },
+                "title": "Cut a sail",
+                "state": "merge",
+                "at": 7992000,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": null
+              },
+              {
+                "ref": "src-e230910bfc4631ba",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S5"
+                },
+                "title": "Cut a sail",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 2
+          },
+          {
+            "id": "entry-58e32e219fde",
+            "kind": "verification",
+            "title": "Task 0",
+            "state": "held",
+            "at": 8078400,
+            "window": "current",
+            "exception": null,
+            "features": [],
+            "unplaced": "unknown",
+            "questions": [
+              {
+                "ref": "src-1287d7274e739434",
+                "place": 2
+              }
+            ],
+            "paths": [],
+            "path_count": 0,
+            "records": [
+              {
+                "ref": "review-00010",
+                "kind": "review",
+                "locator": {
+                  "review": "audit-1"
+                },
+                "title": "Task 0",
+                "state": "held",
+                "at": 8078400,
+                "standing": "current",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 1
+          },
+          {
+            "id": "entry-d2169a8d2df5",
+            "kind": "change",
+            "title": "Open a shop",
+            "state": "merge",
+            "at": 8164800,
+            "window": "current",
+            "exception": null,
+            "features": [],
+            "unplaced": "unmatched",
+            "questions": [
+              {
+                "ref": "src-af239cf13f8e0265",
+                "place": 1
+              }
+            ],
+            "paths": [
+              "shop/till.md"
+            ],
+            "path_count": 1,
+            "records": [
+              {
+                "ref": "src-40e551de18a3cfbb",
+                "kind": "merge",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S6"
+                },
+                "title": "Open a shop",
+                "state": "merge",
+                "at": 8164800,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": null
+              },
+              {
+                "ref": "src-af239cf13f8e0265",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S6"
+                },
+                "title": "Open a shop",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 2
+          }
+        ],
+        "questions": [
+          {
+            "ref": "src-afdcd6ffde6c2db3",
+            "kind": "decision",
+            "title": "How wide?"
+          },
+          {
+            "ref": "src-1287d7274e739434",
+            "kind": "plan_step",
+            "title": "Plan 1.1"
+          },
+          {
+            "ref": "src-af239cf13f8e0265",
+            "kind": "step",
+            "title": "Open a shop"
+          }
+        ],
+        "remapping": {
+          "version": 1,
+          "accepted_at": 5227200,
+          "features": [
+            {
+              "id": "feature-000000000001",
+              "slot": 1,
+              "name": "Hull"
+            }
+          ],
+          "breadth": {
+            "current": 1,
+            "prior": 0,
+            "of": 1
+          },
+          "moved": [
+            {
+              "entry": "entry-16caa335d66e",
+              "before": [
+                "feature-000000000001"
+              ],
+              "after": []
+            },
+            {
+              "entry": "entry-df0bf251d5d0",
+              "before": [
+                "feature-000000000001"
+              ],
+              "after": []
+            },
+            {
+              "entry": "entry-59f041707d18",
+              "before": [
+                "feature-000000000001"
+              ],
+              "after": []
+            },
+            {
+              "entry": "entry-69d6346c7269",
+              "before": [
+                "feature-000000000001"
+              ],
+              "after": []
+            },
+            {
+              "entry": "entry-30df933b18cf",
+              "before": [
+                "feature-000000000001"
+              ],
+              "after": []
+            },
+            {
+              "entry": "entry-58e32e219fde",
+              "before": [
+                "feature-000000000001"
+              ],
+              "after": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "note": "One feature",
+      "request": {
+        "op": "feature_history",
+        "project": "prj-0a0a0a0a0a0a",
+        "feature": "feature-000000000001",
+        "limit": 3
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 0,
+        "read_at": 8640000,
+        "cutoff": 8640000,
+        "days": 14,
+        "windows": {
+          "current": {
+            "after": 7430400,
+            "through": 8640000
+          },
+          "prior": {
+            "after": 6220800,
+            "through": 7430400
+          }
+        },
+        "version": 2,
+        "partial": false,
+        "coverage": [
+          {
+            "kind": "run",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "step",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "merge",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "report",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "decision",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "plan_step",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "pr",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "finding",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "review",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "lesson",
+            "state": "unavailable",
+            "reason": "off"
+          },
+          {
+            "kind": "fix",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "ledger",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "playbook",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "coordinator",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "idea",
+            "state": "covered",
+            "reason": null
+          }
+        ],
+        "feature": {
+          "id": "feature-000000000001",
+          "slot": 1,
+          "name": "Hull"
+        },
+        "total": 6,
+        "counted": 5,
+        "entries": [
+          {
+            "id": "entry-69d6346c7269",
+            "kind": "decision",
+            "title": "How wide?",
+            "state": "answered",
+            "at": 7819200,
+            "window": "current",
+            "exception": null,
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "by": "linked"
+              },
+              {
+                "feature": "feature-000000000002",
+                "by": "linked"
+              }
+            ],
+            "unplaced": null,
+            "questions": [
+              {
+                "ref": "src-afdcd6ffde6c2db3",
+                "place": 4
+              }
+            ],
+            "paths": [],
+            "path_count": 0,
+            "records": [
+              {
+                "ref": "src-afdcd6ffde6c2db3",
+                "kind": "decision",
+                "locator": {
+                  "decision": "width"
+                },
+                "title": "How wide?",
+                "state": "answered",
+                "at": 7819200,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 1
+          },
+          {
+            "id": "entry-59f041707d18",
+            "kind": "experiment",
+            "title": "Does a wide one float?",
+            "state": "report",
+            "at": 7646400,
+            "window": "current",
+            "exception": null,
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "by": "linked"
+              },
+              {
+                "feature": "feature-000000000002",
+                "by": "linked"
+              }
+            ],
+            "unplaced": null,
+            "questions": [
+              {
+                "ref": "src-afdcd6ffde6c2db3",
+                "place": 3
+              }
+            ],
+            "paths": [],
+            "path_count": 0,
+            "records": [
+              {
+                "ref": "src-99dd36ba1a0e3203",
+                "kind": "report",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S4"
+                },
+                "title": "Does a wide one float?",
+                "state": "report",
+                "at": 7646400,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": null
+              },
+              {
+                "ref": "src-a35e16e4a7c808ac",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S4"
+                },
+                "title": "Does a wide one float?",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 2
+          },
+          {
+            "id": "entry-df0bf251d5d0",
+            "kind": "change",
+            "title": "Fold a wide hull",
+            "state": "merge",
+            "at": 6955200,
+            "window": "prior",
+            "exception": null,
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "by": "path"
+              },
+              {
+                "feature": "feature-000000000002",
+                "by": "path"
+              }
+            ],
+            "unplaced": null,
+            "questions": [
+              {
+                "ref": "src-afdcd6ffde6c2db3",
+                "place": 2
+              }
+            ],
+            "paths": [
+              "hull/a.md",
+              "sail/a.md"
+            ],
+            "path_count": 2,
+            "records": [
+              {
+                "ref": "src-e6c9c2003c7e42ed",
+                "kind": "merge",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S3"
+                },
+                "title": "Fold a wide hull",
+                "state": "merge",
+                "at": 6955200,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": "https://github.com/o/boats/pull/3"
+              },
+              {
+                "ref": "src-f9ba834ea3128513",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S3"
+                },
+                "title": "Fold a wide hull",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              },
+              {
+                "ref": "pr-e2ae8a0f0a09",
+                "kind": "pr",
+                "locator": {
+                  "number": 3
+                },
+                "title": "Pull request 3",
+                "state": "merged",
+                "at": 6955200,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": "https://github.com/o/boats/pull/3"
+              }
+            ],
+            "record_count": 3
+          }
+        ],
+        "questions": [
+          {
+            "ref": "src-afdcd6ffde6c2db3",
+            "kind": "decision",
+            "title": "How wide?"
+          }
+        ],
+        "next_after": "entry-df0bf251d5d0"
+      }
+    },
+    {
+      "note": "The rest of it",
+      "request": {
+        "op": "feature_history",
+        "project": "prj-0a0a0a0a0a0a",
+        "feature": "feature-000000000001",
+        "limit": 3,
+        "cutoff": 8640000,
+        "version": 2,
+        "after": "entry-df0bf251d5d0"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 0,
+        "read_at": 8640000,
+        "cutoff": 8640000,
+        "days": 14,
+        "windows": {
+          "current": {
+            "after": 7430400,
+            "through": 8640000
+          },
+          "prior": {
+            "after": 6220800,
+            "through": 7430400
+          }
+        },
+        "version": 2,
+        "partial": false,
+        "coverage": [
+          {
+            "kind": "run",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "step",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "merge",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "report",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "decision",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "plan_step",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "pr",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "finding",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "review",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "lesson",
+            "state": "unavailable",
+            "reason": "off"
+          },
+          {
+            "kind": "fix",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "ledger",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "playbook",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "coordinator",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "idea",
+            "state": "covered",
+            "reason": null
+          }
+        ],
+        "feature": {
+          "id": "feature-000000000001",
+          "slot": 1,
+          "name": "Hull"
+        },
+        "total": 6,
+        "counted": 5,
+        "entries": [
+          {
+            "id": "entry-16caa335d66e",
+            "kind": "experiment",
+            "title": "Does it float?",
+            "state": "report",
+            "at": 6523200,
+            "window": "prior",
+            "exception": null,
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "by": "linked"
+              },
+              {
+                "feature": "feature-000000000002",
+                "by": "linked"
+              }
+            ],
+            "unplaced": null,
+            "questions": [
+              {
+                "ref": "src-afdcd6ffde6c2db3",
+                "place": 1
+              }
+            ],
+            "paths": [],
+            "path_count": 0,
+            "records": [
+              {
+                "ref": "src-f27e96e57f1d4775",
+                "kind": "report",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S2"
+                },
+                "title": "Does it float?",
+                "state": "report",
+                "at": 6523200,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": null
+              },
+              {
+                "ref": "src-8c5572a13169ab9e",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S2"
+                },
+                "title": "Does it float?",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 2
+          },
+          {
+            "id": "entry-897f6828b447",
+            "kind": "change",
+            "title": "Fold a hull",
+            "state": "merge",
+            "at": 1771200,
+            "window": "earlier",
+            "exception": null,
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "by": "path"
+              }
+            ],
+            "unplaced": null,
+            "questions": [
+              {
+                "ref": "src-1adde4ee1080ad07",
+                "place": 1
+              }
+            ],
+            "paths": [
+              "hull/a.md"
+            ],
+            "path_count": 1,
+            "records": [
+              {
+                "ref": "src-99a77b5740d21581",
+                "kind": "merge",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S1"
+                },
+                "title": "Fold a hull",
+                "state": "merge",
+                "at": 1771200,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": null
+              },
+              {
+                "ref": "src-1adde4ee1080ad07",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S1"
+                },
+                "title": "Fold a hull",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 2
+          },
+          {
+            "id": "entry-1cd6dd7a0b26",
+            "kind": "change",
+            "title": "Wax the hull",
+            "state": "merge",
+            "at": null,
+            "window": null,
+            "exception": "undated",
+            "features": [
+              {
+                "feature": "feature-000000000001",
+                "by": "path"
+              }
+            ],
+            "unplaced": null,
+            "questions": [
+              {
+                "ref": "src-a180de420879b960",
+                "place": null
+              }
+            ],
+            "paths": [
+              "hull/b.md"
+            ],
+            "path_count": 1,
+            "records": [
+              {
+                "ref": "src-cdfa210218f22c1b",
+                "kind": "merge",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S7"
+                },
+                "title": "Wax the hull",
+                "state": "merge",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": null
+              },
+              {
+                "ref": "src-a180de420879b960",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S7"
+                },
+                "title": "Wax the hull",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 2
+          }
+        ],
+        "questions": [
+          {
+            "ref": "src-afdcd6ffde6c2db3",
+            "kind": "decision",
+            "title": "How wide?"
+          },
+          {
+            "ref": "src-1adde4ee1080ad07",
+            "kind": "step",
+            "title": "Fold a hull"
+          },
+          {
+            "ref": "src-a180de420879b960",
+            "kind": "step",
+            "title": "Wax the hull"
+          }
+        ],
+        "next_after": null
+      }
+    },
+    {
+      "note": "What is in none",
+      "request": {
+        "op": "feature_history",
+        "project": "prj-0a0a0a0a0a0a",
+        "feature": null
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 0,
+        "read_at": 8640000,
+        "cutoff": 8640000,
+        "days": 14,
+        "windows": {
+          "current": {
+            "after": 7430400,
+            "through": 8640000
+          },
+          "prior": {
+            "after": 6220800,
+            "through": 7430400
+          }
+        },
+        "version": 2,
+        "partial": false,
+        "coverage": [
+          {
+            "kind": "run",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "step",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "merge",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "report",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "decision",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "plan_step",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "pr",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "finding",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "review",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "lesson",
+            "state": "unavailable",
+            "reason": "off"
+          },
+          {
+            "kind": "fix",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "ledger",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "playbook",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "coordinator",
+            "state": "covered",
+            "reason": null
+          },
+          {
+            "kind": "idea",
+            "state": "covered",
+            "reason": null
+          }
+        ],
+        "feature": null,
+        "total": 1,
+        "counted": 1,
+        "entries": [
+          {
+            "id": "entry-d2169a8d2df5",
+            "kind": "change",
+            "title": "Open a shop",
+            "state": "merge",
+            "at": 8164800,
+            "window": "current",
+            "exception": null,
+            "features": [],
+            "unplaced": "unmatched",
+            "questions": [
+              {
+                "ref": "src-af239cf13f8e0265",
+                "place": 1
+              }
+            ],
+            "paths": [
+              "shop/till.md"
+            ],
+            "path_count": 1,
+            "records": [
+              {
+                "ref": "src-40e551de18a3cfbb",
+                "kind": "merge",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S6"
+                },
+                "title": "Open a shop",
+                "state": "merge",
+                "at": 8164800,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": true,
+                "link": null
+              },
+              {
+                "ref": "src-af239cf13f8e0265",
+                "kind": "step",
+                "locator": {
+                  "run": "R1231-00aa",
+                  "step": "S6"
+                },
+                "title": "Open a shop",
+                "state": "closed",
+                "at": null,
+                "standing": "unknown",
+                "coverage": {
+                  "state": "covered",
+                  "reason": null
+                },
+                "proof": false,
+                "link": null
+              }
+            ],
+            "record_count": 2
+          }
+        ],
+        "questions": [
+          {
+            "ref": "src-af239cf13f8e0265",
+            "kind": "step",
+            "title": "Open a shop"
+          }
+        ],
+        "next_after": null
+      }
+    },
+    {
+      "note": "A cutoff that is still to come",
+      "request": {
+        "op": "project_direction",
+        "project": "prj-0a0a0a0a0a0a",
+        "cutoff": 8640001
+      },
+      "status": 409,
+      "reply": {
+        "ok": false,
+        "code": "ahead",
+        "error": "that cutoff is still to come"
+      }
+    },
+    {
+      "note": "A feature that version has not",
+      "request": {
+        "op": "feature_history",
+        "project": "prj-0a0a0a0a0a0a",
+        "feature": "feature-000000000002",
+        "version": 1
+      },
+      "status": 422,
+      "reply": {
+        "ok": false,
+        "code": "unknown_ref",
+        "error": "this version of the features has no such feature"
+      }
+    }
+  ],
+  "accepted": [
+    {
+      "why": "the longest windows that there are",
+      "step": "It went on and spread",
+      "of": "request",
+      "at": [
+        "days"
+      ],
+      "value": 366
+    },
+    {
+      "why": "a cutoff with just both windows before it",
+      "step": "It went on and spread",
+      "of": "request",
+      "at": [
+        "cutoff"
+      ],
+      "value": 2419200
+    },
+    {
+      "why": "what is in no feature",
+      "step": "One feature",
+      "of": "request",
+      "at": [
+        "feature"
+      ],
+      "value": null
+    },
+    {
+      "why": "the version from before there was a feature",
+      "step": "It went on and spread",
+      "of": "request",
+      "at": [
+        "version"
+      ],
+      "value": 0
+    },
+    {
+      "why": "no comparison with another version",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "remapping"
+      ],
+      "value": null
+    },
+    {
+      "why": "something that could not be read",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "partial"
+      ],
+      "value": true
+    },
+    {
+      "why": "a source that was cut",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "coverage",
+        6
+      ],
+      "value": {
+        "kind": "pr",
+        "state": "partial",
+        "reason": "limit"
+      }
+    },
+    {
+      "why": "a record with a number in its locator",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "entries",
+        1,
+        "records",
+        0,
+        "locator"
+      ],
+      "value": {
+        "number": 3
+      }
+    },
+    {
+      "why": "no more pages",
+      "step": "One feature",
+      "of": "reply",
+      "at": [
+        "next_after"
+      ],
+      "value": null
+    }
+  ],
+  "refused": [
+    {
+      "why": "no days at all",
+      "step": "It went on and spread",
+      "of": "request",
+      "at": [
+        "days"
+      ],
+      "value": 0,
+      "refused_at": "request.days"
+    },
+    {
+      "why": "windows longer than the limit",
+      "step": "It went on and spread",
+      "of": "request",
+      "at": [
+        "days"
+      ],
+      "value": 367,
+      "refused_at": "request.days"
+    },
+    {
+      "why": "a cutoff with no room for both windows",
+      "step": "It went on and spread",
+      "of": "request",
+      "at": [
+        "cutoff"
+      ],
+      "value": 2419199,
+      "refused_at": "request.cutoff"
+    },
+    {
+      "why": "a comparison with no version",
+      "step": "It went on and spread",
+      "of": "request",
+      "at": [
+        "against"
+      ],
+      "value": 0,
+      "refused_at": "request.against"
+    },
+    {
+      "why": "a feature that is not accepted yet",
+      "step": "One feature",
+      "of": "request",
+      "at": [
+        "feature"
+      ],
+      "value": "new-1",
+      "refused_at": "request.feature"
+    },
+    {
+      "why": "more than a page",
+      "step": "One feature",
+      "of": "request",
+      "at": [
+        "limit"
+      ],
+      "value": 101,
+      "refused_at": "request.limit"
+    },
+    {
+      "why": "a next page with no cutoff",
+      "step": "The rest of it",
+      "of": "request",
+      "at": [
+        "cutoff"
+      ],
+      "absent": true,
+      "refused_at": "request.after"
+    },
+    {
+      "why": "a next page with no version",
+      "step": "The rest of it",
+      "of": "request",
+      "at": [
+        "version"
+      ],
+      "absent": true,
+      "refused_at": "request.after"
+    },
+    {
+      "why": "a name of no op",
+      "step": "It went on and spread",
+      "of": "request",
+      "at": [
+        "op"
+      ],
+      "value": "score",
+      "refused_at": "request.op"
+    },
+    {
+      "why": "a cutoff after the read",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "read_at"
+      ],
+      "value": 8639999,
+      "refused_at": "reply.cutoff"
+    },
+    {
+      "why": "windows of two lengths",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "windows",
+        "prior",
+        "after"
+      ],
+      "value": 6220799,
+      "refused_at": "reply.windows.prior"
+    },
+    {
+      "why": "a version that is newer than the newest",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "version"
+      ],
+      "value": 3,
+      "refused_at": "reply.version"
+    },
+    {
+      "why": "a kind of source that nothing is said of",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "coverage"
+      ],
+      "value": [
+        {
+          "kind": "step",
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "kind": "merge",
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "kind": "report",
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "kind": "decision",
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "kind": "plan_step",
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "kind": "pr",
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "kind": "finding",
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "kind": "review",
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "kind": "lesson",
+          "state": "unavailable",
+          "reason": "off"
+        },
+        {
+          "kind": "fix",
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "kind": "ledger",
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "kind": "playbook",
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "kind": "coordinator",
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "kind": "idea",
+          "state": "covered",
+          "reason": null
+        }
+      ],
+      "refused_at": "reply.coverage"
+    },
+    {
+      "why": "a source that is off and says nothing of why",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "coverage",
+        9,
+        "reason"
+      ],
+      "value": null,
+      "refused_at": "reply.coverage.9.reason"
+    },
+    {
+      "why": "a score",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "breadth",
+        "current"
+      ],
+      "value": 0.5,
+      "refused_at": "reply.breadth.current"
+    },
+    {
+      "why": "a breadth that its features do not come to",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "breadth",
+        "current"
+      ],
+      "value": 3,
+      "refused_at": "reply.breadth.current"
+    },
+    {
+      "why": "a denominator with a feature that nothing can belong to",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "breadth",
+        "of"
+      ],
+      "value": 3,
+      "refused_at": "reply.breadth.of"
+    },
+    {
+      "why": "a denominator of something where there is no feature",
+      "step": "Before there was a feature",
+      "of": "reply",
+      "at": [
+        "breadth",
+        "of"
+      ],
+      "value": 1,
+      "refused_at": "reply.breadth.of"
+    },
+    {
+      "why": "a total that has an entry twice",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "totals",
+        "prior",
+        "changes"
+      ],
+      "value": 2,
+      "refused_at": "reply.totals.prior"
+    },
+    {
+      "why": "a cell that counts more than its entries",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "features",
+        0,
+        "current",
+        "experiments"
+      ],
+      "value": 2,
+      "refused_at": "reply.features.0.current"
+    },
+    {
+      "why": "a cell with an entry left out",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "features",
+        0,
+        "prior",
+        "entries"
+      ],
+      "value": [
+        "entry-df0bf251d5d0"
+      ],
+      "refused_at": "reply.features.0.prior.entries"
+    },
+    {
+      "why": "a cell in another order",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "features",
+        0,
+        "prior",
+        "entries"
+      ],
+      "value": [
+        "entry-df0bf251d5d0",
+        "entry-16caa335d66e"
+      ],
+      "refused_at": "reply.features.0.prior.entries"
+    },
+    {
+      "why": "something in no feature that is not said",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "unassigned",
+        "current",
+        "entries"
+      ],
+      "value": [],
+      "refused_at": "reply.unassigned.current.entries"
+    },
+    {
+      "why": "a feature that is new and was there before",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "features",
+        0,
+        "touch"
+      ],
+      "value": "new",
+      "refused_at": "reply.features.0.touch"
+    },
+    {
+      "why": "a feature with no work that is new",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "features",
+        2,
+        "touch"
+      ],
+      "value": "new",
+      "refused_at": "reply.features.2.touch"
+    },
+    {
+      "why": "a last time with no first",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "features",
+        0,
+        "first_at"
+      ],
+      "value": null,
+      "refused_at": "reply.features.0.last_at"
+    },
+    {
+      "why": "an entry that counts with no time",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "entries",
+        0
+      ],
+      "value": {
+        "id": "entry-16caa335d66e",
+        "kind": "experiment",
+        "title": "Does it float?",
+        "state": "report",
+        "at": null,
+        "window": null,
+        "exception": null,
+        "features": [
+          {
+            "feature": "feature-000000000001",
+            "by": "linked"
+          },
+          {
+            "feature": "feature-000000000002",
+            "by": "linked"
+          }
+        ],
+        "unplaced": null,
+        "questions": [
+          {
+            "ref": "src-afdcd6ffde6c2db3",
+            "place": 1
+          }
+        ],
+        "paths": [],
+        "path_count": 0,
+        "records": [
+          {
+            "ref": "src-f27e96e57f1d4775",
+            "kind": "report",
+            "locator": {
+              "run": "R1231-00aa",
+              "step": "S2"
+            },
+            "title": "Does it float?",
+            "state": "report",
+            "at": 6523200,
+            "standing": "unknown",
+            "coverage": {
+              "state": "covered",
+              "reason": null
+            },
+            "proof": true,
+            "link": null
+          },
+          {
+            "ref": "src-8c5572a13169ab9e",
+            "kind": "step",
+            "locator": {
+              "run": "R1231-00aa",
+              "step": "S2"
+            },
+            "title": "Does it float?",
+            "state": "closed",
+            "at": null,
+            "standing": "unknown",
+            "coverage": {
+              "state": "covered",
+              "reason": null
+            },
+            "proof": false,
+            "link": null
+          }
+        ],
+        "record_count": 2
+      },
+      "refused_at": "reply.entries.0.exception"
+    },
+    {
+      "why": "work that is none",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "entries",
+        0,
+        "kind"
+      ],
+      "value": "activity",
+      "refused_at": "reply.entries.0.exception"
+    },
+    {
+      "why": "an exception among what counts",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "entries",
+        0
+      ],
+      "value": {
+        "id": "entry-16caa335d66e",
+        "kind": "experiment",
+        "title": "Does it float?",
+        "state": "report",
+        "at": 6523200,
+        "window": "prior",
+        "exception": "planned",
+        "features": [
+          {
+            "feature": "feature-000000000001",
+            "by": "linked"
+          },
+          {
+            "feature": "feature-000000000002",
+            "by": "linked"
+          }
+        ],
+        "unplaced": null,
+        "questions": [
+          {
+            "ref": "src-afdcd6ffde6c2db3",
+            "place": null
+          }
+        ],
+        "paths": [],
+        "path_count": 0,
+        "records": [
+          {
+            "ref": "src-f27e96e57f1d4775",
+            "kind": "report",
+            "locator": {
+              "run": "R1231-00aa",
+              "step": "S2"
+            },
+            "title": "Does it float?",
+            "state": "report",
+            "at": 6523200,
+            "standing": "unknown",
+            "coverage": {
+              "state": "covered",
+              "reason": null
+            },
+            "proof": true,
+            "link": null
+          },
+          {
+            "ref": "src-8c5572a13169ab9e",
+            "kind": "step",
+            "locator": {
+              "run": "R1231-00aa",
+              "step": "S2"
+            },
+            "title": "Does it float?",
+            "state": "closed",
+            "at": null,
+            "standing": "unknown",
+            "coverage": {
+              "state": "covered",
+              "reason": null
+            },
+            "proof": false,
+            "link": null
+          }
+        ],
+        "record_count": 2
+      },
+      "refused_at": "reply.entries.0"
+    },
+    {
+      "why": "an entry in the wrong window",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "entries",
+        0,
+        "window"
+      ],
+      "value": "current",
+      "refused_at": "reply.entries.0.window"
+    },
+    {
+      "why": "an entry after the cutoff",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "entries",
+        6,
+        "at"
+      ],
+      "value": 8640001,
+      "refused_at": "reply.entries.6.at"
+    },
+    {
+      "why": "entries out of order",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "entries",
+        1,
+        "at"
+      ],
+      "value": 6523199,
+      "refused_at": "reply.entries.1.at"
+    },
+    {
+      "why": "an entry twice",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "entries",
+        1
+      ],
+      "value": {
+        "id": "entry-16caa335d66e",
+        "kind": "experiment",
+        "title": "Does it float?",
+        "state": "report",
+        "at": 6523200,
+        "window": "prior",
+        "exception": null,
+        "features": [
+          {
+            "feature": "feature-000000000001",
+            "by": "linked"
+          },
+          {
+            "feature": "feature-000000000002",
+            "by": "linked"
+          }
+        ],
+        "unplaced": null,
+        "questions": [
+          {
+            "ref": "src-afdcd6ffde6c2db3",
+            "place": 1
+          }
+        ],
+        "paths": [],
+        "path_count": 0,
+        "records": [
+          {
+            "ref": "src-f27e96e57f1d4775",
+            "kind": "report",
+            "locator": {
+              "run": "R1231-00aa",
+              "step": "S2"
+            },
+            "title": "Does it float?",
+            "state": "report",
+            "at": 6523200,
+            "standing": "unknown",
+            "coverage": {
+              "state": "covered",
+              "reason": null
+            },
+            "proof": true,
+            "link": null
+          },
+          {
+            "ref": "src-8c5572a13169ab9e",
+            "kind": "step",
+            "locator": {
+              "run": "R1231-00aa",
+              "step": "S2"
+            },
+            "title": "Does it float?",
+            "state": "closed",
+            "at": null,
+            "standing": "unknown",
+            "coverage": {
+              "state": "covered",
+              "reason": null
+            },
+            "proof": false,
+            "link": null
+          }
+        ],
+        "record_count": 2
+      },
+      "refused_at": "reply.entries"
+    },
+    {
+      "why": "an entry in no feature with no reason",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "entries",
+        6,
+        "unplaced"
+      ],
+      "value": null,
+      "refused_at": "reply.entries.6.unplaced"
+    },
+    {
+      "why": "an entry in a feature that is not in the list",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "entries",
+        6
+      ],
+      "value": {
+        "id": "entry-d2169a8d2df5",
+        "kind": "change",
+        "title": "Open a shop",
+        "state": "merge",
+        "at": 8164800,
+        "window": "current",
+        "exception": null,
+        "features": [
+          {
+            "feature": "feature-0000000000ff",
+            "by": "path"
+          }
+        ],
+        "unplaced": null,
+        "questions": [
+          {
+            "ref": "src-af239cf13f8e0265",
+            "place": 1
+          }
+        ],
+        "paths": [
+          "shop/till.md"
+        ],
+        "path_count": 1,
+        "records": [
+          {
+            "ref": "src-40e551de18a3cfbb",
+            "kind": "merge",
+            "locator": {
+              "run": "R1231-00aa",
+              "step": "S6"
+            },
+            "title": "Open a shop",
+            "state": "merge",
+            "at": 8164800,
+            "standing": "unknown",
+            "coverage": {
+              "state": "covered",
+              "reason": null
+            },
+            "proof": true,
+            "link": null
+          },
+          {
+            "ref": "src-af239cf13f8e0265",
+            "kind": "step",
+            "locator": {
+              "run": "R1231-00aa",
+              "step": "S6"
+            },
+            "title": "Open a shop",
+            "state": "closed",
+            "at": null,
+            "standing": "unknown",
+            "coverage": {
+              "state": "covered",
+              "reason": null
+            },
+            "proof": false,
+            "link": null
+          }
+        ],
+        "record_count": 2
+      },
+      "refused_at": "reply.unassigned.current.entries"
+    },
+    {
+      "why": "an entry that is also in a feature that is not in the list",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "entries",
+        0,
+        "features"
+      ],
+      "value": [
+        {
+          "feature": "feature-000000000001",
+          "by": "linked"
+        },
+        {
+          "feature": "feature-000000000002",
+          "by": "linked"
+        },
+        {
+          "feature": "feature-0000000000ff",
+          "by": "path"
+        }
+      ],
+      "refused_at": "reply.entries.0.features"
+    },
+    {
+      "why": "an entry that counts with no place on its question",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "entries",
+        0,
+        "questions",
+        0,
+        "place"
+      ],
+      "value": null,
+      "refused_at": "reply.entries.0.questions"
+    },
+    {
+      "why": "an entry on no question",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "entries",
+        0,
+        "questions"
+      ],
+      "value": [],
+      "refused_at": "reply.entries.0.questions"
+    },
+    {
+      "why": "an entry with no record",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "entries",
+        0,
+        "records"
+      ],
+      "value": [],
+      "refused_at": "reply.entries.0.records"
+    },
+    {
+      "why": "a count of records that are not there",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "entries",
+        0,
+        "record_count"
+      ],
+      "value": 9,
+      "refused_at": "reply.entries.0.record_count"
+    },
+    {
+      "why": "a link to this machine",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "entries",
+        1,
+        "records",
+        0,
+        "link"
+      ],
+      "value": "http://localhost/x",
+      "refused_at": "reply.entries.1.records.0.link"
+    },
+    {
+      "why": "a question that no entry is on",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "questions"
+      ],
+      "value": [
+        {
+          "ref": "src-afdcd6ffde6c2db3",
+          "kind": "decision",
+          "title": "How wide?"
+        },
+        {
+          "ref": "src-1287d7274e739434",
+          "kind": "plan_step",
+          "title": "Plan 1.1"
+        },
+        {
+          "ref": "src-af239cf13f8e0265",
+          "kind": "step",
+          "title": "Open a shop"
+        },
+        {
+          "ref": "src-00000000000000ff",
+          "kind": "decision",
+          "title": "Which?"
+        }
+      ],
+      "refused_at": "reply.questions"
+    },
+    {
+      "why": "an exception that nothing is of",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "exceptions",
+        0,
+        "entries"
+      ],
+      "value": 0,
+      "refused_at": "reply.exceptions.0.entries"
+    },
+    {
+      "why": "a group with more of a feature than it has",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "groups",
+        0,
+        "features",
+        0,
+        "entries"
+      ],
+      "value": 2,
+      "refused_at": "reply.groups.0.features.0.entries"
+    },
+    {
+      "why": "a group of a feature that there is not",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "groups",
+        0,
+        "features",
+        0,
+        "feature"
+      ],
+      "value": "feature-0000000000ff",
+      "refused_at": "reply.groups.0.features.0.feature"
+    },
+    {
+      "why": "a comparison with itself",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "remapping",
+        "version"
+      ],
+      "value": 2,
+      "refused_at": "reply.remapping.version"
+    },
+    {
+      "why": "an entry that did not move",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "remapping",
+        "moved",
+        0,
+        "before"
+      ],
+      "value": [
+        "feature-000000000001",
+        "feature-000000000002"
+      ],
+      "refused_at": "reply.remapping.moved.0.before"
+    },
+    {
+      "why": "an entry that moved to where it is not",
+      "step": "It went on and spread",
+      "of": "reply",
+      "at": [
+        "remapping",
+        "moved",
+        0,
+        "after"
+      ],
+      "value": [],
+      "refused_at": "reply.remapping.moved.0.after"
+    },
+    {
+      "why": "more that count than there are",
+      "step": "One feature",
+      "of": "reply",
+      "at": [
+        "counted"
+      ],
+      "value": 7,
+      "refused_at": "reply.counted"
+    },
+    {
+      "why": "an entry of another feature",
+      "step": "One feature",
+      "of": "reply",
+      "at": [
+        "feature",
+        "id"
+      ],
+      "value": "feature-000000000003",
+      "refused_at": "reply.entries.0.features"
+    },
+    {
+      "why": "a page that goes on after another entry",
+      "step": "One feature",
+      "of": "reply",
+      "at": [
+        "next_after"
+      ],
+      "value": "entry-000000000000",
+      "refused_at": "reply.next_after"
+    },
+    {
+      "why": "what has no time before what has",
+      "step": "The rest of it",
+      "of": "reply",
+      "at": [
+        "entries"
+      ],
+      "value": [
+        {
+          "id": "entry-1cd6dd7a0b26",
+          "kind": "change",
+          "title": "Wax the hull",
+          "state": "merge",
+          "at": null,
+          "window": null,
+          "exception": "undated",
+          "features": [
+            {
+              "feature": "feature-000000000001",
+              "by": "path"
+            }
+          ],
+          "unplaced": null,
+          "questions": [
+            {
+              "ref": "src-a180de420879b960",
+              "place": null
+            }
+          ],
+          "paths": [
+            "hull/b.md"
+          ],
+          "path_count": 1,
+          "records": [
+            {
+              "ref": "src-cdfa210218f22c1b",
+              "kind": "merge",
+              "locator": {
+                "run": "R1231-00aa",
+                "step": "S7"
+              },
+              "title": "Wax the hull",
+              "state": "merge",
+              "at": null,
+              "standing": "unknown",
+              "coverage": {
+                "state": "covered",
+                "reason": null
+              },
+              "proof": true,
+              "link": null
+            },
+            {
+              "ref": "src-a180de420879b960",
+              "kind": "step",
+              "locator": {
+                "run": "R1231-00aa",
+                "step": "S7"
+              },
+              "title": "Wax the hull",
+              "state": "closed",
+              "at": null,
+              "standing": "unknown",
+              "coverage": {
+                "state": "covered",
+                "reason": null
+              },
+              "proof": false,
+              "link": null
+            }
+          ],
+          "record_count": 2
+        },
+        {
+          "id": "entry-897f6828b447",
+          "kind": "change",
+          "title": "Fold a hull",
+          "state": "merge",
+          "at": 1771200,
+          "window": "earlier",
+          "exception": null,
+          "features": [
+            {
+              "feature": "feature-000000000001",
+              "by": "path"
+            }
+          ],
+          "unplaced": null,
+          "questions": [
+            {
+              "ref": "src-1adde4ee1080ad07",
+              "place": 1
+            }
+          ],
+          "paths": [
+            "hull/a.md"
+          ],
+          "path_count": 1,
+          "records": [
+            {
+              "ref": "src-99a77b5740d21581",
+              "kind": "merge",
+              "locator": {
+                "run": "R1231-00aa",
+                "step": "S1"
+              },
+              "title": "Fold a hull",
+              "state": "merge",
+              "at": 1771200,
+              "standing": "unknown",
+              "coverage": {
+                "state": "covered",
+                "reason": null
+              },
+              "proof": true,
+              "link": null
+            },
+            {
+              "ref": "src-1adde4ee1080ad07",
+              "kind": "step",
+              "locator": {
+                "run": "R1231-00aa",
+                "step": "S1"
+              },
+              "title": "Fold a hull",
+              "state": "closed",
+              "at": null,
+              "standing": "unknown",
+              "coverage": {
+                "state": "covered",
+                "reason": null
+              },
+              "proof": false,
+              "link": null
+            }
+          ],
+          "record_count": 2
+        },
+        {
+          "id": "entry-16caa335d66e",
+          "kind": "experiment",
+          "title": "Does it float?",
+          "state": "report",
+          "at": 6523200,
+          "window": "prior",
+          "exception": null,
+          "features": [
+            {
+              "feature": "feature-000000000001",
+              "by": "linked"
+            },
+            {
+              "feature": "feature-000000000002",
+              "by": "linked"
+            }
+          ],
+          "unplaced": null,
+          "questions": [
+            {
+              "ref": "src-afdcd6ffde6c2db3",
+              "place": 1
+            }
+          ],
+          "paths": [],
+          "path_count": 0,
+          "records": [
+            {
+              "ref": "src-f27e96e57f1d4775",
+              "kind": "report",
+              "locator": {
+                "run": "R1231-00aa",
+                "step": "S2"
+              },
+              "title": "Does it float?",
+              "state": "report",
+              "at": 6523200,
+              "standing": "unknown",
+              "coverage": {
+                "state": "covered",
+                "reason": null
+              },
+              "proof": true,
+              "link": null
+            },
+            {
+              "ref": "src-8c5572a13169ab9e",
+              "kind": "step",
+              "locator": {
+                "run": "R1231-00aa",
+                "step": "S2"
+              },
+              "title": "Does it float?",
+              "state": "closed",
+              "at": null,
+              "standing": "unknown",
+              "coverage": {
+                "state": "covered",
+                "reason": null
+              },
+              "proof": false,
+              "link": null
+            }
+          ],
+          "record_count": 2
+        }
+      ],
+      "refused_at": "reply.entries.1.at"
+    }
+  ]
+}
