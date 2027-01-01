@@ -90,6 +90,14 @@ _PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z ]+-----.*?(-----END [A-Z ]+-----|$)"
 REDACTED = "‹redacted›"
 
 
+def machine_denied(entry: Mapping) -> bool:
+    """Claude's explicit policy or auto-mode refusal (ledger/claude_fold.py § WHERE THE HUMAN DECISIONS ARE)."""
+    decision = entry.get("permissionDecision")
+    return entry.get("toolDenialKind") in ("automode-blocked", "permission-rule") or (
+        isinstance(decision, dict) and decision.get("decision") == "reject" and decision.get("source") == "config"
+    )
+
+
 def redact(text: str) -> str:
     """Strip what looks like a credential. Pure. Errs towards redacting: a hash
     lost from a summary costs nothing, a token kept costs everything."""

@@ -3529,6 +3529,7 @@ def build_status_handler(
             bridge=LeadBridge(
                 rows=turn_rows_now,
                 worker_turn_end=lambda session: store.latest_turn(session)[0],
+                last_tool_denied=lambda session, ended: transcripts.last_tool_denied(session, store.turn_began(session), ended),
                 summaries=lambda: snapshot_payload().get("profiles") or [],
                 ranked=ranked_profiles,
                 accounts=lambda: account_lines(snapshot_payload(), time.time()),

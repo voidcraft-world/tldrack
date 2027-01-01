@@ -9,7 +9,7 @@ from tldrack.permission_ledger import (
     tool_key,
     tool_pattern,
 )
-from tldrack.transcript import TOOL_EVENTS_MAX, fold_tool_events
+from tldrack.transcript import TOOL_EVENTS_MAX, TranscriptTracker, fold_tool_events
 
 REJECT = (
     "The user doesn't want to proceed with this tool use. The tool use was rejected "
@@ -137,6 +137,37 @@ def test_a_claude_grant_resolves_from_the_transcript():
     assert ledger.observe("vc-1", "PreToolUse", {}, _transcript(use, _result("toolu_1"))) == [(rid, "approved")]
     [row] = ledger.rows()
     assert (row["outcome"], row["via"], row["tool_use_id"], row["wait_s"]) == ("approved", "transcript", "toolu_1", 30.0)
+
+
+def test_only_an_explicit_policy_denial_on_the_last_call_of_this_turn_counts(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    path = tmp_path / "session.jsonl"
+    prompt = {"type": "user", "timestamp": "2026-10-27T19:59:59Z", "message": {"content": "test"}}
+    use = _use("t1", "Bash", {"command": "private"})
+    failed = _result("t1", "automode-blocked", is_error=True)
+    denied = {**failed, "toolDenialKind": "automode-blocked"}
+
+    def read(*rows):
+        path.write_text("".join(json.dumps(row) + "\n" for row in (prompt, use, *rows)), encoding="utf-8")
+        tracker = TranscriptTracker()
+        tracker.update("s", str(path))
+        return tracker
+
+    tracker = read(denied)
+    tool = tracker.tool_events("s")["t1"]
+    began, ended = tool["at"] - 1, tool["result_at"] + 1
+    assert tool["outcome"] == "denied" and not tool["failed"]
+    assert tracker.last_tool_denied("s", began, ended)
+    assert not tracker.last_tool_denied("s", ended, ended + 10)
+    assert not tracker.last_tool_denied("s", began, ended - 2)
+    config = {"decision": "reject", "source": "config"}
+    assert read({**failed, "permissionDecision": config}).last_tool_denied("s", began, ended)
+    assert read({**failed, "toolDenialKind": "permission-rule"}).last_tool_denied("s", began, ended)
+    assert not read(failed).last_tool_denied("s", began, ended)
+    assert not read({**denied, "isSidechain": True}).last_tool_denied("s", began, ended)
+    assert not read(_result("t1", REJECT, is_error=True)).last_tool_denied("s", began, ended)
+    assert not read(denied, _use("t2", "Read", {})).last_tool_denied("s", began, ended)
+    assert not read(denied, {**prompt, "timestamp": "2026-10-27T20:00:31Z"}).last_tool_denied("s", began, ended)
 
 
 def test_a_rejection_that_ended_the_turn_resolves_on_the_arbiter_tick():
