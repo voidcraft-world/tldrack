@@ -33,9 +33,15 @@ export class MapFailure extends Error {
 
 export function map_call<R extends Request>(request: R, signal: AbortSignal): Promise<Reply<R['op']>>;
 export async function map_call(request: Request, signal: AbortSignal) {
+    if (!parse_map_request(JSON.stringify(request)).success) throw new MapFailure('invalid');
+    const parsed = map_reply_schemas[request.op].safeParse(await send_map(request, MAP_OPS[request.op] === 'operator', signal));
+    if (!parsed.success) throw new MapFailure('fault');
+    return parsed.data;
+}
+
+/** One checked request to /map. Returns the unchecked body of a 200, and throws on every refusal. */
+export async function send_map(request: object, operator: boolean, signal: AbortSignal): Promise<unknown> {
     const body = JSON.stringify(request);
-    if (!parse_map_request(body).success) throw new MapFailure('invalid');
-    const { op } = request;
     const send = (secret?: string) => {
         signal.throwIfAborted();
         return local_fetch(on_bridge(MAP_ROUTE), {
@@ -48,7 +54,7 @@ export async function map_call(request: Request, signal: AbortSignal) {
         });
     };
     let response: Response;
-    if (MAP_OPS[op] === 'operator') {
+    if (operator) {
         const sent = await with_decision_secret(decision_secret_cache(on_bridge), send, (reply) => reply.status === 403);
         if (!sent.ok) {
             if (!sent.status) throw new Error('offline');
@@ -67,7 +73,5 @@ export async function map_call(request: Request, signal: AbortSignal) {
             throw new MapFailure(refused.data.code, refused.data.reason);
         throw new MapFailure('fault');
     }
-    const parsed = map_reply_schemas[op].safeParse(value);
-    if (!parsed.success) throw new MapFailure('fault');
-    return parsed.data;
+    return value;
 }

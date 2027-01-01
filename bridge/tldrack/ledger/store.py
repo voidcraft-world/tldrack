@@ -15,6 +15,8 @@ v1: `files`, `sessions`, `turns`, `messages`, `events`, `tool_calls`, `bridge_ro
     and `messages_fts` where this sqlite has FTS5.
 v2: `laya_links` — each Laya verdict's conversation, file and closing message. Derived and rebuildable:
     `laya_links.py` owns how a verdict is matched and why.
+v3: `turns.turn_id` and `turns.ended` (fold.py § WHICH TURN, AND WHETHER IT IS OVER). A file that was folded
+    before has neither until it changes: NULL is "not recorded", never "none".
 """
 
 from __future__ import annotations
@@ -32,7 +34,7 @@ LOCK_NAME = ".ingest.lock"
 #: The child's progress, read by `/ledger/status` while an ingest runs.
 PROGRESS_NAME = "ingest-progress.json"
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS files (
@@ -240,6 +242,13 @@ def migrate(conn: sqlite3.Connection) -> None:
     if version < 2:
         conn.executescript(_SCHEMA_V2)
         conn.execute("PRAGMA user_version = 2")
+        conn.commit()
+    if version < 3:
+        held = {row[1] for row in conn.execute("PRAGMA table_info(turns)")}
+        for name, kind in (("turn_id", "TEXT"), ("ended", "INTEGER")):
+            if name not in held:  # a run that was cut off between the two
+                conn.execute(f"ALTER TABLE turns ADD COLUMN {name} {kind}")
+        conn.execute("PRAGMA user_version = 3")
         conn.commit()
 
 

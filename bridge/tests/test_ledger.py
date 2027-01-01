@@ -1119,3 +1119,66 @@ def test_a_reading_command_on_a_fresh_install_says_so_in_one_line_and_creates_no
     assert "no conversations indexed yet: run `tldrack ledger ingest` first" in result.output
     assert "Traceback" not in result.output
     assert not (tmp_path / "ledger" / DB_NAME).exists()
+
+
+# ── Which turn, and whether it is over ────────────────────────────────────────
+
+
+def turn_ends(rows: list[dict]) -> list[tuple]:
+    return [
+        (turn.turn_id, turn.ended, turn.interrupted)
+        for turn in fold_claude([line(row) for row in rows], path="/x/projects/p/s-1.jsonl").turns
+    ]
+
+
+def over(at: float) -> dict:
+    return {"type": "system", "subtype": "turn_duration", "timestamp": iso(at), "sessionId": "s-1", "durationMs": 1000}
+
+
+def test_a_claude_turn_has_the_id_of_its_opening_entry_and_ends_when_the_client_says_so():
+    said = [user(0, "fold a boat", uuid="u-1"), assistant(5, [{"type": "text", "text": "folded"}])]
+    assert turn_ends(said) == [("u-1", False, False)], "a last message is not an end: a hook can send the turn on"
+    assert turn_ends([*said, over(6)]) == [("u-1", True, False)]
+    assert turn_ends([*said, over(6), user(9, "and a kite", uuid="u-2")]) == [("u-1", True, False), ("u-2", False, False)]
+    went_on = [*said, over(6), assistant(8, [{"type": "text", "text": "one more fold"}], "m2")]
+    assert turn_ends(went_on) == [("u-1", False, False)]
+    assert turn_ends([user(0, "fold a boat")]) == [(None, False, False)], "an entry with no id gives none"
+
+
+def test_a_codex_turn_has_the_id_of_its_rollout_and_a_message_sent_into_it_is_of_the_same_turn():
+    def ev(at, etype, **payload):
+        return line({"timestamp": iso(at), "type": etype, "payload": payload})
+
+    def asks(at, text):
+        content = [{"type": "input_text", "text": text}]
+        return ev(at, "response_item", type="message", role="user", content=content)
+
+    head = ev(0, "session_meta", id="c-1", cwd="/repo", cli_version="0.165.0", source="cli", thread_source="user")
+    first = [ev(1, "event_msg", type="task_started", turn_id="t-1"), asks(2, "fold a boat"), asks(4, "a wide one")]
+    done = ev(6, "event_msg", type="task_complete", turn_id="t-1", last_agent_message="folded")
+    cut = [
+        ev(7, "event_msg", type="task_started", turn_id="t-2"),
+        asks(8, "a kite"),
+        ev(9, "event_msg", type="turn_aborted", reason="replaced"),
+    ]
+    turns = fold_codex([head, *first, done, *cut]).turns
+    assert [(turn.turn_id, turn.ended, turn.interrupted) for turn in turns] == [
+        ("t-1", False, False),
+        ("t-1", True, False),
+        ("t-2", True, False),
+    ]
+
+
+def test_an_older_ledger_gains_the_ids_and_keeps_its_turns(tmp_path: Path):
+    claude, codex, _ = make_tree(tmp_path)
+    ledger = tmp_path / "agent-ledger"
+    ingest(ledger, roots=[claude, codex], side=[])
+    with connect(ledger) as conn:
+        before = conn.execute("SELECT COUNT(*) FROM turns").fetchone()[0]
+        conn.execute("ALTER TABLE turns DROP COLUMN turn_id")
+        conn.execute("ALTER TABLE turns DROP COLUMN ended")
+        conn.execute("PRAGMA user_version = 2")
+    with connect(ledger) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        rows = conn.execute("SELECT turn_id, ended FROM turns").fetchall()
+    assert before and [tuple(row) for row in rows] == [(None, None)] * before, "not recorded, and not guessed"

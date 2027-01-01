@@ -14,7 +14,7 @@ So a card is on the page of its run with nothing more to do, once somebody opens
 taken when this project has it.
 
 PROVISIONAL is all that a session can make a card (`store.py` holds that). Nothing here waits for the turn to end or looks at whether it
-did: that is for whoever opens the card.
+did: that is for whoever opens the card (`card_links.py`).
 
 A writer's words are cleaned like every other text of the map: a secret is taken out. A path or a link with one in it is refused, for
 what is left would name something else.
@@ -45,7 +45,7 @@ from tldrack.project_map.wire import MapInvalid
 from tldrack.turn_witness import RunningTurn
 
 MAP_CARD_ROUTE = "/turn/result"
-MAP_CARD_EVIDENCE_MAX = 18
+MAP_CARD_EVIDENCE_MAX = 17
 MAP_CARD_REFUSALS: Mapping[str, int] = MappingProxyType({"not_main": 403, "no_turn": 409, "unproven_turn": 409})
 REFUSALS: Mapping[str, int] = MappingProxyType({**wire.MAP_REFUSALS, **MAP_CARD_REFUSALS})
 
@@ -165,6 +165,239 @@ def check_reply(value: object) -> CardReply:
         if ref not in held:
             raise MapInvalid(f"reply.card.evidence.{place}", "is in the reply, or in its absent")
     return cast(CardReply, reply)
+
+
+# ── How a card stands, its conversation's messages, and a list of cards ───────────────────────────────────────────
+
+MAP_CARD_ENDS = ("report", "merge", "turn")
+MAP_CARD_WAITS = (
+    "turn",
+    "step",
+    "unindexed",
+    "ledger",
+    "open_pr",
+    "other_commit",
+    "unproven",
+    "abandoned",
+    "unread",
+    "full",
+)
+MAP_CARD_DOUBTS = ("changed", "removed", "unreadable")
+MAP_TURN_MESSAGES_MAX = 40
+MAP_TURN_ROLES = ("human", "agent", "machine", "peer")
+
+
+class CardEnding(TypedDict):
+    standing: str
+    by: str | None
+    source: str | None
+    wait: str | None
+    doubt: str | None
+
+
+class CardRow(TypedDict):
+    id: str
+    rev: int
+    title: str
+    standing: str | None
+    effective_at: int | None
+    observed_at: int
+
+
+class SessionRequest(TypedDict):
+    op: str
+    project: str
+    card: str
+
+
+class SessionReply(TypedDict):
+    project: wire.ProjectRef
+    card: str
+    source: wire.SourceRef
+    ending: CardEnding | None
+    coverage: wire.Coverage
+    turns: int
+    place: int | None
+    resumed: int
+    asked_at: int | None
+    ended_at: int | None
+    cards: list[CardRow]
+    cut: bool
+
+
+class WordsRequest(TypedDict):
+    op: str
+    project: str
+    source: str
+
+
+class TurnMessage(TypedDict):
+    seq: int
+    role: str
+    at: int | None
+    text: str
+    cut: bool
+
+
+class WordsReply(TypedDict):
+    project: wire.ProjectRef
+    source: wire.SourceRef
+    coverage: wire.Coverage
+    messages: list[TurnMessage]
+    cut: bool
+
+
+class CardsRequest(TypedDict, total=False):
+    op: str
+    project: str
+    title: str | None
+    evidence: str | None
+    since: int | None
+    until: int | None
+    limit: int
+    rev: int
+    before: int
+
+
+class CardsReply(TypedDict):
+    project: wire.ProjectRef
+    rev: int
+    cards: list[CardRow]
+    next_before: int | None
+
+
+def check_session_request(value: object) -> SessionRequest:
+    asked = wire._fields("request", value, SessionRequest)
+    wire._one_of("request.op", asked["op"], ("session",))
+    wire._match("request.project", asked["project"], wire.MAP_PROJECT_ID_RE)
+    wire._record_id("request.card", asked["card"], "result")
+    return cast(SessionRequest, asked)
+
+
+def check_words_request(value: object) -> WordsRequest:
+    asked = wire._fields("request", value, WordsRequest)
+    wire._one_of("request.op", asked["op"], ("words",))
+    wire._match("request.project", asked["project"], wire.MAP_PROJECT_ID_RE)
+    wire._match("request.source", asked["source"], wire.MAP_SOURCE_ID_RE)
+    return cast(WordsRequest, asked)
+
+
+def check_cards_request(value: object) -> CardsRequest:
+    at = "request"
+    said = {"limit": wire.MAP_PAGE_DEFAULT, **wire._object(at, value)}
+    asked = wire._fields(at, said, CardsRequest, optional=("rev", "before"))
+    wire._one_of(f"{at}.op", asked["op"], ("cards",))
+    wire._match(f"{at}.project", asked["project"], wire.MAP_PROJECT_ID_RE)
+    for name in ("title", "evidence"):
+        if asked[name] is not None:
+            wire._line(f"{at}.{name}", asked[name], wire.MAP_LINE_MAX)
+    for name in ("since", "until"):
+        wire._maybe(f"{at}.{name}", asked[name], wire._at)
+    wire._page_of(at, asked)
+    if asked["since"] is not None and asked["until"] is not None and asked["since"] > asked["until"]:
+        raise MapInvalid(f"{at}.until", "is not before it starts")
+    return cast(CardsRequest, asked)
+
+
+def check_session_reply(value: object) -> SessionReply:
+    reply = wire._fields("reply", value, SessionReply)
+    wire._record_id("reply.card", reply["card"], "result")
+    _turn_of("reply", reply)
+    wire._maybe("reply.ending", reply["ending"], _ending)
+    wire._coverage("reply.coverage", reply["coverage"])
+    for name in ("turns", "resumed"):
+        wire._whole(f"reply.{name}", reply[name], 0, wire.MAP_REV_MAX)
+    wire._maybe("reply.place", reply["place"], wire._rev)
+    for name in ("asked_at", "ended_at"):
+        wire._maybe(f"reply.{name}", reply[name], wire._at)
+    ids = [_row(at, item)["id"] for at, item in wire._items("reply.cards", reply["cards"], most=wire.MAP_PAGE_MAX)]
+    wire._bool("reply.cut", reply["cut"])
+    if wire._was_read(reply["coverage"]) != (reply["place"] is not None):
+        raise MapInvalid("reply.place", "is there for a turn that was found, and for no other")
+    if reply["place"] is not None and reply["place"] > reply["turns"]:
+        raise MapInvalid("reply.place", "is one of the turns")
+    wire._distinct("reply.cards", ids)
+    if reply["card"] not in ids:
+        raise MapInvalid("reply.cards", "has the card that was asked about")
+    return cast(SessionReply, reply)
+
+
+def check_words_reply(value: object) -> WordsReply:
+    reply = wire._fields("reply", value, WordsReply)
+    _turn_of("reply", reply)
+    wire._coverage("reply.coverage", reply["coverage"])
+    last = -1
+    for at, item in wire._items("reply.messages", reply["messages"], most=MAP_TURN_MESSAGES_MAX):
+        said = wire._fields(at, item, TurnMessage)
+        wire._whole(f"{at}.seq", said["seq"], 0, wire.MAP_REV_MAX)
+        wire._one_of(f"{at}.role", said["role"], MAP_TURN_ROLES)
+        wire._maybe(f"{at}.at", said["at"], wire._at)
+        wire._words(f"{at}.text", said["text"])
+        wire._bool(f"{at}.cut", said["cut"])
+        if said["seq"] <= last:
+            raise MapInvalid(f"{at}.seq", "is oldest first")
+        last = said["seq"]
+    wire._bool("reply.cut", reply["cut"])
+    if reply["messages"] and not wire._was_read(reply["coverage"]):
+        raise MapInvalid("reply.messages", "are of a turn that was read")
+    return cast(WordsReply, reply)
+
+
+def check_cards_reply(value: object) -> CardsReply:
+    reply = wire._fields("reply", value, CardsReply)
+    wire.check_project(reply["project"], "reply.project")
+    wire._whole("reply.rev", reply["rev"], 0, wire.MAP_REV_MAX)
+    rows = [_row(at, item) for at, item in wire._items("reply.cards", reply["cards"], most=wire.MAP_PAGE_MAX)]
+    wire._maybe("reply.next_before", reply["next_before"], wire._rev)
+    last = reply["rev"] + 1
+    for place, row in enumerate(rows):
+        if row["rev"] >= last:
+            raise MapInvalid(f"reply.cards.{place}.rev", "is newest first, and not newer than the view")
+        last = row["rev"]
+    wire._distinct("reply.cards", [row["id"] for row in rows])
+    if reply["next_before"] is not None and reply["next_before"] > (rows[-1]["rev"] if rows else reply["rev"]):
+        raise MapInvalid("reply.next_before", "is no newer than the last card")
+    return cast(CardsReply, reply)
+
+
+def _turn_of(at: str, reply: Mapping[str, Any]) -> None:
+    project = wire.check_project(reply["project"], f"{at}.project")
+    source = wire.check_source(reply["source"], f"{at}.source")
+    if source["locator"]["kind"] != "turn":
+        raise MapInvalid(f"{at}.source.locator.kind", "is a turn")
+    if source["project"] != project["id"]:
+        raise MapInvalid(f"{at}.source.project", "is the one project of the reply")
+
+
+def _ending(at: str, value: object) -> None:
+    said = wire._fields(at, value, CardEnding)
+    wire._one_of(f"{at}.standing", said["standing"], wire.MAP_CARD_STANDINGS)
+    for name, among in (("by", MAP_CARD_ENDS), ("wait", MAP_CARD_WAITS), ("doubt", MAP_CARD_DOUBTS)):
+        if said[name] is not None:
+            wire._one_of(f"{at}.{name}", said[name], among)
+    if said["source"] is not None:
+        wire._match(f"{at}.source", said["source"], wire.MAP_SOURCE_ID_RE)
+    settled = said["standing"] == "settled"
+    if settled != (said["by"] is not None):
+        raise MapInvalid(f"{at}.by", "says what settled a card, and no other")
+    if (said["by"] is None) != (said["source"] is None):
+        raise MapInvalid(f"{at}.source", "is what settled it")
+    if settled != (said["wait"] is None):
+        raise MapInvalid(f"{at}.wait", "says what a provisional card waits for, and no other")
+    if said["doubt"] is not None and not settled:
+        raise MapInvalid(f"{at}.doubt", "is of what settled a card")
+
+
+def _row(at: str, value: object) -> CardRow:
+    said = wire._fields(at, value, CardRow)
+    wire._record_id(f"{at}.id", said["id"], "result")
+    wire._rev(f"{at}.rev", said["rev"])
+    wire._line(f"{at}.title", said["title"], wire.MAP_LINE_MAX)
+    if said["standing"] is not None:
+        wire._one_of(f"{at}.standing", said["standing"], wire.MAP_CARD_STANDINGS)
+    wire._maybe(f"{at}.effective_at", said["effective_at"], wire._at)
+    wire._at(f"{at}.observed_at", said["observed_at"])
+    return cast(CardRow, said)
 
 
 # ── A card is kept ────────────────────────────────────────────────────────────────────────────────────────────────

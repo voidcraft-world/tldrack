@@ -146,3 +146,12 @@ async function find_run(picker: MapView, searched: ProjectRef, run: string, sign
     }
     return { ...picker, searched, landing: 'missing' };
 }
+
+/** What the card list is filtered by, as its fields have it: a date is a day, and an empty field asks for nothing. */
+export interface CardFilter {
+    title: string;
+    evidence: string;
+    since: string;
+    until: string;
+}
+export const NO_FILTER: CardFilter = { title: '', evidence: '', since: '', until: '' };

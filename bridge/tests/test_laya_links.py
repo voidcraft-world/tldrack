@@ -287,7 +287,7 @@ def test_migrate_v1_to_v2_keeps_rows(tmp_path: Path):
     assert ro.execute("SELECT name FROM sqlite_master WHERE name = 'laya_links'").fetchone() is None
     ro.close()
     conn = connect(root)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 2
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 3
     assert conn.execute("SELECT count(*) FROM ingest_runs").fetchone()[0] == 1
     indexes = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE tbl_name = 'laya_links'")}
     assert {"laya_links_state_key", "laya_links_file"} <= indexes

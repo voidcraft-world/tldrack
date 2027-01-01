@@ -23,6 +23,7 @@ Who owns what here:
 - `ops.py`: what an op is. `enrollment.py`, `reads.py` and `idea_routes.py`: the ops there are.
 - `cards.py`: what a turn says came of its own work, and how that is kept. `card_routes.py`: who may say it, and how one is read. The
   twin of `schemas/src/map-cards.ts`. Which turn asks: `tldrack/turn_witness.py`.
+- `card_links.py`: when a card is settled, which other cards its conversation left, and what was said in its turn.
 - `card_prompt.py`: when a worker or an ordinary turn is asked for a result.
 - `routes.py`: `/map`, what is asked of every request, and the table of all parts, those still to come too.
 

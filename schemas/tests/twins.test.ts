@@ -542,6 +542,8 @@ describe('the Python twins', () => {
     const wire = python('bridge/tldrack/project_map/cards.py');
     assert.equal(string(wire, 'MAP_CARD_ROUTE'), map_cards.MAP_CARD_ROUTE);
     assert.equal(integer(wire, 'MAP_CARD_EVIDENCE_MAX'), map_cards.MAP_CARD_EVIDENCE_MAX);
+    assert.equal(integer(wire, 'MAP_TURN_MESSAGES_MAX'), map_cards.MAP_TURN_MESSAGES_MAX);
+    for (const name of ['MAP_CARD_ENDS', 'MAP_CARD_WAITS', 'MAP_CARD_DOUBTS', 'MAP_TURN_ROLES'] as const) assert.deepEqual(tuple(wire, name), [...map_cards[name]], name);
     assert.deepEqual(numbers(wire, 'MAP_CARD_REFUSALS'), map_cards.MAP_CARD_REFUSALS);
     const shapes = {
       CardWrite: map_cards.map_card_write_schema,
@@ -549,6 +551,15 @@ describe('the Python twins', () => {
       CardError: map_cards.map_card_error_schema,
       CardRequest: map_cards.map_card_request_schema,
       CardReply: map_cards.map_card_reply_schema,
+      CardEnding: map_cards.map_card_ending_schema,
+      CardRow: map_cards.map_card_row_schema,
+      SessionRequest: map_cards.map_card_session_request_schema,
+      SessionReply: map_cards.map_card_session_reply_schema,
+      WordsRequest: map_cards.map_turn_words_request_schema,
+      TurnMessage: map_cards.map_turn_message_schema,
+      WordsReply: map_cards.map_turn_words_reply_schema,
+      CardsRequest: map_cards.map_cards_request_schema,
+      CardsReply: map_cards.map_cards_reply_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
   });

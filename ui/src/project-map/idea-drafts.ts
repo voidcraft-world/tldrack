@@ -3,11 +3,11 @@ import type { MapIdeaDecision, MapRequestInput } from '@tldrack/schemas/project-
 
 export type IdeaPress =
     Extract<MapRequestInput, { op: 'edit' | 'decide' }> | (Extract<MapRequestInput, { op: 'pin' | 'propose' }> & { op: 'pin' });
-export type IdeaAction = Exclude<MapIdeaDecision, 'settle'> | 'pin' | 'edit';
+export type IdeaAction = MapIdeaDecision | 'pin' | 'edit';
 export interface Draft {
     action: IdeaAction;
     rev?: number;
-    fields: Partial<Record<'title' | 'detail' | 'test' | 'owner' | 'reason' | 'revisit', string>>;
+    fields: Partial<Record<'title' | 'detail' | 'test' | 'owner' | 'reason' | 'revisit' | 'holds', string>>;
     sent?: IdeaPress;
 }
 

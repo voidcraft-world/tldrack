@@ -47,11 +47,10 @@
  */
 import { z } from 'zod';
 
-import { FINDING_ERROR_MAX, FINDING_REVISION_RE, FINDING_STAMP_RE, finding_link_schema, finding_paged, finding_submission_id_schema, finding_text_schema } from './findings.ts';
+import { FINDING_ERROR_MAX, FINDING_REVISION_RE, FINDING_STAMP_RE, finding_link_schema, finding_paged, finding_submission_id_schema, finding_text_schema } from './finding-parts.ts';
 import { PLAN_ID, PLAN_KEY } from './plan.ts';
 import { MAP_PROJECT_ID_RE, MAP_RECORD_ID_RE } from './project-map-ids.ts';
 import { session_lineage_schema } from './session-lineage.ts';
-import { MEMORY_REV_MAX } from './shared-memory.ts';
 
 // ── Bounds ────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -68,7 +67,7 @@ export const MAP_SCOPE_PATHS_MAX = 20;
 /** Sources or records that one record or edge cites. */
 export const MAP_EVIDENCE_MAX = 20;
 /** The largest revision and the last second a reader accepts: past it a JS number is no longer exact. */
-export const MAP_REV_MAX = MEMORY_REV_MAX;
+export const MAP_REV_MAX = Number.MAX_SAFE_INTEGER;
 /** Projects the operator may enroll, and so all of them in one reply. */
 export const MAP_PROJECTS_MAX = 100;
 /** Records in one page. */

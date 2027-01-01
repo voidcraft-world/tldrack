@@ -292,8 +292,10 @@ def fold_claude(lines: Iterable[bytes], *, path: str, meta: dict | None = None) 
                 compactions += 1
             elif subtype == "away_summary" and isinstance(entry.get("content"), str):
                 fold.add_message(ts, "machine", entry["content"])
-            elif subtype == "turn_duration":
+            elif subtype == "turn_duration":  # written once the turn is over, after any hook that could send it on
                 fold.agent_activity(ts)
+                if fold.turn is not None:
+                    fold.turn.ended = True
             continue
         if etype not in ("user", "assistant"):
             continue
@@ -312,6 +314,8 @@ def fold_claude(lines: Iterable[bytes], *, path: str, meta: dict | None = None) 
         content = message.get("content")
 
         if etype == "assistant":
+            if fold.turn is not None:
+                fold.turn.ended = False
             model = message.get("model")
             if isinstance(model, str) and model and not model.startswith("<"):
                 s["model"] = model
@@ -384,13 +388,14 @@ def fold_claude(lines: Iterable[bytes], *, path: str, meta: dict | None = None) 
             args = _COMMAND_ARGS.search(text)
             line = f"{command.group(1)} {args.group(1) if args else ''}".strip()
             event = fold.human_event("command", ts, text=clip(line), tool=command.group(1))
-            fold.prompt_turn("command", ts, "human", line, event)
+            fold.prompt_turn("command", ts, "human", line, event).turn_id = text_or_none(entry.get("uuid"))
             continue
         origin = origin_of(entry, text, kind)
         if origin == "task" and woken_by(text, lead_waits):
             origin = "relay"
         event = fold.human_event("prompt", ts, text=clip(text)) if origin == "human" else None
-        fold.prompt_turn(origin, ts, ROLE_FOR_ORIGIN.get(origin, "machine"), text, event)
+        turn = fold.prompt_turn(origin, ts, ROLE_FOR_ORIGIN.get(origin, "machine"), text, event)
+        turn.turn_id = text_or_none(entry.get("uuid"))
 
     s.update({column: totals[key] for key, column in TOTAL_COLUMNS.items()})
     s["compactions"] = compactions

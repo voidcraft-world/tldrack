@@ -12,6 +12,7 @@ import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from functools import partial
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
@@ -41,13 +42,15 @@ class TriedStores:
 
 @dataclass(frozen=True)
 class MapRack:
-    """What the map reads and keeps. `on` is the switch. `tried` is read by the op `tried` alone. `reading` lets one run be read and
-    kept at a time: of two reads at once, the older one would be kept last."""
+    """What the map reads and keeps. `on` is the switch. `ledger` is where the session ledger is, or None when there is none. `tried` is
+    read by the op `tried` alone. `reading` lets one run be read and kept at a time: of two reads at once, the older one would be kept
+    last."""
 
     store: MapStore
     runs: LeadRuns
     plans: PlanStore
     on: Callable[[], bool]
+    ledger: Callable[[], Path | None] = lambda: None
     tried: TriedStores | None = None
     reading: threading.Lock = field(default_factory=threading.Lock)
 

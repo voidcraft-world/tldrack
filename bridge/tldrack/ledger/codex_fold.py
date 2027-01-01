@@ -175,10 +175,15 @@ def fold_codex(lines: Iterable[bytes]) -> Fold:
 
     totals: dict[str, int] = {}
     compactions = 0
+    turn_id: str | None = None
     for i, (etype, p, ts) in enumerate(entries):
         if ts is not None and s.get("started_at") is None:
             s["started_at"] = ts
         ptype = p.get("type")
+        # `task_started` and `turn_context` come before the prompt of their turn, and name it.
+        named = p.get("turn_id")
+        if isinstance(named, str) and named and (etype == "turn_context" or ptype in ("task_started", "item_completed")):
+            turn_id = named
         if etype in ("session_meta", "legacy_meta"):
             if not s.get("session_id"):
                 s["session_id"] = p.get("id")
@@ -216,6 +221,9 @@ def fold_codex(lines: Iterable[bytes]) -> Fold:
                 fold.human_event("interrupt", ts, text="turn aborted: interrupted", scope="turn")
                 if fold.turn is not None:
                     fold.turn.interrupted = True
+            if fold.turn is not None and p.get("turn_id") in (None, fold.turn.turn_id):
+                fold.turn.ended = True  # cut off for whatever reason, it is over
+            turn_id = None
             continue
         if i in users:
             text = _text_of(
@@ -229,7 +237,8 @@ def fold_codex(lines: Iterable[bytes]) -> Fold:
                 continue
             origin = "human" if s["kind"] == "main" else "parent" if s["kind"] == "subagent" else "system"
             event = fold.human_event("prompt", ts, text=clip(text)) if origin == "human" else None
-            fold.prompt_turn(origin, ts, {"human": "human", "parent": "parent"}.get(origin, "machine"), text, event)
+            role = {"human": "human", "parent": "parent"}.get(origin, "machine")
+            fold.prompt_turn(origin, ts, role, text, event).turn_id = turn_id
             continue
         if i in agents:
             text = _text_of(
@@ -267,6 +276,9 @@ def fold_codex(lines: Iterable[bytes]) -> Fold:
             continue
         if etype == "event_msg" and ptype == "task_complete":
             fold.agent_activity(ts)
+            if fold.turn is not None and p.get("turn_id") in (None, fold.turn.turn_id):
+                fold.turn.ended = True
+            turn_id = None
 
     s.update(totals)
     s["compactions"] = compactions
