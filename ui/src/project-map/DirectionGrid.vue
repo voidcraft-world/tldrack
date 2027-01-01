@@ -1,11 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
-import {
-    MAP_DIRECTION_DAYS_DEFAULT,
-    type MapDirectionReply,
-    type MapFeatureHistoryReply,
-    type MapWindow,
-} from '@tldrack/schemas/map-direction.ts';
+import { MAP_DIRECTION_DAYS_DEFAULT, type MapDirectionReply, type MapFeatureHistoryReply } from '@tldrack/schemas/map-direction.ts';
 import { MAP_SOURCE_ID_RE } from '@tldrack/schemas/project-map.ts';
 import { MAP_RECORD_ID_RE } from '@tldrack/schemas/project-map-ids.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
@@ -146,7 +141,7 @@ function select_cell(row: DirectionRow, column: Column, toggle = true) {
 function move(event: KeyboardEvent, position: number) {
     const button = event.target as HTMLButtonElement;
     const column = button.dataset.column as Column;
-    const row = rows.value[position]!;
+    const row = rows.value[position];
     if (column === 'both' && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
         event.preventDefault();
         if (event.key === 'ArrowRight' && active.value !== row) select_cell(row, 'both');
@@ -162,7 +157,7 @@ function move(event: KeyboardEvent, position: number) {
     };
     if (!Object.hasOwn(target, event.key)) return;
     event.preventDefault();
-    table.value?.querySelectorAll<HTMLButtonElement>('[data-column="' + column + '"]')[target[event.key]!]?.focus();
+    table.value?.querySelectorAll<HTMLButtonElement>('[data-column="' + column + '"]')[target[event.key]]?.focus();
 }
 
 function escape(event: KeyboardEvent) {

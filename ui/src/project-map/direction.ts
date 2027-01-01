@@ -110,7 +110,11 @@ export function direction_rows(page: MapDirectionReply, sort: 'order' | 'recent'
 
 export function cell_entries(row: DirectionRow, column: Column, index: Map<string, MapEntry>) {
     const ids = column === 'prior' || column === 'current' ? row[column].entries : [...row.prior.entries, ...row.current.entries];
-    const entries = ids.map((id) => index.get(id)!);
+    const entries = ids.map((id) => {
+        const entry = index.get(id);
+        if (!entry) throw new MapFailure('fault');
+        return entry;
+    });
     return column === 'depth' ? entries.filter((e) => MAP_DEPTH_KINDS.some((kind) => e.kind === kind)) : entries;
 }
 
@@ -135,7 +139,7 @@ export function depth_strip(entries: MapEntry[], names: Map<string, string>) {
 export function evidence_groups(entries: MapEntry[], questions: MapDirectionReply['questions']) {
     const names = new Map(questions.map((q) => [q.ref, q]));
     const links = (e: MapEntry, kinds: string[]) =>
-        e.records.some((r) => kinds.includes(r.kind)) || e.questions.some((q) => kinds.includes(names.get(q.ref)!.kind));
+        e.records.some((r) => kinds.includes(r.kind)) || e.questions.some((q) => kinds.includes(names.get(q.ref)?.kind ?? ''));
     const last = entries.reduce((latest, e) => Math.max(latest, e.at ?? -1), -1);
     return {
         'All entries': entries,
@@ -148,7 +152,7 @@ export function evidence_groups(entries: MapEntry[], questions: MapDirectionRepl
 }
 
 export function feature_names(ids: string[], list: { id: string; name: string }[]) {
-    return ids.map((id) => list.find((item) => item.id === id)!.name).join(', ') || 'Unassigned';
+    return ids.map((id) => list.find((item) => item.id === id)?.name ?? 'Unknown feature').join(', ') || 'Unassigned';
 }
 
 async function rules_call(body: MapFeatureRequest, signal: AbortSignal) {
@@ -167,7 +171,7 @@ function same_rules(sent: MapProposedFeature[], received: MapProposedFeature[], 
     return (
         sent.length === received.length &&
         sent.every(({ id, name, globs }, i) => {
-            const item = received[i]!;
+            const item = received[i];
             return (
                 (id === item.id || (committed && id.startsWith('new-'))) &&
                 name === item.name &&
