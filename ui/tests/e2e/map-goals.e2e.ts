@@ -93,7 +93,7 @@ test('a parked question stays parked through resolution and reopening of its lin
     await article.getByText('This question has no goal yet.').waitFor();
     await finding_button.tap();
     await article.getByText('Paper tears at the seam').waitFor({ state: 'detached' });
-    await article.getByLabel('Goal', { exact: true }).selectOption({ index: 1 });
+    await article.getByRole('combobox', { name: 'Goal' }).selectOption({ index: 1 });
     await article.getByText('Link question').tap();
     await goal_button.waitFor();
     await page.getByLabel('Existing finding ID').fill(found!.id);
