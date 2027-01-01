@@ -77,6 +77,24 @@ def test_a_working_codex_holds_the_brief_and_status_names_why(tmp_path):
     assert "brief waiting 1m: a turn is running in the pane" in line
 
 
+def test_an_update_menu_holds_the_brief_without_offering_a_respawn(tmp_path):
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=())
+    session = _codex_step(service, fake, lead)
+    menu = "Update available 1.0 -> 1.1\nUpdate now\nSkip\nSkip until next version"
+    _codex_worker(fake, session, service.runs.run(run_id)["lead_identity"], pane=menu)
+    service.tick()
+    clock.now += 130
+    service.tick()
+    status = ok(service.handle("status", {}, lead))
+    assert "Codex update menu" in status["text"] and "--respawn" not in status["text"]
+    assert [a["verb"] for a in status["next"] if a["step"] == "A1"] == ["hold"]
+    assert not [line for target, line in fake.typed if target == session]
+    fake.panes[session] = IDLE_CODEX
+    service.tick()
+    assert len([line for target, line in fake.typed if target == session and "lead brief" in line]) == 1
+
+
 def test_a_name_worn_by_another_agent_never_gets_the_brief(tmp_path):
     service, fake, _ = build(tmp_path)
     lead, run_id = launch_and_start(service, fake, steps=())

@@ -65,7 +65,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from tldrack.pane_typist import TYPED_UNSEEN, UNSUBMITTED
+from tldrack.pane_typist import CODEX_UPDATE_MENU, TYPED_UNSEEN, UNSUBMITTED
 
 TICK_SECONDS = 5.0
 #: A worker that has not appeared this long after its spawn claim failed to start.
@@ -202,6 +202,16 @@ def observe(
     said += [now] if any(kind in ANSWER_EVENTS for kind, _ in events) else []
     answered_at = max(said, default=None)
     latch = _latch(prev, facts, live, now, armed=unheard_tell is not None)
+    # A passing CI wake can land while NEXT is blocked on a busy worker. Wake once more when the same
+    # check result becomes actionable. A new result, a closed PR or a lost worker cancels the reminder.
+    waiting_for_free = (
+        state == "published"
+        and live
+        and bool(facts["pr_url"])
+        and facts["pr_state"] in (None, "open")
+        and ci in ("passing", "none")
+        and (facts["worker_state"] in WORKING if changed else bool(prev.get("waiting_for_free")))
+    )
     if latch["settled"]:
         reported = stage in REPORT_STAGES and stage != latch["active_stage"]
         if state in ("working", "reopened") and not reported and not open_question:
@@ -210,6 +220,9 @@ def observe(
             if answered_at is None or answered_at < unheard_tell["at"]:
                 events.append(("tell_done", {"tell": f"T-{unheard_tell['id']}"}))
                 announced = unheard_tell["id"]
+        if waiting_for_free and not open_question and not events:
+            events.append(("ci", {"ci": ci, "worker_free": True}))
+        waiting_for_free = False
         latch.update(active=False, active_stage=None)
         settled_at = now
     del latch["settled"]
@@ -228,7 +241,8 @@ def observe(
         and now - seen_at > NEVER_STARTED_SECONDS
     ):
         never_started = True
-        events.append(("never_started", {"hold": facts["brief_hold"]} if typed else {}))
+        hold = facts["brief_hold"]
+        events.append(("never_started", {"hold": hold} if typed or hold == CODEX_UPDATE_MENU else {}))
     observed = {
         **facts,
         **latch,
@@ -237,6 +251,7 @@ def observe(
         "seen_at": seen_at,
         "never_started": never_started,
         "settled_at": settled_at,
+        "waiting_for_free": waiting_for_free,
         "told_announced": announced,
         "answered_at": answered_at,
     }
