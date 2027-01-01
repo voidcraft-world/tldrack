@@ -33,6 +33,7 @@ from tldrack.project_map import (
     digest_routes,
     enrollment,
     feature_routes,
+    goal_routes,
     idea_routes,
     near_routes,
     question_routes,
@@ -87,8 +88,8 @@ MODULES: Mapping[str, Mapping[str, Op]] = MappingProxyType(
         "history": _NONE,
         # The same by time.
         "timeline": _NONE,
-        # What a project is for.
-        "goals": _NONE,
+        # What a project is for, as only the operator says and sees it (goals.py).
+        "goals": goal_routes.OPS,
         # What was proposed for a project.
         "proposals": _NONE,
     }
