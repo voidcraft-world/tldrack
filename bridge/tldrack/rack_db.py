@@ -1783,6 +1783,24 @@ CREATE TRIGGER map_link_preserve BEFORE UPDATE ON map_link_events
 BEGIN SELECT RAISE(ABORT, 'a link correction is never edited'); END;
 """
 
+#: The operator's links never move the map revision: owned by project_map/ideas.py — see the note there.
+_SCHEMA_V51 = """
+CREATE TABLE map_idea_links (
+    project TEXT NOT NULL REFERENCES map_projects(id),
+    idea TEXT NOT NULL,
+    target TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    press TEXT NOT NULL,
+    asked TEXT NOT NULL,
+    PRIMARY KEY (project, idea, target),
+    UNIQUE (project, press)
+);
+CREATE TRIGGER map_idea_links_keep BEFORE DELETE ON map_idea_links
+BEGIN SELECT RAISE(ABORT, 'an idea link is never removed'); END;
+CREATE TRIGGER map_idea_links_preserve BEFORE UPDATE ON map_idea_links
+BEGIN SELECT RAISE(ABORT, 'an idea link is never edited'); END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1834,6 +1852,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V48,
     _SCHEMA_V49,
     _SCHEMA_V50,
+    _SCHEMA_V51,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

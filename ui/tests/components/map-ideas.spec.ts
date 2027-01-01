@@ -138,3 +138,37 @@ test('accepting a draft takes a deliberate save and its history only reads the n
     expect(JSON.parse(writes[0])).toMatchObject({ op: 'decide', project, idea: draft.id, if_rev: draft.rev, decision: 'accept' });
     expect(view.emitted('refresh')).toHaveLength(1);
 });
+
+test('two presses link one finding and a lost acknowledgement retries the original request', async () => {
+    const { default: GoalEditor } = await import('../../src/project-map/GoalEditor.vue');
+    const defect = { id: 'f-0123456789ab', state: 'open', title: 'The seam tears', actor: 'inspector', reason: null };
+    const writes: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+        if (!init?.body) return Response.json({ secret: 'c'.repeat(32) });
+        const body = String(init.body);
+        if (JSON.parse(body).op === 'idea_links') {
+            const row = { idea: pin, goals: [], findings: writes.length ? [defect] : [] };
+            return Response.json({ project, idea: pin.id, goals: [], questions: [row], findings_on: true });
+        }
+        writes.push(body);
+        if (writes.length === 1) throw new Error('lost reply');
+        return Response.json({ ok: true, replayed: true });
+    });
+    const editor = mount(GoalEditor, { props: { idea: pin, has_memory: true } });
+    await flushPromises();
+    const input = editor.get('input[placeholder]');
+    await input.setValue(defect.id);
+    const form = input.element.closest('form')!;
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await flushPromises();
+    expect(writes).toHaveLength(1);
+    expect(JSON.parse(writes[0])).toMatchObject({ op: 'attach_finding', project, idea: pin.id, if_rev: pin.rev, finding: defect.id });
+    expect(editor.text()).toContain('Save unconfirmed');
+    await editor.get('button').trigger('click');
+    await flushPromises();
+    expect(writes).toEqual([writes[0], writes[0]]);
+    expect(editor.get('a').attributes('href')).toBe('#finding=' + defect.id);
+    await editor.setProps({ has_memory: false });
+    expect(editor.text()).not.toContain(defect.title);
+});
