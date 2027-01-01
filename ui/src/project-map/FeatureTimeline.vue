@@ -43,7 +43,7 @@ const busy = ref(false);
 const lost = ref(false);
 const filter = defineModel<string>('filter', { required: true });
 const dates = ref<number[]>([]);
-const now = ref(0);
+const read_at = computed(() => reply.value?.read_at);
 const through = computed(() => selection.value.cutoff);
 const index = computed(() => dates.value.filter((date) => date <= (through.value ?? Infinity)).length - 1);
 const previous = computed(() => {
@@ -105,7 +105,6 @@ async function load(request: TimelineRequest) {
                 saved?.project === project && saved.version === version && saved.known_at === known_at ? saved.dates : stops(result.events);
         }
         reply.value = result;
-        now.value = result.read_at;
     } catch (error) {
         if (selection.value !== request) return;
         reply.value = undefined;
@@ -123,7 +122,8 @@ function change_feature(event: Event) {
     emit('scrub', { feature: (event.target as HTMLSelectElement).value || null, cutoff: null, known_only: props.point.known_only });
 }
 function change_date(event: Event) {
-    scrub(end_of_day((event.target as HTMLInputElement).value, now.value));
+    if (read_at.value === undefined) return;
+    scrub(end_of_day((event.target as HTMLInputElement).value, read_at.value));
 }
 function slide(event: Event) {
     scrub(dates.value[(event.target as HTMLInputElement).valueAsNumber]);
@@ -192,7 +192,8 @@ onUnmounted(() => {
                     <input
                         type="date"
                         min="1970-01-01"
-                        :max="now ? local_day(now) : undefined"
+                        :disabled="read_at === undefined"
+                        :max="read_at === undefined ? undefined : local_day(read_at)"
                         :value="through === null ? '' : local_day(through)"
                         @change="change_date"
                     />
