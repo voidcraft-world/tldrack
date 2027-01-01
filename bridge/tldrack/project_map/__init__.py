@@ -24,6 +24,7 @@ Who owns what here:
 - `catch_up.py`: changes between two revisions and the history of each run. `catch_up_routes.py`: the twin of `schemas/src/map-catch-up.ts`.
 - `questions.py`: which open question could change what the operator does, and what is left out. `question_routes.py`: its op, and the
   Python twin of `schemas/src/map-questions.ts`.
+- `trial.py`: the trial of the map in one project, and the finished work that it is judged by.
 - `ideas.py`: an idea that the operator or a session keeps, and each decision about it.
 - `ops.py`: what an op is. `enrollment.py`, `reads.py` and `idea_routes.py`: the ops there are.
 - `cards.py`: what a turn says came of its own work, and how that is kept. `card_routes.py`: who may say it, and how one is read. The

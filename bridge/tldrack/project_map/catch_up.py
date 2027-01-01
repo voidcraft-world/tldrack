@@ -49,7 +49,7 @@ def _cursor(call: MapCall, run: IndexedRun) -> Row:
     }
 
 
-def _refresh(call: MapCall, runs: Sequence[IndexedRun]) -> None:
+def refresh(call: MapCall, runs: Sequence[IndexedRun]) -> None:
     for run in runs:
         with call.rack.reading:
             call.check_on()
@@ -67,7 +67,7 @@ def _step(project: str, run: str, step: str) -> str:
     return wire.source_id(project, {"kind": "step", "run": run, "step": step})
 
 
-class _Batch:
+class Batch:
     def __init__(self, call: MapCall, view: MapView):
         self.call, self.project = call, call.project.id
         runs = call.rack.index.runs_of(self.project)
@@ -286,11 +286,11 @@ def _digest(rows: list[Row]) -> list[Row]:
 def changes_since(call: MapCall, asked: Mapping[str, Any]) -> Row:
     project = call.project.id
     if "rev" not in asked:
-        _refresh(call, call.rack.index.runs_of(project))
+        refresh(call, call.rack.index.runs_of(project))
     reviewed = ReturnPoints(call.rack.store).of(project, "reviewed")
     since = asked.get("since", reviewed.held["through"] if reviewed.held else 0)
     view = call.rack.store.read_as_of(project, rev=asked.get("rev"))
-    batch = _Batch(call, view)
+    batch = Batch(call, view)
     all_rows = sorted(batch.changes(), key=_time, reverse=True)
     # Corrections may be backdated. Only the current version speaks for the result in the summary.
     current = [
