@@ -23,6 +23,7 @@ import { PLAN_ASK_ABOUT_MAX, PLAN_ID, PLAN_KEY } from '../src/plan.ts';
 import { ENV_PREFIX, LEASE_SCHEDULED_ENV, LEGACY_ENV_PREFIX } from '../src/resource-lease.ts';
 import * as playbooks from '../src/playbooks.ts';
 import * as map_return from '../src/map-return.ts';
+import * as map_tried from '../src/map-tried.ts';
 import * as project_map from '../src/project-map.ts';
 import { CHANGE_DOMAINS } from '../src/rack-events.ts';
 import * as reviews from '../src/reviews.ts';
@@ -515,6 +516,24 @@ describe('the Python twins', () => {
       ReturnReply: map_return.map_return_reply_schema,
       MovedReply: map_return.map_moved_reply_schema,
       Current: map_return.map_return_current_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+  });
+
+  it('what a result was tried against: bridge/tldrack/project_map/tried_wire.py bounds, words and fields', () => {
+    const wire = python('bridge/tldrack/project_map/tried_wire.py');
+    assert.deepEqual(table(wire, 'MAP_TRIED_OPS'), map_tried.MAP_TRIED_OPS);
+    assert.deepEqual(tuple(wire, 'MAP_TRIED_KINDS'), [...map_tried.MAP_TRIED_KINDS]);
+    assert.deepEqual(tuple(wire, 'MAP_TRIED_STANDINGS'), [...map_tried.MAP_TRIED_STANDINGS]);
+    assert.equal(integer(wire, 'MAP_TRIED_MAX'), map_tried.MAP_TRIED_MAX);
+    assert.equal(integer(wire, 'MAP_TRIED_CITED_MAX'), map_tried.MAP_TRIED_CITED_MAX);
+    assert.equal(integer(wire, 'MAP_TRIED_EXCERPT_MAX'), map_tried.MAP_TRIED_EXCERPT_MAX);
+    for (const { shape } of map_tried.map_tried_row_schema.options) assert.deepEqual(fields(wire, 'TriedRow'), Object.keys(shape), shape.kind.value);
+    const shapes = {
+      TriedRequest: map_tried.map_tried_request_schema,
+      TriedCitation: map_tried.map_tried_citation_schema,
+      TriedArea: map_tried.map_tried_area_schema,
+      TriedReply: map_tried.map_tried_reply_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
   });

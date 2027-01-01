@@ -7,6 +7,10 @@ WHO ASKS IS PROVED BY THE BRIDGE and is never in a request. `main.py` § Project
   not, so that it learns of none. A pane that names no live session is refused, never read as no pane.
 - **the page**: an origin that the bridge serves. It reads every project that is on, one at a time.
 
+A SESSION THAT WORKS FOR A LESSON KEEPS NOTHING HERE. One that reads a run for a lesson, or that turns one into code, has the lesson in
+front of it, and a card or an idea of it would show that to every worker and LEAD. The bridge stamps such a session when it starts it
+(`session_lineage.py`). It may read like any other. Why no worker may learn of a lesson: owned by `visibility.py`, see the note there.
+
 Anyone else, a shell that names no pane for one, reads nothing. Like the decision secret this is friction and no wall: a process of
 this user can forge a header (decision_secret.py).
 
@@ -30,6 +34,7 @@ from tldrack.project_map.wire import MAP_REPLY_MAX, Absent, Edge, Record, Source
 NO_READER = "the map is read from the rack's own page or from a session's pane (X-VC-Pane)"
 NO_SESSION = "X-VC-Pane names no live session on this rack"
 NO_LINEAGE = "this is for a rack session with a lineage, from its own pane (X-VC-Pane)"
+FOR_A_LESSON = "this session works for a lesson, and what comes of that is on the LESSONS page, never on the map"
 NOT_ENROLLED = "no such project is enrolled"
 NO_REF = "this project has no such source or record"
 
@@ -37,7 +42,7 @@ NO_REF = "this project has no such source or record"
 @dataclass(frozen=True)
 class Caller:
     """Who sent a request (module note). `not_operator` is why it is not the operator's, or None. `pane`: it names one. `session` is
-    the live session of that pane, and `directory` where that works."""
+    the live session of that pane, and `directory` where that works. `for_lesson`: it was started to work on a lesson."""
 
     not_operator: str | None
     page: bool = False
@@ -45,11 +50,14 @@ class Caller:
     session: str | None = None
     lineage: str | None = None
     directory: str | None = None
+    for_lesson: bool = False
 
     def actor(self) -> dict[str, str]:
-        """The session as the wire names it. Only once `check_caller` took it for one."""
+        """The session as the wire names it, for whatever it wants kept. Refused for one whose words may not be (module note)."""
         if self.session is None or self.lineage is None:
             raise MapRefused("no_session", NO_LINEAGE)
+        if self.for_lesson:
+            raise MapRefused("no_session", FOR_A_LESSON)
         return {"kind": "session", "lineage": self.lineage, "name": self.session}
 
 

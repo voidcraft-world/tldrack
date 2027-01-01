@@ -28,7 +28,7 @@ class Start(NamedTuple):
     job: str
     repository: str
     profile: str
-    lineage: dict[str, str]
+    lineage: dict[str, object]
 
 
 def session_name(job: str) -> str:

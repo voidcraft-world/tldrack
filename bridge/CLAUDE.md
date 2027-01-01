@@ -394,6 +394,7 @@ What one project's LEAD runs led to, who decided what, and what is open (wire: `
 
 - **A run is read only when somebody opens it**: no timer, hook, snapshot, event or end of a run may ask the map anything. Owned by `tldrack/project_map/reads.py` — see the note there.
 - **A session reads the one project it works in**, and hears `unknown_project` of any other. Owned by `tldrack/project_map/access.py` — see the note there.
+- **A worker's or LEAD's reply is the same bytes with a lesson and without it**: findings, reviews and lessons are never stored here, only the operator's `tried` reads them. Owned by `tldrack/project_map/visibility.py`.
 - **Only the operator's `decide` settles an idea** (`ideas.py`).
 - **Text of the map stays on this route**: never in a log, push, snapshot, event, hook reply or refusal.
 - **A card is what a turn says came of its own work** (`tldrack turn result`): whose it is and which turn is proved, never asked. Owned by `tldrack/project_map/card_routes.py` — see the note there.

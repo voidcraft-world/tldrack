@@ -58,7 +58,7 @@ RECORDED = {
 SECTION = """\
 Lessons from earlier runs in this repository. They are hypotheses, not decisions:
   Check each against the current code before you rely on it. This brief, the operator's decisions and
-  the repository's rules come first. Never quote a lesson in a commit or a pull request.
+  the repository's rules come first. Never quote a lesson in a commit, a pull request or a result.
   Wrong? `tldrack lead lesson <id> --wrong "why"`
   {id} When {cue}: {lesson}
 
