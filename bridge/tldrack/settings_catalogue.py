@@ -344,10 +344,11 @@ def rack_metrics_setting(metrics: RackMetrics, save: Callable[[bool], object]) -
 
 
 def profile_settings(
-    registry: ProfileRegistry, save_launch: Callable[[dict], object], save_pause: Callable[[dict], object]
+    registry: ProfileRegistry, save_launch: Callable[[dict], object], save_availability: Callable[[dict], object]
 ) -> list[Setting]:
-    """A profile's pause, and the model and effort of its new sessions."""
-    paused = registry.availability.view()["paused"]
+    """Display order, pauses and the model and effort of new sessions."""
+    availability = registry.availability.view()
+    paused = availability["paused"]
     found = [
         Setting(
             key=f"profile.{profile.id}.paused",
@@ -359,12 +360,31 @@ def profile_settings(
             does=profile_availability.SETTING_DOES,
             cost=profile_availability.SETTING_COST,
             marks=(SPENDS,),
-            apply=_saves_pause(save_pause, profile.id),
+            apply=_saves_availability(save_availability, profile.id, "paused"),
             ordinary=lambda _now, asked: asked is True,  # resuming is what spends
         )
         for profile in map(registry.get, registry.ids())
         if profile is not None and profile.id in registry.availability.ids
     ]
+    order = availability["order"]
+    for position, profile_id in enumerate(order, 1):
+        profile = registry.get(profile_id)
+        if profile is None:
+            continue
+        found.append(
+            Setting(
+                key=f"profile.{profile_id}.position",
+                title=f"{profile.label}: display position",
+                tab="profiles",
+                kind="number",
+                value=position,
+                default=registry.availability.default_order.index(profile_id) + 1,
+                minimum=1,
+                maximum=len(order),
+                does=profile_availability.POSITION_DOES,
+                apply=_saves_availability(save_availability, profile_id, "position"),
+            )
+        )
     launch = registry.launch_settings.view()
     for row in launch["profiles"]:
         choices = {"model": [model["id"] for model in row["models"]], "reasoning_effort": row["efforts"]}
@@ -395,8 +415,8 @@ def profile_settings(
     return found
 
 
-def _saves_pause(save: Callable[[dict], object], profile: str) -> Apply:
-    return lambda value, _headers: _run(save, {"profile": profile, "paused": value})
+def _saves_availability(save: Callable[[dict], object], profile: str, name: str) -> Apply:
+    return lambda value, _headers: _run(save, {"profile": profile, name: value})
 
 
 def _saves_launch(registry: ProfileRegistry, save: Callable[[dict], object], profile: str, name: str) -> Apply:

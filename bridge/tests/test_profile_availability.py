@@ -11,7 +11,7 @@ from test_session_routes import _record_tmux, _with_body, spawner  # noqa: F401
 def test_pause_survives_restart_and_resume_keeps_other_profiles(tmp_path):
     path = tmp_path / "availability.json"
     store = ProfileAvailability(["a", "b"], path)
-    assert store.view() == {"paused": [], "error": None}
+    assert store.view() == {"paused": [], "order": ["a", "b"], "error": None}
     store.save({"profile": "a", "paused": True})
     store.save({"profile": "b", "paused": True})
     restarted = ProfileAvailability(["a", "b"], path)
@@ -29,8 +29,35 @@ def test_invalid_change_never_writes(tmp_path, body):
     assert not store.paused("a")
 
 
+def test_order_survives_pause_restart_and_changes_to_configured_profiles(tmp_path):
+    path = tmp_path / "availability.json"
+    path.write_text(json.dumps({"paused": ["b"]}))
+    store = ProfileAvailability(["a", "shell", "b", "c"], path, fixed=("shell",))
+    assert store.save({"profile": "c", "position": 1}) == {"paused": ["b"], "order": ["c", "a", "b"], "error": None}
+    assert store.save({"profile": "b", "paused": False})["order"] == ["c", "a", "b"]
+    assert ProfileAvailability(["a", "c", "d"], path).view()["order"] == ["c", "a", "d"]
+    assert store.save({"profile": "c", "position": 3})["order"] == ["a", "b", "c"]
+    assert "order" not in json.loads(path.read_text())
+
+
+def test_bad_order_cannot_change_pauses_or_move_a_shell(tmp_path):
+    path = tmp_path / "availability.json"
+    path.write_text(json.dumps({"paused": ["a"], "order": ["gone", "b", {}, "b", "shell"]}))
+    store = ProfileAvailability(["a", "b", "shell"], path, fixed=("shell",))
+    before = store.view()
+    assert before["order"] == ["b", "a"]
+    for data in [{"position": value} for value in (0, 3, True, "1", None)] + [
+        {"profile": "shell", "position": 1},
+        {"paused": False, "position": 1},
+    ]:
+        with pytest.raises(ValueError):
+            store.save({"profile": "a", **data})
+    assert store.view() == before
+    assert store.paused("a")
+
+
 def test_failed_save_does_not_claim_success_or_change_availability(tmp_path, monkeypatch):
-    store = ProfileAvailability(["a"], tmp_path / "availability.json")
+    store = ProfileAvailability(["a", "b"], tmp_path / "availability.json")
 
     def fail(*_args):
         raise OSError("disk full")
@@ -39,6 +66,9 @@ def test_failed_save_does_not_claim_success_or_change_availability(tmp_path, mon
     with pytest.raises(OSError):
         store.save({"profile": "a", "paused": True})
     assert not store.paused("a")
+    with pytest.raises(OSError):
+        store.save({"profile": "a", "position": 2})
+    assert store.view()["order"] == ["a", "b"]
     assert not list(tmp_path.iterdir())
 
 

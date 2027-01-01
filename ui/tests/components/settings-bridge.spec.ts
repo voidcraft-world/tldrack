@@ -126,6 +126,61 @@ test('a refused reset keeps the change pending and refreshing a missing route ex
     expect(page.get('[role=alert]').text()).toContain('Update the bridge');
 });
 
+test('dragging a settings row previews the destination and saves only on drop', async () => {
+    const { page, writes } = open_tab(ProfilesTab, {
+        'GET /snapshot': () => Response.json({ profiles: [coder, writer].map(profile => ({ ...profile, cli_found: true })) }),
+        'GET /profile-availability': () => Response.json({ paused: [], order: [coder.id, writer.id], error: null }),
+        'POST /profile-availability': () => Response.json({ paused: [], order: [writer.id, coder.id], error: null }),
+    });
+    await flushPromises();
+    const source = page.get<HTMLElement>('[data-profile-id="code"]');
+    const target = page.get(`[data-profile-id="${writer.id}"]`);
+    source.element.setPointerCapture = vi.fn();
+    const original = document.elementFromPoint;
+    document.elementFromPoint = () => target.element;
+    try {
+        const pointer = { pointerId: 1, button: 0, isPrimary: true, clientX: 0, clientY: 0 };
+        await source.trigger('pointerdown', pointer);
+        await source.trigger('pointermove', { ...pointer, clientY: 70 });
+        expect(page.get('.profile-after strong').text()).toContain(writer.label);
+        await source.trigger('keydown', { key: 'Escape' });
+        await source.trigger('pointerup', { ...pointer, clientY: 70 });
+        expect(writes).toEqual([]);
+        await source.trigger('pointerdown', pointer);
+        await source.trigger('pointerup', { ...pointer, clientY: 70 });
+        await flushPromises();
+        expect(writes).toEqual([['/profile-availability', { profile: 'code', position: 2 }]]);
+        expect(page.get('.st-account strong').text()).toBe(`P1 · ${writer.label}`);
+    } finally {
+        document.elementFromPoint = original;
+        page.unmount();
+    }
+});
+
+test('setting a display position follows the saved order and restores the selection on failure', async () => {
+    let moved = false;
+    const { page, writes } = open_tab(ProfilesTab, {
+        'GET /snapshot': () => Response.json({ profiles: [coder, writer].map(profile => ({ ...profile, cli_found: true })) }),
+        'GET /profile-availability': () => Response.json({ paused: [], order: [coder.id, writer.id], error: null }),
+        'POST /profile-availability': () => {
+            if (moved) return Response.json({ error: 'Save failed' }, { status: 400 });
+            moved = true;
+            return Response.json({ paused: [], order: [writer.id, coder.id], error: null });
+        },
+    });
+    await flushPromises();
+    const select = () => page.get<HTMLSelectElement>('[data-setting="profile.code.position"]');
+    await select().setValue('2');
+    await flushPromises();
+    expect(writes).toEqual([['/profile-availability', { profile: 'code', position: 2 }]]);
+    expect(page.findAll('.st-account strong').map(label => label.text())).toEqual([`P1 · ${writer.label}`, 'P2 · Code']);
+    await select().setValue('1');
+    await flushPromises();
+    expect(page.get('[role=alert]').text()).toBe('Save failed');
+    expect(select().element.value).toBe('2');
+    page.unmount();
+});
+
 test('pause removes only the active account from launch and a refused resume leaves it paused', async () => {
     let paused = false;
     const { page, writes } = open_tab(ProfilesTab, {

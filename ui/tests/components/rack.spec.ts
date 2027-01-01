@@ -524,6 +524,24 @@ test('active profiles stay consecutive across launches, usage and every session 
     view.unmount();
 });
 
+test('a move uses the target position through paused profiles and follows the saved order on every row', async () => {
+    const { view } = list();
+    const profiles = ['one', 'paused', 'two'].map(id => ({ ...rows.profiles![0], id, label: id, kind: 'claude' as const }));
+    const sessions = rows.sessions.map((row, i) => ({ ...row, profile: i ? 'two' : 'one' }));
+    const render = (order: string[]) => update({ profiles, sessions,
+        profile_availability: { state: { paused: ['paused'], order, error: null }, error: null, saving: false, saved: false },
+    });
+    await render(['one', 'paused', 'two']);
+    await view.get('[data-profile-id="one"] button').trigger('keydown', { key: 'ArrowRight', altKey: true });
+    expect(send).toHaveBeenCalledWith('profile_move', undefined, JSON.stringify({ profile: 'one', position: 3 }));
+    await render(['paused', 'two', 'one']);
+    expect(view.get('.rack__chip-label').text()).toBe('P1');
+    expect(view.get('.row__profile[title="Launched as two"]').text()).toBe('P1');
+    expect(view.get('.row__profile[title="Launched as one"]').text()).toBe('P2');
+    expect(view.get('.rack__tile').attributes('data-profile-id')).toBe('two');
+    view.unmount();
+});
+
 test('the launch tooltip distinguishes the plan, AUTO weight and five-hour exemption', async () => {
     const { view } = list();
     const profile = { ...rows.profiles![0], id: 'a', label: 'A', kind: 'claude' as const, subscription: 'max', capacity: 0.5 };

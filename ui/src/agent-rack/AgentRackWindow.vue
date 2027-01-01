@@ -92,7 +92,7 @@ import { bridge_origin, set_bridge_origin } from '../config/bridge-origin.ts';
 import { MULTI_TERMINAL_FLAGS } from '../config/multi-terminal-flags.ts';
 import { TTYD_FRAME_SANDBOX, is_in_place, terminal_arg_of, terminal_src, ttyd_url } from '../engine/terminal/multi-terminal-layout.ts';
 import { is_service_row } from '../engine/terminal/service-sessions.ts';
-import { profile_codes } from '../engine/terminal/profile-codes.ts';
+import { ordered_profiles, profile_codes } from '../engine/terminal/profile-codes.ts';
 import { held_pane_arg, reviewable_lineage } from '../engine/terminal/rack-view.ts';
 import type { ReviewsCommand } from './review-client.ts';
 import {
@@ -695,10 +695,11 @@ const canvas_agent = computed(() => payload.value?.sessions.find((row) => row.se
 const canvas_lead = computed(() => led_run(payload.value?.lead, canvas_agent.value?.lead));
 const step_alert = computed(() => (canvas_agent.value?.live ? step_warning(payload.value?.lead, canvas_agent.value.lead) : null));
 const terminal_profile = computed(() => {
-    const profiles = payload.value?.profiles ?? [];
+    const state = payload.value?.profile_availability?.state;
+    const profiles = ordered_profiles(payload.value?.profiles ?? [], state?.order);
     const profile = profiles.find((p) => p.id === canvas_agent.value?.profile);
     if (!profile) return undefined;
-    const codes = profile_codes(profiles, payload.value?.profile_availability?.state?.paused);
+    const codes = profile_codes(profiles, state?.paused);
     return { name: profile.label, code: codes.get(profile.id) ?? profile.label };
 });
 const alert_height = useDevicePixelRail(32, () => 32).width;

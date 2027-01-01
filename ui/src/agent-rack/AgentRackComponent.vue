@@ -171,7 +171,8 @@ import SectionBand from './SectionBand.vue';
 import { RACK_SWITCHES } from './use-feature-switch.ts';
 import { MAP_BLOCKED, open_project_map, session_run } from './map-open.ts';
 import RackRowScope from './RackRowScope.vue';
-import { is_profile_paused, profile_codes } from '../engine/terminal/profile-codes.ts';
+import { PROFILE_DRAG_HINT, use_profile_drag } from './use-profile-drag.ts';
+import { is_profile_paused, ordered_profiles, profile_codes } from '../engine/terminal/profile-codes.ts';
 import { held, held_by_key, hold_rows } from './held.ts';
 import { use_rack_layout } from './use-rack-layout.ts';
 const QuickTerminal = defineAsyncComponent(() => import('./QuickTerminal.vue'));
@@ -925,7 +926,7 @@ interface LaunchChip {
 
 const NEW_CHIP_KEY = '+new';
 
-const profiles = computed<ProfileInfo[]>(() => payload.value?.profiles ?? []);
+const profiles = computed(() => ordered_profiles(payload.value?.profiles ?? [], payload.value?.profile_availability?.state?.order));
 const codes = held(() => profile_codes(profiles.value, paused_ids.value));
 
 /** Where AUTO would launch right now, or null on a bridge that cannot pick
@@ -1071,6 +1072,26 @@ const launching = computed(() => launch_open.value && !props.usage_target);
 const visible_chips = computed(() =>
     launching.value ? launch_chips.value : launch_chips.value.filter((chip) => chip.profile && shows_usage(chip.profile))
 );
+const movable = computed(() => {
+    const view = payload.value?.profile_availability;
+    if (frozen.value || view?.saving || !view?.state?.order || view.state.error) return [];
+    return visible_chips.value.filter((chip) => chip.profile && view.state?.order?.includes(chip.key)).map((chip) => chip.key);
+});
+const reorder = use_profile_drag(
+    () => movable.value,
+    (from, to) => {
+        const order = payload.value?.profile_availability?.state?.order;
+        if (!order || !movable.value.includes(from) || !movable.value.includes(to)) return;
+        close_fork();
+        send('profile_move', undefined, JSON.stringify({ profile: from, position: order.indexOf(to) + 1 }));
+    }
+);
+function movable_tile(chip: LaunchChip): boolean {
+    return movable.value.length > 1 && movable.value.includes(chip.key);
+}
+function drag_hint(chip: LaunchChip): string {
+    return movable_tile(chip) ? ` · ${PROFILE_DRAG_HINT}` : '';
+}
 const usage_dialog = ref<HTMLDialogElement | null>(null);
 const usage_detail = ref<string | null>(null);
 const usage_profile = computed(() => weekly_profiles.value.find((p) => p.id === usage_detail.value));
@@ -2590,6 +2611,7 @@ onUnmounted(() => {
                         </p>
                         <div
                             class="rack__launch"
+                            v-on="reorder.events"
                             role="group"
                             :aria-label="launching ? 'Launch an agent' : 'Weekly allowance used by active profiles'"
                         >
@@ -2606,8 +2628,11 @@ onUnmounted(() => {
                                 @keydown.esc="on_fork_esc"
                             >
                                 <span
+                                    :data-profile-id="movable_tile(chip) ? chip.key : undefined"
+                                    :data-setting="movable_tile(chip) ? `profile.${chip.key}.position` : undefined"
                                     :class="[
                                         'rack__tile',
+                                        reorder.marker(chip.key),
                                         {
                                             'rack__weekly-profile--current': chip.profile && chip.id === active_profile,
                                             'rack__chip--auto-target': is_auto_target(chip),
@@ -2622,7 +2647,7 @@ onUnmounted(() => {
                                         :disabled="frozen || !chip_launchable(chip)"
                                         :aria-expanded="chip_forks(chip) ? fork_key === chip.key : undefined"
                                         :aria-label="chip_label(chip)"
-                                        :title="chip_title(chip)"
+                                        :title="chip_title(chip) + drag_hint(chip)"
                                         @click="on_chip(chip, $event)"
                                     >
                                         <template v-if="chip.profile">
@@ -2646,7 +2671,7 @@ onUnmounted(() => {
                                         v-if="chip.profile && shows_usage(chip.profile)"
                                         class="rack__weekly-profile"
                                         type="button"
-                                        :title="weekly_title(chip.profile)"
+                                        :title="weekly_title(chip.profile) + drag_hint(chip)"
                                         :aria-label="weekly_title(chip.profile)"
                                         @click="usage_detail = chip.profile.id"
                                     >
@@ -2708,6 +2733,13 @@ onUnmounted(() => {
                                 <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiAccountCogOutline" /></svg>
                             </button>
                         </div>
+                        <p
+                            v-if="!profiles_open && payload?.profile_availability?.state?.order && payload.profile_availability.error"
+                            role="alert"
+                            class="rack__project-note"
+                        >
+                            {{ payload.profile_availability.error }}
+                        </p>
                         <p v-if="launching && launch_note && fork_key !== null" class="rack__project-note">{{ launch_note }}</p>
                     </div>
                     <dialog
@@ -3818,6 +3850,25 @@ onUnmounted(() => {
     border: 1px solid transparent;
     color: var(--rack-text);
     background: var(--rack-raised);
+}
+.rack__tile[data-profile-id] {
+    touch-action: none;
+    user-select: none;
+}
+.rack__tile[data-profile-id] button:not(:disabled) {
+    cursor: grab;
+}
+.rack__tile.profile-dragging {
+    opacity: 0.5;
+}
+.rack__tile.profile-dragging button {
+    cursor: grabbing;
+}
+.rack__tile.profile-before {
+    box-shadow: inset 4px 0 var(--color-accent-green, #93ffd4);
+}
+.rack__tile.profile-after {
+    box-shadow: inset -4px 0 var(--color-accent-green, #93ffd4);
 }
 .rack__weekly-profile--current,
 .rack__launch-slot--open .rack__tile {

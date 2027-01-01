@@ -352,7 +352,7 @@ export interface OfficeSource {
     office_resources?: OfficeResources;
     worktrees?: readonly WorktreeRow[];
     profiles?: readonly ProfileInfo[];
-    profile_availability?: { state: { paused: readonly string[] } | null };
+    profile_availability?: { state: { paused: readonly string[]; order?: readonly string[] } | null };
     devices?: readonly DeviceRow[];
     /** The day of each device's vitals (`RackPayload.devices_history`): the bench's graphs. */
     devices_history?: DevicesHistory;
@@ -376,7 +376,7 @@ export function office_rack(payload: OfficeSource): OfficeRack {
         if (row) set_worktree(worktrees, session.session, office_worktree(row));
     }
     const board = parse_office_board({
-        accounts: office_accounts(payload.profiles ?? [], payload.profile_availability?.state?.paused),
+        accounts: office_accounts(payload.profiles ?? [], payload.profile_availability?.state),
         machines: office_machines(payload.devices ?? [], payload.devices_history),
     });
     return {
