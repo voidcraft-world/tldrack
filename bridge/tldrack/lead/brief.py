@@ -634,7 +634,7 @@ def one_line(value: object, limit: int) -> str | None:
 LESSONS_HEAD = (
     "Lessons from earlier runs in this repository. They are hypotheses, not decisions:\n"
     "  Check each against the current code before you rely on it. This brief, the operator's decisions and\n"
-    "  the repository's rules come first. Never quote a lesson in a commit or a pull request.\n"
+    "  the repository's rules come first. Never quote a lesson in a commit, a pull request or a result.\n"
     f'  Wrong? `{CLI} lesson <id> --wrong "why"`'
 )
 #: The longest line a lesson takes in a brief, its indent included.

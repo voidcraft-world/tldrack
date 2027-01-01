@@ -26,6 +26,7 @@ from tldrack.fixes.store import Asked
 from tldrack.fixes.worktrees import session_name
 from tldrack.lessons import evidence, wire
 from tldrack.lessons.store import LessonStore, LessonSubjects
+from tldrack.session_lineage import LESSON_STAMP
 
 BY = {"lineage": "d1d1d1d1-0000-4000-8000-0000000000d1", "name": "wt-fix-1"}
 FIRST, LATER, LAST = "R0102-ab12", "R0110-ab12", "R0111-ab12"
@@ -88,6 +89,13 @@ def applying(bridge: Fixes, lesson: str, rev: int = 2, press: str = "press-00000
 
 def lesson_of(bridge: Fixes, lesson: str) -> dict:
     return bridge.ask("GET", f"/lessons?id={lesson}")[1]
+
+
+def test_its_session_is_marked_so_that_the_project_map_keeps_nothing_it_says(bridge, store, monkeypatch):
+    rack, started = bridge.engine.rack, []
+    monkeypatch.setattr(bridge.engine, "rack", replace(rack, start=lambda one: started.append(one) or rack.start(one)))
+    applying(bridge, kept(store))
+    assert [one.lineage.get(LESSON_STAMP) for one in started] == [True], "a problem's: test_fixes_engine.py"
 
 
 def test_a_double_takes_a_kept_lesson_to_a_pull_request_and_the_operators_press_ends_it(bridge, store):

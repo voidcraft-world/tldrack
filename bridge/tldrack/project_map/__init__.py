@@ -13,6 +13,8 @@ Who owns what here:
 - `run_sources.py`: one LEAD run as sources and records, read from what the rack stored about it. It only reads.
 - `links.py`: how those sources join, each link with how it is known, and what one step leads to.
 - `tree.py`: a selection as a tree of decisions, with where each branch stands.
+- `visibility.py`: who may be shown a finding, a review or a lesson, and how the rest is left out before anything is made of it.
+- `review_sources.py`: those of one result, for the operator. `tried_wire.py`: their wire, the twin of `schemas/src/map-tried.ts`.
 - `run_index.py`: which LEAD runs are a project's, and which of them an id is of.
 - `access.py`: who may ask, and what of a project one selection shows.
 - `return_point.py`: where the operator left a project, kept apart from what the project says. `return_routes.py`: its ops, and the
