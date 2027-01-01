@@ -853,10 +853,22 @@ class LeadService:
         name = f"{row.get('label') or row['key']} ({row['key']}) · {row.get('path')}"
         return name if key else f"{name} (the first repository: this run names none)"
 
-    def _origin_base(self, run: Mapping) -> str:
+    def _origin_base(self, run: Mapping, *, spawning: bool = False) -> str:
         base = run["base"]
-        sha = fetched_tip(self.bridge.git, self._repo_root(run), base)
+        root = self._repo_root(run)
+        sha = fetched_tip(self.bridge.git, root, base)
         if sha is None:
+            if spawning:
+                # Only a successful remote lookup with no matching ref proves absence. A transport failure proves nothing.
+                code, _ = self.bridge.git(
+                    ["git", "-C", root, "ls-remote", "--exit-code", "--heads", "origin", f"refs/heads/{base}"]
+                )
+                if code == 2:
+                    raise LeadError(
+                        f"origin/{base} is missing. If a merge deleted the plan branch, ask the operator to restore it "
+                        "at that pull request's verified merge commit before retrying the spawn.",
+                        409,
+                    )
             raise LeadError(f"could not fetch origin/{base}", 503)
         return sha
 
@@ -1988,9 +2000,9 @@ class LeadService:
         branch = branch_for(run["id"], step["step_id"])
         # A retry after a failed start reuses the tree it already made: /create refuses a branch twice.
         reuse = follow_up or branch in self._trees(run.get("repo"))
-        base = None if reuse else self._origin_base(run)
+        base = None if reuse else self._origin_base(run, spawning=True)
         if step["kind"] == "change" and not run.get("group_id"):
-            run = self._ensure_group(run["id"], base or self._origin_base(run))
+            run = self._ensure_group(run["id"], base or self._origin_base(run, spawning=True))
         session = f"wt-{branch.replace('/', '-')}"
         claim = functools.partial(
             self.runs.note_spawn,
