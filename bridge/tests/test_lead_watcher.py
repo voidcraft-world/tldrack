@@ -900,6 +900,44 @@ def test_background_flaps_after_a_settle_wake_once_per_confirmed_turn(tmp_path):
     assert settle(rebuilt) == 2
 
 
+def test_the_last_tool_was_refused_while_a_work_child_still_runs(tmp_path):
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    session = worker_appears(service, fake, lead, "S1", run_id)
+    row = next(r for r in fake.rows if r["session"] == session)
+    cursor = service.runs.history(run_id, 1)[0]["id"]
+    wait = {"waiter": "after-policy", "slice": 0, "after": cursor}
+    assert ok(service.handle("wait", {**wait, "first": True}, lead))["event"] is None
+
+    row["state"] = "background"
+    ended = clock.now
+    service.bridge.worker_turn_end = lambda name: ended if name == session else None
+    service.tick()
+    assert service.runs.next_wake(run_id, cursor) is None
+    # The transcript caught up after Stop. The worker is still waiting on a shell.
+    service.bridge.last_tool_denied = lambda name, at: name == session and at == ended
+    clock.now += 5
+    service.tick()
+    wake = ok(service.handle("wait", wait, lead))
+    assert wake["event"]["kind"] == "blocked" and wake["event"]["detail"] == {"permission_denied": True}
+    assert "refused by policy" in wake["text"] and "background" in wake["text"]
+    assert service.runs.step(run_id, "S1")["state"] == "working"
+    for state in ("background", "free", "free"):
+        row["state"] = state
+        clock.now += IDLE_SETTLE_SECONDS + 1
+        service.tick()
+    assert service.runs.next_wake(run_id, wake["cursor"]) is None
+
+
+def test_a_policy_refusal_needs_its_own_unreported_turn():
+    denied = {**facts("background"), "turn_end": 99, "last_tool_denied": True}
+    assert not walk_asked([(100, denied)])[1]
+    for change in ({"turn_end": None}, {"worker_lineage": "other"}, {"reported_at": 100}, {"told": {"id": 1, "at": 100}}):
+        assert not run_observe(step(), {**denied, **change})[1]
+    assert not run_observe(step("ready"), denied)[1]
+
+
 def test_a_worker_on_a_background_test_wakes_its_lead_once_across_a_service_restart(tmp_path):
     service, fake, clock = build(tmp_path)
     lead, run_id = launch_and_start(service, fake, steps=("S1",))
