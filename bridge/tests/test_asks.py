@@ -33,6 +33,7 @@ QUESTIONS = {
 }
 TASK = "<task-notification><task-id>b1</task-id><status>completed</status></task-notification>"
 WAKE = '<rack-wake run="R1221-0a0a" events="2"/> Run `tldrack lead status`.'
+MESSAGE = '<session-message from="rs-dev-b" id="5f2c"/> Are both beds free?'
 PEER = 'Another Claude session sent a message: <teammate-message from="rs-dev-b">Both beds are free.</teammate-message>'
 QUESTION = "The bed has room for one more plant. Which one do you want there?"
 REPORT = "Watered both beds. All 12 plants are upright."
@@ -312,7 +313,9 @@ def test_a_finished_turn_that_asks_is_never_a_finished_row(rack):
     assert hook(rack, stop("Planted. Want me to also water it?"))["state"] == "free"
 
 
-@pytest.mark.parametrize("other", [WAKE, PEER, TASK], ids=["a wake", "another session", "a background task"])
+@pytest.mark.parametrize(
+    "other", [WAKE, PEER, MESSAGE, TASK], ids=["a wake", "another session", "a message the rack typed", "a background task"]
+)
 def test_only_the_operator_s_prompt_ends_a_closing_question(rack, other):
     hook(rack, prompt("plant one"), stop(QUESTION))
     hook(rack, prompt(other), WORK)

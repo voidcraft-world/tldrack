@@ -6897,8 +6897,9 @@ def build_status_handler(
                         lead_service.typist.note_prompt(session, payload.get("prompt"))
                     except Exception as err:  # noqa: BLE001 — a typist bug must not cost the hook its state
                         click.echo(f"typist: {session} hook confirm failed ({type(err).__name__})", err=True)
-                # Prompting answers a suggested `select`, and overrides any other (next_step.py).
-                if next_steps is not None:
+                # The operator's prompt answers a suggested `select`, and overrides any other (next_step.py). A line
+                # the rack or another agent typed decides nothing about it.
+                if next_steps is not None and origin == "human":
                     next_steps.note_prompt(session)
                 stuck.note_turn(session)
                 # A human prompt closes the open-work loop; a self-woken turn keeps it (attention.py § 2).

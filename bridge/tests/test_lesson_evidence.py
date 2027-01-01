@@ -11,6 +11,7 @@ from tldrack import plan_ask, plan_doc, rack_db
 from tldrack.findings import compact_json, utf8_bytes
 from tldrack.lead import brief
 from tldrack.lessons import evidence, wire
+from tldrack.pane_typist import MESSAGE_KIND
 from tldrack.permission_ledger import REDACTED
 from tldrack.review_evidence import CUT_MARK
 
@@ -297,6 +298,21 @@ def test_a_tell_with_no_receipt_belongs_to_the_step_that_had_its_session_then(st
     store.line("S1", "Not a session of a step.", T0 + 100, session="wt-b")
     assert texts(store.packet(), "tell") == ["T-2\nOurs."]
     assert texts(store.packet(OTHER), "tell") == ["T-4\nTheirs."]
+
+
+def test_a_message_from_another_session_is_no_evidence_of_a_run(store):
+    store.step("S1", session="wt-a")
+    store.add(
+        "typed_queue",
+        session="wt-a",
+        kind=MESSAGE_KIND,
+        text='<session-message from="rs-dev-b" id="5f2c"/> walrus',
+        queued_at=T0 + 100,
+        delivered_at=T0 + 101,
+    )
+    store.line("S1", "Ours.", T0 + 110, session="wt-a")
+    packet = store.packet()
+    assert texts(packet, "tell") == ["T-2\nOurs."] and "walrus" not in json.dumps(packet)
 
 
 def test_a_step_with_no_recorded_spawn_has_its_sessions_tells(store):

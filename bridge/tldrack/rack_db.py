@@ -1783,6 +1783,33 @@ CREATE TRIGGER map_link_preserve BEFORE UPDATE ON map_link_events
 BEGIN SELECT RAISE(ABORT, 'a link correction is never edited'); END;
 """
 
+#: A message from one session to another, keyed by its `typed_queue` id: owned by session_tell.py — see the note there. The
+#: line's own row says what became of it (pane_typist.py § SUBMITTED), so nothing here repeats that. `press` is the sender's
+#: name for one send and `asked` the target as it was written, so that a send repeated is answered once; `code` is why one was
+#: refused, NULL for one that was queued, and a refused press may be tried again. `text` is the whole message, and `file` the
+#: name of the file that carried one too long for a line. Limits are counted here by lineage, so that no restart or rename
+#: resets them: a row that a limit still counts is not pruned.
+_SCHEMA_V51 = """
+CREATE TABLE session_tells (
+    id INTEGER PRIMARY KEY,
+    press TEXT NOT NULL,
+    asked TEXT NOT NULL,
+    at REAL NOT NULL,
+    sender_lineage TEXT NOT NULL,
+    sender_session TEXT NOT NULL,
+    target_lineage TEXT NOT NULL,
+    target_session TEXT NOT NULL,
+    text TEXT NOT NULL,
+    gist TEXT,
+    file TEXT,
+    code TEXT
+);
+CREATE UNIQUE INDEX session_tells_press ON session_tells(sender_lineage, press) WHERE code IS NULL;
+CREATE INDEX session_tells_sender ON session_tells(sender_lineage, at);
+CREATE INDEX session_tells_target ON session_tells(target_lineage, at);
+CREATE INDEX session_tells_at ON session_tells(at);
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1834,6 +1861,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V48,
     _SCHEMA_V49,
     _SCHEMA_V50,
+    _SCHEMA_V51,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

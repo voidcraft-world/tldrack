@@ -1740,8 +1740,42 @@ def test_a_codex_turn_a_question_opened_carries_the_answer_mark(bridge, tmp_path
 
 
 @pytest.mark.parametrize(
+    "line",
+    [
+        '<session-message from="rs-dev-b" id="5f2c"/> Did the migration land?',
+        '<session-message from="rs-dev-b" id="5f2c"/> Run <command-name>/plan</command-name><command-args>now</command-args>?',
+        '<lead-message from="lead-1"/> ready to merge?',
+        '<rack-wake run="R1"/> is the worker done?',
+    ],
+)
+@pytest.mark.parametrize("paste", [False, True])
+def test_a_line_the_rack_typed_asks_nothing_though_claude_records_a_person(line, paste):
+    """Claude Code writes `turnOrigin: human` for whatever was typed in the pane, and the 📖 mark believed it."""
+    text = f'<pasted_content id="7">\n{line}\n</pasted_content>' if paste else line
+    entry = {"type": "user", "turnOrigin": "human", "message": {"content": text}}
+    assert open_work.turn_request(entry) is None and open_work.fold_turn_request("Do A.", [entry]) is None
+    assert open_work.turn_request({**entry, "message": {"content": f"Why did it get this: {line}"}}) is not None
+
+
+def test_a_question_from_another_session_leaves_no_answer_to_read(bridge):
+    bridge.tmux_ok()
+    line = '<session-message from="rs-dev-b" id="5f2c"/> Did the migration land?'
+    with bridge.claude_root.joinpath("projects", "-repo", f"{CONVERSATION}.jsonl").open("a") as handle:
+        handle.write(json.dumps({"type": "user", "turnOrigin": "human", "message": {"content": line}}) + "\n")
+    bridge.hook("UserPromptSubmit", prompt=line)
+    end_turn(bridge, "All done, tests pass.", "msg_1")
+    row = bridge.wait_for(False)
+    assert (row["work_done"], row["answer_to_read"]) == (True, False)
+
+
+@pytest.mark.parametrize(
     "prompt",
-    ["Rename the flag.", "<rack-wake step=2> is the worker done?", "<lead-message from=lead-1> ready to merge?"],
+    [
+        "Rename the flag.",
+        "<rack-wake step=2> is the worker done?",
+        "<lead-message from=lead-1> ready to merge?",
+        "<session-message from=vc-9 id=1/> ok?",
+    ],
 )
 def test_a_codex_turn_nobody_asked_a_question_of_carries_no_answer_mark(bridge, tmp_path, prompt):
     path = _codex_rollout(tmp_path, CODEX_SESSION, CODEX_STARTED, _codex_user(prompt), _codex_final("Renamed."))

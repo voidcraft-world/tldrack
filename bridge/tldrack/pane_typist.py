@@ -2,7 +2,9 @@
 
 Who uses it: the LEAD's wake (lead/service.py § THE WAKE), `lead tell` from a lead to its worker, the brief
 every LEAD worker gets, Claude or Codex (lead/service.py `verb_spawn` owns why the worktree plugin types
-none of them), and the one line a fix job's session gets (fixes/engine.py). Nothing else should grow a fourth copy of this.
+none of them), the one line a fix job's session gets (fixes/engine.py), and a message from one session to
+another (session_tell.py, kind `MESSAGE_KIND`). They share ONE typist, one queue and one flush
+(lead/service.py `_flush`), and tell their lines apart by `kind`. Nothing else should grow a copy of this.
 
 One more caller puts a line in the input and STOPS (`draft_line`): a request the operator asked
 for with a button (plan_ask.py). It passes every check below and presses no Enter, so the operator
@@ -45,10 +47,10 @@ what the hook would have: no turn running (`WORKING_MARKER`, which Claude's spin
 status line both draw) on top of every check above. A wake or a tell still holds on `unknown`: those go
 to an agent that has already worked, whose `unknown` means the bridge does not know, not "new".
 
-A worker TELL may also go on `background`: the turn can be over while a child job continues.
-Require the current composer, including its footer, so an old prompt above a shell or dialog
-cannot admit a tell. If submission was uncertain, that same background state proves nothing
-about whether the message left the composer.
+A worker TELL or a MESSAGE (`BACKGROUND_KINDS`) may also go on `background`: the turn can be over while a
+child job continues, and a LEAD is there for most of its life. Require the current composer, including its
+footer, so an old prompt above a shell or dialog cannot admit one. If submission was uncertain, that same
+background state proves nothing about whether the line left the composer.
 
 ── QUEUED, AND IT SURVIVES A RESTART ─────────────────────────────────────────
 A line that cannot go now waits in rack.sqlite's `typed_queue`, unlike the canvas's in-memory one,
@@ -56,7 +58,7 @@ because a lead's message to its worker must not vanish with a bridge restart. A 
 to the lineage id of the session it was meant for: a new agent wearing the name gets nothing, and
 the line is dropped (`name reused`). A line queued before its agent exists (a brief: the worktree
 plugin mints the worker's lineage in its create job) waits UNPINNED until its owner proves who the
-worker is and calls `pin` (lead/service.py `_pin_lines`); an unpinned line is never typed. Lines
+worker is and calls `pin` (lead/service.py `_bind_lines`); an unpinned line is never typed. Lines
 older than `MAX_AGE_SECONDS` are dropped too. Lines go in order per session: a held line holds the
 ones behind it, so a tell never overtakes the brief it builds on. Why a line is held is kept in
 memory (`pending()`'s `hold`), so `lead status` can name a stuck one, and in its row (`last_hold`, §
@@ -67,8 +69,30 @@ has moved on, after instructions that replaced it, and the worker cannot tell wh
 (2026-11-27, 76 minutes late). A stale tell is dropped, never typed, and handed to its owner
 (`take_dropped`), which tells the lead so it can say it again if it still holds. A line already in
 the input (`UNSUBMITTED`) is never dropped for age: the worker can see it. A brief keeps the long
-limit: it is the worker's whole task, and nothing replaces it. The owner can also drop one waiting
-line itself (`drop`).
+limit: it is the worker's whole task, and nothing replaces it. A MESSAGE waits longer than a tell, because no
+one instructs its reader and a busy one is the usual case, and far shorter than a day, because it speaks of the
+moment it was sent. The owner can also drop one waiting line itself (`drop`), or every one of a kind (`drop_kind`).
+
+── A MESSAGE YIELDS, FOLLOWS AND ASKS AGAIN ──────────────────────────────────
+A message between sessions (`MESSAGE_KIND`) shares a queue with lines that somebody's work waits for, so it
+differs from them in three ways:
+
+- IT YIELDS. Lines of a session go in order (§ QUEUED), and a message held at the head would hold a LEAD's wake
+  behind it for as long as the message may wait. So a message stands behind every line of another kind,
+  whenever each was queued (`_in_turn`). Only one whose keys are in the input stands where it was: nothing
+  can be typed past it. Two things follow. Its limits are read wherever it stands, not only at the head. And a
+  message typed by a bridge that stopped before it could write that down is looked for when a line in front of
+  it holds on a draft: that draft may be the message. One typed, never entered, and gone from an input that now
+  reads empty was cleared by hand: after `GONE_SECONDS` it is dropped (`GONE`), or it would hold the wake for a
+  day. The agent's hook settles a message wherever it stands: its marker carries an id of its own.
+- IT FOLLOWS ITS SESSION. Its sender finds the target by names that change, so the pinned lineage is who it is
+  for, and the name only where that is now. A rename moves it (`move_waiting`), and a flush moves one whose name
+  is gone, or is worn by another agent, to the one live session with its lineage (`_follow`). The other kinds
+  stay: their owners look for them by name.
+- IT IS ASKED FOR AGAIN. What was allowed when it was queued may not be when it goes, hours later: its switch is
+  off, or its target became a session that takes none. So its owner registers a `guard`, called when the line
+  is about to be typed and at no other time, which lets it go, holds it or drops it (`Ruling`). With no guard, or
+  one that fails, the line is held: never typed on a question nobody answered.
 
 ── BOUND AND KEPT ────────────────────────────────────────────────────────────
 A lead's review note often follows a worker's brief within seconds, before the worker exists: refused
@@ -141,18 +165,25 @@ import sqlite3
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager, nullcontext
+from typing import NamedTuple
 
 from tldrack.rack_db import RackDb
 from tldrack.short_commands import read_tmux
 
-#: A LEAD's lines, those to its worker, and the first line of a fix job's session (fixes/engine.py).
-RACK_TAGS = ("<rack-wake", "<lead-message", "<rack-fix")
+#: A LEAD's lines, those to its worker, the lines a fix job's session gets (fixes/engine.py), and a message from another
+#: session (session_tell.py). A new one goes LAST: ledger/rack_calls.py takes the first two as the LEAD's and its worker's, and
+#: review_evidence.py labels them by position.
+RACK_TAGS = ("<rack-wake", "<lead-message", "<rack-fix", "<session-message")
 LINE_MAX = 2000
 MAX_AGE_SECONDS = 24 * 3600
+#: The queued kind of a message from one session to another (§ A MESSAGE YIELDS, FOLLOWS AND ASKS AGAIN).
+MESSAGE_KIND = "message"
+#: The kinds that may go on `background` (§ WHEN IT IS SAFE).
+BACKGROUND_KINDS = frozenset({"tell", MESSAGE_KIND})
 #: The age at which a waiting line of a kind is dropped as stale instead (§ QUEUED).
-STALE_SECONDS = {"tell": 20 * 60}
+STALE_SECONDS = {"tell": 20 * 60, MESSAGE_KIND: 2 * 3600}
 STALE = "stale"
 COMPOSER = "Ask Codex to do anything"
 TRUST_MARKERS = ("Do you trust", "trust the files", "Trust this")
@@ -190,6 +221,14 @@ NO_CODEX_COMPOSER = "no empty Codex composer in the pane"
 CODEX_UPDATE_MENU = "Codex update menu is open. Choose an option in the worker pane"
 DRAFT_HOLDS = (DRAFT_HOLD, NO_CODEX_COMPOSER)
 KEYS_REFUSED = "tmux refused the keys"
+#: Why a message went that was typed and never entered, and how long its input must have read empty of it.
+GONE = "cleared from the input before it was sent"
+GONE_SECONDS = 120.0
+#: The hold of a message that another line goes before.
+BEHIND = "another line for this session goes first"
+#: The holds of a message whose guard is missing or failed (§ A MESSAGE YIELDS, FOLLOWS AND ASKS AGAIN).
+NO_GUARD = "nothing here can say whether it may still go"
+GUARD_FAILED = "whether it may still go could not be read"
 TMUX_TIMEOUT = 5
 _RULE_MIN = 10
 
@@ -384,7 +423,7 @@ def prompt_submitted(pane_text: str) -> bool:
 
 
 # A background worker can show an old composer above another interactive screen. Only recognized
-# status lines may follow the input; an unfamiliar footer leaves the tell queued.
+# status lines may follow the input; an unfamiliar footer leaves the line queued.
 _BACKGROUND_FOOTER = re.compile(
     r"(?:[0-9]+% left\b|[⏵▶]+ |\? for shortcuts|[0-9]+ (?:background |local )?(?:tasks?|shells?|agents?)\b|gpt-[\w.-]+ .* · )",
     re.IGNORECASE,
@@ -406,12 +445,12 @@ def _background_composer(cli: str | None, text: str) -> bool:
 
 
 def decide_typing(
-    cli: str | None, state: object, pane_text: object, *, first_brief: bool = False, tell: bool = False
+    cli: str | None, state: object, pane_text: object, *, first_brief: bool = False, on_background: bool = False
 ) -> str | None:
     """None to type now, else why it waits. Pure, so every hold is tested. `first_brief` admits
-    `unknown` for a worker's first line (§ WHEN IT IS SAFE)."""
+    `unknown` for a worker's first line, `on_background` a kind of `BACKGROUND_KINDS` (§ WHEN IT IS SAFE)."""
     unknown = state in UNKNOWN_STATES
-    background = tell and state == "background"
+    background = on_background and state == "background"
     if state != "free" and not background and not (first_brief and unknown):
         return f"the agent is {state or 'unknown'}"
     if not isinstance(pane_text, str) or not pane_text.strip():
@@ -424,7 +463,7 @@ def decide_typing(
     if cli == "codex" and COMPOSER not in text and "Update available" in text and "Skip until next version" in text:
         return CODEX_UPDATE_MENU
     if background and not _background_composer(cli, text):
-        return "no current worker composer in the pane"
+        return "no current composer in the pane"
     if background and cli == "codex" and _codex_input_head(text) != COMPOSER:
         return NO_CODEX_COMPOSER
     if cli == "claude":
@@ -628,6 +667,17 @@ def _same_line(line: str, prompt: str) -> bool:
     return bool(ours) and _squash(prompt).startswith(ours)
 
 
+class Ruling(NamedTuple):
+    """What a `guard` says of a line that may not be typed now: held for `reason`, or dropped for it."""
+
+    reason: str
+    drop: bool = False
+
+
+#: A line about to be typed (its queue row) and the snapshot row of its session → None to type it, else the `Ruling`.
+Guard = Callable[[Mapping, Mapping], Ruling | None]
+
+
 class PaneTypist:
     def __init__(
         self,
@@ -660,10 +710,27 @@ class PaneTypist:
         self._dropped: list[dict] = []  # stale lines the owner has not taken yet (`take_dropped`)
         self._on_commit: list[Callable[[], None]] = []  # run when the open `transaction` commits (§ QUEUED)
         self._receipts: dict[int, str] = {}  # what proved a line sent, until `flush` settles it (`RECEIPTS`)
+        self._guards: dict[str, Guard] = {}  # kind → who says whether a line of it may still go (`guard`)
         self._holds_lock = threading.Lock()
         #: Held across a flush's claim of a line and the hook's settle of one, so a line the hook settles
         #: is never typed after, and one a flush is typing tells the flush it was settled.
         self._claim_lock = threading.Lock()
+
+    def guard(self, kind: str, check: Guard) -> None:
+        """Have `check` say whether a line of `kind` may still go, each time one is about to be typed (§ A MESSAGE
+        YIELDS, FOLLOWS AND ASKS AGAIN). It runs in the flush, under the flush's own lock: it reads, and never calls back
+        into a flush or a drop. It answers on facts it reads itself, because the row may be as old as the watcher's tick."""
+        self._guards[kind] = check
+
+    def _ruling(self, item: Mapping, row: Mapping) -> Ruling | None:
+        check = self._guards.get(item["kind"])
+        if check is None:
+            return Ruling(NO_GUARD) if item["kind"] == MESSAGE_KIND else None
+        try:
+            return check(item, row)
+        except Exception as err:  # one owner's fault may never cost another owner's line its flush
+            self._log(item["session"], item["id"], f"guard failed ({type(err).__name__})")
+            return Ruling(GUARD_FAILED)
 
     def _log(self, session: str, item_id: int | None, decision: str) -> None:
         """One line per decision (§ SUBMITTED): the session and the queue id, never the text."""
@@ -754,13 +821,20 @@ class PaneTypist:
         text: str,
         *,
         first_brief: bool = False,
-        tell: bool = False,
+        on_background: bool = False,
         item_id: int | None = None,
     ) -> str | None:
         """Type it now if safe. None on success, else why it waited (nothing is queued); `UNSUBMITTED`
         means the keys went in, so the caller must never type the line again."""
         return self._try_on(
-            self._capture(session), session, cli, state, text, first_brief=first_brief, tell=tell, item_id=item_id
+            self._capture(session),
+            session,
+            cli,
+            state,
+            text,
+            first_brief=first_brief,
+            on_background=on_background,
+            item_id=item_id,
         )
 
     def _try_on(
@@ -772,11 +846,11 @@ class PaneTypist:
         text: str,
         *,
         first_brief: bool,
-        tell: bool,
+        on_background: bool,
         item_id: int | None,
     ) -> str | None:
         """`try_now` on a pane already captured."""
-        hold = decide_typing(cli, state, pane, first_brief=first_brief, tell=tell)
+        hold = decide_typing(cli, state, pane, first_brief=first_brief, on_background=on_background)
         if hold is not None:
             return hold
         result = self._type(session, cli or "claude", one_line(text), item_id)
@@ -786,11 +860,13 @@ class PaneTypist:
             self._log(session, item_id, "keys refused")
         return result
 
-    def _retry_submit(self, session: str, cli: str | None, state: object, text: str, *, tell: bool, item_id: int) -> str | None:
+    def _retry_submit(
+        self, session: str, cli: str | None, state: object, text: str, *, on_background: bool, item_id: int
+    ) -> str | None:
         """A line already typed and left in the input: never type it again. Done once a turn has run
         since (nobody can send past our line without sending it), or the input is clear after our
         Enter; one more bounded submit while it still sits there, on a sighting only (§ SUBMITTED)."""
-        background = tell and state == "background"
+        background = on_background and state == "background"
         if state in TURN_STATES and not background:
             self._confirmed(session, item_id, "turn", f" ({state})")
             return None
@@ -817,15 +893,16 @@ class PaneTypist:
         of the oldest line waiting for `session`, and repeats that line, settles it as delivered. Only
         that line can be in the input, because a held line holds the ones behind it. The text is
         checked too, because every tell to one step carries the same marker: a late hook for the line
-        before must not settle the one being typed now. A line someone else typed settles the same way,
-        so it is never typed again. The id settled, or None."""
+        before must not settle the one being typed now. A message is known wherever it stands (§ A MESSAGE
+        YIELDS, FOLLOWS AND ASKS AGAIN). A line someone else typed settles the same way, so it is never
+        typed again. The id settled, or None."""
         marker = rack_marker(prompt)
         if marker is None:
             return None
-        waiting = self.pending(session)
-        if not waiting or rack_marker(waiting[0]["text"]) != marker or not _same_line(waiting[0]["text"], str(prompt)):
+        known = (i for at, i in enumerate(self._in_turn(self.pending(session))) if at == 0 or i["kind"] == MESSAGE_KIND)
+        item = next((i for i in known if rack_marker(i["text"]) == marker and _same_line(i["text"], str(prompt))), None)
+        if item is None:
             return None
-        item = waiting[0]
         with self._claim_lock:
             with self._holds_lock:
                 typing = item["id"] in self._typing
@@ -891,7 +968,10 @@ class PaneTypist:
         conn: sqlite3.Connection | None = None,
     ) -> int:
         """`lineage` None queues the line unpinned: it waits for `pin` (§ QUEUED). `after` binds it behind that
-        line, and `keep` exempts it from every age limit (§ BOUND AND KEPT)."""
+        line, and `keep` exempts it from every age limit (§ BOUND AND KEPT). A message takes none of the three: its
+        target is proven when it is sent, and an unpinned or kept line is a LEAD's to bind (lead/service.py `_bind_lines`)."""
+        if kind == MESSAGE_KIND and (not lineage or after is not None or keep):
+            raise ValueError("a message is pinned to its target, and neither bound nor kept")
         if conn is not None:
             return self._insert(conn, session, lineage, kind, text, None, after=after, keep=keep)
         with self.db.write() as own:
@@ -944,40 +1024,57 @@ class PaneTypist:
         session: str,
         reason: str,
         *,
-        kind: str | None = None,
+        kinds: Collection[str] | None = None,
         unpinned_only: bool = False,
         typed_too: bool = False,
         conn: sqlite3.Connection | None = None,
     ) -> int:
-        """Drop the waiting lines for `session` (of one `kind`, or only the unpinned ones), except one a
+        """Drop the waiting lines for `session` (of these `kinds`, or only the unpinned ones), except one a
         flush is typing or one in the input, this bridge's or one before a restart (`typed_at`, § QUEUED).
         `typed_too`, as `drop`'s: the owner knows the pane is gone, so a typed line goes too. `conn` is a
         `transaction`'s; what this typist remembers of the dropped lines goes only once it commits. How many went."""
-        return len(self.drop_waiting(session, reason, kind=kind, unpinned_only=unpinned_only, typed_too=typed_too, conn=conn))
+        return len(self.drop_waiting(session, reason, kinds=kinds, unpinned_only=unpinned_only, typed_too=typed_too, conn=conn))
 
     def drop_waiting(
         self,
         session: str,
         reason: str,
         *,
-        kind: str | None = None,
+        kinds: Collection[str] | None = None,
         unpinned_only: bool = False,
         typed_too: bool = False,
         conn: sqlite3.Connection | None = None,
     ) -> list[int]:
         """`drop_pending`, answering the ids it dropped, so their owner can say which ones went."""
+        where, args = "session = ?", [session]
+        if kinds is not None:
+            where += f" AND kind IN ({','.join('?' * len(kinds))})"
+            args += kinds
+        if unpinned_only:
+            where += " AND lineage IS NULL"
+        return self._drop_where(where, args, reason, typed_too=typed_too, conn=conn)
+
+    def drop_kind(
+        self, kind: str, reason: str, *, lineage: str | None = None, conn: sqlite3.Connection | None = None
+    ) -> list[int]:
+        """Drop every waiting line of `kind`, in any session or only those for the one with this `lineage`, and answer the
+        ids: its owner takes the kind back (its switch went off). Never one being typed or in an input (§ QUEUED)."""
+        where, args = "kind = ?", [kind]
+        if lineage is not None:
+            where += " AND lineage = ?"
+            args.append(lineage)
+        return self._drop_where(where, args, reason, typed_too=False, conn=conn)
+
+    def _drop_where(
+        self, where: str, args: list[str], reason: str, *, typed_too: bool, conn: sqlite3.Connection | None
+    ) -> list[int]:
+        """The waiting lines that `where` (this module's own words, never a caller's) finds, dropped."""
         if conn is None:
             with self.transaction() as own:
-                return self.drop_waiting(session, reason, kind=kind, unpinned_only=unpinned_only, typed_too=typed_too, conn=own)
-        sql = "SELECT id FROM typed_queue WHERE session = ? AND delivered_at IS NULL AND dropped IS NULL"
+                return self._drop_where(where, args, reason, typed_too=typed_too, conn=own)
+        sql = f"SELECT id FROM typed_queue WHERE {where} AND delivered_at IS NULL AND dropped IS NULL"
         if not typed_too:
             sql += " AND typed_at IS NULL"
-        args: list = [session]
-        if kind is not None:
-            sql += " AND kind = ?"
-            args.append(kind)
-        if unpinned_only:
-            sql += " AND lineage IS NULL"
         with self._holds_lock:
             busy = set(self._typing) if typed_too else self._typing | self._unsubmitted
         ids = [row["id"] for row in conn.execute(sql, args) if row["id"] not in busy]
@@ -985,11 +1082,19 @@ class PaneTypist:
         self._on_commit.append(lambda: self._forget(ids))
         return ids
 
-    def drop(self, item_id: int, reason: str, *, sessions: set[str] | None = None, typed_too: bool = False) -> dict | None:
-        """Drop ONE waiting line by its id, when it is for one of `sessions` (None: any). The line, or
-        None when no such line waits. A line already in the input is left: dropping it here would
-        leave its text sitting in the worker's box with nobody pressing Enter or clearing it. Only its
-        owner, knowing the pane it was typed into is gone, drops one of those (`typed_too`). A line a flush
+    def drop(
+        self,
+        item_id: int,
+        reason: str,
+        *,
+        sessions: Collection[str] | None = None,
+        kinds: Collection[str] | None = None,
+        typed_too: bool = False,
+    ) -> dict | None:
+        """Drop ONE waiting line by its id, when it is for one of `sessions` and of one of `kinds` (None: any), so no
+        owner takes back another's. The line, or None when no such line waits. A line already in the input is left:
+        dropping it here would leave its text sitting in the worker's box with nobody pressing Enter or clearing it.
+        Only its owner, knowing the pane it was typed into is gone, drops one of those (`typed_too`). A line a flush
         is typing right now is never dropped, `typed_too` or not: it may be arriving as this runs (§ QUEUED)."""
         with self.transaction() as conn:
             with self._holds_lock:
@@ -1001,11 +1106,30 @@ class PaneTypist:
             ).fetchone()
             if row is None or (sessions is not None and row["session"] not in sessions):
                 return None
+            if kinds is not None and row["kind"] not in kinds:
+                return None
             if row["typed_at"] is not None and not typed_too:
                 return None
             conn.execute("UPDATE typed_queue SET dropped = ? WHERE id = ?", (reason, item_id))
             self._on_commit.append(lambda: self._forget([item_id]))
         return dict(row)
+
+    def move_waiting(
+        self, old: str, new: str, lineage: str, *, kinds: Collection[str], conn: sqlite3.Connection | None = None
+    ) -> list[int]:
+        """The session with this `lineage` is called `new` now: its waiting lines of `kinds` move there, typed ones too,
+        because the input went with the pane. A line for another agent that wore `old` stays. The ids moved."""
+        if conn is None:
+            with self.transaction() as own:
+                return self.move_waiting(old, new, lineage, kinds=kinds, conn=own)
+        found = conn.execute(
+            f"SELECT id FROM typed_queue WHERE session = ? AND lineage = ? AND kind IN ({','.join('?' * len(kinds))}) "
+            "AND delivered_at IS NULL AND dropped IS NULL",
+            (old, lineage, *kinds),
+        )
+        ids = [int(row["id"]) for row in found]
+        conn.executemany("UPDATE typed_queue SET session = ? WHERE id = ?", [(new, i) for i in ids])
+        return ids
 
     def typed(self, item: Mapping) -> bool:
         """Did keys of this waiting line go into the input (§ SUBMITTED)? Then it is never typed again, and
@@ -1029,14 +1153,17 @@ class PaneTypist:
             taken, self._dropped = self._dropped, []
         return taken
 
-    def pending(self, session: str | None = None) -> list[dict]:
-        """Waiting lines, oldest first; each carries `hold`, why the last flush held it (None: not tried
-        since this bridge started)."""
+    def pending(self, session: str | None = None, *, kinds: Collection[str] | None = None) -> list[dict]:
+        """Waiting lines (of these `kinds`), oldest first, which is not always the order they go in (`_in_turn`); each
+        carries `hold`, why the last flush held it (None: not tried since this bridge started)."""
         sql = "SELECT * FROM typed_queue WHERE delivered_at IS NULL AND dropped IS NULL"
-        args: tuple = ()
+        args: list[str] = []
         if session is not None:
             sql += " AND session = ?"
-            args = (session,)
+            args.append(session)
+        if kinds is not None:
+            sql += f" AND kind IN ({','.join('?' * len(kinds))})"
+            args += kinds
         with self.db.read() as conn:
             rows = [dict(r) for r in conn.execute(sql + " ORDER BY id", args)]
         with self._holds_lock:
@@ -1060,13 +1187,20 @@ class PaneTypist:
         return bool(changed)
 
     def _adopt(
-        self, session: str, cli: str | None, state: object, item: Mapping, pane: str | None, first_brief: bool, tell: bool
+        self,
+        session: str,
+        cli: str | None,
+        state: object,
+        item: Mapping,
+        pane: str | None,
+        first_brief: bool,
+        on_background: bool,
     ) -> bool:
         """A waiting line this typist never typed, already in the input by its own text: a bridge
         before a restart typed it, and nothing in memory says so. Adopted, it is never typed again and
         takes the retry, which enters it on that sighting. Only where a line could be typed at all
         (`decide_typing` holds for the draft alone), and only on a text match (`ours_in_input`)."""
-        if decide_typing(cli, state, pane, first_brief=first_brief, tell=tell) not in DRAFT_HOLDS:
+        if decide_typing(cli, state, pane, first_brief=first_brief, on_background=on_background) not in DRAFT_HOLDS:
             return False
         if not ours_in_input(cli, item["text"], pane):
             return False
@@ -1101,17 +1235,47 @@ class PaneTypist:
                     (reason, reason, self._clock(), item_id),
                 )
 
-    def flush(self, rows: Mapping[str, Mapping], cli_of: Callable[[Mapping], str | None]) -> list[dict]:
-        """Deliver what is safe now: at most ONE line per session per call, oldest first, and never past
-        a held one. `rows` maps a session name to its live snapshot row. Returns the lines typed."""
+    def _in_turn(self, waiting: Iterable[dict]) -> list[dict]:
+        """The order lines go in: oldest first, each message behind every other owner's line unless its keys are in the
+        input (§ A MESSAGE YIELDS, FOLLOWS AND ASKS AGAIN)."""
+        return sorted(waiting, key=lambda item: (item["kind"] == MESSAGE_KIND and not self.typed(item), item["id"]))
+
+    def _follow(self, waiting: list[dict], rows: Mapping[str, Mapping]) -> list[dict]:
+        """`waiting`, each message that is not at home moved to the one live session that wears its lineage. With none, or
+        two (a copied stamp names nobody), it stays, and waits or is dropped as its name says."""
+        homes: dict[str, list[str]] = {}
+        for session, row in rows.items():
+            lineage = (row.get("lineage") or {}).get("id")
+            if row.get("live") and lineage:
+                homes.setdefault(lineage, []).append(session)
+        for item in waiting:
+            at = homes.get(item["lineage"] or "", [])
+            if item["kind"] != MESSAGE_KIND or len(at) != 1 or item["session"] == at[0]:
+                continue
+            if self.move_waiting(item["session"], at[0], item["lineage"], kinds=(MESSAGE_KIND,)):
+                self._log(at[0], item["id"], f"followed its session from {item['session']}")
+            item["session"] = at[0]  # moved here, or with another line of the same target just now
+        return waiting
+
+    def flush(
+        self, rows: Mapping[str, Mapping], cli_of: Callable[[Mapping], str | None], *, only: str | None = None
+    ) -> list[dict]:
+        """Deliver what is safe now: at most ONE line per session per call, in their turn (`_in_turn`), and never past
+        a held one. `rows` maps a session name to its live snapshot row. `only`: the lines of that session and no other.
+        Returns the lines typed."""
         now = self._clock()
         typed: list[dict] = []
         done_sessions: set[str] = set()  # typed to, or held, this pass
-        waiting = self.pending()
+        drafted: set[str] = set()  # held this pass on a draft, which may be a message that yielded
+        waiting = self._in_turn(self._follow(self.pending(), rows))
+        if only is not None:
+            waiting = [item for item in waiting if item["session"] == only]
         follows = self.lines(item["after"] for item in waiting if item["after"] is not None)  # § BOUND AND KEPT
         for item in waiting:
             session = item["session"]
-            if session in done_sessions:
+            message = item["kind"] == MESSAGE_KIND
+            behind = session in done_sessions
+            if behind and not message:
                 continue
             row = rows.get(session)
             drop = None
@@ -1138,9 +1302,12 @@ class PaneTypist:
                 settled = self._settle(item["id"], "dropped", drop)
                 if settled:
                     self._log(session, item["id"], f"dropped: {drop}")
-                if drop == STALE or (settled and drop.startswith(ORPHANED)):
+                if (drop == STALE and not message) or (settled and drop.startswith(ORPHANED)):
                     with self._holds_lock:
                         self._dropped.append({**item, "hold": last_hold, "age": age, "reason": drop})
+                continue
+            if behind and session not in drafted:
+                self._held(session, item["id"], BEHIND)
                 continue
             done_sessions.add(session)
             if not item["lineage"]:
@@ -1155,35 +1322,63 @@ class PaneTypist:
             if not self._claim(item["id"]):
                 continue  # the hook settled it since this pass listed it
             try:
-                if self._deliver(session, row, item, cli_of, now):
+                arrived = self._deliver(session, row, item, cli_of, now, adopt_only=behind)
+                if arrived:
                     typed.append(item)
+                elif arrived is None and not behind:
+                    done_sessions.discard(session)  # it is gone and typed nothing: the next line has its turn
             finally:
                 # Claimed until it is settled or held, never between: a drop in that gap would take a line
                 # that just arrived (§ QUEUED).
                 with self._holds_lock:
                     self._typing.discard(item["id"])
                     self._hook_settled.discard(item["id"])
+                    if self._holds.get(item["id"]) in DRAFT_HOLDS:
+                        drafted.add(session)
         return typed
 
-    def _deliver(self, session: str, row: Mapping, item: Mapping, cli_of: Callable[[Mapping], str | None], now: float) -> bool:
+    def _deliver(
+        self,
+        session: str,
+        row: Mapping,
+        item: Mapping,
+        cli_of: Callable[[Mapping], str | None],
+        now: float,
+        *,
+        adopt_only: bool = False,
+    ) -> bool | None:
         """`flush`'s turn at one claimed line: True when it arrived (typed, or settled by the hook while
-        this was still submitting it), else it is held with why."""
+        this was still submitting it), False when it is held with why, None when it was dropped. `adopt_only`: a
+        message behind a line held on a draft, which goes only if that draft is the message itself."""
         with self._holds_lock:
             typed_before = item["id"] in self._unsubmitted
-        cli = cli_of(row)
-        first_brief, tell = item["kind"] == FIRST_BRIEF_KIND, item["kind"] == "tell"
+        cli, state, text = cli_of(row), row.get("state"), item["text"]
+        first_brief, on_background = item["kind"] == FIRST_BRIEF_KIND, item["kind"] in BACKGROUND_KINDS
         pane = None if typed_before else self._capture(session)
-        if not typed_before and self._adopt(session, cli, row.get("state"), item, pane, first_brief, tell):
+        if not typed_before and self._adopt(session, cli, state, item, pane, first_brief, on_background):
             typed_before = True
         if typed_before:
-            hold = self._retry_submit(session, cli, row.get("state"), item["text"], tell=tell, item_id=item["id"])
+            hold = self._retry_submit(session, cli, state, text, on_background=on_background, item_id=item["id"])
+        elif adopt_only:
+            hold = BEHIND
         else:
-            hold = self._try_on(
-                pane, session, cli, row.get("state"), item["text"], first_brief=first_brief, tell=tell, item_id=item["id"]
-            )
+            hold = decide_typing(cli, state, pane, first_brief=first_brief, on_background=on_background)
+            ruling = self._ruling(item, row) if hold is None else None
+            if ruling is not None and ruling.drop:
+                return self._dropped_in_flush(item, ruling.reason)
+            if ruling is not None:
+                hold = ruling.reason
+            elif hold is None:
+                if item["kind"] in self._guards:  # it took a moment to ask: somebody may have begun to type since
+                    pane = self._capture(session)
+                hold = self._try_on(
+                    pane, session, cli, state, text, first_brief=first_brief, on_background=on_background, item_id=item["id"]
+                )
         if self._settled_by_hook(item["id"]):
             return True  # the hook settled it while this flush was still submitting it
         if hold is not None:
+            if hold == TYPED_UNSEEN and self._gone(session, cli, state, item, now):
+                return self._dropped_in_flush(item, GONE)
             if hold in (UNSUBMITTED, TYPED_UNSEEN):
                 with self._holds_lock:
                     self._unsubmitted.add(item["id"])
@@ -1194,3 +1389,17 @@ class PaneTypist:
             receipt = self._receipts.get(item["id"], "screen")
         self._settle(item["id"], "delivered_at", now, receipt=receipt)
         return True
+
+    def _dropped_in_flush(self, item: Mapping, reason: str) -> bool | None:
+        """Drop the line this flush has claimed: None, as `_deliver` says it, or True when its hook settled it first."""
+        if not self._settle(item["id"], "dropped", reason):
+            return True
+        self._log(item["session"], item["id"], f"dropped: {reason}")
+        return None
+
+    def _gone(self, session: str, cli: str | None, state: object, item: Mapping, now: float) -> bool:
+        """Was this message typed, never entered, and is the input empty of it since (§ A MESSAGE YIELDS, FOLLOWS AND ASKS
+        AGAIN)? `decide_typing` lets a line go only into an input that reads empty."""
+        if item["kind"] != MESSAGE_KIND or item["typed_at"] is None or now - item["typed_at"] < GONE_SECONDS:
+            return False
+        return decide_typing(cli, state, self._capture(session), on_background=True) is None
