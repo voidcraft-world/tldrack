@@ -9,6 +9,7 @@ import {
     type MapSelectReply,
     type ProjectRef,
 } from '@tldrack/schemas/project-map.ts';
+import type { SceneSelection } from './scene.ts';
 import type { TimelineRequest } from '@tldrack/schemas/map-timeline.ts';
 import { map_hash, PICK_PROJECT, type MapAddress, type MapCell } from './address.ts';
 import { map_call, MapFailure } from './client.ts';
@@ -29,6 +30,7 @@ export interface MapView {
 
 export type TimelinePoint = Pick<TimelineRequest, 'feature' | 'cutoff' | 'ref' | 'file'> & { known_only: boolean; citation?: string };
 interface Panels {
+    scene?: SceneSelection;
     cell?: MapCell;
     links?: boolean;
     point?: TimelinePoint;
@@ -40,6 +42,7 @@ export function map_navigation(address: () => MapAddress, stack: Pick<History, '
     const panels = shallowRef<Panels>({});
     const cell = computed(() => panels.value.cell);
     const timeline = computed(() => panels.value.point);
+    const scene = computed(() => panels.value.scene);
     const inspecting = computed(() => !!panels.value.links);
 
     function reset() {
@@ -54,6 +57,7 @@ export function map_navigation(address: () => MapAddress, stack: Pick<History, '
         const next = !ref && known_at === null ? saved.cell : undefined;
         const old = cell.value;
         panels.value = {
+            scene: saved.scene,
             cell: next && old && next.id === old.id && next.column === old.column && next.days === old.days ? old : next,
             links: !!ref && known_at === null && saved.links === true,
             point: saved.point,
@@ -71,20 +75,65 @@ export function map_navigation(address: () => MapAddress, stack: Pick<History, '
         if (next) write({ cell: next }, !!cell.value);
         else if (cell.value) stack.back();
     }
+    function focus_tree() {
+        if (scene.value) write({ ...panels.value, scene: undefined }, true);
+    }
+    function pick_scene(next: SceneSelection, days: number, keep_column = false) {
+        const { feature, entry } = next;
+        if (scene.value?.feature === feature && scene.value.entry === entry) return;
+        const point = timeline.value;
+        const current = cell.value;
+        const target =
+            current?.id === feature && (keep_column || current.column === 'both')
+                ? current
+                : { id: feature, days, column: 'both' as const };
+        // Picking another layer of the same feature leaves the checked timeline or tree in place.
+        if (point) {
+            const same = point.feature === feature;
+            write(
+                {
+                    ...panels.value,
+                    cell: current ? target : undefined,
+                    scene: next,
+                    point: same ? point : { feature, cutoff: point.cutoff, known_only: point.known_only, ref: null, file: null },
+                },
+                same || !point.ref
+            );
+        } else if (address().ref) {
+            write({ ...panels.value, scene: next }, true);
+        } else {
+            write({ cell: target, scene: next }, !!current);
+        }
+    }
     function select_feature(feature: string | null) {
-        write({ ...panels.value, point: { feature, cutoff: null, known_only: false, ref: null, file: null } });
+        const selected = scene.value?.feature === feature ? scene.value : undefined;
+        write({ ...panels.value, scene: selected, point: { feature, cutoff: null, known_only: false, ref: null, file: null } });
     }
     function scrub(point: Pick<TimelinePoint, 'feature' | 'cutoff' | 'known_only'>) {
-        write({ ...panels.value, point: { ...point, ref: null, file: null } }, true);
+        write({ ...panels.value, scene: undefined, point: { ...point, ref: null, file: null } }, true);
     }
     function select_decision(ref: string, file: string | null, citation?: string) {
-        if (timeline.value) write({ ...panels.value, point: { ...timeline.value, ref, file, citation } });
+        if (timeline.value) write({ ...panels.value, scene: undefined, point: { ...timeline.value, ref, file, citation } });
     }
     function inspect_link() {
         if (inspecting.value) stack.back();
         else write({ links: true });
     }
-    return { cell, timeline, inspecting, select_cell, select_feature, scrub, select_decision, inspect_link, reset, restore };
+    return {
+        cell,
+        timeline,
+        inspecting,
+        scene,
+        pick_scene,
+        focus_tree,
+        select_cell,
+        select_feature,
+        scrub,
+        select_decision,
+        inspect_link,
+        reset,
+        restore,
+    };
 }
 
 export function timeline_selection(project: string, known_at: number | null, point?: TimelinePoint): TimelineRequest {

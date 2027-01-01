@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { inject, computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import type { SourceRef } from '@tldrack/schemas/project-map.ts';
 import type { TimelineReply, TimelineRequest } from '@tldrack/schemas/map-timeline.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
@@ -7,6 +7,7 @@ import { on_local_access_change } from '../engine/terminal/local-network-gate.ts
 import { use_section_switches } from '../findings-page/section-switches.ts';
 import { MapFailure } from './client.ts';
 import { end_of_day, local_day, stops, timeline_reader } from './cutoff.ts';
+import { SPACE_LINK } from './space-link.ts';
 import { timeline_selection, type TimelinePoint } from './selection.ts';
 
 const DecisionTree = defineAsyncComponent(() => import('./DecisionTree.vue'));
@@ -20,6 +21,16 @@ const emit = defineEmits<{
     failed: [error: unknown];
 }>();
 const dialog = ref<HTMLDialogElement>();
+const link = inject(SPACE_LINK, null);
+const linked = computed(() => !!link?.scene.value);
+function show_timeline() {
+    const node = dialog.value;
+    if (!node) return;
+    if (node.open) node.close();
+    if (linked.value) node.show();
+    else node.showModal();
+}
+watch(linked, show_timeline);
 const back = ref<HTMLButtonElement>();
 const selection = computed(() => timeline_selection(props.project, props.known_at, props.point));
 const reply = shallowRef<TimelineReply>();
@@ -130,7 +141,7 @@ watch(
     }
 );
 onMounted(() => {
-    dialog.value?.showModal();
+    show_timeline();
     void load(selection.value);
 });
 onUnmounted(() => {
@@ -140,7 +151,13 @@ onUnmounted(() => {
 </script>
 
 <template>
-    <dialog ref="dialog" aria-labelledby="timeline-title" @cancel.prevent="emit('close')" @keydown.esc.stop>
+    <dialog
+        ref="dialog"
+        :class="{ linked }"
+        @keydown.esc.stop="linked && emit('close')"
+        aria-labelledby="timeline-title"
+        @cancel.prevent="emit('close')"
+    >
         <div class="heading">
             <button ref="back" autofocus @click="emit('close')">← {{ selection.ref ? 'Timeline' : 'Map' }}</button>
             <h2 id="timeline-title">Feature timeline</h2>
@@ -203,6 +220,7 @@ onUnmounted(() => {
                     <li
                         v-for="item in rows"
                         :data-shown="item.source.ref"
+                        :aria-current="link?.scene.value?.sources.includes(item.source.ref)"
                         :key="item.source.ref + '-' + item.source.at + '-' + item.source.locator.rev"
                     >
                         <div class="time">
@@ -285,6 +303,17 @@ dialog {
     height: 92dvh;
     overscroll-behavior: contain;
     overflow-wrap: anywhere;
+}
+dialog.linked {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    height: auto;
+    max-height: 76dvh;
+    overflow: auto;
+}
+li[aria-current='true'] {
+    background: var(--lit);
 }
 dialog::backdrop {
     background: rgb(0 0 0 / 62%);

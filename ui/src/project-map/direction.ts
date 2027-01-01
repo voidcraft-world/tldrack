@@ -21,6 +21,16 @@ import {
 import { MAP_PAGE_MAX } from '@tldrack/schemas/project-map.ts';
 import { MapFailure, send_map } from './client.ts';
 
+export const DIRECTION_SWITCHES = [
+    'project_map',
+    'shared_memory',
+    'adversarial_review',
+    'lead_lessons',
+    'playbooks',
+    'code_watch',
+    'ledger_ingest',
+    'coordinator',
+];
 export type Column = 'both' | MapWindow | 'depth';
 export type DirectionRow = MapDirectionReply['unassigned'] & {
     id: string | null;
@@ -41,9 +51,14 @@ async function read_direction(body: object, signal: AbortSignal) {
     return send_map(request, true, signal);
 }
 
-export async function load_direction(project: string, days: number, signal: AbortSignal) {
-    const page = map_direction_reply_schema.parse(await read_direction({ op: 'project_direction', project, days }, signal));
-    require_match(page.project.id === project && page.days === days && page.version === page.latest);
+export async function load_direction(project: string, days: number, signal: AbortSignal, cutoff?: number) {
+    const page = map_direction_reply_schema.parse(await read_direction({ op: 'project_direction', project, days, cutoff }, signal));
+    require_match(
+        page.project.id === project &&
+            page.days === days &&
+            page.version === page.latest &&
+            (cutoff === undefined || cutoff === page.cutoff)
+    );
     return page;
 }
 
