@@ -22,6 +22,17 @@ import type { TracePosition } from './tree-layout.ts';
 import { record_words } from './record-words.ts';
 
 provide_idea_drafts();
+const ProjectReturn = defineAsyncComponent(() => import('./ProjectReturn.vue'));
+const recap = ref<InstanceType<typeof ProjectReturn>>();
+const recap_project = ref<string>();
+const digest_button = ref<HTMLButtonElement>();
+let recap_opener: HTMLElement | undefined;
+
+function go_to_digest() {
+    if (!digest_open.value) toggle_digest();
+    digest_button.value?.focus();
+}
+
 const ResultCard = defineAsyncComponent(() => import('./ResultCard.vue'));
 const SourceDrawer = defineAsyncComponent(() => import('./SourceDrawer.vue'));
 const ReadingDigest = defineAsyncComponent(() => import('./ReadingDigest.vue'));
@@ -210,6 +221,7 @@ function inspect_citation(source: SourceRef, event: MouseEvent, record = view.va
 
 // A view of the past shows what was known then. The drawer says what a source is at now, and that stays in the drawer.
 function keep_check(source: SourceRef): void {
+    recap.value?.remember(source.id);
     if (address.value.known_at === null) checked.value.set(source.id, source);
 }
 
@@ -262,6 +274,10 @@ function clear(reason: keyof typeof messages, reloading?: MapAddress | null): vo
         const focus = rows.value?.contains(active) ? 'row' : active === fold.value ? 'fold' : active === picker.value ? 'picker' : null;
         place = { project, focus };
         if (!folded.value && rows.value) scroll = rows.value.scrollTop;
+    }
+    if (reason !== 'loading' || document.hidden || reloading?.project !== recap_project.value) {
+        recap_project.value = undefined;
+        recap_opener = undefined;
     }
     view.value = null;
     status.value = reason;
@@ -329,7 +345,9 @@ async function refresh(): Promise<void> {
     const { signal } = pending;
     try {
         const launching = rack_run;
-        const read = props.load ?? ((address, signal) => load_map(address, signal, pages));
+        // A time cursor alone cannot distinguish two revisions recorded in one second.
+        const revision = requested.known_at !== null && history.state?.path === hash ? history.state.revision : undefined;
+        const read = props.load ?? ((address, signal) => load_map(address, signal, pages, revision));
         const result = launching
             ? await load_rack_run(requested.project, launching, signal, shown_project())
             : await read(requested, signal);
@@ -353,7 +371,10 @@ async function refresh(): Promise<void> {
         await nextTick();
         if (signal.aborted) return;
         if (resume) restore_scroll();
-        if (launching && !result.selection.project) picker.value?.focus();
+        if (recap_opener?.isConnected && !result.selection.ref && recap.value) {
+            recap_opener.focus();
+            recap_opener = undefined;
+        } else if (launching && !result.selection.project) picker.value?.focus();
         else if (launching && result.record) card.value?.focus();
         else if (from_card && document.activeElement === document.body) card.value?.focus();
         else if (resume?.focus === 'picker' || (picking && !keep_index)) picker.value?.focus();
@@ -367,25 +388,27 @@ async function refresh(): Promise<void> {
     }
 }
 
-async function navigate(next: MapAddress): Promise<void> {
+async function navigate(next: MapAddress, revision?: number): Promise<void> {
     const hash = map_hash(next);
     if (location.hash === hash) return;
     history.pushState(
-        { map_back: next.project !== null && next.project === address.value.project },
+        { map_back: next.project !== null && next.project === address.value.project, ...(revision && { path: hash, revision }) },
         '',
         location.pathname + location.search + hash
     );
     await refresh();
 }
 
-async function select_card(id: string, rev: number): Promise<void> {
+async function open_record(id: string, known_at: number | null, revision?: number, seen_rev?: number): Promise<void> {
     const { project } = address.value;
     if (!project) return;
-    await navigate({ project, ref: id, known_at: null });
+    await navigate({ project, ref: id, known_at }, revision);
     const record = view.value?.record;
-    if (!pending || record?.kind !== 'result' || record.id !== id || record.project !== project) return;
-    card.value?.focus();
-    if (!record.card) return;
+    if (!pending || !record || record.id !== id || record.project !== project || !view.value?.page || document.hidden) return;
+    recap.value?.remember(id, view.value.page.rev, known_at);
+    if (recap_opener?.isConnected || seen_rev !== undefined) card.value?.focus();
+    if (record.kind !== 'result' || !record.card || known_at !== null) return;
+    const rev = seen_rev ?? record.rev;
     const { signal } = pending;
     try {
         const { mark_seen } = await import('./card-client.ts');
@@ -395,16 +418,31 @@ async function select_card(id: string, rev: number): Promise<void> {
     }
 }
 
+function select_card(id: string, rev: number) {
+    void open_record(id, null, undefined, rev);
+}
+function from_recap(id: string, event: MouseEvent, rev?: number, at?: number) {
+    recap_opener = event.currentTarget as HTMLElement;
+    void open_record(id, at ?? null, rev);
+}
+async function show_recap() {
+    const { project } = address.value;
+    if (!project) return;
+    await navigate({ project, ref: null, known_at: null });
+    if (address.value.project === project && !address.value.ref && !document.hidden) recap_project.value = project;
+}
+
 function choose_project(event: Event): void {
     const project = (event.target as HTMLSelectElement).value;
     const next = project ? { project, ref: null, known_at: null } : PICK_PROJECT;
+    recap_project.value = rack_run ? undefined : project;
     if (rack_run) launch_hash = map_hash(next);
     navigate(next);
 }
 
 function select_record(id: string): void {
     const { project, known_at } = address.value;
-    if (project !== null) navigate({ project, ref: id, known_at });
+    if (project !== null) void open_record(id, known_at, known_at !== null ? view.value?.page?.rev : undefined);
 }
 
 function move(event: KeyboardEvent, index: number): void {
@@ -512,6 +550,18 @@ onUnmounted(() => {
             </section>
             <div v-else class="map-split">
                 <div class="map-flat">
+                    <ProjectReturn
+                        v-if="recap_project === address.project"
+                        v-show="!address.ref && address.known_at === null"
+                        :key="address.project"
+                        ref="recap"
+                        :project="address.project"
+                        @select="from_recap"
+                        @inspect="inspect"
+                        @digest="go_to_digest"
+                        @failed="fail"
+                    />
+                    <button v-else-if="!trace && !status" @click="show_recap">Open project recap</button>
                     <section aria-label="Indexed runs">
                         <button
                             ref="fold"
@@ -547,7 +597,7 @@ onUnmounted(() => {
                         <button v-if="!folded && view.more" :disabled="!!status" @click="more_runs">More runs</button>
                     </section>
                     <section v-if="address.known_at === null" aria-label="Reading digest">
-                        <button :aria-expanded="digest_open" aria-controls="map-digest" @click="toggle_digest">
+                        <button ref="digest_button" :aria-expanded="digest_open" aria-controls="map-digest" @click="toggle_digest">
                             {{ digest_open ? '▾' : '▸' }} READING DIGEST · today
                         </button>
                         <div v-if="digest_open" id="map-digest">

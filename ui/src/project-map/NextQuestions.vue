@@ -1,0 +1,208 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import type { MapQuestion, MapQuestionsReply } from '@tldrack/schemas/map-questions.ts';
+import { MAP_LINE_MAX, type MapRecord, type SourceRef } from '@tldrack/schemas/project-map.ts';
+import IdeaActions from './IdeaActions.vue';
+import { record_words } from './record-words.ts';
+
+const props = defineProps<{ reply: MapQuestionsReply }>();
+defineEmits<{ open: [id: string, event: MouseEvent]; refresh: []; failed: [error: unknown] }>();
+const kinds = {
+    contrary: 'Contrary evidence',
+    criterion: 'Changed criterion',
+    next_decision: 'Next decision',
+    missing_check: 'Missing proof',
+    idea: 'Open idea',
+};
+const checks = {
+    test: 'Check',
+    repeat: 'Repeat under these conditions',
+    compare: 'Compare against',
+    weakest: 'What the check needs to cover',
+    proof: 'Recover or repeat',
+};
+const outcomes = {
+    change: 'Change course',
+    replace: 'Replace the prior choice',
+    reopen: 'Reopen the question',
+    settle: 'Consider settling the idea',
+    decline: 'Consider declining it',
+    keep: 'Keep the current choice',
+};
+const ahead = {
+    near: 'Closer to your last inspection',
+    consequence: 'More at stake',
+    cost: 'Lower cost to check',
+    newest: 'More recent evidence',
+};
+const omitted = {
+    routine: 'no decision would change',
+    no_check: 'no test',
+    no_scope: 'no scope',
+    answered: 'already answered',
+    parked: 'parked',
+    proposed: 'draft only',
+    unavailable: 'source unavailable',
+};
+const items = computed(
+    () => new Map<string, MapRecord | SourceRef>([...props.reply.records, ...props.reply.sources].map((item) => [item.id, item]))
+);
+function label(id: string) {
+    const item = items.value.get(id);
+    if (!item) return 'Unavailable';
+    return 'locator' in item
+        ? [item.locator.kind, item.title, item.coverage.state].join(' · ')
+        : [record_words(item), item.title, 'r' + item.rev].join(' · ');
+}
+
+const expanded = ref(new Set<string>());
+const dismissed = ref(new Set<string>());
+const choices = computed(() =>
+    props.reply.questions
+        .map((q, index) => {
+            const key = [q.id, q.kind, q.at_stake.ref].join('/');
+            const record = props.reply.records.find((item) => item.id === q.id);
+            const origin = record?.evidence.find((id) => props.reply.sources.some((source) => source.id === id));
+            const refs = new Set([q.id, q.at_stake.ref, q.why_now.ref, ...q.evidence, ...q.also]);
+            refs.delete(q.check.ref);
+            return { q, key, index, record, origin, evidence: [...refs].filter((id) => id !== null) };
+        })
+        .filter(({ key }) => !dismissed.value.has(key))
+);
+
+function suggestion(q: MapQuestion) {
+    const line = q.question.replace(/\s+/g, ' ').trim();
+    return {
+        title: line.slice(0, MAP_LINE_MAX),
+        detail: line.length > MAP_LINE_MAX ? q.question : q.at_stake.text,
+        test: q.check.kind === 'test' ? (q.check.text ?? undefined) : undefined,
+        revisit: q.stop ?? undefined,
+    };
+}
+</script>
+
+<template>
+    <div class="questions">
+        <h3>What should we answer next?</h3>
+        <p v-if="reply.gap || reply.unread" role="status">
+            <span v-if="reply.gap">Some history could not be checked. </span>
+            <span v-if="reply.unread">Unread runs · {{ reply.unread }}</span>
+        </p>
+        <p v-if="!reply.questions.length && !reply.gap && !reply.unread && !reply.left_out.length">
+            No next question yet. Older runs may have no recorded next decision. Explore the run index or search all turn cards below.
+        </p>
+        <article v-for="({ q, key, index, record, origin, evidence }, position) in choices" :key="key">
+            <small>{{ index ? 'Alternative ' + index : 'First choice' }} · {{ kinds[q.kind] }}</small>
+            <h2 v-if="!position">{{ q.question }}</h2>
+            <h2 v-else>
+                <button
+                    class="compare"
+                    :aria-expanded="expanded.has(key)"
+                    @click="expanded.has(key) ? expanded.delete(key) : expanded.add(key)"
+                >
+                    {{ expanded.has(key) ? '−' : '+' }} {{ q.question }}
+                </button>
+            </h2>
+            <div v-show="!position || expanded.has(key)">
+                <p v-if="q.at_stake.text !== q.question && q.kind !== 'next_decision'"><b>At stake</b> · {{ q.at_stake.text }}</p>
+                <p v-if="q.why_now.text"><b>Why now</b> · {{ q.why_now.text }}</p>
+                <p>
+                    <b>{{ checks[q.check.kind] }}</b> · {{ q.check.text ?? 'Not specified' }}
+                </p>
+                <div class="outcomes">
+                    <p v-for="outcome in q.outcomes" :key="outcome.leads_to">
+                        <b>{{ outcomes[outcome.leads_to] }}{{ outcome.text && outcome.text === q.stop ? ' and stop if' : '' }}</b>
+                        <span v-if="outcome.text"> · {{ outcome.text }}</span>
+                    </p>
+                </div>
+                <p v-if="!q.stop">No stop specified. Check once, then stop.</p>
+                <p v-else-if="!q.outcomes.some((item) => item.text === q.stop)"><b>Stop if</b> · {{ q.stop }}</p>
+                <button class="check" @click="$emit('open', q.check.ref, $event)">Inspect check · {{ label(q.check.ref) }} →</button>
+                <details v-if="evidence.length">
+                    <summary>More evidence · {{ evidence.length }}</summary>
+                    <button v-for="id in evidence" :key="id" @click="$emit('open', id, $event)">{{ label(id) }}</button>
+                </details>
+                <IdeaActions
+                    v-if="record?.kind === 'idea'"
+                    :idea="record"
+                    :project="record.project"
+                    @refresh="$emit('refresh')"
+                    @failed="$emit('failed', $event)"
+                />
+                <IdeaActions
+                    v-else-if="origin && record"
+                    :project="record.project"
+                    :origin="origin"
+                    :result="record.kind === 'result' ? record.id : undefined"
+                    :about="key"
+                    :suggestion="suggestion(q)"
+                    @failed="$emit('failed', $event)"
+                />
+                <button @click="dismissed.add(key)">Dismiss for this visit</button>
+                <p v-if="q.order.ahead_by && !dismissed.size">
+                    <small>Ranked ahead of the next question · {{ ahead[q.order.ahead_by] }}</small>
+                </p>
+            </div>
+        </article>
+        <button v-if="dismissed.size" @click="dismissed.clear()">Restore dismissed questions · {{ dismissed.size }}</button>
+        <p v-if="reply.left_out.length">Left out · {{ reply.left_out.map((row) => row.count + ' ' + omitted[row.why]).join(' · ') }}</p>
+        <p v-for="answer in reply.answered" :key="answer.question">
+            Answered since the last read ·
+            {{ items.get(answer.question)?.title }}
+            <button @click="$emit('open', answer.by, $event)">Read answer · {{ label(answer.by) }}</button>
+        </p>
+    </div>
+</template>
+
+<style scoped>
+.questions {
+    min-width: 0;
+    padding: 16px;
+    background: var(--lit);
+}
+h3 {
+    margin: 0;
+    font: 700 15px var(--fui-mono);
+    color: var(--fui-accent);
+}
+article {
+    margin-top: 12px;
+}
+article + article {
+    border-top: 1px solid var(--rack-muted);
+    padding-top: 16px;
+}
+.outcomes {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+.outcomes p {
+    background: var(--rack-surface);
+    border-inline-start: 3px solid var(--fui-accent);
+    padding: 8px;
+}
+.questions button {
+    display: block;
+    margin-block: 4px;
+    text-align: left;
+    min-height: 44px;
+}
+.questions .compare {
+    margin: 0;
+    width: 100%;
+}
+.questions .check {
+    color: var(--fui-accent);
+    border-color: currentColor;
+}
+summary {
+    cursor: pointer;
+    padding: 12px 0;
+}
+@container (max-width: 669px) {
+    .outcomes {
+        grid-template-columns: 1fr;
+    }
+}
+</style>
