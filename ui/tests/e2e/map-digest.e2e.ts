@@ -93,7 +93,8 @@ describe('reading the results of a busy night', () => {
         const limit = map.getByLabel(/Daily limit across all projects/);
         await limit.selectOption('0');
         await map.getByText('Save limit').tap();
-        await map.getByText('Nothing here needs reading.').waitFor();
+        await map.getByText('The daily limit is 0. All results are under TURN CARDS.').waitFor();
+        assert.equal(allocations(), 1);
         await map.getByRole('button', { name: /TURN CARDS/ }).tap();
         await map.getByLabel('Title').fill(fourth);
         await map.getByLabel('Title').press('Enter');
@@ -102,7 +103,7 @@ describe('reading the results of a busy night', () => {
         await limit.selectOption('3');
         await map.getByText('Save limit').tap();
         await summaries.nth(2).waitFor();
-        assert.equal(allocations(), 1);
+        assert.equal(allocations(), 2);
         assert.deepEqual(watch(map).problems(), []);
         await map.close();
     });
@@ -147,10 +148,13 @@ describe('reading the results of a busy night', () => {
         await toggle.click();
         await region.getByText('No matching result.').waitFor();
         assert.equal(await region.locator('.summary').count(), 0);
+        assert.deepEqual(watch(rack).problems(), []);
         await set_feature('project_map', false);
         await come_back(rack);
         await toggle.waitFor({ state: 'detached' });
         assert.equal(await region.count(), 0);
-        assert.deepEqual(watch(rack).problems(), []);
+        // On return the bridge can refuse the digest before the switch read unmounts it.
+        const switched_off = /status of 503 .*\/map\)$|POST \S*\/map: 503$/;
+        assert.deepEqual(watch(rack).problems().filter((line) => !switched_off.test(line)), []);
     });
 });

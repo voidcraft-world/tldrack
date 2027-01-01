@@ -4,8 +4,9 @@ import { DECISION_SECRET_HEADER } from '@tldrack/schemas/decision-secret.ts';
 import { MAP_CARD_DOUBTS, MAP_CARD_ENDS, MAP_CARD_WAITS, map_card_reply_schema } from '@tldrack/schemas/map-cards.ts';
 import { MAP_LINE_MAX, MAP_TEXT_MAX, parse_map_request } from '@tldrack/schemas/project-map.ts';
 import fixture from '../../../schemas/tests/fixtures/map-cards.json' with { type: 'json' };
+import { LocalAccessBlocked } from '../../src/engine/terminal/local-network-gate.ts';
 import { set_bridge_origin } from '../../src/config/bridge-origin.ts';
-import { card_call, digest_call, day_edge, DOUBTS, next_as_idea, SETTLED, WAITS } from '../../src/project-map/card-client.ts';
+import { card_call, digest_call, mark_seen, day_edge, DOUBTS, next_as_idea, SETTLED, WAITS } from '../../src/project-map/card-client.ts';
 import { MapFailure } from '../../src/project-map/client.ts';
 
 set_bridge_origin('https://bridge.test');
@@ -109,4 +110,26 @@ test('digest calls require the operator secret and check the project, receipt an
     await assert.rejects(digest_call({ op: 'digest_limit', limit: 11 }, signal), MapFailure);
     assert.equal(calls.length, 6);
     for (const { headers } of calls.slice(1)) assert.equal(new Headers(headers).get(DECISION_SECRET_HEADER), 'b'.repeat(32));
+});
+
+test('only a confirmed receipt shows Seen and only loss of access clears the card', async (t) => {
+    set_bridge_origin('https://seen.test');
+    let reply: Error | Response = new TypeError('offline');
+    t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+        if (!init.body) return Response.json({ secret: 'c'.repeat(32) });
+        if (reply instanceof Error) throw reply;
+        return reply;
+    });
+    const mark = () => mark_seen(project, card.id, card.rev, signal);
+    assert.equal(await mark(), false);
+    reply = Response.json({ ok: false, code: 'ahead', error: 'Ahead' }, { status: 409 });
+    assert.equal(await mark(), false);
+    reply = Response.json({});
+    assert.equal(await mark(), false);
+    reply = Response.json({ ok: true, card: card.id, seen_at: 1100, replayed: false });
+    assert.equal(await mark(), true);
+    reply = new LocalAccessBlocked('denied');
+    await assert.rejects(mark, LocalAccessBlocked);
+    reply = Response.json({ ok: false, code: 'off', error: 'Off' }, { status: 503 });
+    await assert.rejects(mark, MapFailure);
 });

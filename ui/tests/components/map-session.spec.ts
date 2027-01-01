@@ -43,6 +43,7 @@ function bridge(answers: Record<string, unknown>) {
         const body = JSON.parse(String(init.body)) as Asked;
         asked.push(body);
         const answer = answers[body.op];
+        if (answer instanceof Response) return answer;
         if (answer === undefined) return Response.json({ ok: false, code: 'unsupported', error: 'No' }, { status: 501 });
         return Response.json(typeof answer === 'function' ? answer(body) : answer);
     });
@@ -316,4 +317,58 @@ test('a session waits for a project and never reuses another project’s results
     await flushPromises();
     expect(view.text()).toContain('Results unavailable');
     expect(view.text()).not.toContain(record.title);
+});
+
+for (const surface of ['map', 'session'] as const) {
+    test.each([
+        { code: 'full', status: 507, keep: true },
+        { code: 'unknown_ref', status: 422, keep: false },
+    ])(`${surface} handles a failed seen receipt · $code`, async ({ code, status, keep }) => {
+        if (record.actor.kind !== 'session') throw new Error('the session fixture needs a writer');
+        const why = { kind: 'trade_off', text: 'A leak changes the choice.', ref: null };
+        const entries = [{ card: record, why, shown_at: 1000, seen_at: null }];
+        const today = { project: session_reply.project, rev: sample.rev, day: '2030-03-17', limit: 3, entries };
+        const asked = bridge({
+            projects: { projects: [session_reply.project] },
+            runs: { project: session_reply.project, runs: [], next_before: null },
+            allocate_slots: today,
+            digest: today,
+            select: (body: Asked) => ({ ...page, selection: { project, ref: body.ref, known_at: null }, next_before: null }),
+            session: session_reply,
+            mark_seen: Response.json({ ok: false, code, error: 'Refused' }, { status }),
+        });
+        history.replaceState(null, '', map_hash({ project, ref: null, known_at: null }));
+        const view = surface === 'map' ? mount(ProjectMapPage) : mount(ResultDigest, { props: { lineage: record.actor.lineage, run: null } });
+        await flushPromises();
+        if (surface === 'map') await view.get('[aria-controls=map-digest]').trigger('click');
+        await vi.dynamicImportSettled();
+        await flushPromises();
+        await view.get('.summary').trigger('click');
+        await vi.dynamicImportSettled();
+        await flushPromises();
+        expect(asked).toContainEqual({ op: 'mark_seen', project, card: record.id, rev: sample.rev });
+        expect(view.text()).not.toContain('· Seen');
+        if (keep) {
+            expect(view.get(surface === 'map' ? 'article' : '.detail').text()).toContain(record.limits);
+        } else {
+            expect(view.text()).not.toContain(record.title);
+            expect(view.text()).not.toContain(record.limits);
+            expect(view.text()).toContain(surface === 'map' ? 'Selection unavailable' : 'Results unavailable');
+        }
+    });
+}
+
+test('an empty digest with a positive limit says only what surfaced here', async () => {
+    history.replaceState(null, '', map_hash({ project, ref: null, known_at: null }));
+    bridge({
+        projects: { projects: [session_reply.project] },
+        runs: { project: session_reply.project, runs: [], next_before: null },
+        allocate_slots: { project: session_reply.project, rev: sample.rev, day: '2030-03-17', limit: 3, entries: [] },
+    });
+    const view = mount(ProjectMapPage);
+    await flushPromises();
+    await view.get('[aria-controls=map-digest]').trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(view.get('#map-digest [role=status]').text()).toBe('No card surfaced here today. All results are under TURN CARDS.');
 });

@@ -73,7 +73,7 @@ function toggle_digest(): void {
     if (!project) return;
     digest_open.value = !digest_open.value;
     if (!digest_open.value) return stop_opening();
-    // Only this press allocates. A remount after a hidden tab has no opening request to replay.
+    // A remount after a hidden tab has no opening request to replay.
     allocating = new AbortController();
     const { signal } = allocating;
     opening.value = import('./card-client.ts')
@@ -388,9 +388,8 @@ async function select_card(id: string, rev: number): Promise<void> {
     if (!record.card) return;
     const { signal } = pending;
     try {
-        const { digest_call } = await import('./card-client.ts');
-        const saved = await digest_call({ op: 'mark_seen', project, card: id, rev }, signal);
-        if (!signal.aborted && saved.seen_at !== null) reading.value?.seen_card(id, rev);
+        const { mark_seen } = await import('./card-client.ts');
+        if ((await mark_seen(project, id, rev, signal)) && !signal.aborted) reading.value?.seen_card(id, rev);
     } catch (error) {
         if (!signal.aborted) fail(error);
     }

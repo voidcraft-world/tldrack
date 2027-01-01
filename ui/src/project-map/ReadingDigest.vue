@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { MAP_DIGEST_MAX, type MapDigestReply, type MapWorthKind } from '@tldrack/schemas/map-digest.ts';
 import type { Result } from '@tldrack/schemas/project-map.ts';
-import { digest_call } from './card-client.ts';
+import { digest_call, mark_seen } from './card-client.ts';
 
 const props = defineProps<{
     project: string;
@@ -28,10 +28,11 @@ const { signal } = pending;
 async function read(change?: number): Promise<void> {
     busy.value = true;
     try {
+        const increase = change !== undefined && digest.value && change > digest.value.limit;
         if (change !== undefined) await digest_call({ op: 'digest_limit', limit: change }, signal);
         const reply = await (change === undefined && props.opening
             ? props.opening
-            : digest_call({ op: 'digest', project: props.project }, signal));
+            : digest_call({ op: increase ? 'allocate_slots' : 'digest', project: props.project }, signal));
         if (!reply || signal.aborted) return;
         digest.value = props.run_rev !== undefined && props.run_rev !== reply.rev ? { ...reply, entries: [] } : reply;
         limit.value = reply.limit;
@@ -70,8 +71,7 @@ async function open(card: Result): Promise<void> {
     emit('select', card.id, rev);
     if (!props.results || closing || !card.card || seen.value.has(card.id)) return;
     try {
-        const saved = await digest_call({ op: 'mark_seen', project: props.project, card: card.id, rev }, signal);
-        if (!signal.aborted && saved.seen_at !== null) seen_card(card.id, rev);
+        if ((await mark_seen(props.project, card.id, rev, signal)) && !signal.aborted) seen_card(card.id, rev);
     } catch (error) {
         if (!signal.aborted) emit('failed', error);
     }
@@ -95,7 +95,9 @@ onBeforeUnmount(() => pending.abort());
                 </label>
                 <button type="submit" :disabled="busy || limit === digest.limit">Save limit</button>
             </form>
-            <p v-if="!rows.length && !results" role="status">Nothing here needs reading.</p>
+            <p v-if="!rows.length && !results" role="status">
+                {{ digest.limit === 0 ? 'The daily limit is 0.' : 'No card surfaced here today.' }} All results are under TURN CARDS.
+            </p>
             <div v-for="{ card, label, reason } in rows" :key="card.id">
                 <button
                     class="summary"
