@@ -8,7 +8,12 @@ import { card_call, DOUBTS, SETTLED, WAITS } from './card-client.ts';
 import { MapFailure } from './client.ts';
 
 const props = defineProps<{ record: Result }>();
-const emit = defineEmits<{ inspect: [source: SourceRef, event: MouseEvent]; select: [id: string]; refresh: []; failed: [error: unknown] }>();
+const emit = defineEmits<{
+    inspect: [source: SourceRef, event: MouseEvent];
+    select: [id: string];
+    refresh: [];
+    failed: [error: unknown];
+}>();
 const session = shallowRef<MapCardSessionReply>();
 const failed = ref(false);
 const pending = new AbortController();

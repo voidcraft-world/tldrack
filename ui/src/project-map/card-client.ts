@@ -53,11 +53,7 @@ export function next_as_idea({ card }: Result): Draft['fields'] | undefined {
     if (!next) return undefined;
     const line = next.decision.replace(/\s+/g, ' ').trim();
     const long = line.length > MAP_LINE_MAX;
-    const detail = [
-        long && next.decision,
-        next.changes && 'What would change: ' + next.changes,
-        next.unless && 'Stop if: ' + next.unless,
-    ];
+    const detail = [long && next.decision, next.changes && 'What would change: ' + next.changes, next.unless && 'Stop if: ' + next.unless];
     return {
         title: long ? line.slice(0, MAP_LINE_MAX - 1).trimEnd() + '…' : line,
         detail: detail.filter(Boolean).join('\n\n').slice(0, MAP_TEXT_MAX),

@@ -67,13 +67,7 @@ onUnmounted(() => pending?.abort());
         <button type="submit">Filter cards</button>
     </form>
     <div class="cards">
-        <button
-            v-for="card in rows"
-            :key="card.id"
-            class="map-run"
-            :aria-current="card.id === selected"
-            @click="emit('select', card.id)"
-        >
+        <button v-for="card in rows" :key="card.id" class="map-run" :aria-current="card.id === selected" @click="emit('select', card.id)">
             <span>{{ new Date((card.effective_at ?? card.observed_at) * 1000).toLocaleDateString() }}</span>
             <strong>{{ card.title }} · {{ card.standing ?? 'words removed' }}</strong>
         </button>

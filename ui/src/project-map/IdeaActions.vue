@@ -209,8 +209,8 @@ onUnmounted(() => pending.abort());
                 </template>
                 <label v-if="deciding">Reason<textarea v-model="draft.fields.reason" required :maxlength="MAP_TEXT_MAX" /></label>
                 <label v-if="draft.action === 'settle'"
-                    >Where it holds<textarea v-model="draft.fields.holds" required :maxlength="MAP_TEXT_MAX"
-                /></label>
+                    >Where it holds<textarea v-model="draft.fields.holds" required :maxlength="MAP_TEXT_MAX" />
+                </label>
                 <label v-if="editing || deciding"
                     >Revisit when
                     <textarea

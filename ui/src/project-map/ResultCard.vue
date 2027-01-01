@@ -75,7 +75,9 @@ const plan_area = computed(() => props.page.coverage.find(({ kind }) => kind ===
             </template>
             <p v-else-if="record.card">Nothing left to decide.</p>
             <p v-else-if="!card.next.length">Unknown · no linked question</p>
-            <button v-for="idea in turn ? pinned : []" :key="idea.id" @click="$emit('select', idea.id)">Pinned from this turn · {{ idea.title }}</button>
+            <button v-for="idea in turn ? pinned : []" :key="idea.id" @click="$emit('select', idea.id)">
+                Pinned from this turn · {{ idea.title }}
+            </button>
             <template v-for="{ id, edge, other } in card.next" :key="edge.id">
                 <button v-if="other && other.kind !== 'result'" @click="$emit('select', id)">
                     {{ edge.standing }} · {{ other.kind }} · {{ other.state }} · {{ other.title }}

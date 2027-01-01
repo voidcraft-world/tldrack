@@ -31,13 +31,22 @@ onUnmounted(() => pending.abort());
 
 <template>
     <section aria-label="Messages of this turn">
-        <button v-if="!words" :disabled="reading" @click="read">{{ reading ? 'Reading messages…' : 'Read the messages of this turn' }}</button>
+        <button v-if="!words" :disabled="reading" @click="read">
+            {{ reading ? 'Reading messages…' : 'Read the messages of this turn' }}
+        </button>
         <p v-if="failed" role="alert">Could not read the messages. Try again.</p>
         <template v-if="words">
             <p v-if="!words.messages.length">
-                {{ ['covered', 'partial'].includes(words.coverage.state) ? 'No messages in this turn.' : 'The session ledger has no messages of this turn.' }}
+                {{
+                    ['covered', 'partial'].includes(words.coverage.state)
+                        ? 'No messages in this turn.'
+                        : 'The session ledger has no messages of this turn.'
+                }}
             </p>
-            <p v-else>{{ words.cut ? 'The last messages of this turn. ' : '' }}Choose the message that holds the point, then pin it in your own words.</p>
+            <p v-else>
+                {{ words.cut ? 'The last messages of this turn. ' : '' }}Choose the message that holds the point, then pin it in your own
+                words.
+            </p>
             <ol>
                 <li v-for="message in words.messages" :key="message.seq">
                     <button :aria-pressed="chosen === message.seq" @click="emit('choose', message.seq)">
