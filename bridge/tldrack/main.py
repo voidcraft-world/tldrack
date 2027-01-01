@@ -293,6 +293,7 @@ from tldrack.permission_ledger import resolve_path as resolve_permissions_path
 from tldrack.state_arbiter import StateArbiter, refine_turn_end, settled_state
 from tldrack.launch_pick import AGENT_KINDS, account_lines, pick_launch_profile, ranked_accounts
 from tldrack.launch_directories import LaunchDirectories
+from tldrack.low_disk import LowDiskWatch
 from tldrack.finding_routes import FindingRoutes
 from tldrack.fixes.landed import LandedFixes
 from tldrack.fixes.cli import fix as fix_group
@@ -1747,6 +1748,7 @@ def build_status_handler(
         # Optional reviews as a digest, and every ping counted (notify.py properties 6 and 7).
         read_digest=digest_items,
         on_signal=lambda signal, session, reason, count: signals.put(signal, session, reason, count),
+        low_disk=LowDiskWatch(),
     )
     if notifier.start():
         state = notifier.state()
@@ -3566,6 +3568,8 @@ def build_status_handler(
             stall_seconds=lead_stall.environ_threshold(lambda message: click.echo(message, err=True)),
             bridge=LeadBridge(
                 rows=turn_rows_now,
+                worker_turn_end=lambda session: store.latest_turn(session)[0],
+                last_tool_denied=lambda session, ended: transcripts.last_tool_denied(session, store.turn_began(session), ended),
                 summaries=lambda: snapshot_payload().get("profiles") or [],
                 ranked=ranked_profiles,
                 accounts=lambda: account_lines(snapshot_payload(), time.time()),
@@ -4482,7 +4486,8 @@ def build_status_handler(
             page and restart as due, or restart alone. Behind the decision secret: it runs git and npm. A shell on this
             machine may send `restart` without it: owned by decision_secret.py — see the note there.
             The body names an action and nothing else; what is pulled is read from the checkout."""
-            local_shell = from_local_shell(self.headers)
+            address = getattr(self, "client_address", None)
+            local_shell = from_local_shell(self.headers, address[0] if address else None)
             if not self._origin_allowed() or (not local_shell and self._not_the_operator("an update is")):
                 return
             if updater is None:

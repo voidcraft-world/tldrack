@@ -9,7 +9,7 @@ import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import type { ReviewAction, ReviewDetailReply, ReviewOffer, ReviewStatus, ReviewTarget } from '@tldrack/schemas/reviews.ts';
+import type { ReviewAction, ReviewDetailReply, ReviewOffer, ReviewPullOffer, ReviewStatus, ReviewTarget } from '@tldrack/schemas/reviews.ts';
 
 import {
     REVIEWS_OPEN_POLL_MS,
@@ -23,6 +23,7 @@ import {
     type ReviewsView,
 } from '../../src/agent-rack/review-client.ts';
 import {
+    branch_text, first_pick, head_and_rest, pull_text, scope_text, subject_text, tone_of, unread_text, verdict_of,
     cannot_rerun,
     cannot_start,
     freshness_text,
@@ -684,4 +685,47 @@ test('a press is one of the commands, as JSON, and nothing else', () => {
     for (const bad of [undefined, 7, '', '{', '"open"', JSON.stringify({ do: 'open', lineage: 'rs-dev-a' }), JSON.stringify({ do: 'open', session: 's1' }), JSON.stringify({ do: 'send', action: { ...START, command: 'ls' } })]) {
         assert.equal(parse_reviews_command(bad), null, String(bad));
     }
+});
+
+test('the initial review follows the branch until its own open pull catches up', async () => {
+    const source = BRANCHED.branch!;
+    const branch = { ...source, target: { ...source.target, revision: 'a'.repeat(40) } };
+    const target: ReviewTarget = { ...branch.target, turn: 'pr-17', scope: 'pull_request' };
+    const pull: ReviewPullOffer = {
+        target, number: 17, title: 'Add a shelf', state: 'open', made: true, base: 'main', commits: 2, files: 3,
+        checks: { passed: 2, pending: 1, failed: 1 }, tasks: 1, leaves_out: [], latest: null,
+    };
+    const offer = { ...BRANCHED, branch, pulls: [pull] };
+    const r = await offered(offer);
+    const targets = r.panel().source!.targets;
+    assert.deepEqual(first_pick(offer, targets)?.target, target);
+    assert.deepEqual(first_pick({ ...offer, pulls: [{ ...pull, made: false }] }, targets)?.target, branch.target);
+    assert.deepEqual(first_pick({ ...offer, pulls: [{ ...pull, state: 'closed' }] }, targets)?.target, branch.target);
+    assert.deepEqual(first_pick({ ...BRANCHED, branch }, targets)?.target, branch.target);
+    assert.equal(first_pick(READY, []), null);
+    assert.equal(subject_text(target), 'Pull request #17');
+    assert.match(scope_text(branch.target), /^The whole branch · /);
+    assert.match(branch_text(branch), /changed files? since /);
+    assert.equal(pull_text(pull), 'open, into main · 2 commits · 3 changed files · 1 check failed · 1 check not done · 2 checks passed');
+    assert.match(pull_text({ ...pull, checks: null }), /no checks$/);
+    assert.match(unread_text([{ number: 19, reason: 'too_large' }]), /#19 .*too large/);
+});
+
+test('a running review never claims a verdict and uncertainty survives the card summary', () => {
+    assert.equal(tone_of(running!.review), 'none');
+    assert.equal(verdict_of(running!.review), null);
+    const ended = clean!.review;
+    assert.ok(ended.counts);
+    assert.equal(tone_of(ended), 'good');
+    assert.equal(verdict_of(ended)?.head, 'No defect found');
+    const unsure = { ...ended, counts: { ...ended.counts, unproven: 1 } };
+    assert.equal(tone_of(unsure), 'unsure');
+    assert.match(verdict_of(unsure)!.more, /not proven/);
+    const bad = { ...ended, counts: { ...ended.counts, defects: 2 } };
+    assert.equal(tone_of(bad), 'bad');
+    assert.equal(verdict_of(bad)?.head, '2 defects found');
+    const title = 'The old branch has already landed.';
+    const body = 'Check the branch before starting another run. '.repeat(4).trim();
+    assert.deepEqual(head_and_rest('  ' + title), [title, '']);
+    assert.deepEqual(head_and_rest(title + ' ' + body), [title, body]);
 });

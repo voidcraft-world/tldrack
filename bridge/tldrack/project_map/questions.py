@@ -22,6 +22,16 @@ THE ORDER IS THREE FACTS, and each is shown: how near it is to what the operator
 check costs as far as anybody said. Then the newest. `ahead_of` says which of them put one before the next. A caller with no focus gives
 none, and then nothing in the answer says that there is one.
 
+WHAT CAME AFTER IS SAID, NEVER JUDGED. A question can stand first because it is near, and a later result of the same work may have
+overturned it. So each one that is shown names the results of its own session or step that came after it and that it does not rest on
+(`newer`), and how many there are. That is who made them and the order in which the map took them. Nothing is read out of their words, so
+one about something else is named too. It moves no question, closes none and contradicts none: the reader is told, and decides. Only what
+somebody says anew is later. That a card was settled since, which opening it does, is not. The worker's map has none of this.
+
+Of more than MAP_NEWER_MAX the first ones after the question are named, and always the newest. Who asks something tends to go on with it
+before turning to other work, so what answers it is more likely among the first, and the newest alone can be about anything. The newest
+says where that work is now. This choice is by order and never by words, so it can miss: the count says that there are more.
+
 `visible_records` and `audience_projection` come before anything is counted or ranked: owned by `visibility.py`, see the note there.
 This is a question of a project, never a control of a rack row: those are `tldrack/next_step.py`'s, and neither reads the other.
 """
@@ -44,6 +54,8 @@ MAP_QUESTIONS_MAX = 3
 MAP_QUESTION_KINDS = ("contrary", "criterion", "next_decision", "missing_check", "idea")
 MAP_CHECK_KINDS = ("test", "repeat", "compare", "weakest", "proof")
 MAP_LEADS_TO = ("change", "replace", "reopen", "settle", "decline", "keep")
+MAP_NEWER_BY = ("session", "step")
+MAP_NEWER_MAX = 5
 MAP_LEFT_OUT = ("routine", "no_check", "no_scope", "answered", "parked", "proposed", "unavailable")
 #: The facts that order questions, and the values of each, the one that comes first first.
 MAP_QUESTION_ORDER: Mapping[str, tuple[str, ...]] = MappingProxyType(
@@ -122,7 +134,8 @@ def next_questions(view: MapView | Projected, of_runs: Collection[str], focus: F
         also = [ref for ref in dict.fromkeys(others) if ref != first.said["id"]]
         held.gap |= len(also) > wire.MAP_PAGE_MAX
         ahead_by = ahead_of(first, top[place + 1]) if place + 1 < len(top) else None
-        shown.append({**first.said, "also": also[: wire.MAP_PAGE_MAX], "order": {**first.order, "ahead_by": ahead_by}})
+        order = {**first.order, "ahead_by": ahead_by}
+        shown.append({**first.said, "also": also[: wire.MAP_PAGE_MAX], "order": order, **held.newer_than(first)})
     counts = {**{why: len(refs) for why, refs in held.left_out.items()}, "proposed": held.waiting_drafts(asked)}
     left_out = {why: counts[why] for why in MAP_LEFT_OUT if counts.get(why)}
     return Found(shown, held.items, left_out, {each.name for each in asked}, held.answered, held.gap)
@@ -130,7 +143,17 @@ def next_questions(view: MapView | Projected, of_runs: Collection[str], focus: F
 
 def named_by(said: Mapping[str, Any]) -> list[str]:
     """Every id that a question names."""
-    refs = (said["id"], said["at_stake"]["ref"], said["why_now"]["ref"], said["check"]["ref"], *said["evidence"], *said["also"])
+    return list(dict.fromkeys([*rests_on(said), *said["also"], *newer_of(said)]))
+
+
+def newer_of(said: Mapping[str, Any]) -> list[str]:
+    """The results that a question names as newer than itself, in the order they came."""
+    return [each["ref"] for each in said["newer"]["results"]] if "newer" in said else []
+
+
+def rests_on(said: Mapping[str, Any]) -> list[str]:
+    """What a question is made of. Another that asks the same (`also`) is not."""
+    refs = (said["id"], said["at_stake"]["ref"], said["why_now"]["ref"], said["check"]["ref"], *said["evidence"])
     return list(dict.fromkeys(ref for ref in refs if ref is not None))
 
 
@@ -511,6 +534,49 @@ class _Held:
             return "undecided"
         return "decided" if item["kind"] in ("decision", "idea") else "named"
 
+    # ── What came after ───────────────────────────────────────────────────────────────────────────────────────────
+
+    def newer_than(self, question: Question) -> Row:
+        """The field `newer` of a question that is shown, or nothing when no result came after it (module note)."""
+        if not isinstance(self.view, MapView):
+            return {}
+        asks = self.items[question.said["id"]]
+        known = {*rests_on(question.said), *asks["evidence"]}
+        asked_at, session, steps = self._said_at(asks), _session(asks), self._steps_of(asks)
+        found: list[tuple[int, str, str]] = []
+        for item in self.items.values():
+            # What was last said after the question has a later revision, so only these are worth a look at their history.
+            if item.get("kind") != "result" or item["id"] in known or item["rev"] <= asked_at or self._taken_back(item):
+                continue
+            by = "session" if session is not None and _session(item) == session else "step"
+            if by == "step" and not steps & self._steps_of(item):
+                continue
+            said_at = self._said_at(item)
+            if said_at > asked_at:
+                found.append((said_at, item["id"], by))
+        if not found:
+            return {}
+        found.sort()
+        named = found if len(found) <= MAP_NEWER_MAX else [*found[: MAP_NEWER_MAX - 1], found[-1]]
+        return {"newer": {"count": len(found), "results": [{"ref": ref, "by": by} for _said_at, ref, by in named]}}
+
+    def _said_at(self, item: Row) -> int:
+        """The revision at which the map took a record as its maker last said it. A card that was settled since has a later one."""
+        if item.get("card") is not None:
+            item = cast(Row, digest._as_written(cast(MapView, self.view), cast(wire.Result, item)))
+        return cast(int, item["rev"])
+
+    def _steps_of(self, item: Row) -> set[str]:
+        """The steps that a record is of, or that an idea was found in."""
+        origin = item.get("origin")
+        found_in = origin is not None and self.items[origin].get("locator", {}).get("kind") == "step"
+        return {*self._steps(item), *([cast(str, origin)] if found_in else [])}
+
+    def _taken_back(self, result: Row) -> bool:
+        """Whether a result is not there to be read: the words of its card were removed, or something that it cites was."""
+        purged = "card" in result and result["card"] is None
+        return purged or digest._withdrawn(cast("Mapping[str, wire.SourceRef | wire.Record]", self.items), result["evidence"])
+
     # ── Drafts ────────────────────────────────────────────────────────────────────────────────────────────────────
 
     def drafts_of(self, group: list[Question]) -> list[str]:
@@ -526,6 +592,11 @@ class _Held:
 
 def _of_a_run(item: Row) -> bool:
     return item.get("locator", {}).get("kind") in OF_A_RUN
+
+
+def _session(record: Row) -> str | None:
+    """The session that made a record, by its lineage: a name is used again."""
+    return cast("str | None", record["actor"].get("lineage"))
 
 
 def _happened(card: Row) -> int:

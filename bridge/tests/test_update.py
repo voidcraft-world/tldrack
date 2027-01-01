@@ -930,6 +930,7 @@ def handler_for(tmp_path: Path, updater: Updater | None):
         setattr(handler.recorded, "body", body),
     )
     handler.headers = DEV_OPERATOR
+    handler.client_address = ("127.0.0.1", 0)
     handler.path = "/update"
     return handler
 

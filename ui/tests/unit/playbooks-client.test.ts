@@ -9,7 +9,7 @@ import { add_step, move_steps, rename, undo } from '../../src/playbooks/board-mo
 import { EVENT_GAP_MS, POLL_MS, SAVE_AFTER_MS, create_playbooks_desk, desk_problem, type Book } from '../../src/playbooks/playbooks-client.ts';
 import { proposals, touched } from '../../src/playbooks/proposals.ts';
 import type { PlaybookBody } from '@tldrack/schemas/playbooks';
-import { FERN, MOSS, SYNC, UPDATE, playbooks_bridge } from '../playbooks-bridge.ts';
+import { FERN, LOOPED, MOSS, SYNC, UPDATE, playbooks_bridge } from '../playbooks-bridge.ts';
 
 async function settle(): Promise<void> {
     for (let i = 0; i < 25; i++) await new Promise((resolve) => setImmediate(resolve));
@@ -147,6 +147,20 @@ describe('saving', () => {
         assert.equal(d.shown().save.status, 'saved');
         assert.equal(d.bridge.playbooks.length, 3);
         assert.equal(d.desk.view().books.length, 3);
+        assert.equal(d.shown().id, d.bridge.playbooks[0]!.id);
+    });
+
+    test('a lost create that never reached the store retries only after checking the list', async () => {
+        const d = await desk_on([]);
+        d.desk.blank();
+        d.bridge.state.refuse = { status: 503, body: {} };
+        d.bridge.state.lose_answer = true;
+        await d.rest();
+        assert.equal(d.shown().save.status, 'failed');
+        assert.equal(d.bridge.playbooks.length, 0);
+        await d.poll();
+        assert.equal(d.saves().length, 2);
+        assert.equal(d.shown().save.status, 'saved');
         assert.equal(d.shown().id, d.bridge.playbooks[0]!.id);
     });
 
@@ -398,6 +412,81 @@ describe('a run', () => {
         assert.equal(d.shown().run, null);
         d.type('Edited');
         assert.equal(d.shown().title, 'Edited');
+    });
+
+    test('a stopped step can close its own session, and a step action sends the step revision', async () => {
+        const d = await desk_on();
+        const { key, id } = d.shown();
+        const run = d.bridge.start(id!);
+        d.bridge.move(run, 'fern', { state: 'running', needs: 'stopped' });
+        await d.poll();
+        await d.desk.act(key, 'moss', 'close');
+        assert.ok(!d.bridge.log.some(entry => entry.path === '/kill-session'));
+        await d.desk.act(key, 'fern', 'close');
+        assert.deepEqual(d.bridge.log.find(entry => entry.path === '/kill-session')?.query, { session: 'vc-fern' });
+        assert.match(d.shown().notice!, /vc-fern is closed/);
+        d.bridge.state.refuse = { status: 503, body: {} };
+        await d.desk.act(key, 'fern', 'retry');
+        assert.deepEqual(d.bridge.actions().at(-1), { action: 'retry', run: run.id, step: 'fern', if_rev: run.steps[0]!.rev });
+        assert.match(d.shown().problem!, /could not read tmux/);
+    });
+
+    test('closing sessions after STOP names any left open and rejects an incomplete receipt', async () => {
+        const d = await desk_on();
+        const { key } = d.shown();
+        await d.desk.start(key);
+        await d.desk.stop(key);
+        const run = d.shown().run!;
+        d.bridge.state.refuse = { status: 200, body: { ok: true, closed: ['fern'], left: ['moss'] } };
+        await d.desk.close_sessions(key);
+        assert.deepEqual(d.bridge.actions().at(-1), { action: 'close_sessions', run: run.id, if_rev: run.rev });
+        assert.equal(d.shown().notice, 'Sessions closed · 1. Left open · Update the server');
+        d.bridge.state.refuse = { status: 200, body: { ok: true } };
+        await d.desk.close_sessions(key);
+        assert.match(d.shown().problem!, /Could not confirm which sessions closed/);
+    });
+
+    test('history restores a version, adopts a conflicting revision and explains refused or unconfirmed changes', async () => {
+        const d = await desk_on();
+        const { key, id } = d.shown();
+        d.type('Next version');
+        await d.rest();
+        await d.desk.bring_back(key, 1);
+        assert.deepEqual(d.bridge.actions().at(-1), { action: 'undo', id, if_rev: 2, to: 1 });
+        assert.equal(d.shown().notice, 'Brought back version 1.');
+        assert.equal(d.shown().title, UPDATE.title);
+        d.bridge.write({ ...UPDATE, title: 'Changed elsewhere' }, id!);
+        await d.desk.bring_back(key, 2);
+        assert.match(d.shown().problem!, /changed elsewhere/);
+        assert.equal(d.shown().title, 'Changed elsewhere');
+        d.bridge.state.refuse = { status: 200, body: {} };
+        await d.desk.bring_back(key, 1);
+        assert.match(d.shown().problem!, /Check History/);
+        d.bridge.state.refuse = { status: 422, body: { ok: false, code: 'bad_state', error: 'version unavailable' } };
+        await d.desk.bring_back(key, 1);
+        assert.equal(d.shown().problem, 'version unavailable');
+    });
+
+    test('KEEP sends just the learned fields after the run ends and leaves its original board alone', async () => {
+        const d = await desk_on();
+        const { key, id } = d.shown();
+        const item = { step: 'fern', kind: 'caveat' as const, text: 'Check the lockfile.' };
+        const run = d.bridge.start(id!);
+        await d.poll();
+        await d.desk.learn(key, [{ ...item, again: true }]);
+        assert.match(d.shown().problem!, /Check the latest suggestions/);
+        await d.desk.stop(key);
+        const body = structuredClone(UPDATE);
+        const step = body.steps[0]!;
+        assert.ok(step.kind === 'agent');
+        step.caveats = [item.text];
+        const saved = d.bridge.write(body, id!);
+        d.bridge.state.refuse = { status: 200, body: { ok: true, playbook: saved } };
+        await d.desk.learn(key, [{ ...item, again: true }]);
+        assert.deepEqual(d.bridge.actions().at(-1), { action: 'keep', run: run.id, if_rev: 1, items: [item] });
+        assert.equal(d.shown().notice, 'Saved to the playbook.');
+        assert.deepEqual(d.shown().run!.body, UPDATE);
+        assert.deepEqual(d.shown().editor!.body, body);
     });
 
     test('STOP ends the run at the rev that was read, and a run that ended by itself is no problem', async () => {
@@ -760,6 +849,31 @@ describe('drafts', () => {
         assert.deepEqual([late.shown().draft!.gone, late.shown().editor], [true, null]);
     });
 
+    test('a listed draft can disappear before its body is read', async () => {
+        const d = await desk_on();
+        const draft = d.bridge.propose(structuredClone(changed_body));
+        await d.poll();
+        d.bridge.state.draft_answer = { status: 200, body: { draft: null } };
+        d.desk.show(draft.id);
+        await settle();
+        assert.ok(d.bridge.log.some(entry => entry.query.draft === draft.id));
+        assert.deepEqual([d.shown().draft!.gone, d.shown().editor], [true, null]);
+    });
+
+    test('a draft read during an outage reports the failure and recovers when the list returns', async () => {
+        const d = await desk_on();
+        const draft = d.bridge.propose(structuredClone(changed_body));
+        await d.poll();
+        d.bridge.state.draft_answer = { status: 503, body: {} };
+        d.desk.show(draft.id);
+        await settle();
+        assert.match(desk_problem(d.desk.view())!, /out of date/);
+        d.bridge.state.draft_answer = null;
+        await d.poll();
+        assert.deepEqual(d.shown().editor!.body, changed_body);
+        assert.equal(desk_problem(d.desk.view()), null);
+    });
+
     test('nothing is accepted before it could be compared', async () => {
         const d = await desk_on();
         // Not the one on the board: a draft of that one is read with it.
@@ -811,6 +925,29 @@ describe('a draft of the playbook on the board', () => {
         assert.deepEqual([...touched(list())], [['moss', 'changed'], ['review', 'changed']]);
         // No card lies under it: its place is that of the step it was copied from.
         assert.notDeepEqual(one!.ghosts[0]!.step.position, UPDATE.steps[0]!.position);
+    });
+
+    test('a proposed loop uses ghost ids only for its new cards', async () => {
+        const base = structuredClone(LOOPED);
+        base.steps = base.steps.slice(0, 2);
+        const d = await desk_on([base]);
+        const draft = d.bridge.propose(structuredClone(LOOPED), d.shown().id!);
+        await d.poll();
+        const [one] = proposals(d.shown(), d.desk.view().drafts);
+        const ghost = `ghost/${draft.id}/`;
+        assert.deepEqual(one!.loops.map(({ source, target, cards }) => [source, target, cards]), [
+            [ghost + 'taste', 'fix', ['fix', ghost + 'look', ghost + 'taste']],
+        ]);
+    });
+
+    test('a join conflict shows the new run and keeps the draft for another decision', async () => {
+        const { desk, bridge, draft, run, shown, list } = await proposed_on(true);
+        bridge.move(run!, 'fern', { state: 'running' });
+        bridge.state.refuse = { status: 409, body: { ok: false, code: 'stale_rev', error: 'run changed', run } };
+        await desk.join(draft.id, false);
+        assert.match(list()[0]!.problem!, /run changed/);
+        assert.equal(shown().run!.steps[0]!.state, 'running');
+        assert.equal(bridge.drafts[0]!.id, draft.id);
     });
 
     test('dragging cards keeps the preview through autosave and polling', async () => {

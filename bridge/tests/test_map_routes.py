@@ -509,6 +509,8 @@ def test_while_it_is_off_nothing_is_opened_for_any_op(world, boats, monkeypatch)
         search(boats, "way"),
         *({"op": op, "project": boats} for op in ("trial", "begin_trial", "trial_batch", "withdraw_trial")),
         {"op": "allow_replies", "project": boats, "on": True},
+        {"op": "pilot_summary", "project": boats, "begun": 1},
+        {"op": "compare_briefs", "project": boats, "begun": 1, "on": True},
         {"op": "sample_followup", "project": boats, "begun": 1},
         {"op": "rate_result", "project": boats, "begun": 1, "press": "press-01", "record": "result-" + "0" * 12}
         | {"rating": None, "changed": None},

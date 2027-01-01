@@ -369,6 +369,9 @@ class Bridge:
     git: Callable[[list[str]], tuple[int, str]]
     start_dir: str | None
     accounts: Callable[[], list[str]] = list
+    # Latest confirmed worker turn end (StatusStore.latest_turn), or None without a witness.
+    worker_turn_end: Callable[[str], float | None] = lambda session: None
+    last_tool_denied: Callable[[str, float], bool] = lambda session, ended: False
     # A lead's rack label from its run's title (session_names.py `title`); the label, or None.
     label_lead: Callable[[str, str], str | None] = lambda session, title: None
     label_worker: Callable[[str, str], None] = lambda session, prompt: None
@@ -848,10 +851,22 @@ class LeadService:
         name = f"{row.get('label') or row['key']} ({row['key']}) · {row.get('path')}"
         return name if key else f"{name} (the first repository: this run names none)"
 
-    def _origin_base(self, run: Mapping) -> str:
+    def _origin_base(self, run: Mapping, *, spawning: bool = False) -> str:
         base = run["base"]
-        sha = fetched_tip(self.bridge.git, self._repo_root(run), base)
+        root = self._repo_root(run)
+        sha = fetched_tip(self.bridge.git, root, base)
         if sha is None:
+            if spawning:
+                # Only a successful remote lookup with no matching ref proves absence. A transport failure proves nothing.
+                code, _ = self.bridge.git(
+                    ["git", "-C", root, "ls-remote", "--exit-code", "--heads", "origin", f"refs/heads/{base}"]
+                )
+                if code == 2:
+                    raise LeadError(
+                        f"origin/{base} is missing. If a merge deleted the plan branch, ask the operator to restore it "
+                        "at that pull request's verified merge commit before retrying the spawn.",
+                        409,
+                    )
             raise LeadError(f"could not fetch origin/{base}", 503)
         return sha
 
@@ -1951,9 +1966,9 @@ class LeadService:
         branch = branch_for(run["id"], step["step_id"])
         # A retry after a failed start reuses the tree it already made: /create refuses a branch twice.
         reuse = follow_up or branch in self._trees(run.get("repo"))
-        base = None if reuse else self._origin_base(run)
+        base = None if reuse else self._origin_base(run, spawning=True)
         if step["kind"] == "change" and not run.get("group_id"):
-            run = self._ensure_group(run["id"], base or self._origin_base(run))
+            run = self._ensure_group(run["id"], base or self._origin_base(run, spawning=True))
         session = f"wt-{branch.replace('/', '-')}"
         claim = functools.partial(
             self.runs.note_spawn,
@@ -3919,12 +3934,20 @@ class LeadService:
             if step["state"] in FINAL or step["state"] == "pending":
                 continue
             row = live.get(step.get("worker_session") or "")
+            turn_end = self.bridge.worker_turn_end(row["session"]) if row else None
             facts = worker_facts(
                 row,
                 workers.get(step.get("branch") or "") or {},
                 brief_hold=brief_holds.get(step.get("worker_session") or ""),
                 told=told.get((step["step_id"], step.get("worker_lineage") or "")),
                 reported_at=answered.get(step["step_id"]),
+                turn_end=turn_end,
+                last_tool_denied=bool(
+                    row
+                    and row.get("state") == "background"
+                    and turn_end is not None
+                    and self.bridge.last_tool_denied(row["session"], turn_end)
+                ),
             )
             tree = trees.get(step.get("branch") or "") or {}
             error = tree.get("create_error") if tree.get("create_status") == "error" else None

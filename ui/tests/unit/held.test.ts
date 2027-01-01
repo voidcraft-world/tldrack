@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computed, shallowRef } from 'vue';
 
-import { held, hold_rows, says_the_same } from '../../src/agent-rack/held.ts';
+import { held, held_by_key, hold_rows, says_the_same } from '../../src/agent-rack/held.ts';
 import type { RackRow } from '../../src/engine/terminal/multi-terminal-layout.ts';
 
 const row = (session: string, more: Partial<RackRow> = {}): RackRow => ({ kind: 'session', session, text: session, dim: false, focused: false, actions: [], ...more });
@@ -48,4 +48,17 @@ test('rows keep their object by who they are, in the new order; a changed one is
     // A field that goes is a change as well.
     assert.equal(hold_rows([row('a', { starred: true })], [row('a')])[0].starred, undefined);
     assert.notEqual(hold_rows(before, before), before, 'a new list each time: who watches the list is told');
+});
+
+test('a refreshed map wakes only the key whose answer changed and old keys can be dropped', () => {
+    const values = shallowRef([2, 4]);
+    const item = held_by_key((key: number) => ({ count: values.value[key] }));
+    const first = item(0);
+    const second = item(1);
+    values.value = [3, 4];
+    assert.notEqual(item(0), first);
+    assert.equal(item(1), second);
+    for (let i = 2; i <= 1000; i++) item(i);
+    assert.notEqual(item(1), second);
+    assert.deepEqual(item(1), second);
 });

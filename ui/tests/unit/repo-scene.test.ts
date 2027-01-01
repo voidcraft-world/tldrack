@@ -322,3 +322,26 @@ test('merge sparks follow a confirmed transition once and leave the branch selec
         }
     });
 });
+
+test('a relabeled branch without a worker loses its lamp and a vanished branch loses its merge burst', () => {
+    with_scene(scene => {
+        const base = island('main', 'main');
+        const start = payload([base, { ...island('topic', 'in_use', 1), pr_state: 'open', pr_number: 18 }]);
+        const layout = build_repo_layout(start);
+        scene.update(layout);
+        scene.update_merges(start, true);
+        const old = named(scene, 'repo-name');
+        assert.equal(named(scene, 'repo-lamp').length, 1);
+        const end = payload([base, { ...island('topic', 'absorbed'), pr_state: 'merged', pr_number: 18 }]);
+        const landed = build_repo_layout(end);
+        scene.update({ ...landed, islands: landed.islands.map(slot => slot.band === 'main' ? slot : { ...slot, label: 'Renamed' }) });
+        scene.update_merges(end, true);
+        assert.equal(named(scene, 'repo-lamp').length, 0);
+        assert.equal(old.filter(sprite => sprite.parent === null).length, 1);
+        assert.equal(named(scene, 'merge-singularity').length, 1);
+        const gone = payload([base]);
+        scene.update(build_repo_layout(gone));
+        scene.update_merges(gone, true);
+        assert.equal(named(scene, 'merge-singularity').length, 0);
+    });
+});

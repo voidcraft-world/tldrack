@@ -49,7 +49,7 @@ from datetime import datetime
 from typing import Any
 
 from tldrack.ledger.fold import Fold, clip, dumps
-from tldrack.permission_ledger import FEEDBACK_MARKER, REJECT_MARKER, redact, summarize, tool_pattern
+from tldrack.permission_ledger import FEEDBACK_MARKER, REJECT_MARKER, machine_denied, redact, summarize, tool_pattern
 from tldrack.transcript import _add_usage, _zero_usage, json_object
 
 SKIP_HEADS = (b'"type":"api-request', b'"type":"file-history', b'"type":"queue-operation"', b'"type":"attachment"')
@@ -440,8 +440,7 @@ def _tool_result(fold: Fold, entry: dict, block: dict, ts: float | None, pending
     waited = round(max(0.0, ts - call["ts"]), 3) if ts is not None and call and call["ts"] is not None else None
     feedback = feedback_of(entry, text) if rejected else None
     summary = _call_summary(name, tool_input)
-    by_machine = denial in ("automode-blocked", "permission-rule") or (picked == "reject" and source == "config")
-    if by_machine:
+    if machine_denied(entry):
         fold.machine_event(
             "auto_block",
             ts,

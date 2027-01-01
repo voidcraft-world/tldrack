@@ -305,6 +305,8 @@ def _event_phrase(event: Mapping[str, Any]) -> str:
     if kind == "tell_done":
         return f"{step} finished the turn your tell {d.get('tell')} started"
     if kind == "blocked":
+        if d.get("permission_denied"):
+            return f"{step} ended its turn with a tool refused by policy and work still running in the background"
         return f"{step} blocked"
     if kind == "gone":
         return f"{step}'s worker is gone"

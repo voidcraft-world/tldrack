@@ -65,6 +65,10 @@ export const MAP_QUESTION_ORDER = {
 } as const;
 export const MAP_AHEAD_BY = ['near', 'consequence', 'cost', 'newest'] as const;
 export type MapAheadBy = (typeof MAP_AHEAD_BY)[number];
+/** Whose a newer result is: the session that asked, or another one on the same step. */
+export const MAP_NEWER_BY = ['session', 'step'] as const;
+/** Newer results that one question names. */
+export const MAP_NEWER_MAX = 5;
 
 const count_schema = z.int().min(0).max(MAP_REV_MAX);
 const words_schema = map_result_schema.shape.outcome.unwrap();
@@ -92,10 +96,34 @@ export const map_question_order_schema = z.strictObject({
   ahead_by: z.enum(MAP_AHEAD_BY).nullable(),
 });
 
+export const map_newer_result_schema = z.strictObject({ ref: map_record_id_schema.startsWith('result-'), by: z.enum(MAP_NEWER_BY) });
+/**
+ * The results of the same session or step that came after the question and that the question does not rest on. Not there: none came.
+ * `count` is of all of them. `results` names them in the order they came: each one, or past MAP_NEWER_MAX the first after the question and,
+ * as the last, the newest. It says when they came and whose they are, and not that they are about the same thing. So a page says "newer",
+ * never "against", and never that the question is answered.
+ */
+export const map_newer_schema = z
+  .strictObject({
+    count: count_schema.min(1),
+    results: z.array(map_newer_result_schema).max(MAP_NEWER_MAX).refine((results) => distinct(results.map(({ ref }) => ref)), TWICE),
+  })
+  .refine(({ count, results }) => Math.min(count, MAP_NEWER_MAX) === results.length, { path: ['count'], message: 'of all of them, and only past the bound are some not named' });
+
+interface RestsOn {
+  id: string;
+  at_stake: z.infer<typeof map_at_stake_schema>;
+  why_now: z.infer<typeof map_why_now_schema>;
+  check: z.infer<typeof map_question_check_schema>;
+  evidence: string[];
+}
+/** What a question is made of. Another that asks the same (`also`) is not. */
+const rests_on = ({ id, at_stake, why_now, check, evidence }: RestsOn) => [id, at_stake.ref, why_now.ref, check.ref, ...evidence].filter((ref) => ref !== null);
+
 /**
  * `id` is the record that asks, and `evidence` starts with it. `outcomes`: what the check can find, first the one that turns the direction.
  * `stop`: what would make the check unnecessary. Null: nobody said, so one run of the check is where to stop. `also`: the others that ask
- * the same. How many they are moves nothing.
+ * the same. How many they are moves nothing. `newer`: see `map_newer_schema`.
  */
 export const map_question_schema = z
   .strictObject({
@@ -110,19 +138,20 @@ export const map_question_schema = z
     evidence: z.array(map_ref_schema).max(MAP_EVIDENCE_MAX).refine(distinct, TWICE),
     also: z.array(map_ref_schema).max(MAP_PAGE_MAX).refine(distinct, TWICE),
     order: map_question_order_schema,
+    newer: map_newer_schema.optional(),
   })
   .refine(({ kind, at_stake }) => (kind === 'next_decision') === (at_stake.ref === null), { path: ['at_stake', 'ref'], message: 'the record at stake. A card names its decision only in words' })
   .refine(({ outcomes }) => new Set(outcomes.map(({ leads_to }) => leads_to)).size === 2, { path: ['outcomes'], message: 'two that lead to different things' })
   .refine(({ id, evidence }) => evidence[0] === id, { path: ['evidence'], message: 'starts with the record that asks' })
-  .refine(({ check, order }) => (order.cost === 'stated') === ((check.kind === 'test' || check.kind === 'repeat') && check.text !== null), { path: ['order', 'cost'], message: 'stated when somebody wrote the check down' });
+  .refine(({ check, order }) => (order.cost === 'stated') === ((check.kind === 'test' || check.kind === 'repeat') && check.text !== null), { path: ['order', 'cost'], message: 'stated when somebody wrote the check down' })
+  .refine((question) => question.newer === undefined || !question.newer.results.some(({ ref }) => rests_on(question).includes(ref)), { path: ['newer', 'results'], message: 'results that the question does not rest on' });
 export type MapQuestion = z.infer<typeof map_question_schema>;
 
 export const map_left_out_schema = z.strictObject({ why: z.enum(MAP_LEFT_OUT), count: count_schema.min(1) });
 /** `by` is what answered it: another record, or the idea itself once the operator closed it. */
 export const map_answered_schema = z.strictObject({ question: map_record_id_schema, by: map_record_id_schema });
 
-const named_by = ({ id, at_stake, why_now, check, evidence, also }: MapQuestion) =>
-  [id, at_stake.ref, why_now.ref, check.ref, ...evidence, ...also].filter((ref) => ref !== null);
+const named_by = (question: MapQuestion) => [...rests_on(question), ...question.also, ...(question.newer?.results ?? []).map(({ ref }) => ref)];
 
 /** The first fact that puts `first` before `after`, or null. `wrong`: it is not before it. */
 function ahead_by(first: MapQuestion, after: MapQuestion): MapAheadBy | 'wrong' | null {

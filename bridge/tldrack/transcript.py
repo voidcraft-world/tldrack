@@ -51,7 +51,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 
-from tldrack.permission_ledger import FEEDBACK_MARKER, REJECT_MARKER, tool_key
+from tldrack.permission_ledger import FEEDBACK_MARKER, REJECT_MARKER, machine_denied, tool_key
 
 # Keys summed across the transcript's assistant messages. Order is display-only.
 USAGE_KEYS = (
@@ -706,12 +706,12 @@ def _iso_epoch(value: object) -> float | None:
 
 
 def fold_tool_events(prior: dict[str, dict], entries: Iterable[dict]) -> dict[str, dict]:
-    """tool_use id → `{name, key, at, outcome, result_at, feedback, failed}` for the newest
+    """tool_use id → `{name, key, at, outcome, result_at, feedback, failed, machine_denied}` for the newest
     TOOL_EVENTS_MAX main-thread tool calls. Pure; returns a new dict.
 
     `outcome` is None until the call's tool_result lands, then `approved` (the tool
-    ran, whatever it returned) or `denied` (Claude Code's rejection text — owned
-    by permission_ledger.py, the one reader). `failed` is a tool that RAN and
+    ran, whatever it returned) or `denied` (Claude Code's rejection text or an explicit
+    machine denial, both owned by permission_ledger.py). `failed` is a tool that RAN and
     errored (`is_error`, not a rejection): stuck.py's repeat-failure count.
     Sidechain (subagent) entries are skipped: a subagent's calls live in its own
     transcript."""
@@ -733,6 +733,7 @@ def fold_tool_events(prior: dict[str, dict], entries: Iterable[dict]) -> dict[st
                     "result_at": None,
                     "feedback": False,
                     "failed": False,
+                    "machine_denied": False,
                 }
             elif (
                 block.get("type") == "tool_result"
@@ -741,12 +742,14 @@ def fold_tool_events(prior: dict[str, dict], entries: Iterable[dict]) -> dict[st
             ):
                 text = block.get("content")
                 text = text if isinstance(text, str) else json.dumps(text, default=str)
-                rejected = bool(block.get("is_error")) and REJECT_MARKER in text
+                blocked = block.get("is_error") is True and machine_denied(entry)
+                rejected = blocked or (bool(block.get("is_error")) and REJECT_MARKER in text)
                 events[block["tool_use_id"]] = {
                     **events[block["tool_use_id"]],
                     "outcome": "denied" if rejected else "approved",
                     "result_at": at,
-                    "feedback": rejected and FEEDBACK_MARKER in text,
+                    "feedback": rejected and not blocked and FEEDBACK_MARKER in text,
+                    "machine_denied": blocked,
                     "failed": bool(block.get("is_error")) and not rejected,
                 }
     if len(events) > TOOL_EVENTS_MAX:
@@ -813,6 +816,19 @@ class TranscriptTracker:
         with self._lock:
             entry = self._state.get(session)
             return {k: dict(v) for k, v in entry.get("tools", {}).items()} if entry else {}
+
+    def last_tool_denied(self, session: str, began: float, ended: float) -> bool:
+        """The last main-thread call of this completed turn was refused by policy. No inference from an exit code,
+        an operator's response or words in a command. A later prompt (including a task wake) retires the evidence."""
+        with self._lock:
+            entry = self._state.get(session) or {}
+            opened = _iso_epoch((entry.get("opening") or {}).get("timestamp"))
+            tools = entry.get("tools") or {}
+            last: dict = next(reversed(tools.values()), {})
+            at, result = last.get("at"), last.get("result_at")
+            if not last.get("machine_denied") or opened is None or at is None or result is None:
+                return False
+            return max(began, opened) <= at <= result <= ended
 
     def open_agents(self, session: str) -> int:
         """How many background agents AND Workflow runs the session's transcript

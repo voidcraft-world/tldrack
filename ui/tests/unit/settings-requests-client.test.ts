@@ -621,3 +621,34 @@ describe('a press', () => {
         assert.equal(owner.view(), undefined);
     });
 });
+
+test('a definitive refusal leaves the request open and the explanation in view', async () => {
+    await open(request('r1', [line('lamp')]));
+    answers['/settings/decide'] = () => json({ error: 'invalid selection' }, 400);
+    owner.act(settings_press({ id: 'r1', accept: ['lamp'] }));
+    await settle();
+    assert.equal(first().problem, 'invalid selection');
+    assert.equal(first().request.state, 'open');
+    assert.equal(first().pressing, null);
+    assert.deepEqual(applied, []);
+});
+
+test('returning to the visible page reports first and rereads the open request', async t => {
+    const page = Object.assign(new EventTarget(), { hidden: true });
+    for (const [key, value] of Object.entries({ document: page, window: new EventTarget() })) {
+        const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+        Object.defineProperty(globalThis, key, { value, configurable: true });
+        t.after(() => {
+            if (previous) Object.defineProperty(globalThis, key, previous);
+            else Reflect.deleteProperty(globalThis, key);
+        });
+    }
+    await open(request('r1', [line('lamp')]));
+    page.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+    assert.deepEqual(paths(), []);
+    page.hidden = false;
+    page.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+    assert.deepEqual(paths().slice(0, 2), ['/settings/browser report', '/settings/requests']);
+});

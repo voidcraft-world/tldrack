@@ -43,6 +43,14 @@ no question is open, and the worker made no report (`REPORT_STAGES`) since the l
 what it was told. The arbiter's half, never reading an unread process table as zero children:
 state_arbiter.py rule 7.
 
+A background job can outlast even the settle, with the same turn reading free, background, free.
+Keep the turn end already announced to the lead. Only an identical, known end on the same lineage
+can suppress a repeat. A busy sample or a new tell is independent evidence of work and rearms it.
+
+One case need not wait for the children: the last call of a confirmed turn was refused by policy.
+Wake the lead as `blocked` once for that turn without touching the live job or worker state. A later
+settle of the same turn needs no second wake. No command or refusal text reaches the run.
+
 The same settle ends a turn the lead's own tell started, and that is `tell_done`. A step already
 `ready`, `published` or `reported` gets no `stopped`, so a lead that told such a worker to fix one
 thing and armed `lead wait` heard nothing when the fix was done: the worker's turn ended in silence and
@@ -99,6 +107,8 @@ def worker_facts(
     brief_hold: str | None = None,
     told: Mapping[str, Any] | None = None,
     reported_at: float | None = None,
+    turn_end: float | None = None,
+    last_tool_denied: bool = False,
 ) -> dict:
     """`brief_hold`: the typist's hold on this step's waiting brief, None when none waits. `told`: the newest
     tell delivered to this worker's lineage, `{id, at}`, None when none was; `reported_at`: when the step's
@@ -122,6 +132,8 @@ def worker_facts(
         "pr_state": worker.get("pr_state"),
         "told": {"id": int(told["id"]), "at": float(told["at"])} if told else None,
         "reported_at": reported_at,
+        "turn_end": turn_end,
+        "last_tool_denied": last_tool_denied,
     }
 
 
@@ -212,10 +224,32 @@ def observe(
         and ci in ("passing", "none")
         and (facts["worker_state"] in WORKING if changed else bool(prev.get("waiting_for_free")))
     )
+    stopped_turn = prev.get("stopped_turn")
+    if not live or facts["worker_lineage"] != prev.get("worker_lineage") or facts["worker_state"] == "busy" or unheard_tell:
+        stopped_turn = None
+    turn_end = facts.get("turn_end")
+    if (
+        live
+        and facts["worker_state"] == "background"
+        and facts.get("last_tool_denied")
+        and turn_end is not None
+        and turn_end != stopped_turn
+        and state in ("working", "reopened")
+        and stage not in REPORT_STAGES
+        and not open_question
+        and (answered_at is None or answered_at < turn_end)
+        and (not told or told["at"] <= turn_end)
+    ):
+        events.append(("blocked", {"permission_denied": True}))
+        stopped_turn, answered_at = turn_end, now
+        if unheard_tell:
+            announced = unheard_tell["id"]
     if latch["settled"]:
         reported = stage in REPORT_STAGES and stage != latch["active_stage"]
         if state in ("working", "reopened") and not reported and not open_question:
-            events.append(("stopped", {}))
+            if stopped_turn is None or stopped_turn != facts.get("turn_end"):
+                events.append(("stopped", {}))
+                stopped_turn = facts.get("turn_end")
         elif unheard_tell and state in TOLD_STATES and not open_question:
             if answered_at is None or answered_at < unheard_tell["at"]:
                 events.append(("tell_done", {"tell": f"T-{unheard_tell['id']}"}))
@@ -251,6 +285,7 @@ def observe(
         "seen_at": seen_at,
         "never_started": never_started,
         "settled_at": settled_at,
+        "stopped_turn": stopped_turn,
         "waiting_for_free": waiting_for_free,
         "told_announced": announced,
         "answered_at": answered_at,

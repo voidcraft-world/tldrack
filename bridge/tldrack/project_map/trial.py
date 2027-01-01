@@ -116,26 +116,36 @@ def begun_in(conn: sqlite3.Connection, project: str) -> int:
     return row["begun"] if row is not None else 0
 
 
-def begin_pilot(call: MapCall) -> Row:
+def expect_begun(conn: sqlite3.Connection, project: str, begun: int | None) -> None:
+    """Bind a settings press to the start count its page saw, inside the write."""
+    if begun is not None and begun_in(conn, project) != begun:
+        raise MapRefused("off", "the project has begun another trial")
+
+
+def begin_pilot(call: MapCall, *, begun: int | None = None) -> Row:
     """Start a trial under the RULES as they are now, and take the first inventory. One that is on already goes on as it is."""
     store, project = call.rack.store, call.project.id
     if pilot_of(store, project) is None:
         refresh(call, call.rack.index.runs_of(project))
         rev = store.read_as_of(project).rev
         with writing(store.db) as conn:
+            expect_begun(conn, project, begun)
             conn.execute(
                 "INSERT INTO map_pilots (project, begun, began_rev, rules) VALUES (?, 1, ?, ?) ON CONFLICT (project) DO UPDATE"
                 " SET begun = begun + 1, began_rev = excluded.began_rev, rules = excluded.rules WHERE rules IS NULL",
                 (project, rev, compact_json(dict(RULES))),
             )
-    return batch_ready(call)
+            begun = begun_in(conn, project)
+    return batch_ready(call, begun=begun)
 
 
-def batch_ready(call: MapCall, *, chance: random.Random | None = None) -> Row:
+def batch_ready(call: MapCall, *, begun: int | None = None, chance: random.Random | None = None) -> Row:
     """Whether the project has a batch, with the inventory that says so, or exactly what is missing. The first one that meets the rules is
     kept, and is what every later call answers. `chance` orders the reading."""
     store, project = call.rack.store, call.project.id
     pilot = _on(pilot_of(store, project))
+    if begun is not None and pilot.begun != begun:
+        raise MapRefused("off", NO_TRIAL)
     if pilot.batch is None and pilot.rules["version"] != RULES["version"]:
         raise MapRefused("unsupported", OTHER_RULES)
     refresh(call, call.rack.index.runs_of(project))
@@ -152,10 +162,11 @@ def batch_ready(call: MapCall, *, chance: random.Random | None = None) -> Row:
     return _answer(pilot, pilot.batch, record.later(pilot.batch))
 
 
-def withdraw_pilot(store: MapStore, project: str) -> None:
+def withdraw_pilot(store: MapStore, project: str, *, begun: int | None = None) -> None:
     """End the trial of a project and remove all that it kept but how often one was begun."""
     store.known(project)
     with writing(store.db) as conn:
+        expect_begun(conn, project, begun)
         conn.execute("UPDATE map_pilots SET began_rev = NULL, rules = NULL, batch = NULL WHERE project = ?", (project,))
 
 

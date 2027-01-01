@@ -117,10 +117,10 @@ def test_parallel_first_spawns_join_the_same_task_group(tmp_path, monkeypatch):
     barrier = threading.Barrier(2, timeout=5)
     origin_base = service._origin_base
 
-    def fetch_together(run):
+    def fetch_together(run, *, spawning):
         assert not run["group_id"]
         barrier.wait()  # both spawns have read the run before either can create its group
-        return origin_base(run)
+        return origin_base(run, spawning=spawning)
 
     monkeypatch.setattr(service, "_origin_base", fetch_together)
     with ThreadPoolExecutor(max_workers=2) as pool:

@@ -156,3 +156,14 @@ describe('apply_fui_motion_flags', () => {
         assert.equal(style_props.get('--fui-corner-draw-ms'), '150ms');
     });
 });
+
+it('motion listeners can unsubscribe while the preference continues to change', () => {
+    reset();
+    let calls = 0;
+    const stop = flags.on_motion_change(() => { calls++; });
+    media.emit(true);
+    assert.equal(calls, 1);
+    stop();
+    media.emit(false);
+    assert.equal(calls, 1);
+});

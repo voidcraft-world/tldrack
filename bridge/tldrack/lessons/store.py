@@ -799,6 +799,23 @@ class LessonStore:
                 )
         return shown
 
+    @classmethod
+    def given_to(cls, conn: sqlite3.Connection, session: str, lineage: str) -> list[Known]:
+        """What the steps of this session were given, in the words of the rev each was given: retired ones too, and those of a step
+        that is closed. A step whose worker is not known by lineage yet is the session's by name while it is open, as in
+        `lead/runs.py` `worker_step`."""
+        rows = conn.execute(
+            "SELECT a.lessons FROM lead_steps s JOIN lesson_assignments a ON a.run_id = s.run_id AND a.step_id = s.step_id"
+            " WHERE a.arm = 'given' AND (s.worker_lineage = ? OR"
+            " (s.worker_lineage IS NULL AND s.worker_session = ? AND s.state NOT IN ('closed', 'abandoned')))",
+            (lineage, session),
+        ).fetchall()
+        told = []
+        for given in (lesson for row in rows for lesson in json.loads(row["lessons"])):
+            words = cls._words_at(conn, _lesson(conn, given["id"])["seq"], given["rev"])
+            told.append(Known(id=given["id"], cue=words["cue"], lesson=words["lesson"]))
+        return told
+
     # ── Reads ──
 
     def known(self, repository: str) -> list[Known]:

@@ -51,6 +51,8 @@ below are enforced in code rather than left to the caller's good judgement:
     `digest_hours` (default `DEFAULT_DIGEST_HOURS`; `[]` turns it off). Skipped
     when empty or when a surface is on screen, since the rack IS the digest then.
 
+A low disk is a push of its own, outside these seven: owned by low_disk.py — see the note there.
+
 Every ping sent and every one held back is reported to `on_signal` (the rack
 metrics' attention signals, rack_metrics.py), once per episode, so a policy
 change here is measured rather than asserted.
@@ -63,7 +65,7 @@ genuinely different rules — not duplication to be collapsed later.
 
 === WHAT MAY GO IN A MESSAGE ===
 
-Session names and counts, and for a LEAD's overdue wake (lead/stall.py `push_text`) also the run's
+Session names and counts, a disk's two sizes (low_disk.py), and for a LEAD's overdue wake (lead/stall.py `push_text`) also the run's
 id, how many minutes it has waited, and the reason in the BRIDGE's own fixed words (a typist hold
 such as "a draft is in the input box", or "no live session leads this run"). That is the whole
 list. A name is the row's `label` when something NAMED the session (a topic of one to three words, a
@@ -93,6 +95,7 @@ from pathlib import Path
 
 from tldrack import paths
 from tldrack.atomic_store import atomic_write
+from tldrack.low_disk import LowDiskWatch, parse_floor_gb
 from tldrack.sinks import PRIORITY_DEFAULT, PRIORITY_HIGH, PRIORITY_LOW
 from tldrack.sinks.ntfy import DEFAULT_NTFY_SERVER, NtfySink, valid_topic
 
@@ -162,10 +165,11 @@ NOTIFY_FILE = "notify.json"
 #: The switch in words, for `settings_catalogue.py`. With a topic set, pushes are on until switched off.
 SETTING_TITLE = "Phone pushes"
 SETTING_DOES = (
-    "A push to your phone, through ntfy, when an agent is blocked on you, and a digest of what waits a few times a day."
+    "A push to your phone, through ntfy, when an agent is blocked on you or this machine's disk is low, and a digest of what "
+    "waits a few times a day."
 )
 SETTING_COST = (
-    "Sends session names, how long each waited and counts to your ntfy server. Never a prompt or an agent's message. With the "
+    "Sends session names, how long each waited, counts and free disk space to your ntfy server. Never a prompt or an agent's message. With the "
     "session namer on, a name is one to three words taken from the first prompt."
 )
 NO_TOPIC = "not configured: no topic is set, so there is nowhere to push to. The operator makes one with `tldrack notify --init`"
@@ -208,6 +212,7 @@ class NotifyConfig:
     click: str | None = None
     explicit_enabled: bool | None = None
     digest_hours: tuple[int, ...] = DEFAULT_DIGEST_HOURS
+    low_disk_gb: float | None = None
 
     @property
     def configured(self) -> bool:
@@ -241,6 +246,7 @@ def parse_notify_file(text: str) -> NotifyConfig:
         click=click if isinstance(click, str) and click.startswith("https://") else None,
         explicit_enabled=enabled if isinstance(enabled, bool) else None,
         digest_hours=parse_digest_hours(payload.get("digest_hours", DEFAULT_DIGEST_HOURS)),
+        low_disk_gb=parse_floor_gb(payload.get("low_disk_gb")),
     )
 
 
@@ -264,6 +270,7 @@ def serialize_notify_file(config: NotifyConfig) -> str:
         "server": config.server,
         "click": config.click,
         "digest_hours": list(config.digest_hours),
+        "low_disk_gb": config.low_disk_gb,
     }
     return json.dumps(document, indent=2) + "\n"
 
@@ -646,8 +653,10 @@ class NotifyDaemon:
         read_digest: Callable[[float], Mapping] | None = None,
         on_signal: Callable[[str, str | None, str | None, int], None] | None = None,
         wall: Callable[[], float] = time.time,
+        low_disk: LowDiskWatch | None = None,
     ) -> None:
         self._config_store = config_store
+        self._low_disk = low_disk
         # `since (wall s) → {open_work, done, parked}` for the digest (property 7); None = no digest.
         self._read_digest = read_digest
         # `(signal, session, reason, count)` into the rack metrics (rack_metrics.py § Attention
@@ -707,6 +716,8 @@ class NotifyDaemon:
             return Decision(None, "disabled")
 
         stamp = time.monotonic() if now is None else now
+        if self._low_disk is not None:  # a full disk is no agent's wait: none of the agent policy below applies to it
+            self._low_disk.tick(stamp, config.low_disk_gb, self._push_disk)
         if self._digest_slot is None:
             # Armed on the first tick whatever else it does: a (re)start counts from now, so the
             # NEXT slot is the first digest, and a wait sent this tick cannot delay the arming.
@@ -770,6 +781,9 @@ class NotifyDaemon:
             self._signal("ping_sent", session, kind)
         self._pushed("agents", decision.notice.sessions, decision.notice.title, sent)
         return decision
+
+    def _push_disk(self, title: str, body: str, priority: int) -> bool:
+        return self.send_event(title, body, "floppy_disk", priority=priority)[0]
 
     def _report_held(self, rows: Sequence[Mapping], reason: str) -> None:
         """A ping the policy held back, once per episode per session (the telemetry's `ping_held`)."""

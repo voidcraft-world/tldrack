@@ -170,3 +170,8 @@ test('a browser is named by its kind and machine', () => {
     assert.equal(browser_device(phone), 'Safari on an iPhone');
     assert.equal(browser_device(''), 'A browser');
 });
+
+test('the layout falls back to its default when the browser blocks even reads', t => {
+    t.mock.method(globalThis.localStorage, 'getItem', () => { throw new Error('storage denied'); });
+    assert.equal(BROWSER_SETTINGS.density.read(), BROWSER_SETTINGS.density.default);
+});

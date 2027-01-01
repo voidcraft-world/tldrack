@@ -6,6 +6,7 @@ import { DECISION_SECRET_HEADER } from '@tldrack/schemas/decision-secret.ts';
 import { map_tried_reply_schema } from '@tldrack/schemas/map-tried.ts';
 import catch_up from '../../../schemas/tests/fixtures/map-catch-up.json';
 import questions from '../../../schemas/tests/fixtures/map-questions.json';
+import { map_questions_reply_schema } from '@tldrack/schemas/map-questions.ts';
 import points from '../../../schemas/tests/fixtures/map-return.json';
 import ProjectReturn from '../../src/project-map/ProjectReturn.vue';
 import tried_fixture from '../../../schemas/tests/fixtures/map-tried.json';
@@ -256,7 +257,7 @@ const report = sample.records.find((item) => item.kind === 'result' && item.proo
 const merge = sample.records.find((item) => item.kind === 'result' && item.proof.kind === 'merge')!;
 const hostile = '<img src=x onerror=alert(1)> [open](javascript:alert(2))';
 
-test('a turn card distinguishes no next decision from an unknown one and keeps its words inert', async () => {
+test('a complete report card keeps its words inert and distinguishes no next decision from an unknown one', async () => {
     if (report.kind !== 'result') throw new Error('Missing report');
     const next = { decision: 'Try a larger sail?', changes: 'Choose a hull', unless: 'The deck leaks' };
     const card = { standing: 'provisional' as const, how: hostile, next };
@@ -264,11 +265,13 @@ test('a turn card distinguishes no next decision from an unknown one and keeps i
     const view = mount(ResultCard, { props: { record, page: sample, checked: new Map() } });
     for (const text of [hostile, record.limits, ...Object.values(next), card.standing]) expect(view.text()).toContain(text);
     expect(view.find('img, a').exists()).toBe(false);
+    expect(view.get('.citation button').text()).toBe('Open report');
+    expect(view.text()).not.toMatch(/Not recorded on this card|Unknown ·|result is in the saved report/);
     await view.setProps({ record: { ...record, card: { ...card, standing: 'settled', next: null } } });
     expect(view.text()).toContain('Nothing left to decide');
     expect(view.text()).not.toContain(next.decision);
     await view.setProps({ record: { ...record, card: null } });
-    expect(view.text()).toContain('no method recorded');
+    expect(view.text()).toContain('Not recorded on this card · method, next question');
     expect(view.text()).not.toContain('Nothing left to decide');
 });
 
@@ -317,9 +320,11 @@ async function open_card(
 test('a report has limits, a conflicting claim and inert selectable proof, and Back restores the exact citation', async () => {
     const page = await open_card(report);
     const card = page.get('article');
-    for (const text of ['Saved report', 'Outcome', 'How', 'no method recorded', 'Weakest point', 'Next decision', 'Conflict', 'Stale'])
+    for (const text of ['Saved report', 'Outcome', 'Weakest point', 'Conflict', 'Stale', 'Not recorded on this card · method, next question'])
         expect(card.text()).toContain(text);
+    expect(card.text()).not.toMatch(/Unknown ·|Next decision|How/);
     const opener = card.get('.citation button');
+    expect(opener.text()).toBe('Open report');
     (opener.element as HTMLElement).focus();
     await opener.trigger('click');
     await vi.dynamicImportSettled();
@@ -526,6 +531,47 @@ async function open_path(anchor: typeof report, change: { sources: SourceRef[]; 
 const of_kind = (kind: string, step = 'S1') => sample.sources.find(({ locator }) => locator.kind === kind && (!('step' in locator) || locator.step === step))!;
 const proof = { ...of_kind('report'), latest: of_kind('report').revision };
 const other_bytes = 'sha256:' + '9'.repeat(64);
+
+test('a result with no recorded fields points straight to its own report and keeps other citations', async () => {
+    if (report.kind !== 'result') throw new Error('Missing report');
+    const record = { ...report, evidence: [...report.evidence].reverse(), outcome: null, limits: null };
+    const view = mount(ResultCard, { props: { record, page: sample, checked: new Map() } });
+    expect(view.text()).toContain('The result is in the saved report.');
+    expect(view.text()).not.toMatch(/Unknown ·|Not recorded on this card/);
+    const buttons = view.findAll('.citation button');
+    expect(buttons.map((button) => button.text())).toEqual(['Open report', 'file · src/queue.ts']);
+    await buttons[0].trigger('click');
+    expect(view.emitted('inspect')![0][0]).toEqual(proof);
+    await view.setProps({ record: { ...record, outcome: 'Faster.' } });
+    expect(view.text()).toContain('Faster.');
+    expect(view.text()).toContain('Not recorded on this card · method, limits, next question');
+});
+
+test('a missing or unreadable report has no opener, even when the drawer discovers the loss', async () => {
+    if (report.kind !== 'result') throw new Error('Missing report');
+    const record = { ...report, evidence: [proof.id], outcome: null, limits: null };
+    const gone: SourceRef = { ...proof, latest: null, coverage: { state: 'missing', reason: 'removed' } };
+    const page = { ...sample, edges: [], sources: [gone] };
+    const view = mount(ResultCard, { props: { record, page, checked: new Map() } });
+    function unavailable() {
+        expect(view.text()).toContain('The saved report is unavailable.');
+        expect(view.find('button').exists()).toBe(false);
+        expect(view.text()).not.toMatch(/Unknown ·|result is in the saved report/);
+    }
+    unavailable();
+    await view.setProps({ record: { ...record, proof: { kind: 'claim', pr: null }, limits: 'The saved report is no longer there.' } });
+    unavailable();
+    expect(view.text()).toContain('Unverified claim');
+    await view.setProps({ record, page: { ...page, sources: [{ ...gone, revision: null }] } });
+    unavailable();
+    await view.setProps({ record, page: { ...page, sources: [] } });
+    unavailable();
+    await view.setProps({ page: { ...page, sources: [proof] } });
+    expect(view.get('button').text()).toBe('Open report');
+    const unreadable: SourceRef = { ...gone, coverage: { state: 'unavailable', reason: 'unreadable' } };
+    await view.setProps({ checked: new Map([[proof.id, unreadable]]) });
+    unavailable();
+});
 
 test('the path says of its own proof what the card says, whatever the rest of the run has', async () => {
     const head = sample.sources.find(({ locator }) => locator.kind === 'merge')!;
@@ -908,6 +954,8 @@ test('evidence about a step set aside stays beside that step even when no event 
 
 const changed = points.exchange[8].reply;
 const overnight = questions.exchange[1].reply;
+/** The fixture's second question, which a result came after. */
+const with_newer = map_questions_reply_schema.parse(overnight).questions[1];
 const morning = { ...catch_up.reply, project: overnight.project, rev: 52, since: 29, reviewed_rev: 2,
     changes: [], total: 0, next_after: null };
 
@@ -943,6 +991,59 @@ test('recap separates the old question from its answer, explains the ranking and
     expect(sent.at(-1)?.since).toBe(53);
     expect(page.text()).toContain('Answered since the last read');
     expect(page.text()).toContain('1 parked');
+});
+
+test('a question names what came after it before any press, and only says that it is newer', async () => {
+    const [first, , third] = overnight.questions!;
+    const [late] = with_newer.newer!.results;
+    const { page } = return_page(morning, changed, { ...overnight, rev: 53, questions: [
+        { ...first, newer: with_newer.newer }, { ...with_newer, newer: { count: 1, results: [{ ...late, by: 'step' }] } }, third] });
+    await flushPromises();
+    const [nearest, other, last] = page.findAll('article');
+    const block = nearest.get('.newer');
+    expect(block.text()).toMatch(/^1 newer result · same session\s*Cut with a guide\s*Three of ten were straight\.$/);
+    expect(nearest.html().indexOf('class="newer"')).toBeLessThan(nearest.html().indexOf('Repeat under these conditions'));
+    await block.get('button').trigger('click');
+    expect(page.emitted('select')?.[0]?.[0]).toBe(late.ref);
+    expect(other.get('small').text()).toBe('Alternative 1 · Next decision · 1 newer result');
+    await other.get('.compare').trigger('click');
+    expect(other.get('small').text()).toBe('Alternative 1 · Next decision');
+    expect(other.get('.newer').text()).toContain('same step');
+    expect(last.text()).not.toMatch(/newer/i);
+});
+
+test('the recap opens on the first control of the question, so what is newer stays in sight', async () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(390);
+    const [first, ...others] = overnight.questions!;
+    for (const [question, focused] of [[{ ...first, newer: with_newer.newer }, 'Cut with a guide'], [first, 'Inspect check']] as const) {
+        const focus = vi.spyOn(HTMLElement.prototype, 'focus').mockClear();
+        const { page } = return_page(morning, changed, { ...overnight, rev: 53, questions: [question, ...others] });
+        await flushPromises();
+        expect((focus.mock.contexts.at(-1) as HTMLElement).textContent).toContain(focused);
+        page.unmount();
+    }
+});
+
+test('five newer results are named, the newest last, with how many more there are and where', async () => {
+    const late = overnight.records!.find((item) => item.id === with_newer.newer!.results[0].ref)!;
+    const five = ['Brine', 'Linen', 'Pump', 'Stencil', 'Clock'].map((title, i) => ({ ...late, title, id: 'result-0000000000b' + i,
+        outcome: i ? null : 'It sank.', limits: i === 1 ? 'Dry cargo.' : null }));
+    for (const [count, more, whose] of [[5, '', 'same session'], [8, '3 more came in between', 'same session or step']] as const) {
+        const newer = { count, results: five.map(({ id }) => ({ ref: id, by: 'session' as const })) };
+        const only = { ...with_newer, newer, order: { ...with_newer.order, ahead_by: null } };
+        const { page } = return_page(morning, changed, { ...overnight, rev: 53, records: [...overnight.records!, ...five], questions: [only] });
+        await flushPromises();
+        const block = page.get('.newer');
+        expect(block.text()).toContain(count + ' newer results · ' + whose + ', oldest first');
+        expect(block.findAll('button').map((row) => row.attributes('aria-label'))).toEqual(['Inspect · Brine · It sank.',
+            'Inspect · Linen · Dry cargo.', ...['Pump', 'Stencil', 'Clock'].map((title) => 'Inspect · ' + title + ' · No outcome recorded')]);
+        expect(block.find('p').exists()).toBe(more !== '');
+        if (!more) continue;
+        expect(block.get('p').text()).toContain(more);
+        expect(block.get('p').text()).toContain('TURN CARDS');
+        expect(block.html().indexOf(more)).toBeGreaterThan(block.html().indexOf('Stencil'));
+        expect(block.html().indexOf(more)).toBeLessThan(block.html().indexOf('Clock'));
+    }
 });
 
 test('an incomplete read reports its gaps and a wrong-project reply clears the batch', async () => {

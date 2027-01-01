@@ -1,6 +1,7 @@
 import test, { afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { read_notes, save_notes } from '../../src/agent-rack/artifact-review.ts';
 import { DRAFT_MAX_AGE_MS, DRAFTS_KEY, parse_drafts, read_drafts, save_draft, settle_drafts } from '../../src/agent-rack/answer-drafts.ts';
 
 const real = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -53,4 +54,18 @@ test('with storage full, a draft lasts as long as the page', () => {
     full = false;
     save_draft('R1', 'D-a', 'files again');
     assert.match(held.get(DRAFTS_KEY) ?? '', /files again/);
+});
+
+test('blocked reads start empty and a recovered browser keeps review notes separate by address', () => {
+    const address = { origin: 'https://rack.test/', key: 'shop', id: 'summary' };
+    const notes = [{ note: 'Check the title', id: 'one', revision: 'b'.repeat(64), place: { kind: 'page' as const } }];
+    const storage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')!;
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new Error('blocked'); } });
+    assert.deepEqual(read_notes(address), []);
+    Object.defineProperty(globalThis, 'localStorage', storage);
+    save_notes(address, notes);
+    assert.deepEqual(read_notes({ ...address, origin: 'https://rack.test' }), notes);
+    assert.deepEqual(read_notes({ ...address, key: 'other' }), []);
+    save_notes(address, []);
+    assert.deepEqual(read_notes(address), []);
 });

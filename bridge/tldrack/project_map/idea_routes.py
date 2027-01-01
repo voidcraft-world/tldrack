@@ -10,7 +10,7 @@ from typing import cast
 
 from tldrack.project_map import wire
 from tldrack.project_map.ideas import decide_idea, edit_idea, pin_idea, propose_idea
-from tldrack.project_map.ops import MapCall, wire_ops
+from tldrack.project_map.ops import MapCall, check_own_words, wire_ops
 from tldrack.project_map.reads import have_refs
 from tldrack.project_map.store import Kept
 
@@ -21,8 +21,10 @@ def _pin(call: MapCall, asked: wire.KeepRequest) -> wire.IdeaReply:
 
 
 def _propose(call: MapCall, asked: wire.KeepRequest) -> wire.IdeaReply:
+    actor = call.caller.actor()
+    check_own_words(call.rack, actor, asked)
     have_refs(call, [asked["origin"], *asked["evidence"]])
-    return _reply(propose_idea(call.rack.store, call.project.id, call.caller.actor(), asked))
+    return _reply(propose_idea(call.rack.store, call.project.id, actor, asked))
 
 
 def _edit(call: MapCall, asked: wire.EditRequest) -> wire.IdeaReply:

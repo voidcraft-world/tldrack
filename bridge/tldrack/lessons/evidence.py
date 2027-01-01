@@ -169,6 +169,12 @@ def clean(text: str) -> tuple[str, bool]:
     return scrubbed, scrubbed != plain
 
 
+def spaced(text: str) -> str:
+    """`text` with a space for each character that is not printed: how the map draws a line in a brief (`project_map/near.py`), and so one
+    of the ways that `own_words.py` reads one."""
+    return "".join(char if char.isprintable() else " " for char in text)
+
+
 def title_line(title: str, otherwise: str, limit: int = LESSON_TITLE_MAX) -> str:
     """A run's or a step's title as the wire takes one, or `otherwise`, its id, when nothing is left of it."""
     flat = re.sub(r"[\x80-\x9f]", " ", clean(title)[0])  # `one_line` keeps these, and the wire refuses them

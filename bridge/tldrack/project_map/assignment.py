@@ -49,7 +49,7 @@ from tldrack.project_map import near, wire
 from tldrack.project_map.access import Caller
 from tldrack.project_map.ops import MapCall, MapRack
 from tldrack.project_map.store import MapRefused, MapStore, project_of_record_in, writing
-from tldrack.project_map.trial import NO_TRIAL, pilot_in
+from tldrack.project_map.trial import NO_TRIAL, expect_begun, pilot_in
 
 #: The two sides.
 SIDES = ("brief", "excerpt")
@@ -98,10 +98,11 @@ class _Prepared:
 # ── The operator's word ───────────────────────────────────────────────────────────────────────────────────────────
 
 
-def compare_briefs(store: MapStore, project: str) -> None:
+def compare_briefs(store: MapStore, project: str, *, begun: int | None = None) -> None:
     """Compare the briefs of this project's steps from now on. WHO MAY ASK is not here: a route proves the operator."""
     store.known(project)
     with writing(store.db) as conn:
+        expect_begun(conn, project, begun)
         if pilot_in(conn, project) is None:
             raise MapRefused("off", NO_TRIAL)
         conn.execute(
@@ -110,14 +111,22 @@ def compare_briefs(store: MapStore, project: str) -> None:
         )
 
 
-def stop_comparing(store: MapStore, project: str) -> None:
+def stop_comparing(store: MapStore, project: str, *, begun: int | None = None) -> None:
     """Draw no more steps, also in a project that is off or that moved. What was drawn stays until the trial is withdrawn."""
     store.known(project)
     with writing(store.db) as conn:
+        expect_begun(conn, project, begun)
         conn.execute(
             "UPDATE map_brief_comparisons SET stopped_at = ? WHERE project = ? AND stopped_at IS NULL",
             (int(store.clock()), project),
         )
+
+
+def comparing_in(conn: sqlite3.Connection, project: str) -> bool:
+    return (
+        conn.execute("SELECT 1 FROM map_brief_comparisons WHERE project = ? AND stopped_at IS NULL", (project,)).fetchone()
+        is not None
+    )
 
 
 def assigned_in(conn: sqlite3.Connection, run_id: str, step_id: str) -> Assigned | None:
