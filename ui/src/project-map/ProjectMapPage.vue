@@ -19,6 +19,7 @@ import {
     shown_project,
     type MapView,
     type RunRow,
+    map_navigation,
 } from './selection.ts';
 import type { TracePosition } from './tree-layout.ts';
 import { record_words } from './record-words.ts';
@@ -76,9 +77,14 @@ const SourceDrawer = defineAsyncComponent(() => import('./SourceDrawer.vue'));
 const ReadingDigest = defineAsyncComponent(() => import('./ReadingDigest.vue'));
 const CardList = defineAsyncComponent(() => import('./CardList.vue'));
 const LinkInspector = defineAsyncComponent(() => import('./LinkInspector.vue'));
-const inspecting = ref(false);
 const FeatureTimeline = defineAsyncComponent(() => import('./FeatureTimeline.vue'));
-const timeline_open = ref(false);
+const timeline_filter = ref('');
+const timeline_button = ref<HTMLButtonElement>();
+let timeline_opener: HTMLElement | undefined;
+const ProjectSearch = defineAsyncComponent(() => import('./ProjectSearch.vue'));
+const searching = ref(false);
+const links_button = ref<HTMLButtonElement>();
+const collapsed = ref(false);
 const DecisionTree = defineAsyncComponent(() => import('./DecisionTree.vue'));
 
 type Failure = 'disabled' | 'offline' | 'removed';
@@ -104,6 +110,8 @@ const status = ref<keyof typeof messages | null>('loading');
 const view = shallowRef<MapView | null>(null);
 const others = computed(() => view.value?.records?.filter((item) => item.id !== view.value?.record?.id) ?? []);
 const address = computed<MapAddress>(() => view.value?.selection ?? PICK_PROJECT);
+const navigation = map_navigation(() => address.value);
+const { cell, timeline, inspecting } = navigation;
 watch(
     () => address.value.project,
     (project, _, cleanup) => {
@@ -250,7 +258,35 @@ function trace_result(): void {
     trace.value = { selection: address.value };
 }
 
+function select_feature(feature: string | null) {
+    timeline_opener = document.activeElement instanceof HTMLButtonElement ? document.activeElement : undefined;
+    timeline_filter.value = '';
+    navigation.select_feature(feature);
+}
+
+function restore_timeline_focus() {
+    const opener = timeline_opener;
+    void nextTick(() => {
+        const current = main.value?.querySelector<HTMLButtonElement>('[data-column][aria-current="true"]');
+        (opener?.isConnected ? opener : (current ?? timeline_button.value))?.focus({ preventScroll: true });
+    });
+}
+
+function restore_panels() {
+    navigation.restore();
+    if (cell.value && address.value.project) recap_project.value = address.value.project;
+    if (inspecting.value) collapsed.value = false;
+}
+
 function popped(): void {
+    // A different fragment goes through refresh first, including its project access check.
+    if (view.value && map_hash(address.value) === location.hash) {
+        const was_open = timeline.value;
+        const links = inspecting.value;
+        restore_panels();
+        if (was_open && !timeline.value) restore_timeline_focus();
+        if (links && !inspecting.value) void nextTick(() => links_button.value?.focus());
+    }
     if (assigned.value && !history.state?.pilot_recap) {
         assigned.value = undefined;
         inspection.value = undefined;
@@ -298,11 +334,11 @@ function more_runs(): void {
 }
 
 function back(): void {
-    if (assigned.value || trace.value || can_go_back.value) history.back();
+    if (assigned.value || trace.value || timeline.value || inspecting.value || cell.value || can_go_back.value) history.back();
 }
 
 function reset_details(reloading?: MapAddress | null): void {
-    timeline_open.value = false;
+    navigation.reset();
     // Across a hidden tab keep only opaque ids. Both the selection and the path
     // have to pass their own fresh read before the event can be shown again.
     if (trace.value && history.state?.trace && reloading && !reloading.reading && same_selection(trace.value.selection, reloading)) {
@@ -321,7 +357,6 @@ function reset_details(reloading?: MapAddress | null): void {
     }
     drawer.value = undefined;
     checked.value.clear();
-    inspecting.value = false;
     focused_record.value = 0;
     detail.value = '';
     settings.value = undefined;
@@ -334,6 +369,8 @@ function clear(reason: keyof typeof messages, reloading?: MapAddress | null): vo
     assigned.value = undefined;
     inspection.value = undefined;
     case_button = undefined;
+    if (reason !== 'loading') keep_shown_project(null);
+    timeline_opener = undefined;
     if (address.value.pilot) recap_opener = undefined;
     reset_details(reloading);
     pending?.abort();
@@ -395,6 +432,7 @@ async function refresh(): Promise<void> {
         stop_opening();
         digest_open.value = false;
     }
+    if (requested?.project !== address.value.project && !rack_run) keep_shown_project(null);
     const picking = picker.value === document.activeElement;
     const initial_focus = focus_id.value;
     const from_card = document.activeElement?.closest('.map-selection');
@@ -410,6 +448,11 @@ async function refresh(): Promise<void> {
             folded.value = false;
             digest_open.value = false;
             pilot_open.value = false;
+            recap_opener = undefined;
+            timeline_filter.value = '';
+            searching.value = false;
+            collapsed.value = false;
+            return_scroll = 0;
             cards_open.value = false;
             card_filter.value = { ...NO_FILTER };
             scroll = 0;
@@ -446,11 +489,12 @@ async function refresh(): Promise<void> {
         // Back on the restored path still reaches the card in one step.
         if (trace.value && history.state?.proof) history.back();
         view.value = result;
+        restore_panels();
         status.value = null;
         await nextTick();
         if (signal.aborted) return;
         if (resume) restore_scroll();
-        if (recap_opener?.isConnected && !result.selection.ref && recap.value) {
+        if (recap_opener?.isConnected && !result.selection.ref) {
             recap_opener.focus();
             recap_opener = undefined;
         } else if (launching && !result.selection.project) picker.value?.focus();
@@ -469,7 +513,7 @@ async function refresh(): Promise<void> {
 
 async function navigate(next: MapAddress, revision?: number): Promise<void> {
     const hash = map_hash(next);
-    if (location.hash === hash) return;
+    if (location.hash === hash && !timeline.value) return;
     history.pushState(
         { map_back: next.project !== null && next.project === address.value.project, ...(revision && { path: hash, revision }) },
         '',
@@ -481,11 +525,12 @@ async function navigate(next: MapAddress, revision?: number): Promise<void> {
 async function open_record(id: string, known_at: number | null, revision?: number, seen_rev?: number): Promise<void> {
     const { project } = address.value;
     if (!project) return;
+    const from_timeline = !!timeline.value;
     await navigate({ project, ref: id, known_at }, revision);
     const record = view.value?.record;
     if (!pending || !record || record.id !== id || record.project !== project || !view.value?.page || document.hidden) return;
     recap.value?.remember(id, view.value.page.rev, known_at);
-    if (recap_opener?.isConnected || seen_rev !== undefined) card.value?.focus();
+    if (from_timeline || recap_opener?.isConnected || seen_rev !== undefined) card.value?.focus();
     if (record.kind !== 'result' || !record.card || known_at !== null) return;
     const rev = seen_rev ?? record.rev;
     const { signal } = pending;
@@ -570,7 +615,7 @@ onUnmounted(() => {
         <header>
             <h1>PROJECT MAP</h1>
             <button v-if="assigned" @click="back">← Back to {{ inspection ? 'recap' : 'case' }}</button>
-            <button v-else-if="can_go_back || trace" @click="back">← Back{{ trace ? ' to result' : '' }}</button>
+            <button v-else-if="can_go_back || trace || inspecting || cell" @click="back">← Back{{ trace ? ' to result' : '' }}</button>
             <template v-if="address.pilot">
                 <span>Local pilot</span>
                 <button v-if="!assigned" @click="navigate(PICK_PROJECT)">Choose a project</button>
@@ -694,18 +739,28 @@ onUnmounted(() => {
                         :key="address.project"
                         ref="recap"
                         :project="address.project"
+                        :cell="cell"
+                        @cell="navigation.select_cell"
+                        @feature="select_feature"
                         @select="from_recap"
                         @inspect="inspect"
                         @digest="go_to_digest"
                         @failed="fail"
                     />
                     <button v-else-if="!trace && !status" @click="show_recap">Open project recap</button>
-                    <button v-if="!trace && !status" @click="timeline_open = true">Feature timeline</button>
+                    <button v-if="!trace && !status" ref="timeline_button" @click="select_feature(cell?.id ?? null)">
+                        Feature timeline
+                    </button>
                     <FeatureTimeline
-                        v-if="timeline_open"
+                        v-if="timeline"
+                        v-model:filter="timeline_filter"
+                        :point="timeline"
+                        @select="select_record"
                         :project="address.project"
                         :known_at="address.known_at"
-                        @close="timeline_open = false"
+                        @scrub="navigation.scrub"
+                        @inspect="navigation.select_decision"
+                        @close="back"
                         @failed="fail"
                     />
                     <section aria-label="Indexed runs">
@@ -742,6 +797,20 @@ onUnmounted(() => {
                             </button>
                         </div>
                         <button v-if="!folded && view.more" :disabled="!!status" @click="more_runs">More runs</button>
+                    </section>
+                    <section v-if="!trace" aria-label="Project search">
+                        <button :aria-expanded="searching" @click="searching = !searching">
+                            {{ searching ? '▾' : '▸' }} SEARCH · cards, paths and ideas
+                        </button>
+                        <ProjectSearch
+                            v-if="searching"
+                            :key="address.project + address.known_at"
+                            :project="address.project"
+                            :known_at="address.known_at"
+                            :selected="address.ref"
+                            @select="from_recap"
+                            @failed="fail"
+                        />
                     </section>
                     <section v-if="address.known_at === null && !status" aria-label="Local pilot">
                         <button :aria-expanded="pilot_open" aria-controls="map-pilot" @click="pilot_open = !pilot_open">
@@ -821,52 +890,61 @@ onUnmounted(() => {
                             </slot>
                         </section>
                         <aside aria-label="Details">
-                            <p v-if="status === 'loading'">Loading details…</p>
-                            <slot v-else name="detail" :record="view.record" :select="select_record">
-                                <template v-if="view.record">
-                                    <strong>REVISION {{ view.record.rev }}</strong>
-                                    <p>Observed {{ new Date(view.record.observed_at * 1000).toLocaleString() }}</p>
-                                    <p v-if="view.record.kind === 'result' && view.record.proof.kind === 'merge'">
-                                        Verified head · {{ view.record.proof.head }}
-                                    </p>
-                                    <p
-                                        v-if="
-                                            view.record.kind === 'result' && view.record.proof.kind !== 'claim' && view.record.proof.commit
-                                        "
-                                    >
-                                        Commit · {{ view.record.proof.commit }}
-                                    </p>
-                                    <template v-if="address.known_at === null">
-                                        <button :aria-expanded="inspecting" @click="inspecting = !inspecting">Inspect links</button>
-                                        <LinkInspector
-                                            v-if="inspecting"
-                                            :key="address.project + view.record.id"
-                                            :project="address.project"
-                                            :record="view.record.id"
-                                            @inspect="inspect"
-                                            @select="select_record"
-                                            @failed="fail"
-                                        />
-                                    </template>
-                                    <template v-if="others.length">
-                                        <h3>Related records</h3>
-                                        <div>
-                                            <button
-                                                v-for="(item, index) in others"
-                                                :key="item.id"
-                                                class="related"
-                                                :data-shown="item.id"
-                                                :tabindex="focused_record === index ? 0 : -1"
-                                                @focus="focused_record = index"
-                                                @keydown="move($event, index)"
-                                                @click="select_record(item.id)"
-                                            >
-                                                {{ record_words(item) }} · {{ item.title }}
+                            <button v-if="view.record" :aria-expanded="!collapsed" @click="collapsed = !collapsed">
+                                {{ collapsed ? 'Show details' : 'Hide details' }}
+                            </button>
+                            <div v-show="!collapsed">
+                                <p v-if="status === 'loading'">Loading details…</p>
+                                <slot v-else name="detail" :record="view.record" :select="select_record">
+                                    <template v-if="view.record">
+                                        <strong>REVISION {{ view.record.rev }}</strong>
+                                        <p>Observed {{ new Date(view.record.observed_at * 1000).toLocaleString() }}</p>
+                                        <p v-if="view.record.kind === 'result' && view.record.proof.kind === 'merge'">
+                                            Verified head · {{ view.record.proof.head }}
+                                        </p>
+                                        <p
+                                            v-if="
+                                                view.record.kind === 'result' &&
+                                                view.record.proof.kind !== 'claim' &&
+                                                view.record.proof.commit
+                                            "
+                                        >
+                                            Commit · {{ view.record.proof.commit }}
+                                        </p>
+                                        <template v-if="address.known_at === null">
+                                            <button ref="links_button" :aria-expanded="inspecting" @click="navigation.inspect_link">
+                                                Inspect links
                                             </button>
-                                        </div>
+                                            <LinkInspector
+                                                v-if="inspecting"
+                                                :key="address.project + view.record.id"
+                                                :project="address.project"
+                                                :record="view.record.id"
+                                                @inspect="inspect"
+                                                @select="select_record"
+                                                @failed="fail"
+                                            />
+                                        </template>
+                                        <template v-if="others.length">
+                                            <h3>Related records</h3>
+                                            <div>
+                                                <button
+                                                    v-for="(item, index) in others"
+                                                    :key="item.id"
+                                                    class="related"
+                                                    :data-shown="item.id"
+                                                    :tabindex="focused_record === index ? 0 : -1"
+                                                    @focus="focused_record = index"
+                                                    @keydown="move($event, index)"
+                                                    @click="select_record(item.id)"
+                                                >
+                                                    {{ record_words(item) }} · {{ item.title }}
+                                                </button>
+                                            </div>
+                                        </template>
                                     </template>
-                                </template>
-                            </slot>
+                                </slot>
+                            </div>
                         </aside>
                     </div>
                 </div>
