@@ -38,6 +38,11 @@ reads = [
     "plugins/devices/devices_plugin/*.py",
 ]
 
+[tool.pytest.ini_options]
+# A passing test's `tmp_path` goes when the test ends. By default pytest keeps it, and a run that is killed leaves a lock
+# that holds everything it wrote for three days: about 1 GB a run here, mostly copies of `rack.sqlite`.
+tmp_path_retention_policy = "failed"
+
 [tool.uv]
 default-groups = "all"
 
