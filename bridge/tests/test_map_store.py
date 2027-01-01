@@ -763,10 +763,10 @@ def whole(path):
 
 def test_a_populated_file_from_before_gains_the_tables_and_loses_nothing(world, monkeypatch):
     (before,) = [n for n, rung in enumerate(rack_db.MIGRATIONS) if "CREATE TABLE map_projects " in rung]
-    # Up to the map's own last rung: a later one may add to a table that is not the map's.
-    last = max(n for n, rung in enumerate(rack_db.MIGRATIONS) if " map_" in rung)
-    monkeypatch.setattr(rack_db, "MIGRATIONS", rack_db.MIGRATIONS[: last + 1])
-    monkeypatch.setattr(rack_db, "SCHEMA_VERSION", last + 1)
+    # Of the rungs since, the map's own: one of another part, which may come between two of these, adds to tables that are not the map's.
+    since = tuple(rung for rung in rack_db.MIGRATIONS[before:] if " map_" in rung)
+    monkeypatch.setattr(rack_db, "MIGRATIONS", rack_db.MIGRATIONS[:before] + since)
+    monkeypatch.setattr(rack_db, "SCHEMA_VERSION", before + len(since))
     with closing(sqlite3.connect(world.path, isolation_level=None)) as conn:
         for step, script in enumerate(rack_db.MIGRATIONS[:before]):
             conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {step + 1};\nCOMMIT;")

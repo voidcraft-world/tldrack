@@ -15,7 +15,6 @@ from dataclasses import replace
 from types import MappingProxyType
 from typing import Any, TypedDict, cast
 
-from tldrack.findings import FINDING_ERROR_MAX
 from tldrack.project_map import wire
 from tldrack.project_map.access import NO_REF
 from tldrack.project_map.ops import MapCall, Op
@@ -245,23 +244,7 @@ def check_moved_reply(value: object) -> MovedReply:
 
 
 def check_return_error(value: object) -> wire.ErrorReply:
-    """A refusal of these ops: as `wire.check_error_reply` has it, but for what is `current`."""
-    reply = _fields("reply", value, wire.ErrorReply, optional=("current", "reason"))
-    if reply["ok"] is not False:
-        raise wire.MapInvalid("reply.ok", "is false")
-    _one_of("reply.code", reply["code"], tuple(wire.MAP_REFUSALS))
-    _CHECKS.text("reply.error", reply["error"], FINDING_ERROR_MAX)
-    if "current" in reply:
-        current = _fields("reply.current", reply["current"], Current)
-        _one_of("reply.current.kind", current["kind"], ("return_point",))
-        _point_now("reply.current", current)
-    if "reason" in reply:
-        _one_of("reply.reason", reply["reason"], wire.MAP_SCOPE_REASONS)
-    if (reply["code"] == "stale_rev") != ("current" in reply):
-        raise wire.MapInvalid("reply.current", "comes with a stale revision, and with no other refusal")
-    if (reply["code"] == "unplaced") != ("reason" in reply):
-        raise wire.MapInvalid("reply.reason", "comes with an unplaced project, and with no other refusal")
-    return cast(wire.ErrorReply, reply)
+    return wire.check_part_refusal(value, "return_point", Current, _point_now)
 
 
 def _point_now(at: str, said: Mapping[str, Any]) -> None:

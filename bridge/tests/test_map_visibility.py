@@ -174,6 +174,8 @@ class Rack(Ideas):
             {"op": "digest_limit", "limit": 0},
             {"op": "next_questions", **of},
             {"op": "near", "path": "which.py"},
+            {"op": "features", **of},
+            {"op": "preview_features", **of, "if_version": 0, "features": [], "overrides": []},
         ]
         headers = {} if session else PAGE
         said = []
@@ -217,7 +219,7 @@ def test_every_answer_is_the_same_bytes_with_the_lesson_and_without_it(rack, boa
     rack.pin(boats, origin=rack.run_ref(boats), evidence=[rack.step_ref(boats, "S2")])
     before = rack.everything_for(boats, session)
     assert {op for op, status, _text in before if status == 200} == {
-        *("projects", "runs", "tree", "select", "source", "search", "history", "card"),
+        *("projects", "runs", "tree", "select", "source", "search", "history", "card", "features", "preview_features"),
         *(["near"] if session else []),
     }
     now, events = rack.clock.now, rack.events()

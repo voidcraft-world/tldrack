@@ -1223,15 +1223,20 @@ def check_idea_reply(value: object) -> IdeaReply:
 
 
 def check_error_reply(value: object) -> ErrorReply:
-    """Any refusal. `MAP_REFUSALS` has the status of its code."""
+    """A refusal of the ops in this file."""
+    return check_refusal(value, _item_or_project)
+
+
+def check_refusal(value: object, current: Callable[[str, object], object]) -> ErrorReply:
+    """Any refusal of the map, in its one form. `MAP_REFUSALS` has the status of its code. `current` checks what a stale revision
+    comes with, which is the one thing that differs between the parts."""
     reply = _fields("reply", value, ErrorReply, optional=("current", "reason"))
     if reply["ok"] is not False:
         raise MapInvalid("reply.ok", "is false")
     _one_of("reply.code", reply["code"], tuple(MAP_REFUSALS))
     _line("reply.error", reply["error"], FINDING_ERROR_MAX)
     if "current" in reply:
-        settings = _kind("reply.current", reply["current"], ("idea", "project")) == "project"
-        (_enrolled if settings else _an_idea)("reply.current", reply["current"])
+        current("reply.current", reply["current"])
     if "reason" in reply:
         _one_of("reply.reason", reply["reason"], MAP_SCOPE_REASONS)
     if (reply["code"] == "stale_rev") != ("current" in reply):
@@ -1239,6 +1244,22 @@ def check_error_reply(value: object) -> ErrorReply:
     if (reply["code"] == "unplaced") != ("reason" in reply):
         raise MapInvalid("reply.reason", "comes with an unplaced project, and with no other refusal")
     return cast(ErrorReply, reply)
+
+
+def check_part_refusal(value: object, kind: str, shape: type, check: Callable[[str, dict[str, Any]], None]) -> ErrorReply:
+    """A refusal of the ops of one part, whose `current` is a shape of its own with this `kind`. `check` reads the rest of it."""
+
+    def current(at: str, found: object) -> None:
+        said = _fields(at, found, shape)
+        _one_of(f"{at}.kind", said["kind"], (kind,))
+        check(at, said)
+
+    return check_refusal(value, current)
+
+
+def _item_or_project(at: str, value: object) -> None:
+    settings = _kind(at, value, ("idea", "project")) == "project"
+    (_enrolled if settings else _an_idea)(at, value)
 
 
 _REPLIES: Mapping[str, Callable[[object], object]] = MappingProxyType(

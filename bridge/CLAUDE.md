@@ -395,13 +395,13 @@ What one project's LEAD runs led to, who decided what, and what is open (wire: `
 - **A run is read only when somebody opens it**: no timer, hook, snapshot, event or end of a run may ask the map anything. Owned by `tldrack/project_map/reads.py` — see the note there.
 - **A session reads the one project it works in**, and hears `unknown_project` of any other. Owned by `tldrack/project_map/access.py` — see the note there.
 - **A worker's or LEAD's reply is the same bytes with a lesson and without it**: findings, reviews and lessons are never stored here, only the operator's `tried` reads them. Owned by `tldrack/project_map/visibility.py`.
-- **Only the operator's `decide` settles an idea** (`ideas.py`).
+- **Only the operator settles an idea (`decide`, `ideas.py`) or moves a feature (`commit_features`, `features.py`).**
 - **Text of the map stays on this route**: never in a log, push, snapshot, event, hook reply or refusal.
 - **A card is what a turn says came of its own work** (`tldrack turn result`): whose it is and which turn is proved, never asked. Owned by `tldrack/project_map/card_routes.py` — see the note there.
-- **Opening a card settles it; its turn's words are the operator's alone**: owned by `tldrack/project_map/card_links.py`.
-- **Worth reading is neither done nor seen, and only a press takes a day's slot**: owned by `tldrack/project_map/digest.py`.
+- **Opening a card settles it; its turn's words are the operator's alone**: owned by `card_links.py`.
+- **Worth reading is neither done nor seen, and only a press takes a day's slot**: owned by `digest.py`.
 - **Nothing but a trial's own comparison reads what it collects**, and replies need a second consent: `metrics.py`, `reply_sample.py`.
-- **No lead or worker is told a step's side in the brief comparison**: owned by `tldrack/project_map/assignment.py`.
+- **No lead or worker is told a step's side in the brief comparison**: owned by `assignment.py`.
 
 Tests: `tests/test_map_*.py`, `tests/test_turn_result.py`.
 

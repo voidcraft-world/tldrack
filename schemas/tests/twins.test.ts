@@ -24,6 +24,7 @@ import { PLAN_ASK_ABOUT_MAX, PLAN_ID, PLAN_KEY } from '../src/plan.ts';
 import { ENV_PREFIX, LEASE_SCHEDULED_ENV, LEGACY_ENV_PREFIX } from '../src/resource-lease.ts';
 import * as playbooks from '../src/playbooks.ts';
 import * as map_digest from '../src/map-digest.ts';
+import * as map_features from '../src/map-features.ts';
 import * as map_near from '../src/map-near.ts';
 import * as map_questions from '../src/map-questions.ts';
 import * as map_return from '../src/map-return.ts';
@@ -597,6 +598,40 @@ describe('the Python twins', () => {
       ChangesRequest: catch_up.map_changes_request_schema,
       Change: catch_up.map_change_schema,
       ChangesReply: catch_up.map_changes_reply_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+  });
+
+  it('the features of a project: bridge/tldrack/project_map/feature_routes.py and features.py bounds, patterns, words, ops and fields', () => {
+    const wire = python('bridge/tldrack/project_map/feature_routes.py');
+    const rules = python('bridge/tldrack/project_map/features.py');
+    for (const name of ['MAP_FEATURES_MAX', 'MAP_FEATURE_GLOBS_MAX', 'MAP_FEATURE_OVERRIDES_MAX', 'MAP_DRAFT_MAX'] as const) {
+      assert.equal(integer(rules, name), map_features[name], name);
+    }
+    assert.equal(integer(wire, 'MAP_FEATURE_PATTERNS_MAX'), map_features.MAP_FEATURE_PATTERNS_MAX);
+    assert.equal(integer(python('bridge/tldrack/path_globs.py'), 'ALTERNATIVES_MAX'), map_features.MAP_GLOB_ALTERNATIVES_MAX);
+    assert.equal(pattern(wire, 'MAP_FEATURE_ID_RE'), map_features.MAP_FEATURE_ID_RE.source);
+    assert.equal(pattern(wire, 'MAP_NEW_FEATURE_RE'), map_features.MAP_NEW_FEATURE_RE.source);
+    assert.deepEqual(tuple(wire, 'MAP_FEATURE_CHANGES'), [...map_features.MAP_FEATURE_CHANGES]);
+    assert.deepEqual(table(wire, 'MAP_FEATURE_OPS'), map_features.MAP_FEATURE_OPS);
+    assert.deepEqual(fields(rules, 'Proposed'), Object.keys(map_features.map_proposed_feature_schema.shape));
+    assert.deepEqual(fields(rules, 'Override'), Object.keys(map_features.map_feature_override_schema.shape));
+    assert.deepEqual(fields(rules, 'Tally'), Object.keys(map_features.map_feature_tally_schema.shape));
+    const { shape: previewed } = map_features.map_previewed_feature_schema;
+    const shapes = {
+      FeaturesRequest: map_features.map_features_request_schema,
+      PreviewRequest: map_features.map_preview_features_request_schema,
+      CommitRequest: map_features.map_commit_features_request_schema,
+      Accepted: map_features.map_accepted_feature_schema,
+      Feature: map_features.map_feature_schema,
+      FeaturesReply: map_features.map_features_reply_schema,
+      Before: previewed.before.unwrap(),
+      Previewed: map_features.map_previewed_feature_schema,
+      AffectedRecord: map_features.map_affected_schema,
+      Unassigned: map_features.map_preview_features_reply_schema.shape.unassigned,
+      PreviewReply: map_features.map_preview_features_reply_schema,
+      CommitReply: map_features.map_commit_features_reply_schema,
+      Current: map_features.map_features_current_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
   });
