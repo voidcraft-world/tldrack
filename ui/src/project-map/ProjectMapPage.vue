@@ -77,6 +77,7 @@ const ReadingDigest = defineAsyncComponent(() => import('./ReadingDigest.vue'));
 const CardList = defineAsyncComponent(() => import('./CardList.vue'));
 const LinkInspector = defineAsyncComponent(() => import('./LinkInspector.vue'));
 const inspecting = ref(false);
+const GoalMatrix = defineAsyncComponent(() => import('./GoalMatrix.vue'));
 const DecisionTree = defineAsyncComponent(() => import('./DecisionTree.vue'));
 
 type Failure = 'disabled' | 'offline' | 'removed';
@@ -772,6 +773,14 @@ onUnmounted(() => {
                             />
                         </div>
                     </section>
+                    <GoalMatrix
+                        :key="address.project"
+                        :project="address.project"
+                        :known_at="address.known_at"
+                        @select="select_record"
+                        @inspect="inspect"
+                        @failed="fail"
+                    />
                     <DecisionTree
                         v-if="trace && view.record && view.page"
                         ref="tree"

@@ -38,6 +38,8 @@ Who owns what here:
   twin of `schemas/src/map-direction.ts`.
 - `goals.py`: what the operator wants of a project, in which order, and what was wanted at another time. `goal_routes.py`: its ops, for the
   operator alone, and the Python twin of `schemas/src/map-goals.ts`.
+- `coverage.py`: which cases of a goal something shows, and what the operator made of each record. `case_routes.py`: its ops, for the
+  operator alone, and the Python twin of `schemas/src/map-cases.ts`.
 - `ideas.py`: an idea that the operator or a session keeps, and each decision about it.
 - `ops.py`: what an op is. `enrollment.py`, `reads.py` and `idea_routes.py`: the ops there are.
 - `cards.py`: what a turn says came of its own work, and how that is kept. `card_routes.py`: who may say it, and how one is read. The

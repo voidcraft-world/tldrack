@@ -179,6 +179,7 @@ class Rack(Ideas):
             {"op": "project_direction", **of},
             {"op": "feature_history", **of, "feature": None},
             {"op": "goals", **of},
+            {"op": "cases_at", **of},
         ]
         headers = {} if session else PAGE
         said = []

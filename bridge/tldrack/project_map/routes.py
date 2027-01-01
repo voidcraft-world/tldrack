@@ -29,6 +29,7 @@ from tldrack.lead.runs import LeadError
 from tldrack.lessons.own_words import CannotTell
 from tldrack.project_map import (
     card_routes,
+    case_routes,
     catch_up_routes,
     digest_routes,
     direction_routes,
@@ -94,6 +95,8 @@ MODULES: Mapping[str, Mapping[str, Op]] = MappingProxyType(
         "timeline": _NONE,
         # What a project is for, as only the operator says and sees it (goals.py).
         "goals": goal_routes.OPS,
+        # Which of their cases something shows, and what the operator made of it (coverage.py).
+        "cases": case_routes.OPS,
         # What was proposed for a project.
         "proposals": _NONE,
     }
