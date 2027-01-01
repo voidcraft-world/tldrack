@@ -20,11 +20,13 @@ let pending: AbortController | undefined;
 
 const goal = computed(() => page.value?.goals.find(({ id }) => id === page.value?.goal));
 const place = computed(() => {
-    const shown = opened.value && page.value?.cases.some(({ id }) => id === opened.value?.case);
+    const shown = page.value?.cases.find(({ id }) => id === opened.value?.case);
     if (!shown || !goal.value) return undefined;
-    return { project: props.project, goal: goal.value.id, goal_rev: goal.value.rev, case: opened.value!.case };
+    return { project: props.project, goal: goal.value.id, goal_rev: goal.value.rev, case: shown.id };
 });
-const gaps = computed(() => (page.value?.goals.length ? page.value.coverage.filter((area) => ['partial', 'unavailable'].includes(area.state)) : []));
+const gaps = computed(() =>
+    page.value?.goals.length ? page.value.coverage.filter((area) => ['partial', 'unavailable'].includes(area.state)) : []
+);
 
 async function read() {
     pending?.abort();
@@ -100,14 +102,20 @@ onUnmounted(() => pending?.abort());
             <p v-else-if="state === 'failed'" role="alert">Could not read the cases. <button @click="read">Try again</button></p>
             <template v-if="page">
                 <p v-if="!goal" role="status">
-                    {{ known_at === null ? 'No goal is written down yet. Goals are kept on the IDEAS page.' : 'No goal was written down yet at that time.' }}
+                    {{
+                        known_at === null
+                            ? 'No goal is written down yet. Goals are kept on the IDEAS page.'
+                            : 'No goal was written down yet at that time.'
+                    }}
                 </p>
                 <template v-else>
                     <div class="controls">
                         <label>
                             Goal
                             <select :value="goal.id" @change="choose">
-                                <option v-for="each in page.goals" :key="each.id" :value="each.id">{{ each.title }} · {{ each.state }}</option>
+                                <option v-for="each in page.goals" :key="each.id" :value="each.id">
+                                    {{ each.title }} · {{ each.state }}
+                                </option>
                             </select>
                         </label>
                         <button :disabled="state === 'reading'" @click="read">Reload</button>
@@ -117,8 +125,8 @@ onUnmounted(() => pending?.abort());
                         }}{{ page.as_of === null ? '' : ' · as of ' + new Date(page.as_of * 1000).toLocaleString() }}
                     </p>
                     <p class="quiet">
-                        A record counts for a case only after you read it against that case. A 0 means that no record is there, not that work
-                        is needed.
+                        A record counts for a case only after you read it against that case. A 0 means that no record is there, not that
+                        work is needed.
                     </p>
                     <p v-for="area in gaps" :key="area.kind" class="quiet">
                         {{ area.kind }}s · {{ coverage_words(area) }} · what they say of a case is unknown
@@ -128,7 +136,9 @@ onUnmounted(() => pending?.abort());
                         <thead role="rowgroup">
                             <tr role="row">
                                 <th role="columnheader" scope="col">Case</th>
-                                <th v-for="group in MAP_CASE_GROUPS" :key="group" role="columnheader" scope="col">{{ GROUP_WORDS[group] }}</th>
+                                <th v-for="group in MAP_CASE_GROUPS" :key="group" role="columnheader" scope="col">
+                                    {{ GROUP_WORDS[group] }}
+                                </th>
                             </tr>
                         </thead>
                         <tbody role="rowgroup">

@@ -99,13 +99,13 @@ function start({ ref: id, reading, scope }: MapCaseEvidence) {
 }
 
 async function save(row: MapCaseEvidence, back = false) {
-    const said = draft.value;
-    if (busy.value || (!back && (!said?.verdict || !said.reason.trim()))) return;
+    const said = back ? null : draft.value;
+    if (busy.value || said === undefined || (said && (!said.verdict || !said.reason.trim()))) return;
     busy.value = true;
     const if_read = row.reading?.rev ?? 0;
-    const kept = back
-        ? { verdict: null, reason: null, conditions: null }
-        : { verdict: said!.verdict, reason: said!.reason.trim(), conditions: said!.conditions.trim() || null };
+    const kept = said
+        ? { verdict: said.verdict, reason: said.reason.trim(), conditions: said.conditions.trim() || null }
+        : { verdict: null, reason: null, conditions: null };
     try {
         await send(props.place, { ref: row.ref, if_read, ...kept }, signal);
         if (signal.aborted) return;
@@ -194,7 +194,10 @@ onUnmounted(() => controller.abort());
                             <template v-if="why === 'case'">It said: {{ case_words(row.reading.case) }}</template>
                         </p>
                     </template>
-                    <p v-else>Nobody has said whether it covers this case. It is here because {{ row.near.map((why) => NEAR_WORDS[why]).join(', and ') }}.</p>
+                    <p v-else>
+                        Nobody has said whether it covers this case. It is here because
+                        {{ row.near.map((why) => NEAR_WORDS[why]).join(', and ') }}.
+                    </p>
                     <dl>
                         <template v-for="[fact, words] in facts(row)" :key="fact">
                             <dt>{{ fact }}</dt>
@@ -217,10 +220,12 @@ onUnmounted(() => controller.abort());
                         <fieldset :disabled="busy">
                             <legend>What does it say of this case?</legend>
                             <label v-for="verdict in MAP_CASE_VERDICTS" :key="verdict" class="choice">
-                                <input v-model="draft.verdict" type="radio" name="verdict" :value="verdict" required />{{ GROUP_WORDS[verdict] }}
+                                <input v-model="draft.verdict" type="radio" name="verdict" :value="verdict" required />{{
+                                    GROUP_WORDS[verdict]
+                                }}
                             </label>
-                            <label>Why<input v-model="draft.reason" :maxlength="MAP_LINE_MAX" required /></label>
-                            <label>Measured under<input v-model="draft.conditions" :maxlength="MAP_LINE_MAX" /></label>
+                            <label>Why<input class="map-field" v-model="draft.reason" :maxlength="MAP_LINE_MAX" required /></label>
+                            <label>Measured under<input class="map-field" v-model="draft.conditions" :maxlength="MAP_LINE_MAX" /></label>
                             <div class="controls">
                                 <button type="submit">Save reading</button>
                                 <button type="button" @click="draft = undefined">Cancel</button>
@@ -317,16 +322,8 @@ label {
     gap: 8px;
     min-height: 44px;
 }
-input:not([type='radio']) {
-    box-sizing: border-box;
-    width: 100%;
+.map-field {
     min-height: 44px;
-    padding: 6px 10px;
-    border: 1px solid var(--rack-muted);
-    border-radius: 4px;
-    background: var(--rack-base);
-    color: inherit;
-    font: inherit;
 }
 @container (max-width: 669px) {
     dl {

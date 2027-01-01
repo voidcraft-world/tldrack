@@ -44,7 +44,7 @@ from tldrack.project_map.goals import MAP_GOALS_MAX, MAP_GOALS_OPEN, Case, Goal,
 from tldrack.project_map.ops import MapCall, Op, for_no_session
 from tldrack.project_map.reads import have_refs
 from tldrack.project_map.run_sources import NOT_CHECKED
-from tldrack.project_map.store import MapRefused
+from tldrack.project_map.store import MapRefused, MapView
 from tldrack.review_wire import REVIEW_ID_RE
 from tldrack.wire_checks import Checks, NotRequired
 
@@ -236,7 +236,7 @@ def _about(reply: Mapping[str, Any]) -> None:
         raise wire.MapInvalid("reply.coverage", "has each kind once, in their order")
 
 
-def _counts(at: str, value: object, names: Sequence[str]) -> dict[str, int]:
+def _counts(at: str, value: object, names: tuple[str, ...]) -> dict[str, int]:
     counts = _CHECKS.mapping(at, value)
     _CHECKS.only(at, counts, names)
     for name in names:
@@ -262,6 +262,7 @@ def _adds_up(at: str, row: CaseRow) -> None:
     counts, stale = row["counts"], row["stale"]
     if stale > counts["supports"] + counts["contradicts"]:
         raise wire.MapInvalid(f"{at}.stale", "is of what is for the case or against it")
+    can: tuple[str, ...]
     if row["excluded"] is not None:
         can = ("excluded",)
     elif counts["contradicts"]:
@@ -437,28 +438,23 @@ def _cases_at(call: MapCall, asked: CasesRequest) -> CasesReply:
             raise MapRefused("unknown_ref", "this project has no such goal")
         areas = [CaseArea(kind=kind, **NOT_CHECKED) for kind in MAP_CASE_KINDS]
         call.check_on()
-        return {
-            **_opens(view.project, view.rev, view.read_at, known_at),
-            "goals": [],
-            "goal": None,
-            "cases": [],
-            "coverage": areas,
-        }
+        nothing = {"goals": [], "goal": None, "cases": [], "coverage": areas}
+        return cast(CasesReply, {**_opens(view, known_at), **nothing})
     board = board_of(call, known_at)
     roadmap = board.roadmap
     listed = [roadmap.goals[each] for each in roadmap.order]
     chosen = board.goal(asked["goal"]) if "goal" in asked else _first(listed or roadmap.listed())
     if chosen not in listed:  # one that is over is shown when it is asked for
         listed.append(chosen)
-    reply: CasesReply = {
-        **_opens(board.view.project, board.view.rev, board.view.read_at, known_at),
+    reply = {
+        **_opens(board.view, known_at),
         "goals": [_goal_row(board, goal) for goal in listed],
         "goal": chosen["id"],
         "cases": board.cases_at(chosen),
         "coverage": _areas(board),
     }
     call.check_on()
-    return reply
+    return cast(CasesReply, reply)
 
 
 def _first(goals: Sequence[Goal]) -> Goal:
@@ -466,8 +462,8 @@ def _first(goals: Sequence[Goal]) -> Goal:
     return next((goal for goal in goals if goal["state"] == MAP_GOALS_OPEN[1]), goals[0])
 
 
-def _opens(project: wire.ProjectRef, rev: int, read_at: int, known_at: int | None) -> Any:
-    return {"project": project, "rev": rev, "read_at": read_at, "as_of": known_at}
+def _opens(view: MapView, known_at: int | None) -> dict[str, Any]:
+    return {"project": view.project, "rev": view.rev, "read_at": view.read_at, "as_of": known_at}
 
 
 def _areas(board: Board) -> list[CaseArea]:
@@ -493,8 +489,8 @@ def _case_evidence(call: MapCall, asked: EvidenceRequest) -> EvidenceReply:
     found = board.case_evidence(goal, case)
     read = sum(each.reading is not None for each in found)
     shown = found[: read + MAP_CASE_NEAR_MAX]
-    reply: EvidenceReply = {
-        **_opens(board.view.project, board.view.rev, board.view.read_at, known_at),
+    reply = {
+        **_opens(board.view, known_at),
         "goal": goal["id"],
         "goal_rev": goal["rev"],
         "case": board.row(goal, case, found),
@@ -503,15 +499,15 @@ def _case_evidence(call: MapCall, asked: EvidenceRequest) -> EvidenceReply:
         "coverage": _areas(board),
     }
     call.check_on()
-    return reply
+    return cast(EvidenceReply, reply)
 
 
-def _case_of(board: Board, asked: EvidenceRequest | ReadRequest) -> tuple[Goal, Case]:
+def _case_of(board: Board, asked: EvidenceRequest | ReadRequest, ref: str | None = None) -> tuple[Goal, Case]:
     """The goal and the case that a request names, when the goal still is what was seen."""
     goal = board.goal(asked["goal"])
     case = next((each for each in goal["cases"] if each["id"] == asked["case"]), None)
     if goal["rev"] != asked["goal_rev"]:
-        reading = board.readings.get(asked["case"], {}).get(asked["ref"]) if "ref" in asked else None
+        reading = board.readings.get(asked["case"], {}).get(ref) if ref is not None else None
         current = {
             "kind": "cases",
             "goal": goal["id"],
@@ -553,8 +549,8 @@ def _read_case(call: MapCall, asked: ReadRequest) -> Receipt:
     if asked["verdict"] is not None and kind_of(ref) == "result":
         have_refs(call, [ref])
     board = board_of(call)
-    goal, case = _case_of(board, asked)
-    said = {name: asked[name] for name in ("verdict", "reason", "conditions")}  # type: ignore[literal-required]
+    goal, case = _case_of(board, asked, ref)
+    said = {name: asked[name] for name in ("verdict", "reason", "conditions")}
     rev, replayed = read_case(
         call, board, goal=goal, case=case, ref=ref, said=said, if_read=asked["if_read"], press=asked["press"], asked=asked
     )

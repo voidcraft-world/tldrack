@@ -22,10 +22,8 @@ import { z } from 'zod';
 import { finding_submission_id_schema } from './finding-parts.ts';
 import { finding_id_schema, finding_link_schema } from './findings.ts';
 import { MAP_EVIDENCE_STANDINGS } from './map-direction.ts';
-import { MAP_GOALS_MAX, MAP_GOAL_CASES_MAX, MAP_GOAL_STATES, map_case_id_schema, map_goal_case_schema, map_goal_id_schema } from './map-goals.ts';
+import { MAP_GOALS_MAX, MAP_GOAL_CASES_MAX, MAP_GOAL_STATES, map_case_id_schema, map_goal_case_schema, map_goal_id_schema, map_goal_schema } from './map-goals.ts';
 import {
-  MAP_REV_MAX,
-  map_abandoned_schema,
   map_actor_schema,
   map_coverage_schema,
   map_error_reply_schema,
@@ -64,10 +62,7 @@ export type MapCaseNear = (typeof MAP_CASE_NEAR)[number];
 export const MAP_CASE_OPS = { cases_at: 'operator', case_evidence: 'operator', read_case: 'operator' } as const;
 export type MapCaseOp = keyof typeof MAP_CASE_OPS;
 
-const count_schema = z.int().min(0).max(MAP_REV_MAX);
-const rev_schema = count_schema.min(1);
-const line_schema = map_project_schema.shape.label;
-const words_schema = map_abandoned_schema.shape.reason;
+const { at: count_schema, rev: rev_schema, title: line_schema, reason: words_schema } = map_goal_schema.shape;
 const distinct = (values: readonly unknown[]) => new Set(values).size === values.length;
 /** The kind of a record by its id. */
 const kind_of = (ref: string): string => (ref.startsWith('f-') ? 'finding' : ref.split('-')[0]!);

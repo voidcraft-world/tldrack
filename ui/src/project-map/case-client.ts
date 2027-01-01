@@ -124,7 +124,8 @@ export function coverage_words({ state, reason }: MapCoverage): string {
     return [state, reason?.replaceAll('_', ' ')].filter(Boolean).join(' · ');
 }
 
-export const case_words = ({ title, conditions }: Pick<MapCaseRow, 'title' | 'conditions'>) => (conditions ? `${title} · ${conditions}` : title);
+export const case_words = ({ title, conditions }: Pick<MapCaseRow, 'title' | 'conditions'>) =>
+    conditions ? `${title} · ${conditions}` : title;
 
 /** What a cell says to somebody who does not see its row and its column. */
 export function cell_label(row: MapCaseRow, group: MapCaseGroup): string {
