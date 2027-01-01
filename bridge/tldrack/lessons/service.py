@@ -8,6 +8,11 @@ OFF BY DEFAULT. `on` is the operator's switch (`features.py` `lead_lessons`), as
 Off, every route refuses before the store is touched. Switching it off ends what runs and what waits (`switched`). What is
 stored stays, and so does a session that was started.
 
+A SESSION MAY READ A RUN ITSELF (`_ask`, `tldrack lesson reflect`), which starts nothing and spends no more than that session does.
+It takes its turn with the presses and answers under the same rules, and what it drafts waits for the operator as any draft
+does: to keep one is never a session's. It names a run, so what it may not have is refused here: a run it led or worked in, whose
+reader must have had no part in it, and a second one while it has one. Who it is, is its lineage, for a session's name is used again.
+
 ONLY A PRESS STARTS A SESSION. No timer, hook, read or restart does, and neither does the end of a run: `lead end` knows nothing
 of this package, and the runs that wait are read from the store. So a reader that is broken, slow or missing cannot change how
 a run ends.
@@ -70,6 +75,7 @@ from tldrack.lessons.wire import (
     ReflectProblemAction,
     RunsRead,
     check_action,
+    check_said,
     check_wrong,
     comparison_request,
     read_request,
@@ -82,6 +88,12 @@ Json = dict[str, Any]
 END_AGAIN_SECONDS = (1.0, 5.0, 20.0)
 #: How long a stopping bridge waits for its thread.
 STOP_SECONDS = 3.0
+#: How long `brief` waits for the turn of a run that was asked for a moment ago.
+TURN_SECONDS = 3.0
+#: How long an answer that was taken waits to be stored before its session hears so.
+STORED_SECONDS = 5.0
+#: The waiting runs that a session is shown.
+RUNS_SHOWN = 20
 OFF = "LEAD lessons are off: the operator switches on LEAD lessons on the rack's Settings page"
 PROBLEMS_OFF = (
     "Shared memory is off, and with it the problems that sessions report: the operator switches it on on the rack's Settings page"
@@ -91,11 +103,17 @@ PROBLEMS_OFF = (
 class Reader(Protocol):
     """What reads a packet: `session.py` `SessionReader`, or a test's own."""
 
-    def __call__(self, packet: AnyPacket, *, on_sending: Callable[[], None], cancel: threading.Event) -> Read:
-        """Blocks until it is read. `on_sending` is called once its reader is up, and may raise: then nothing is to be read."""
+    def __call__(
+        self, packet: AnyPacket, *, on_sending: Callable[[], None], cancel: threading.Event, asked_by: str | None = None
+    ) -> Read:
+        """Blocks until it is read. `on_sending` is called once its reader is up, and may raise: then nothing is to be read.
+        `asked_by` is the lineage of a session that reads it itself; without one, a session is started."""
 
     def sessions(self) -> dict[str, str]:
         """The session that reads each run or problem now, by its id."""
+
+    def reads(self, lineages: Iterable[str]) -> str | None:
+        """The run or problem that a session with one of these lineages reads now."""
 
     def said(self, lineages: Iterable[str], body: object) -> Json:
         """What a session asks. Raises LessonRefused."""
@@ -109,7 +127,12 @@ class _Job:
     attempt: int
     repository: str
     friction: bool = True
+    asked_by: str | None = None
     cancel: threading.Event = field(default_factory=threading.Event)
+    #: Its reader is up, or it ended before that.
+    turn: threading.Event = field(default_factory=threading.Event)
+    #: How it ended is stored, and the thread has left it.
+    over: threading.Event = field(default_factory=threading.Event)
 
     @property
     def of_problem(self) -> bool:
@@ -134,6 +157,8 @@ class LessonService:
         self._reader = reader
         self._on, self._problems_on, self._serves = on, problems_on, serves
         self._lock = threading.Lock()
+        #: Held while a session asks for a run, so that one that asks twice at once has one.
+        self._asking = threading.Lock()
         #: The attempts to work on, in the order they were pressed. The first is the one the thread has.
         self._jobs: deque[_Job] = deque()
         self._thread: threading.Thread | None = None
@@ -264,7 +289,49 @@ class LessonService:
     def said(self, lineages: Iterable[str], body: object) -> Json:
         """`POST /lessons/session`, from the lineage of the pane that asked, or none. Raises LessonRefused."""
         self._need_on()
-        return self._reader.said(lineages, body)
+        try:
+            verb, said = check_said(body)
+        except LessonInvalid as invalid:
+            raise LessonRefused("invalid", str(invalid)) from None
+        if verb == "runs":
+            return self._runs(RunsRead(runs="waiting", limit=RUNS_SHOWN))
+        own = list(lineages)
+        if verb == "reflect":
+            return self._ask(cast(str, said), own)
+        has = self._has(own)
+        if has is not None and verb == "leave":
+            has.cancel.set()
+            self.store.settle(has.subject, has.attempt, Unanswered("cancelled"))
+            return {"ok": True}
+        if has is not None and not has.turn.wait(TURN_SECONDS):
+            raise LessonRefused(
+                "no_reflection", f"{has.subject} waits its turn: another one is being read. Ask again in a minute"
+            )
+        replied = self._reader.said(own, body)
+        if has is not None and verb == "answer":
+            has.over.wait(STORED_SECONDS)  # so that it can ask for the next one at once
+        return replied
+
+    def _has(self, lineages: list[str]) -> _Job | None:
+        """The run that a session with one of these lineages asked for and has not given back."""
+        return next((job for job in self._pending() if job.asked_by in lineages and not job.cancel.is_set()), None)
+
+    def _ask(self, run_id: str, lineages: list[str]) -> Json:
+        """A session asks to read a run itself (A SESSION MAY READ A RUN ITSELF)."""
+        if not lineages:
+            raise LessonRefused("no_reflection", "only a session of the rack can read a run: this pane is none")
+        with self._asking:
+            has = self._has(lineages)
+            reads = has.subject if has is not None else self._reader.reads(lineages)
+            if reads is not None and reads != run_id:
+                raise LessonRefused("bad_transition", f"this session has {reads}: answer it first")
+            if self.store.took_part(run_id, lineages):
+                raise LessonRefused("bad_transition", "this session led that run or worked in it: another one has to read it")
+            run = self.store.ended(run_id)
+            pressed = self._press(ReflectAction(action="reflect", run=run_id, if_rev=run["rev"]), lineages[0])
+            if pressed["replayed"] and has is None:
+                raise LessonRefused("bad_transition", "another session reads that run now")
+            return pressed
 
     def off(self) -> LessonRefused | None:
         """The refusal of every route while the switch is off, or None."""
@@ -291,10 +358,10 @@ class LessonService:
                 problem["reflection"] = ended
         return {"ok": True, "problem": problem, "replayed": replayed}
 
-    def _press(self, action: ReflectAction) -> Json:
+    def _press(self, action: ReflectAction, asked_by: str | None = None) -> Json:
         run, replayed = self.store.reflect(action)
         if not replayed:
-            ended = self._start(_Job(run["run"], run["rev"], run["repository"], run["friction"]))
+            ended = self._start(_Job(run["run"], run["rev"], run["repository"], run["friction"], asked_by))
             if ended is not None:
                 run["reflection"] = ended
         return {"ok": True, "run": run, "replayed": replayed}
@@ -342,6 +409,8 @@ class LessonService:
                 self._settle(job, end)
             with self._lock:
                 self._jobs.popleft()
+            job.turn.set()
+            job.over.set()
 
     def _attempt(self, job: _Job) -> Answered | Unanswered:
         """Read what it is about, and say how that ended."""
@@ -361,12 +430,13 @@ class LessonService:
         def sending() -> None:
             if not self.store.sending(job.subject, job.attempt, digest_of(compact_json(packet))).changed:
                 raise _Over
+            job.turn.set()
 
         if job.cancel.is_set():
             return Unanswered(self._stopped())
         if not self._may_read(job):
             return Unanswered("off")
-        ended = self._reader(packet, on_sending=sending, cancel=job.cancel)
+        ended = self._reader(packet, on_sending=sending, cancel=job.cancel, asked_by=job.asked_by)
         if ended.answer is not None:
             return Answered(ended.answer, packet["evidence"], ended.usage)
         reason = ended.reason or "bridge_error"

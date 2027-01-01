@@ -6482,8 +6482,8 @@ def build_status_handler(
                 self._answer_lesson(partial(lessons.act, body))
 
         def _handle_lesson_session(self) -> None:
-            """POST /lessons/session {verb: brief|answer, …}: the session that REFLECT started. Which run is its pane's to tell
-            (X-VC-Pane). Every answer: lessons/session.py."""
+            """POST /lessons/session {verb: runs|reflect|brief|answer|leave, …}: the session that REFLECT started, or one that
+            reads a run itself. Who it is, is its pane's to tell (X-VC-Pane). Every answer: lessons/session.py."""
             lessons = self._lessons_ready() if self._origin_allowed() else None
             body = self._read_json_object(LESSON_ANSWER_MAX_BYTES + 1024) if lessons is not None else None
             if lessons is None or body is None:

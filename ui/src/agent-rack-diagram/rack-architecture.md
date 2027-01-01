@@ -333,7 +333,7 @@ flowchart TD
     problem["Findings page › FINDINGS<br/>MAKE A LESSON in a problem with 3 reports or more"]
     service["LessonService<br/>one thread, one reading at a time"]
     evidence["The packet<br/>of a run: steps, questions, corrections, failing checks<br/>of a problem: reports, fix, decisions<br/>and the lessons the repository has"]
-    reflector["A rack session, started for one of them<br/>tldrack lesson brief · answer<br/>the operator can watch it and close it<br/>closed by the rack once it has answered"]
+    reflector["A rack session, started for one of them<br/>tldrack lesson brief · answer<br/>the operator can watch it and close it<br/>closed by the rack once it has answered<br/>or an open session that asked for a run: tldrack lesson reflect"]
     store["LessonStore (rack.sqlite)<br/>attempts, lessons and their history"]
     runs["LEAD runs (rack.sqlite)<br/>and each run's folder"]
     page -->|"POST /lessons/action, with the decision secret"| route
