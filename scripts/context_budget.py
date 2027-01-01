@@ -108,6 +108,8 @@ FIXTURE: dict[str, Any] = {
             "fix": {"ref": "https://example.org/1"},
         },
     },
+    #: What a report of `fix` has besides, when a reviewer made it of a pull request.
+    "fix_pull": {"url": "https://example.org/1", "revision": "0" * 40},
     "fix_lesson": {
         "job": "FIX-00000001",
         "lesson": {
@@ -159,6 +161,12 @@ def _fix_again(f: Mapping[str, Any]) -> str:
     return _of("tldrack.fixes.brief").brief_text({**f["fix_lesson"], "lesson": again})
 
 
+def _fix_pull(f: Mapping[str, Any]) -> str:
+    problem = f["fix"]["problem"]
+    reports = [{**one, "pull": f["fix_pull"]} for one in problem["reports"]]
+    return _of("tldrack.fixes.brief").brief_text({**f["fix"], "problem": {**problem, "reports": reports}})
+
+
 def _canvas_start(f: Mapping[str, Any]) -> str:
     start = _of("agent_canvas.session_start")
     script = start.REGISTER_SCRIPT
@@ -197,6 +205,7 @@ RENDERED: dict[str, Callable[[Mapping[str, Any]], str]] = {
     "cli.brief-lessons": lambda f: _of("tldrack.lead.brief").LESSONS_HEAD,
     "cli.brief-map": lambda f: _of("tldrack.project_map.brief").HEAD,
     "cli.fix-brief": lambda f: _of("tldrack.fixes.brief").brief_text(f["fix"]),
+    "cli.fix-brief-pull": _fix_pull,
     "cli.fix-brief-lesson": lambda f: _of("tldrack.fixes.brief").brief_text(f["fix_lesson"]),
     "cli.fix-brief-lesson-again": _fix_again,
     "cli.playbook-brief": lambda f: _of("tldrack.playbooks.brief").brief_text(f["playbook"]),

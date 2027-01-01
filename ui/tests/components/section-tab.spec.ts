@@ -1,6 +1,6 @@
 /**
  * The findings page's tabs over a scripted bridge: what each asks for and when it stops, and what the page does in place of
- * the rack beside it. What a section says in each state is in its own spec (`lessons.spec.ts`, `reviews.spec.ts`,
+ * the rack beside it. What a section says in each state is in its own spec (`lessons.spec.ts`, `auto-reviews.spec.ts`,
  * `collaboration.spec.ts`, `runs.spec.ts`), and when its client asks is in that client's.
  */
 import { readFileSync } from 'node:fs';
@@ -39,6 +39,14 @@ const status = (code: number, body: unknown = {}) => Response.json(body, { statu
 
 const scrolled = vi.fn();
 beforeEach(() => {
+    // jsdom has no dialogs. A browser tells of a close however it came about.
+    HTMLDialogElement.prototype.showModal = function () {
+        this.open = true;
+    };
+    HTMLDialogElement.prototype.close = function () {
+        this.open = false;
+        this.dispatchEvent(new Event('close'));
+    };
     Element.prototype.scrollIntoView = scrolled; // jsdom has none
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
     vi.mocked(show_on_rack).mockResolvedValue('shown');
@@ -63,6 +71,7 @@ beforeEach(() => {
             records: [record(NOTE, 'the harness needs a display', 2), ...(query.has('prefix') ? [] : [record(KEY, 'mine', 1)])],
             next_before: null,
         }),
+        '/reviews/auto': () => fixture('reviews-auto').views[1].reply,
         '/findings/counts': () => ({ open: 0, deferred: 0, resolved: 0, dismissed: 0 }),
         '/script-runs': () => RING,
         '/script-runs/trace': () => TRACE,
@@ -86,7 +95,10 @@ beforeAll(async () => {
     await import('../../src/findings-page/SectionTab.vue');
     await import('../../src/findings-page/LessonsTab.vue');
     await import('../../src/findings-page/IdeasTab.vue');
-    await Promise.all(Object.values(import.meta.glob('../../src/agent-rack/{ReviewPanel,SharedMemoryBar,ScriptRunsBar,ScriptRunTimeline}.vue')).map((load) => load()));
+    await import('../../src/findings-page/ReviewDesk.vue');
+    await import('../../src/findings-page/AutoReviewsStrip.vue');
+    await import('../../src/findings-page/ProblemsTab.vue');
+    await Promise.all(Object.values(import.meta.glob('../../src/agent-rack/{SharedMemoryBar,ScriptRunsBar,ScriptRunTimeline}.vue')).map((load) => load()));
 }, 60_000);
 
 /** The section's own chunk is a dynamic import, so it is there a moment after the tab. */
@@ -115,7 +127,6 @@ const posts = () => asked.filter(({ method }) => method !== 'GET');
 
 const SECTIONS: [PageTabId, string, string[]][] = [
     ['lessons', '.card', ['/fixes', '/fixes/counts', '/lessons', '/lessons/counts', '/snapshot']],
-    ['reviews', '[data-review]', ['/reviews', '/reviews/capability', '/snapshot']],
     ['memory', '[data-key]', ['/findings/counts', '/memory']],
     ['script-runs', '.run', ['/script-runs', '/snapshot']],
 ];
@@ -171,20 +182,6 @@ test('LESSONS opens on what waits for a decision, and KEEP is one press there', 
     expect(posts().map(({ body }) => body)).toEqual([{ action: 'keep', id: DRAFT.id, if_rev: DRAFT.rev }]);
 });
 
-test('a review’s session is shown on the rack, and its finding opens in FINDINGS', async () => {
-    await open('reviews', '[data-review]');
-    expect(page.get('[data-review]').text()).toContain('Rename board');
-    await page.get('[data-review]').trigger('click');
-    await flushPromises();
-    await page.get('.reviews__source').trigger('click');
-    await flushPromises();
-    expect(vi.mocked(show_on_rack).mock.calls.map(([session]) => session)).toEqual(['s1']);
-    expect(page.get('.section-tab__line').text()).toBe('Rename board is open on the rack.');
-    await press('open finding');
-    expect(tab('FINDINGS').attributes('aria-selected')).toBe('true');
-    expect(document.activeElement?.textContent?.trim()).toBe('FINDINGS');
-});
-
 test('the rack’s REVIEW opens what of that session can be reviewed and starts nothing; a report’s address opens the report', async () => {
     const { reply: offer } = fixture('reviews').offers[0];
     routes['/reviews/offer'] = () => offer;
@@ -194,7 +191,7 @@ test('the rack’s REVIEW opens what of that session can be reviewed and starts 
     await flushPromises();
     expect(paths()).toContain('/reviews/offer');
     expect(posts()).toEqual([]);
-    expect(window.location.hash).toBe('#reviews'); // a reload asks for no more than the tab
+    expect(window.location.hash).toBe('#findings'); // a reload asks for no more than the tab
 
     // The next presses on the rack bring the same window forward: another address, and then the same one again.
     const follow = async (hash: string) => {
@@ -204,12 +201,57 @@ test('the rack’s REVIEW opens what of that session can be reviewed and starts 
     };
     for (let press = 0; press < 2; press++) {
         await follow(`#review=${audit.review.id}`);
-        await drawn('[data-task]');
+        await drawn('dialog [data-task]');
         expect(page.find('.reviews__scope').exists()).toBe(false);
-        expect(tab('REVIEWS').attributes('aria-selected')).toBe('true');
-        await follow('#reviews');
+        expect(tab('FINDINGS').attributes('aria-selected')).toBe('true');
+        await page.get('.reviews__close').trigger('click');
+        await flushPromises();
+        expect(page.find('dialog').exists()).toBe(false);
     }
     expect(asked.filter(({ path }) => path === '/reviews/offer')).toHaveLength(1);
+});
+
+test('REVIEWS was a tab: its address opens the list on FINDINGS, whatever was open, and once', async () => {
+    window.history.replaceState(null, '', '/findings.html#reviews');
+    page = mount(FindingsPage, { attachTo: document.body });
+    await drawn('[data-review]');
+    expect(page.get('.strip__open').attributes('aria-expanded')).toBe('true');
+    expect(window.location.hash).toBe('#findings');
+    await tab('LESSONS').trigger('click');
+    await tab('FINDINGS').trigger('click');
+    await drawn('.strip__open');
+    expect(page.get('.strip__open').attributes('aria-expanded')).toBe('false');
+});
+
+test('with Shared memory off FINDINGS still has its reports, asks nothing of the findings, and says which switch is off', async () => {
+    on = ['adversarial_review'];
+    window.history.replaceState(null, '', `/findings.html#review=${audit.review.id}`);
+    page = mount(FindingsPage, { attachTo: document.body });
+    await drawn('dialog .reviews__bug');
+    expect(page.findAll('[role=tab]').map((one) => one.text())).toEqual(['FINDINGS']);
+    expect(page.get('.findings__line').text()).toContain('Bugs are not kept here while Shared memory is off.');
+    expect(page.findAll('button').some((one) => one.text() === 'OPEN FINDING')).toBe(false);
+    expect(paths().filter((path) => path.startsWith('/findings'))).toEqual([]);
+});
+
+test('a saved bug of a report opens in the problems under it, and the address of one finding does too', async () => {
+    const problems = () => page.findComponent({ name: 'ProblemsTab' });
+    window.history.replaceState(null, '', `/findings.html#review=${audit.review.id}`);
+    page = mount(FindingsPage, { attachTo: document.body });
+    await drawn('dialog .reviews__go');
+    await page.get('.reviews__go').trigger('click');
+    await flushPromises();
+    expect(problems().props('ask')).toMatchObject({ finding: 'f-000000000001' });
+    expect(page.find('dialog').exists()).toBe(false);
+    const { at } = problems().props('ask') as { at: number };
+    window.history.replaceState(null, '', '#finding=f-000000000001');
+    window.dispatchEvent(new Event('hashchange'));
+    await flushPromises();
+    expect(window.location.hash).toBe('#findings');
+    expect((problems().props('ask') as { at: number }).at).toBeGreaterThan(at); // the same one again is another ask
+    problems().vm.$emit('show_review', { id: audit.review.id, concern: 'concern-2' });
+    await drawn('dialog .reviews__bug');
+    await vi.waitFor(() => expect(document.activeElement?.closest('[data-concern]')?.getAttribute('data-concern')).toBe('concern-2'));
 });
 
 test('a run’s session is shown on the rack, and a key that it touched opens in MEMORY', async () => {

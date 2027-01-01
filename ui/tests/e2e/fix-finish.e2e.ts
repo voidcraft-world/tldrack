@@ -78,6 +78,7 @@ describe('a fix that finishes by itself', { timeout: 300_000 }, () => {
         await page.getByText('3 fix jobs queued.').first().waitFor({ timeout });
         for (const bug of BUGS) await eventually(`an agent works on ${bug}`, async () => (await job_of(bug)).state === 'working', { timeout_ms: START_MS });
         for (const bug of BUGS) await worker_brief((await job_of(bug)).session!.name);
+        await page.locator('[data-view="fixing"]').click({ timeout });
         await says(MERGES, 'auto-merge requested');
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0, 'a row is as wide as the page');
     });
@@ -85,9 +86,10 @@ describe('a fix that finishes by itself', { timeout: 300_000 }, () => {
     test('one that nothing judged waits and says so', async () => {
         await opens(UNJUDGED);
         await agent_is_ready(UNJUDGED);
+        await page.locator('[data-view="waiting"]').click({ timeout });
         await says(UNJUDGED, 'Waits for you: nothing has judged its last turn yet.');
         await says(UNJUDGED, 'Ready for you');
-        assert.equal(await row(UNJUDGED).locator('.fix a').getAttribute('href'), pull(UNJUDGED));
+        assert.equal(await row(UNJUDGED).locator('a.problems__pull').getAttribute('href'), pull(UNJUDGED));
     });
 
     test('one is merged and resolved with no press after START', async () => {
@@ -97,9 +99,9 @@ describe('a fix that finishes by itself', { timeout: 300_000 }, () => {
         await page.locator('.desk__line', { hasText: '1 merged and resolved since you last looked' }).waitFor({ timeout: START_MS });
         github[pull(MERGES)]!.state = 'landed'; // as its merge left it
         assert.equal(await state_of(MERGES), 'resolved');
-        await row(MERGES).waitFor({ state: 'detached', timeout });
         await page.locator('[data-view="solved"]').click({ timeout });
-        await says(MERGES, /by example\/shop#12 · by itself/);
+        await says(MERGES, 'by itself');
+        await says(MERGES, '#12');
         await page.locator('[data-view="waiting"]').click({ timeout });
     });
 
@@ -125,7 +127,8 @@ describe('a fix that finishes by itself', { timeout: 300_000 }, () => {
         await page.locator('.pane [data-act="resolve"]', { hasText: 'by example/shop#14' }).click({ timeout });
         await eventually('it is resolved', async () => (await state_of(UNJUDGED)) === 'resolved');
         await page.locator('[data-view="solved"]').click({ timeout });
-        await says(UNJUDGED, /by example\/shop#14\s*$/);
+        await says(UNJUDGED, '#14');
+        assert.equal(await row(UNJUDGED).getByText('by itself').count(), 0);
         await page.locator('[data-view="waiting"]').click({ timeout });
     });
 

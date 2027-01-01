@@ -28,6 +28,7 @@ from tldrack.findings import (
     FindingMember,
     FindingObserver,
     FindingPageRead,
+    FindingProblems,
     FindingProducer,
     FindingPromotion,
     FindingReceipt,
@@ -114,6 +115,7 @@ def producer_of(wire: dict) -> FindingProducer:
         run_step=run["step"],
         turn=place["turn"],
         revision=place["revision"],
+        pull=place.get("pull"),
     )
 
 
@@ -198,6 +200,71 @@ def test_the_wire_exchange_replays_against_the_store(path, reopened, steps, as_s
         assert (status, as_said(reply)) == (step["status"], expected), step["note"]
         assert (error is None) == (status == 200), step["note"]
         assert len(error or "") <= findings.FINDING_ERROR_MAX
+
+
+def test_the_pull_request_that_an_audit_read_is_kept_with_each_report(path):
+    """The exchange's `pulls`: on the finding and on its repeat, each with its own."""
+    clock, said = Clock(), EXCHANGE["pulls"]
+    store = FindingStore(RackDb(path), clock=clock, new_id=lambda: "f-000000000001")
+    for step in said["steps"]:
+        clock.now = step["at"]
+        store.capture(submission_request(step["submit"]), producer_of(step["producer"]))
+    assert store.detail(FindingDetailRead("f-000000000001")).wire() == said["reply"]
+    (listed,) = store.page(read_request("")).wire()["findings"]
+    assert listed["pull"] == said["reply"]["finding"]["pull"]
+
+
+def problem_pulls(store: FindingStore, finding: str) -> tuple[str, ...]:
+    with store.db.read() as conn:
+        return FindingProblems(conn).pulls(finding)
+
+
+def test_a_problem_is_of_its_pull_requests_while_every_report_of_it_came_from_one(path, store):
+    first, second = (producer_of(step["producer"]) for step in EXCHANGE["pulls"]["steps"])
+    assert first.pull is not None and second.pull is not None
+    head = store.capture(report("audit-label-01"), first).id
+    member = store.capture(report("audit-label-02"), second).id
+    assert problem_pulls(store, head) == (first.pull,)
+    join(store, member, head)
+    store.capture(report("audit-label-03", repeats=member), second)
+    store.claim(FindingFixClaim("fix-label-01", head, PULL), A)  # a fix is no report
+    for one in (head, member):
+        assert problem_pulls(store, one) == (first.pull, second.pull)
+    store.capture(report("sub-label-04", repeats=member), A)
+    assert problem_pulls(store, head) == () == problem_pulls(store, member)
+
+
+@pytest.mark.parametrize(
+    "steps, counts",
+    [
+        ("1 resolve 2", "2"),
+        ("1 resolve 2 reopen", "2"),
+        ("1 resolve reopen 2", "12"),
+        ("1 resolve", "1"),
+        ("1 resolve reopen resolve 2", "2"),
+        ("1 resolve 2 reopen resolve reopen", "2"),
+        ("1 resolve 2 reopen resolve", "12"),
+        ("1 defer 2", "12"),
+        ("1 defer reopen 2", "12"),
+        ("1 dismiss reopen 2", "12"),
+    ],
+)
+def test_a_report_that_was_resolved_counts_again_only_when_the_problem_was_reopened_before_the_next(store, steps, counts):
+    """Each number is a report from a pull request of its own, all in one moment: what counts is the order they were written in."""
+    pulls = {number: producer_of(step["producer"]) for number, step in zip("12", EXCHANGE["pulls"]["steps"], strict=True)}
+    found = ""
+    for rev, step in enumerate(steps.split()):
+        if step in pulls:
+            found = store.capture(report(f"audit-label-{rev}", **({"repeats": found} if found else {})), pulls[step]).id
+        else:
+            store.transition(FindingDecision(step, found, rev, "Because"))
+    assert problem_pulls(store, found) == tuple(pulls[number].pull for number in counts)
+
+
+def test_a_note_that_was_promoted_is_of_no_pull_request(path, store):
+    note(path)
+    promoted = store.promote(FindingPromotion(NOTE, 1)).id
+    assert problem_pulls(store, promoted) == ()
 
 
 PARSERS = {"submit": submission_request, "act": action_request, "fix": claim_request, "match": match_request}
@@ -1021,6 +1088,10 @@ def test_a_report_may_fill_the_store_up_to_the_reserve(path, store, monkeypatch)
         lambda: FindingProducer(A.observer, LINEAGE_A, "x", turn="a turn"),
         lambda: FindingProducer(A.observer, LINEAGE_A, "x", revision="main"),
         lambda: FindingProducer(FindingObserver("reviewer", "audit-1", "review"), LINEAGE_A, "x"),
+        lambda: FindingProducer(A.observer, LINEAGE_A, "x", revision="c" * 40, pull=PULL),
+        lambda: FindingProducer(
+            FindingObserver("reviewer", "audit-1", "review"), LINEAGE_A, "x", revision="c" * 40, pull="pr-690"
+        ),
     ],
 )
 def test_a_producer_the_bridge_did_not_prove_writes_nothing(make):

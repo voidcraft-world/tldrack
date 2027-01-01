@@ -233,6 +233,20 @@ describe('the Python twins', () => {
     assert.equal(pattern(wire, 'REVIEW_PULL_TURN_RE'), reviews.REVIEW_PULL_TURN_RE.source);
     assert.deepEqual(tuple(wire, 'TARGET_FIELDS'), Object.keys(reviews.review_target_schema.shape));
     assert.deepEqual(numbers(wire, 'REVIEW_REFUSALS'), { ...reviews.REVIEW_REFUSALS });
+    // Every constant of the automatic reviews is pinned by its kind, so a new one fails here until its twin is written.
+    for (const [name, value] of Object.entries(reviews).filter(([name]) => /^REVIEW_AUTO_[A-Z_]+$/.test(name))) {
+      if (typeof value === 'number') assert.equal(integer(wire, name), value, name);
+      else if (typeof value === 'string') assert.equal(string(wire, name), value, name);
+      else if (value instanceof RegExp) assert.equal(pattern(wire, name), value.source.replaceAll('\\/', '/'), name);
+      else assert.deepEqual(tuple(wire, name), [...(value as readonly string[])], name);
+    }
+    const view = reviews.review_auto_schema.shape;
+    assert.deepEqual(fields(wire, 'AutoView'), Object.keys(view));
+    assert.deepEqual(fields(wire, 'AutoNow'), Object.keys(view.now.unwrap().shape));
+    assert.deepEqual(fields(wire, 'AutoDay'), Object.keys(reviews.review_auto_day_schema.shape));
+    assert.deepEqual(fields(wire, 'AutoRow'), Object.keys(reviews.review_auto_row_schema.shape));
+    const features = python('bridge/tldrack/features.py');
+    for (const key of [reviews.REVIEW_AUTO_FEATURE, ...reviews.REVIEW_AUTO_NEEDS]) assert.match(features, new RegExp(`^[A-Z_]+ = "${key}"$`, 'm'), key);
     // Every reason a start can be refused with has its words.
     const said = /^UNAVAILABLE = \{([^}]*)\}/m.exec(python('bridge/tldrack/review_service.py'));
     assert.deepEqual([...said![1]!.matchAll(/"(\w+)": "/g)].map((m) => m[1]!), [...reviews.REVIEW_UNAVAILABLE_REASONS]);

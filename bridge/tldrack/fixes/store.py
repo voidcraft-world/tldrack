@@ -47,7 +47,14 @@ from tldrack.findings import (
     compact_json,
 )
 from tldrack.fixes import wire
-from tldrack.fixes.wire import FIX_AT_WORK, FIX_LIMIT_DEFAULT, FIX_REFUSALS, FIX_UNSETTLED, FIXES_PAGE_DEFAULT
+from tldrack.fixes.wire import (
+    FIX_AT_WORK,
+    FIX_LIMIT_DEFAULT,
+    FIX_PULL_HOLDS,
+    FIX_REFUSALS,
+    FIX_UNSETTLED,
+    FIXES_PAGE_DEFAULT,
+)
 from tldrack.lessons.store import LessonRefused, LessonSubjects
 from tldrack.rack_db import RackDb, where
 
@@ -130,6 +137,15 @@ class Said(NamedTuple):
     replayed: bool
 
 
+class Outlook(NamedTuple):
+    """What queued jobs are about, as it stands now. `over`: the jobs that were decided since FIX was pressed (`_Subjects.is_over`).
+    `pulls`: of each other job whose problem was only ever seen in pull requests, those. One that the
+    operator had started now waits for none."""
+
+    over: list[str]
+    pulls: dict[str, tuple[str, ...]]
+
+
 class Queue(NamedTuple):
     """What the engine works from: the queued jobs, the oldest first, those that hold a session, and the limit."""
 
@@ -153,10 +169,24 @@ def _among(names: Collection[str]) -> str:
     return f"({', '.join('?' * len(names))})"
 
 
+#: Why a job is held, in the two columns that keep it: the CHECK of `held` takes no word that came later (`rack_db.py` V48).
+_HELD_FOR = FIX_PULL_HOLDS
+
+
+def _held(reason: str | None) -> dict[str, str | None]:
+    later = reason in _HELD_FOR
+    return {"held": None if later else reason, "held_for": reason if later else None}
+
+
 def _jobs(rows: Iterable[sqlite3.Row]) -> list[StoredJob]:
-    return [
-        cast(StoredJob, {**dict(row), "finish": json.loads(row["finish"]) if row["finish"] is not None else None}) for row in rows
-    ]
+    return [_job(dict(row)) for row in rows]
+
+
+def _job(row: dict[str, Any]) -> StoredJob:
+    held_for = row.pop("held_for")
+    del row["start_now"]  # no part of a job on the wire: what it ends is the hold
+    finish = json.loads(row["finish"]) if row["finish"] is not None else None
+    return cast(StoredJob, {**row, "held": row["held"] or held_for, "finish": finish})
 
 
 def note_finish(conn: sqlite3.Connection, seq: int, event: str, detail: str | None, at: float, /, **columns: object) -> None:
@@ -203,7 +233,7 @@ class _Subjects:
     """What a job can be about, as it stands on one connection. A problem is known by any of its findings, and a lesson is alone."""
 
     def __init__(self, conn: sqlite3.Connection) -> None:
-        self.problems, self.lessons = FindingProblems(conn), LessonSubjects(conn)
+        self._conn, self.problems, self.lessons = conn, FindingProblems(conn), LessonSubjects(conn)
 
     def head(self, subject: str) -> str:
         return subject if wire.fix_is_lesson(subject) else self.problems.head(subject)
@@ -220,11 +250,38 @@ class _Subjects:
         problems = {one: self.problems.standing(one) for one in subjects if not wire.fix_is_lesson(one)}
         return {**problems, **self.lessons.standings([one for one in subjects if one not in problems])}
 
+    def can_start(self, subject: str) -> bool:
+        """Whether a job about a known subject still has something to do."""
+        return wire.fix_can_start(self.standings([subject])[subject])
+
+    def is_over(self, job: StoredJob) -> bool:
+        """Whether a job that is queued is to get no session: its subject has nothing left to do, or LATER put its problem aside since
+        FIX was pressed. FIX can be pressed on a problem that is put aside, and then it starts. This is asked at every look, so a
+        LATER holds whatever came between it and the job: a start that was under way and failed, or a bridge that stopped."""
+        subject = job["subject"]
+        if not self.can_start(subject):
+            return True
+        if wire.fix_is_lesson(subject) or self.problems.state(subject) != "deferred":
+            return False
+        return self.problems.deferred_since(subject, _pressed_at_rev(self._conn, job), job["at"])
+
     def takes_a_claim(self, subject: str) -> bool:
         return self._of(subject).takes_a_claim(subject)
 
     def _of(self, subject: str) -> FindingProblems | LessonSubjects:
         return self.lessons if wire.fix_is_lesson(subject) else self.problems
+
+
+def _pressed_at_rev(conn: sqlite3.Connection, job: StoredJob) -> int:
+    """The rev that the subject of a job had when FIX was pressed: the press that made the job names it, and was refused otherwise."""
+    (rev,) = conn.execute(
+        "SELECT json_extract(asked.value, '$[1]') FROM fix_presses p, json_each(p.made) made,"
+        " json_each(CASE json_type(p.body) WHEN 'object' THEN json_extract(p.body, '$.subjects') ELSE p.body END) asked"
+        " WHERE json_extract(made.value, '$[1]') = 'queued' AND json_extract(made.value, '$[2]') = ?"
+        " AND json_extract(asked.value, '$[0]') = ?",
+        (job["id"], job["subject"]),
+    ).fetchone()
+    return int(rev)
 
 
 def problem_revs(conn: sqlite3.Connection, subject: str) -> dict[str, int]:
@@ -292,10 +349,30 @@ class FixStore:
     def stop_queued(self) -> int:
         """Stop every queued job, and none that is at work. How many."""
         with self.db.write() as conn:
-            queued = _jobs(conn.execute(f"{_JOB} WHERE state = 'queued' ORDER BY seq"))
-            for job in queued:
-                self._move(conn, job, "stop")
-            return len(queued)
+            return self._stop_each(conn, _jobs(conn.execute(f"{_JOB} WHERE state = 'queued' ORDER BY seq")))
+
+    def start_now(self, job_id: str) -> StoredJob:
+        """Have a queued job wait for no pull request, for good (`outlook`). What else holds it still does. One that has started stays
+        as it is."""
+        with self.db.write() as conn:
+            job = known_job(conn, job_id)
+            if job["state"] not in (*FIX_UNSETTLED, "ready"):
+                raise FixRefused("bad_state", "a fix job that is over cannot be started", {"state": job["state"]})
+            if job["state"] == "queued":
+                held = _held(None if job["held"] in FIX_PULL_HOLDS else job["held"])
+                conn.execute(
+                    "UPDATE fix_jobs SET start_now = COALESCE(start_now, ?), held = ?, held_for = ? WHERE seq = ?",
+                    (self.clock(), held["held"], held["held_for"], job["seq"]),
+                )
+            return known_job(conn, job_id)
+
+    def decided(self, finding: str) -> int:
+        """The operator has decided about a finding, and that is stored. Stop the queued jobs of its problem that are over with it, as
+        `let_go` would at the next look. One that has started is left to STOP. How many."""
+        with self.db.write() as conn:
+            subjects = _Subjects(conn)
+            queued = [job for job in _about(conn, subjects.ids(finding)) if job["state"] == "queued"]
+            return self._stop_each(conn, [job for job in queued if subjects.is_over(job)])
 
     def set_limit(self, limit: int) -> int:
         """How many jobs are at work at once, from now on. A lower one stops nothing."""
@@ -315,19 +392,45 @@ class FixStore:
             limit = _limit(conn)
         return Queue([job for job in jobs if job["state"] == "queued"], [job for job in jobs if job["state"] != "queued"], limit)
 
+    def outlook(self, queued: Sequence[StoredJob]) -> Outlook:
+        """What these queued jobs are about now: a job can be held for days, and its problem decided meanwhile."""
+        if not queued:
+            return Outlook([], {})
+        with self.db.read() as conn:
+            conn.execute("BEGIN")
+            subjects = _Subjects(conn)
+            over = [job["id"] for job in queued if subjects.is_over(job)]
+            problems = [job for job in queued if job["id"] not in over and not wire.fix_is_lesson(job["subject"])]
+            at_once = {
+                row["id"] for row in conn.execute("SELECT id FROM fix_jobs WHERE state = 'queued' AND start_now IS NOT NULL")
+            }
+            pulls = {job["id"]: subjects.problems.pulls(job["subject"]) for job in problems if job["id"] not in at_once}
+        return Outlook(over, {job: links for job, links in pulls.items() if links})
+
+    def let_go(self, ids: Collection[str]) -> int:
+        """Stop each of these that is queued still and is over (`outlook`). How many."""
+        with self.db.write() as conn:
+            subjects = _Subjects(conn)
+            jobs = _jobs(conn.execute(f"{_JOB} WHERE id IN {_among(ids)} AND state = 'queued' ORDER BY seq", tuple(ids)))
+            return self._stop_each(conn, [job for job in jobs if subjects.is_over(job)])
+
     def claim(self, job_id: str | None = None) -> Claimed | None:
         """Take the oldest queued job, or only this one, and move it to `starting`. None: it is not queued, or the most jobs
-        are at work. Start a session only for what this returns, under its lineage."""
+        are at work. One whose subject was decided since FIX was pressed is stopped instead, in the same transaction, so that no
+        decision can come in between. Start a session only for what this returns, under its lineage."""
         with self.db.write() as conn:
             if _how_many(conn, FIX_AT_WORK) >= _limit(conn):
                 return None
             among, held = where(("id = ?", job_id), ("state = ?", "queued"))
-            job = next(iter(_jobs(conn.execute(f"{_JOB}{among} ORDER BY seq LIMIT 1", held))), None)
-            if job is None:
-                return None
-            lineage, session = self.new_lineage(), self.name_of(job["id"])
-            self._move(conn, job, "claim", lineage=lineage, session=session, started_at=self._now())
-            return Claimed(job["id"], job["repository"], lineage, session)
+            subjects = _Subjects(conn)
+            for job in _jobs(conn.execute(f"{_JOB}{among} ORDER BY seq", held)):
+                if subjects.is_over(job):
+                    self._move(conn, job, "stop")
+                    continue
+                lineage, session = self.new_lineage(), self.name_of(job["id"])
+                self._move(conn, job, "claim", lineage=lineage, session=session, started_at=self._now())
+                return Claimed(job["id"], job["repository"], lineage, session)
+            return None
 
     def up(self, lineage: str | None) -> StoredJob | None:
         """The session of this lineage is there. The job as it stands, or None: no job holds that lineage."""
@@ -336,7 +439,7 @@ class FixStore:
     def lost(self, lineage: str, held: str | None = None) -> StoredJob | None:
         """The session of this lineage never came, so its job is queued again, in its old place. Say it only of a session that
         can no longer appear. A job that was stopped meanwhile stays so. `held`: why the start failed."""
-        return self._arrive(lineage, "lost", lineage=None, session=None, started_at=None, held=held)
+        return self._arrive(lineage, "lost", lineage=None, session=None, started_at=None, **_held(held))
 
     def gone(self, lineage: str) -> StoredJob | None:
         """The session of this lineage was there, and is not any more."""
@@ -347,8 +450,9 @@ class FixStore:
         is left as it is. Whether anything changed."""
         with self.db.write() as conn:
             changed = conn.executemany(
-                "UPDATE fix_jobs SET held = ? WHERE id = ? AND state = 'queued' AND held IS NOT ?",
-                [(reason, job, reason) for job, reason in why.items()],
+                "UPDATE fix_jobs SET held = :held, held_for = :held_for WHERE id = :id AND state = 'queued'"
+                " AND (held IS NOT :held OR held_for IS NOT :held_for)",
+                [{"id": job, **_held(reason)} for job, reason in why.items()],
             )
             return changed.rowcount > 0
 
@@ -510,6 +614,11 @@ class FixStore:
             note_finish(conn, made["seq"], "asked", None, self.clock(), asked_at=self._now())
         return Outcome(subject, "queued", known_job(conn, job_id))
 
+    def _stop_each(self, conn: sqlite3.Connection, jobs: Sequence[StoredJob]) -> int:
+        for job in jobs:
+            self._move(conn, job, "stop")
+        return len(jobs)
+
     def _move(self, conn: sqlite3.Connection, job: StoredJob, event: str, **more: object) -> str | None:
         """One change of a job's state, and its line in the history. The new state, or None: `event` does not apply to it, and
         nothing moved."""
@@ -517,7 +626,7 @@ class FixStore:
         if to is None:
             return None
         settled_at = None if to in FIX_UNSETTLED else self._now()
-        columns = {"held": None, **more, "state": to, "settled_at": settled_at}
+        columns = {**_held(None), **more, "state": to, "settled_at": settled_at}
         conn.execute(
             f"UPDATE fix_jobs SET {', '.join(f'{name} = ?' for name in columns)} WHERE seq = ?", (*columns.values(), job["seq"])
         )

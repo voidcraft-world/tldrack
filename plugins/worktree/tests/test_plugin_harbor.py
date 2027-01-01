@@ -33,6 +33,7 @@ from worktree import branches as branches_mod
 from worktree import pr as pr_mod
 from worktree.harbor import FETCH_STEPS, HarborCache
 from worktree.names import worktree_path_for
+from worktree.task_groups import new_group
 
 
 class FakeClock:
@@ -2710,3 +2711,107 @@ class TestArchive:
         listed = [{"branch": "feat/x", "oid": full("7a7"), "sha": "7a7000000", "committed_at": 1, "subject": "s"}]
         monkeypatch.setattr("worktree.archive.list_archived", lambda _root: listed)
         assert ready(plugin)["archived"] == listed
+
+
+class TestWorkedPulls:
+    """`worked_pulls`: what the bridge's automatic reviews join to a session."""
+
+    OPENED, AT = "2026-10-01T10:00:00Z", 1790848800.0
+
+    def listed(self, plugin, *prs: tuple[int, str, str], opened: str | None = OPENED, **more) -> None:
+        """GitHub's list, as the index has it after a refresh."""
+        said = [
+            {
+                "number": number,
+                "headRefName": branch,
+                "state": state,
+                "url": self.url(number),
+                "isDraft": False,
+                "createdAt": opened,
+                **more,
+            }
+            for number, branch, state in prs
+        ]
+        plugin._pr_index.replace(branches_mod.parse_pr_list(json.dumps(said)), time.time())
+
+    @staticmethod
+    def url(number: int) -> str:
+        return f"https://github.com/o/r/pull/{number}"
+
+    def found(self, plugin, **asked) -> list[tuple]:
+        return [(pull["url"], pull["by"], pull["branch"]) for pull in plugin.worked_pulls(**asked)]
+
+    def test_a_pull_request_on_a_worktree_says_its_tree_and_when_it_was_opened(self, plugin):
+        self.listed(plugin, (41, "pr-demo", "OPEN"), (42, "nobody-has-this", "OPEN"), (43, "main", "OPEN"))
+        plugin._git_snapshot()
+        (pull,) = plugin.worked_pulls()
+        assert pull == {
+            "url": self.url(41),
+            "state": "open",
+            "draft": False,
+            "branch": "pr-demo",
+            "by": "index",
+            "opened_at": self.AT,
+            "main": REPO,
+            "path": f"{MANAGED}/pr-demo",
+            "session": None,
+            "group": None,
+        }
+
+    def test_closed_unmerged_or_with_no_time_is_left_out_and_merged_is_not(self, plugin):
+        plugin._git_snapshot()
+        self.listed(plugin, (41, "pr-demo", "CLOSED"))
+        assert plugin.worked_pulls() == []
+        self.listed(plugin, (41, "pr-demo", "OPEN"), opened=None)
+        assert plugin.worked_pulls() == [], "a row from before the time was kept"
+        self.listed(plugin, (41, "pr-demo", "MERGED"))
+        assert [pull["state"] for pull in plugin.worked_pulls()] == ["merged"]
+
+    def test_the_buttons_own_is_known_before_the_list_has_it(self, plugin):
+        plugin._store.set("pr-demo", status="open", url=self.url(44))
+        (pull,) = plugin.worked_pulls()
+        assert (pull["by"], pull["branch"], pull["draft"], pull["path"]) == ("button", "pr-demo", None, None)
+        assert pull["opened_at"] == pytest.approx(time.time(), abs=5)
+        plugin._store.set("feat/cache-all-pages", status="error", url=None, error="no")
+        assert len(plugin.worked_pulls()) == 1
+        self.listed(plugin, (44, "pr-demo", "OPEN"), isDraft=True)
+        plugin._git_snapshot()
+        (pull,) = plugin.worked_pulls()
+        assert (pull["by"], pull["draft"], pull["opened_at"]) == ("button", True, self.AT), (
+            "one per address, and the list knows more"
+        )
+
+    def test_a_group_workers_own_names_the_worker_whatever_its_branch_is_called(self, plugin):
+        lanes = [{"branch": "lane/one"}, {"branch": "lane/two"}]
+        group = new_group(
+            {"label": "Two lanes", "start_sha": "a" * 40, "workers": lanes}, {"parent_id": "p", "parent_name": "rs-lead"}
+        )
+        plugin._groups.create(group)
+        assert plugin.worked_pulls() == []
+        plugin._groups.worker_result(group["id"], "lane/one", pr_url=self.url(45), pr_state="open")
+        plugin._groups.worker_result(group["id"], "lane/two", pr_url=self.url(46), pr_state="closed")
+        (pull,) = plugin.worked_pulls()
+        assert (pull["url"], pull["by"], pull["group"], pull["session"]) == (self.url(45), "group", group["id"], "wt-lane-one")
+        assert pull["opened_at"] is None
+
+    def test_what_ship_opened_is_nobodys_work(self, plugin):
+        plugin._store.set("ship/20261001-1000", status="open", url=self.url(47))
+        assert plugin.worked_pulls() == []
+
+    def test_only_a_watch_asks_git_and_the_index(self, plugin, monkeypatch):
+        listings: list = []
+        monkeypatch.setattr("worktree.plugin.list_worktrees", lambda _root: listings.append(1) or [dict(r) for r in RECORDS])
+        asked: list = []
+        monkeypatch.setattr(plugin, "_maybe_refresh_prs", lambda *_a, polled: asked.append(polled))
+        self.listed(plugin, (41, "pr-demo", "OPEN"))
+        assert plugin.worked_pulls() == [] and listings == [] and asked == [], "no listing was made yet, and none is made"
+        assert self.found(plugin, watch=True) == [(self.url(41), "index", "pr-demo")]
+        assert listings == [1] and asked == [False], "no page is reading"
+        assert self.found(plugin) == [(self.url(41), "index", "pr-demo")] and listings == [1]
+
+    def test_a_press_of_the_button_is_hinted(self, plugin, monkeypatch):
+        heard: list = []
+        plugin._context.changed = heard.append
+        monkeypatch.setattr("worktree.pr.open_pull_request", lambda *_a: ("open", self.url(48), None))
+        plugin._pr_worker(Path(f"{MANAGED}/pr-demo"), "pr-demo", None)
+        assert heard == ["worktree"] and self.found(plugin) == [(self.url(48), "button", "pr-demo")]

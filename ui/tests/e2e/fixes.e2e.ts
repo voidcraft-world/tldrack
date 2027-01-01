@@ -55,6 +55,7 @@ describe('from reports to what is settled', { timeout: 240_000 }, () => {
     const ids: Record<string, string> = {};
     const row = (text: string): Locator => page.locator('.problems__row', { hasText: text });
     const act = (name: string, hasText?: string | RegExp): Promise<void> => page.locator(`[data-act="${name}"]`, { hasText }).click({ timeout });
+    const view = (id: string): Promise<void> => page.locator(`[data-view="${id}"]`).click({ timeout });
     const says = (text: string | RegExp): Promise<void> => page.getByText(text).first().waitFor({ timeout });
     const stage = (text: string, word: string): Promise<void> => row(text).locator('.problems__standing', { hasText: word }).waitFor({ timeout: START_MS });
     /** The session at work on the problem or the lesson `subject`. */
@@ -112,7 +113,9 @@ describe('from reports to what is settled', { timeout: 240_000 }, () => {
         review_double.hold(true); // an agent that starts now draws no input, so its first line waits in the bridge
         await act('start-fixes', 'START 3');
         await says('3 fix jobs queued.');
+        await view('fixing');
         await says(/^2 working · 1 queued · 0 ready/);
+        await view('waiting');
         const at_work = await eventually('two agents', async () => {
             const working = (await jobs()).filter(({ state }) => state === 'working');
             return working.length === 2 && working;
@@ -147,9 +150,11 @@ describe('from reports to what is settled', { timeout: 240_000 }, () => {
         await worker_brief(await fixer_of(ids[waits]!));
         await agent_says(ids[waits]!, ['ready', '--pr', WAITS]);
         for (const words of [lands, waits]) await stage(words, 'Ready for you');
+        await row(lands).getByRole('link', { name: 'Its fix: example/shop#12, landed' }).waitFor({ timeout });
+        await row(waits).getByRole('link', { name: 'Its fix: example/shop#13, pull request open' }).waitFor({ timeout });
+        await view('fixing');
         await says(/^0 working · 0 queued · 2 ready · 1 ended without a fix/);
-        await row(lands).getByText('fix example/shop#12 · landed').waitFor({ timeout });
-        await row(waits).getByText('fix example/shop#13 · pull request open').waitFor({ timeout });
+        await view('waiting');
         assert.deepEqual(await states(), { [TESTS]: 'open', [LABEL]: 'open', [CLOCK]: 'open', [UNDO]: 'open' }, 'landed or not, only the operator settles one');
     });
 
@@ -161,8 +166,9 @@ describe('from reports to what is settled', { timeout: 240_000 }, () => {
         await says('Resolved 1 of 1 problem.');
         assert.deepEqual(await states(), { [TESTS]: 'open', [LABEL]: 'open', [CLOCK]: 'open', [UNDO]: 'open', [lands]: 'resolved' });
         await act('close-fixed');
-        await page.locator('[data-view="solved"]').click({ timeout });
-        await row(lands).getByText('by example/shop#12').waitFor({ timeout });
+        await view('solved');
+        await row(lands).getByRole('link', { name: 'Its fix: example/shop#12' }).waitFor({ timeout });
+        await act('more');
         await act('close-finished', 'CLOSE 1 FINISHED');
         await act('close-finished', 'PRESS AGAIN');
         await eventually('its session is closed, and the other two are not', async () => (await fixers()).length === 2);

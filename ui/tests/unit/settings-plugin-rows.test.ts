@@ -239,7 +239,7 @@ test('ENABLE is armed: its own key on the tab’s arm, and the consequence as th
     assert.ok(enable_tip(devices).startsWith(`${text} Press twice.`));
     assert.deepEqual(armed_note('ENABLE DEVICES?', text), { key: 'armed', tone: 'warn', label: 'ENABLE DEVICES?', text });
     // The restart's armed line is the same shape, and says what the title's first half says.
-    assert.match(restart_consequence(), /^Restarts the bridge in place, so the saved switches apply\. The code on disk is checked first, and a busy plugin holds the restart\. Sessions keep running/);
+    assert.match(restart_consequence(), /^Restarts the bridge in place, so the saved switches apply\. The code on disk is checked first, and a busy plugin or a review that was sent holds the restart\. Sessions keep running/);
     assert.match(restart_consequence('so it reads what the fix changed'), /^Restarts the bridge in place, so it reads what the fix changed\./);
     assert.ok(restart_tip(false, false, 'so it reads what the fix changed').startsWith(`${restart_consequence('so it reads what the fix changed')} Press twice.`));
     // An arm that carries a sentence outlasts a glance.
@@ -445,7 +445,7 @@ function pressed_then(over: Record<string, unknown>): UpdateState {
 }
 
 const BY_HAND = 'this bridge cannot restart itself; run `tldrack kill`, then `tldrack up`';
-const HELD = 'the bridge was not restarted, because a plugin is busy: creating worktree feat-x';
+const HELD = 'the bridge was not restarted, because it is busy: creating worktree feat-x';
 const BROKEN = 'the code on disk does not start, so the bridge was not restarted: import tldrack.main: SyntaxError';
 const OLD_BRIDGE = 'Send {"action": "check"} or {"action": "apply"}';
 
@@ -502,7 +502,7 @@ test('the button’s title says what a press does and keeps, and the same thing 
         assert.match(tip, /Sessions keep running/);
         assert.ok(tip.endsWith(`Or in a terminal: ${RESTART_COMMAND}`), tip);
     }
-    assert.match(restart_tip(false, false), /The code on disk is checked first, and a busy plugin holds the restart\..* Press twice\./);
+    assert.match(restart_tip(false, false), /The code on disk is checked first, and a busy plugin or a review that was sent holds the restart\..* Press twice\./);
     assert.match(restart_tip(false, true), /^Press again to restart the bridge now\./);
     assert.match(restart_tip(true, false), /^A run is going\./);
 });

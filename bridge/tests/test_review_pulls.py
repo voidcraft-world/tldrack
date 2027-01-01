@@ -13,9 +13,10 @@ from test_review_evidence import A, B, BASE, TOKEN, Agent, Rack, git, omitted, r
 from tldrack import review_evidence as evidence
 from tldrack.lead.merge import run_gh
 from tldrack.review_evidence import EvidenceRefused, packet_issue
-from tldrack.review_pulls import REVIEW_PULLS_MAX, PullReviews, pull_of
+from tldrack.review_pulls import KEPT_SECONDS, REVIEW_PULLS_MAX, PullReviews, PullUnread, pull_of
 
 SLUG = "tide-tools/board"
+CHANGE = {"src/rename.ts": BASE.replace("line 20\n", "line twenty\n")}
 GREEN = {"name": "unit", "workflowName": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}
 GREEN |= {"startedAt": "2026-12-01T10:00:00Z", "completedAt": "2026-12-01T10:02:05Z"}
 RED = {**GREEN, "name": "lint", "conclusion": "FAILURE"}
@@ -24,11 +25,15 @@ WAITING = {"name": "slow", "workflowName": "ci", "status": "IN_PROGRESS"}
 
 
 class GitHub:
-    """`gh pr view` over what a test says there is."""
+    """`gh pr view` and `gh repo view` over what a test says there is."""
 
     def __init__(self) -> None:
         self.pulls: dict[int, dict] = {}
         self.asked: list[int] = []
+        #: What a repository that was renamed is called now, each name that was asked about, and whether it answers that.
+        self.renamed: dict[str, str] = {}
+        self.names: list[str] = []
+        self.knows = True
 
     def has(self, number: int, head: str, **more) -> None:
         said = {
@@ -41,7 +46,13 @@ class GitHub:
         self.pulls[number] = {**said, "baseRefName": "main", "changedFiles": 1, "statusCheckRollup": [GREEN], **more}
 
     def __call__(self, argv: list[str], timeout: float) -> tuple[int, str]:
-        assert argv[:3] == ["gh", "pr", "view"] and argv[4:6] == ["--repo", SLUG] and timeout > 0
+        assert timeout > 0
+        if argv[1] == "repo":
+            assert argv == ["gh", "repo", "view", argv[3], "--json", "nameWithOwner"]
+            self.names.append(argv[3])
+            name = self.renamed.get(argv[3], argv[3])
+            return (0, json.dumps({"nameWithOwner": name})) if self.knows else (1, "could not connect")
+        assert argv[:3] == ["gh", "pr", "view"] and argv[4] == "--repo" and argv[5] in {SLUG, *self.renamed.values()}
         self.asked.append(int(argv[3]))
         pull = self.pulls.get(int(argv[3]))
         return (0, json.dumps(pull)) if pull is not None else (1, "no such pull request")
@@ -65,9 +76,9 @@ def link(agent: Agent, number: int, repo: str = SLUG) -> None:
     agent._entry("pr-link", "", prUrl=address, prNumber=number, prRepository=repo)
 
 
-def created(agent: Agent, number: int) -> None:
-    agent.call("Bash", {"command": "gh pr create --fill"}, f"https://github.com/{SLUG}/pull/{number}")
-    link(agent, number)
+def created(agent: Agent, number: int, repo: str = SLUG) -> None:
+    agent.call("Bash", {"command": "gh pr create --fill"}, f"https://github.com/{repo}/pull/{number}")
+    link(agent, number, repo)
 
 
 def branch(rack: Rack, name: str, files: dict[str, str], *, land: bool = False) -> str:  # noqa: F811
@@ -207,6 +218,59 @@ def test_one_offer_asks_for_a_bounded_number_and_keeps_its_own(rack: Rack, githu
         link(a, number)
     said = offered(pulls)
     assert len(said["pulls_unread"]) == REVIEW_PULLS_MAX and 1 in github.asked
+
+
+NEW = "tide-tools/new-board"
+
+
+def test_a_renamed_repository_is_the_same_one(rack: Rack, github: GitHub, pulls: PullReviews) -> None:  # noqa: F811
+    """The checkout has the old name, and `gh pr create` answers with the new one."""
+    a = rack.agent()
+    a.ask("Do the work")
+    github.renamed[SLUG] = NEW
+    head = branch(rack, "fix/label", CHANGE)
+    github.has(12, head, state="OPEN")
+    created(a, 12, NEW)
+    (pull,) = offered(pulls)["pulls"]
+    assert pull["number"] == 12 and pull["made"]
+    assert pulls.collect(pull["target"]).pull == f"https://github.com/{NEW}/pull/12"
+    assert pulls.at(rack.sources).opened(A).slug == NEW and github.names == [SLUG], "asked once"
+    assert pulls.pin(A, NEW, pulls.look(NEW, 12)).pull == f"https://github.com/{NEW}/pull/12"
+    assert pulls.pin(A, SLUG, pulls.look(SLUG, 12)).files == ("src/rename.ts",), "by its old name too"
+
+
+def test_another_repositorys_pull_request_is_refused(rack: Rack, github: GitHub, pulls: PullReviews) -> None:  # noqa: F811
+    a = rack.agent()
+    a.ask("Do the work")
+    github.has(12, branch(rack, "fix/label", CHANGE))
+    created(a, 12, "tide-tools/another")
+    assert offered(pulls) == {} and github.names == [SLUG]
+    with pytest.raises(PullUnread) as refused:
+        pulls.pin(A, "tide-tools/another", pulls.look(SLUG, 12))
+    assert refused.value.reason == "other_repository"
+
+
+def test_a_name_github_does_not_say_is_asked_again(rack: Rack, github: GitHub, pulls: PullReviews) -> None:  # noqa: F811
+    a = rack.agent()
+    a.ask("Do the work")
+    github.renamed[SLUG], github.knows = NEW, False
+    created(a, 12, NEW)
+    now = [1000.0]
+    pulls.clock = lambda: now[0]
+    assert pulls.opened(A).unsure and pulls.opened(A).unsure and github.names == [SLUG], "not at each look"
+    github.has(12, branch(rack, "fix/label", CHANGE))
+    with pytest.raises(PullUnread) as unread:
+        pulls.pin(A, NEW, pulls.look(NEW, 12))
+    assert unread.value.reason == "github"
+    github.knows = True
+    now[0] += KEPT_SECONDS
+    assert pulls.opened(A).made == {12} and not pulls.opened(A).unsure
+
+
+def test_one_name_for_all_asks_github_for_none(rack: Rack, github: GitHub, pulls: PullReviews) -> None:  # noqa: F811
+    merged_and_moved_on(rack, github)
+    pulls.collect(offered(pulls)["pulls"][0]["target"])
+    assert github.names == []
 
 
 # ── What a reviewer gets ──────────────────────────────────────────────────────────────────────────────────────────
@@ -388,3 +452,63 @@ def test_an_answer_that_is_no_pull_request_is_none(change: dict) -> None:
 def test_the_runner_of_the_bridge_takes_a_time_limit() -> None:
     """`PullReviews` calls it with two arguments."""
     assert Path(run_gh.__code__.co_filename).name == "merge.py" and run_gh.__code__.co_varnames[:2] == ("argv", "timeout")
+
+
+# ── For the bridge ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_one_the_bridge_knows_for_a_sessions_is_offered_as_its_own(rack: Rack, github: GitHub, pulls: PullReviews) -> None:  # noqa: F811
+    """A worker's that `lead ready` opened, or the PR button: the conversation has no word of it."""
+    github.has(12, branch(rack, "fix/label", CHANGE), state="OPEN")
+    rack.agent().ask("Renaming a session must keep its label.")
+    assert offered(pulls) == {}
+    pulls.known = lambda row: [f"https://github.com/{SLUG}/pull/12", "https://github.com/tide-tools/other/pull/13"]
+    (pull,) = offered(pulls)["pulls"]
+    assert (pull["number"], pull["made"]) == (12, True)
+    assert pulls.collect(pull["target"]).packet["target"] == pull["target"]
+
+
+def test_the_bridge_pins_one_the_conversation_never_names(rack: Rack, github: GitHub, pulls: PullReviews) -> None:  # noqa: F811
+    head = branch(rack, "fix/label", CHANGE)
+    opened = {"createdAt": "2026-12-01T10:00:00Z", "isDraft": True, "headRefName": "fix/label"}
+    github.has(12, head, state="OPEN", changedFiles=2, **opened)
+    rack.agent().ask("Renaming a session must keep its label.")
+    pull = pulls.look(SLUG, 12)
+    assert (pull.opened_at, pull.draft, pull.branch) == (1796119200.0, True, "fix/label")
+    pinned = pulls.pin(A, SLUG.upper(), pull)
+    assert pinned.packet["target"]["revision"] == head and packet_issue(pinned.packet) is None
+    assert (pinned.pull, pinned.files, pinned.whole) == (f"https://github.com/{SLUG}/pull/12", ("src/rename.ts",), False)
+    with pytest.raises(PullUnread, match="other_repository"):
+        pulls.pin(A, "tide-tools/other", pull)
+    with pytest.raises(PullUnread, match="github"):
+        pulls.look(SLUG, 13)
+
+
+@pytest.mark.parametrize("command", ["gh pr create --fill", f"gh -R {SLUG} pr create --fill", "cd web && gh pr create -t x"])
+def test_what_a_conversation_opened_is_told_from_what_it_met(rack: Rack, pulls: PullReviews, command: str) -> None:  # noqa: F811
+    agent = rack.agent()
+    agent.ask("Renaming a session must keep its label.")
+    agent.call("Bash", {"command": command}, f"https://github.com/{SLUG}/pull/12")
+    agent.call("Bash", {"command": "gh pr view 11"}, f"https://github.com/{SLUG}/pull/11")
+    link(agent, 11)
+    link(agent, 12)
+    opened = pulls.opened(A)
+    assert (opened.slug, opened.made, opened.linked) == (SLUG, {12}, {11, 12})
+
+
+@pytest.mark.parametrize(
+    ("checks", "has"), [([WAITING], True), ([WAITING, SKIPPED], True), ([WAITING, GREEN], False), ([], True)]
+)
+def test_the_sessions_own_runs_are_the_proof_while_no_check_has_ended(
+    rack: Rack,  # noqa: F811
+    github: GitHub,
+    pulls: PullReviews,
+    checks: list,
+    has: bool,
+) -> None:
+    github.has(12, branch(rack, "fix/label", CHANGE), state="OPEN", statusCheckRollup=checks)
+    agent = rack.agent()
+    agent.ask("Renaming a session must keep its label.")
+    agent.call("Bash", {"command": "pytest -q tests"}, "9 passed in 0.10s", {"stdout": "9 passed in 0.10s"})
+    pinned = pulls.pin(A, SLUG, pulls.look(SLUG, 12))
+    assert any("9 passed" in text for text in texts(pinned, "test_result").values()) is has

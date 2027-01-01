@@ -16,15 +16,21 @@ import {
     decide_problem,
     default_head,
     fix_text,
+    found_by,
     group_problems,
     in_view,
+    is_only_in_pulls,
     offered_reason,
+    only_in_pulls,
     outcome_line,
     presses_for,
     problem_with,
     problems_in,
+    review_of,
     revs_of,
     search_problems,
+    seen_in_pulls,
+    title_of,
     ungroup_action,
     type ProblemViewId,
 } from '../../src/findings-page/problems-view.ts';
@@ -92,6 +98,70 @@ describe('grouping', () => {
     });
 });
 
+describe('where it was found', () => {
+    const AUDIT = 'audit-0123456789ab';
+    const reviewer = { kind: 'reviewer' as const, name: 's1', audit_id: AUDIT };
+    const reviewed = (seq: number, more: Partial<FindingRecord> = {}) => finding(seq, { author: reviewer, submission_id: `${AUDIT}.concern-3`, pull: PULL, ...more });
+
+    test('a session, the worker of a LEAD step and a review are told apart', () => {
+        const agent = { author: { kind: 'agent' as const, lineage: BASE.source.lineage, name: 's1' } };
+        const found = [{ ...agent, run: null }, { ...agent, run: { id: 'r0101-abcd', step: null } }, { ...agent, run: { id: 'r0101-abcd', step: 's3' } }, { author: reviewer }].map((more) => found_by(only(finding(1, more))));
+        assert.deepEqual(found, ['session', 'session', 'worker', 'review']);
+    });
+
+    test('it is only in pull requests when reviews alone reported it, each in one, and nobody repeated it', () => {
+        const joined = { same_as: id_of(1) };
+        assert.equal(is_only_in_pulls(only(reviewed(1), reviewed(2, joined))), true);
+        assert.deepEqual(seen_in_pulls(only(reviewed(1), reviewed(2, joined))), [PULL]);
+        assert.equal(is_only_in_pulls(only(reviewed(1), finding(2, joined))), false);
+        assert.equal(is_only_in_pulls(only(reviewed(1), reviewed(2, { ...joined, pull: null }))), false);
+        assert.equal(is_only_in_pulls(only(reviewed(1, { repeats: 1 }))), false);
+    });
+
+    test('of one that came back only what was reported since it was resolved counts', () => {
+        const NEXT = 'https://github.com/example/shop/pull/13';
+        const solved = reviewed(1, { state: 'resolved', decided_at: 1005 });
+        const again = (created_at: number) => reviewed(2, { same_as: id_of(1), pull: NEXT, created_at });
+        const back = only(solved, again(1009));
+        assert.equal(back.standing, 'came_back');
+        assert.deepEqual([only_in_pulls(back), seen_in_pulls(back)], [[NEXT], [NEXT, PULL].sort()]);
+        const by_agent = finding(1, { state: 'resolved', decided_at: 1005, repeats: 3 });
+        assert.deepEqual(only_in_pulls(only(by_agent, again(1009))), [NEXT]);
+        assert.deepEqual(only_in_pulls(only({ ...solved, repeats: 1, seen_at: 1008 }, again(1009))), []);
+        assert.deepEqual(only_in_pulls(only({ ...solved, state: 'open' }, again(1009))).sort(), [PULL, NEXT]);
+    });
+
+    test('a resolve takes only the reports of its own finding, and only while it stands', () => {
+        const NEXT = 'https://github.com/example/shop/pull/13';
+        const joined = { same_as: id_of(1) };
+        // The one that was resolved was seen elsewhere, and was joined to one that nobody resolved and that is older than that.
+        const solved = { ...joined, state: 'resolved' as const, decided_at: 1005 };
+        assert.deepEqual(only_in_pulls(only(reviewed(1, { pull: NEXT }), reviewed(2, solved))), [NEXT]);
+        assert.deepEqual(only_in_pulls(only(reviewed(1, { pull: NEXT }), finding(2, { ...solved, repeats: 2 }))), [NEXT]);
+        // REOPEN said that the fix was wrong, and then a review saw it too: it is still where a session saw it.
+        assert.deepEqual(only_in_pulls(only(finding(1, { decided_at: 1005 }), reviewed(2, { ...joined, created_at: 1009 }))), []);
+        // Each was resolved, and nothing came after: then every report counts.
+        assert.deepEqual(only_in_pulls(only(reviewed(1, { state: 'resolved', decided_at: 1005 }), reviewed(2, { ...solved, pull: NEXT }))).sort(), [PULL, NEXT]);
+    });
+
+    test('its review is that of the report being read, else of another, else of a repeat, and nothing else leads anywhere', () => {
+        const other = { ...reviewer, audit_id: 'audit-ba9876543210' };
+        const two = only(reviewed(1), reviewed(2, { same_as: id_of(1), author: other, submission_id: null }));
+        assert.deepEqual(review_of(two, id_of(1), []), { id: AUDIT, concern: 'concern-3' });
+        assert.deepEqual(review_of(two, id_of(2), []), { id: other.audit_id, concern: null });
+        const by_session = only(finding(1, { author: { kind: 'agent', lineage: BASE.source.lineage, name: 's1' } }));
+        assert.equal(review_of(by_session, id_of(1), []), null);
+        const repeat = { kind: 'repeated' as const, rev: 2, at: 2000, actor: reviewer, source: BASE.source, description: 'Again', evidence: [{ text: 'Seen' }], submission_id: `${AUDIT}.concern-1` };
+        assert.deepEqual(review_of(by_session, id_of(1), [repeat] as never), { id: AUDIT, concern: 'concern-1' });
+        assert.equal(review_of(only(reviewed(1, { author: { ...reviewer, audit_id: 'audit-1' } as never })), id_of(1), []), null);
+    });
+
+    test('a problem is called by the first sentence of its main report', () => {
+        const rest = 'The second charge is never given back, and it shows up only in the report of the month, which nobody reads before it ends.';
+        assert.deepEqual(title_of(only(finding(1, { description: `The card is charged twice at a retry. ${rest}` }))), ['The card is charged twice at a retry.', rest]);
+    });
+});
+
 describe('order and counts', () => {
     const came_back = finding(1, { state: 'resolved', rev: 3, decided_at: 2000, seen_at: 3000, repeats: 1 });
     const fix_waits = finding(2, { fix: claimed(5000) });
@@ -111,6 +181,15 @@ describe('order and counts', () => {
     test('what came back is first, then a fix that waits, then the open by number of reports', () => {
         assert.deepEqual(in_view(problems, view('waiting')).map(({ id }) => id), [came_back, fix_waits, often, once].map(({ id }) => id));
         assert.deepEqual(in_view(problems, view('waiting')).map(({ standing }) => standing), ['came_back', 'fix_waits', 'open', 'open']);
+    });
+
+    test('what an agent works on is in FIXING alone, and what its fix made ready is first', () => {
+        const stages = new Map([[often.id, { stage: 'working' }], [once.id, { stage: 'ready' }], [solved.id, { stage: 'done' }]] as const);
+        const listed = (id: ProblemViewId, order: 'default' | 'recent' = 'default') => in_view(problems, view(id), order, stages).map((one) => one.id);
+        assert.deepEqual(listed('fixing'), [often.id]);
+        assert.deepEqual(listed('waiting'), [once, came_back, fix_waits].map(({ id }) => id));
+        assert.deepEqual(listed('waiting', 'recent')[0], came_back.id);
+        assert.deepEqual([listed('all').length, listed('solved').length, in_view(problems, view('fixing')).length], [8, 2, 0]);
     });
 
     test('each problem is in one view beside ALL, and the solved are listed by when', () => {

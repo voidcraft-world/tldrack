@@ -33,6 +33,7 @@ const exchange = JSON.parse(fixture_text) as {
     standings: Array<{ why: string; findings: Parameters<typeof findings.finding_problem>[0] } & findings.FindingProblem>;
     invalid: Array<{ why: string; act?: unknown; fix?: unknown; match?: unknown }>;
   };
+  pulls: { steps: Array<{ at: number; producer: Producer; submit: unknown }>; reply: findings.FindingDetailReply };
 };
 const { problems } = exchange;
 
@@ -330,6 +331,25 @@ describe('a record holds together', () => {
       ['a note from a private or other key', { ...promoted, note: { ...promoted.note, key: 'notes/a' } }],
     ];
     for (const [why, record] of bad) assert.equal(accepts(finding_record_schema, record), false, why);
+  });
+
+  it('keeps the pull request that each audit read beside its finding and its repeat', () => {
+    const { steps, reply } = exchange.pulls;
+    const store = new ReferenceFindings();
+    for (const { at, producer, submit } of steps) assert.equal(store.submit(finding_submission_schema.parse(submit), producer, at).status, 200);
+    assert.deepEqual(store.read(findings.parse_findings_query(new URLSearchParams({ id: reply.finding!.id })).data!).reply, reply);
+    assert.deepEqual(findings.finding_detail_reply_schema.parse(reply), reply);
+    const [repeat] = reply.history;
+    assert.ok(repeat?.kind === 'repeated' && repeat.pull !== reply.finding!.pull, 'each has its own');
+  });
+
+  it('takes a pull request from an audit alone, as a link or as none', () => {
+    const { pull, ...without } = exchange.pulls.reply.finding!;
+    assert.ok(typeof pull === 'string');
+    for (const none of [without, { ...without, pull: null }]) assert.ok(accepts(finding_record_schema, none));
+    for (const wrong of ['http://github.com/sample-org/recipe-box/pull/690', 'pr-690', 690, '']) assert.equal(accepts(finding_record_schema, { ...without, pull: wrong }), false, String(wrong));
+    assert.ok(accepts(finding_record_schema, { ...agent, pull: null }));
+    assert.equal(accepts(finding_record_schema, { ...agent, pull }), false, 'an agent works in its session, and reads no pull request');
   });
 
   it('refuses a finding under itself, and one that left Open with no decision', () => {

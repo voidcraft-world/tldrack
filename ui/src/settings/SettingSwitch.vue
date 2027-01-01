@@ -1,5 +1,5 @@
 <template>
-    <label class="st-switch">
+    <label class="st-switch" :class="{ 'st-switch--held': held }">
         <input
             type="checkbox"
             role="switch"
@@ -9,8 +9,10 @@
             :aria-describedby="describedby"
             @change="on_change"
         />
-        <span class="st-switch__track" aria-hidden="true"></span>
-        <span class="st-switch__word" aria-hidden="true">{{ on ? 'ON' : 'OFF' }}</span>
+        <span class="st-switch__track" :class="{ 'st-switch__track--icon': knobs }" aria-hidden="true">
+            <svg v-if="knobs" class="st-switch__knob" viewBox="0 0 24 24"><path :d="on ? knobs[0] : knobs[1]" /></svg>
+        </span>
+        <span class="st-switch__word" :class="{ 'st-switch__word--own': words }" aria-hidden="true">{{ word }}</span>
     </label>
 </template>
 
@@ -22,6 +24,8 @@
  * to `on` at once, so it moves only when the owner's state does: a write the bridge refused
  * leaves the switch where the truth is, with no second code path to undo an optimistic flip.
  */
+import { computed } from 'vue';
+
 const props = defineProps<{
     on: boolean;
     /** The switch's accessible name: what it turns on. */
@@ -29,8 +33,16 @@ const props = defineProps<{
     disabled?: boolean;
     /** The id of the text that explains it. */
     describedby?: string;
+    /** What it reads when it is on, and when it is off, for one that is more than on or off. */
+    words?: readonly [on: string, off: string];
+    /** The icon on its knob when it is on, and when it is off (`config/icons.ts`). */
+    knobs?: readonly [on: string, off: string];
+    /** It is on and something keeps it from its work: it is drawn in amber, and `words` say so. */
+    held?: boolean;
 }>();
 const emit = defineEmits<{ set: [on: boolean] }>();
+
+const word = computed(() => (props.words ?? ['ON', 'OFF'])[props.on ? 0 : 1]);
 
 function on_change(event: Event): void {
     const box = event.target as HTMLInputElement;
@@ -49,6 +61,11 @@ function on_change(event: Event): void {
     gap: 8px;
     min-height: 34px;
     cursor: pointer;
+}
+.st-switch--held {
+    --fui-accent: var(--lr-amber);
+    --lr-on-fill: color-mix(in srgb, var(--lr-amber) 16%, transparent);
+    --lr-ink-2: var(--lr-amber);
 }
 .st-switch input {
     position: absolute;
@@ -87,6 +104,26 @@ function on_change(event: Event): void {
 }
 .st-switch input:checked + .st-switch__track::after {
     left: 21px;
+    background: var(--fui-accent);
+}
+/* A knob with an icon is the knob itself, and a little larger so that the icon can be read. */
+.st-switch__track--icon::after {
+    content: none;
+}
+.st-switch__knob {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    box-sizing: border-box;
+    width: 18px;
+    height: 18px;
+    padding: 3px;
+    border-radius: 50%;
+    background: var(--lr-ink-3);
+    fill: var(--lr-well);
+}
+.st-switch input:checked + .st-switch__track > .st-switch__knob {
+    left: 20px;
     background: var(--fui-accent);
 }
 .st-switch input:focus-visible + .st-switch__track {

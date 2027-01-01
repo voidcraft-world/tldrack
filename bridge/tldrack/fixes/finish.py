@@ -35,7 +35,7 @@ ONE THREAD, ONE MERGE AT A TIME, on a thread of its own because `gh` is slow and
 repositories do not merge at once either, which is more than was asked.
 
 THE PACE. What the bridge knows by itself is asked each `TICK_SECONDS`, and GitHub only once all of that holds. While it answers
-the same, the pause is a quarter of the time it has done so, from FIRST_PAUSE to LAST_PAUSE, and after GIVE_UP_AFTER it is not asked
+the same, the pause is a quarter of the time it has done so (`landed.py` `next_pause`), and after GIVE_UP_AFTER it is not asked
 again until something moves: another `ready`, another turn, a press, or a new bridge. So one job costs GitHub some 120 looks
 at most, over one day. What cannot change by waiting (`_FINAL`) is asked once. After an answer that is the operator's to get past
 (`_BY_HAND`) nothing is sent again, and GitHub is asked only whether they merged it.
@@ -71,7 +71,7 @@ from typing import Any, NamedTuple
 
 from tldrack.fixes.engine import session_now
 from tldrack.fixes.finishes import Finish, FixFinishes, LessonClaim, Tell
-from tldrack.fixes.landed import PAUSE_SECONDS, GitHub
+from tldrack.fixes.landed import LAST_PAUSE, PAUSE_SECONDS, GitHub, next_pause
 from tldrack.fixes.own_checks import Changed, decides
 from tldrack.fixes.store import FixRefused, Said, StoredJob
 from tldrack.fixes.wire import FIX_REPAIRS_MAX, fix_commit, fix_is_lesson, fix_pull_request
@@ -90,7 +90,6 @@ from tldrack.lead.runs import AUTO_MERGE
 from tldrack.origin_tip import fetched_tip
 from tldrack.session_engine import LiveSession, SessionEngine, Sessions
 
-FIRST_PAUSE, LAST_PAUSE = 15.0, 15 * 60.0
 GIVE_UP_AFTER = 24 * 3600.0
 #: How long a repository's default branch, and whether its pull requests get checks, are kept.
 KEPT_SECONDS = 600.0
@@ -530,9 +529,8 @@ class FixFinisher(SessionEngine):
         """Say why it waits by what GitHub answered, and when it is asked again."""
         now, before = self.monotonic(), self._paces.get(one.job["id"])
         since = before.since if before is not None and (before.about, before.said) == (about, why) else now
-        pause = min(max((now - since) / 4, FIRST_PAUSE), LAST_PAUSE)
         never = why in _FINAL or now - since >= GIVE_UP_AFTER
-        self._paces[one.job["id"]] = _Pace(about, why, since, float("inf") if never else now + pause)
+        self._paces[one.job["id"]] = _Pace(about, why, since, float("inf") if never else now + next_pause(now - since))
         return self.finishes.wait(one, why)
 
     def _base(self, slug: str) -> str | None:

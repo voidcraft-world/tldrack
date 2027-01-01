@@ -1,5 +1,6 @@
 /**
- * What the REVIEWS section, a row's review line and Inspect say (`ReviewPanel.vue`, `ReviewLine.vue`, `ReviewRun.vue`).
+ * What a review says on FINDINGS (`findings-page/ReviewReport.vue`, `ReviewOffer.vue` and `ReviewList.vue`), and in the line on a
+ * row and in Inspect (`ReviewLine.vue`).
  * When the bridge is asked: owned by `review-client.ts` — see the note there. What each state and reason means: owned by
  * `schemas/src/reviews.ts`.
  *
@@ -26,7 +27,7 @@ import {
     type ReviewVerdict,
 } from '@tldrack/schemas/reviews.ts';
 
-import type { OfferedTarget, ReviewsCapability, ReviewsOutcome, ReviewsView } from './review-client.ts';
+import type { OfferedTarget, ReviewsCapability, ReviewsOutcome } from './review-client.ts';
 import { plural } from './review-basics.ts';
 import { CLEAN_WORDS, INCOMPLETE_WORDS, UNAVAILABLE_WORDS, short_revision } from './review-words.ts';
 
@@ -204,14 +205,7 @@ export function verdict_of({ state, counts }: Pick<ReviewStatus, 'state' | 'coun
     return { head: 'No defect found', more: tasks === 1 ? 'Its one claim held.' : `All ${tasks} claims held.` };
 }
 
-/** A text's first sentence, and the rest of it: a card is read by its head. A short text is all head. */
-export function head_and_rest(text: string): [head: string, rest: string] {
-    const whole = text.trim();
-    const end = /[.!?][)"’”`]?\s+(?=[\p{Lu}\d"“`(])/gu;
-    end.lastIndex = 24; // `1. ` ends no sentence worth a head
-    const found = whole.length > 140 ? end.exec(whole) : null;
-    return found ? [whole.slice(0, found.index + found[0].trimEnd().length), whole.slice(found.index + found[0].length)] : [whole, ''];
-}
+export { head_and_rest } from './first-sentence.ts';
 
 /** What moved since, or null while it is still the work that was reviewed. */
 export function freshness_text({ freshness, target }: Pick<ReviewStatus, 'freshness' | 'target'>): string | null {
@@ -242,17 +236,6 @@ export function save_text(save: ReviewSave | undefined): string {
     if (save === undefined) return 'Not saved to FINDINGS';
     if (save.state === 'unsaved') return `Not saved to FINDINGS: ${UNSAVED_WORDS[save.reason]}`;
     return `Saved to FINDINGS as ${save.finding}${save.rev > 1 ? ', beside an earlier report of it' : ''}`;
-}
-
-/** The head's readout, folded or open. */
-export function head_text({ capability, recent }: Pick<ReviewsView, 'capability' | 'recent'>): string {
-    const running = recent.filter((review) => review.ended_at === null).length;
-    if (running) return `${running} running`;
-    if (capability.status === 'loading') return 'checking…';
-    if (capability.status === 'missing') return 'not on this bridge';
-    if (capability.status === 'failed') return 'cannot read';
-    if (capability.capability.state === 'unavailable') return 'cannot run';
-    return recent.length ? 'ready' : 'none yet';
 }
 
 const NOT_DONE: Readonly<Record<ReviewsOutcome['action'], string>> = {

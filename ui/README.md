@@ -14,7 +14,7 @@ can import the same modules as a package.
 | `training.html` | Compare local Laya snapshots and benchmark models, and review retraining results |
 | `plans.html` | Find active and completed plans, create a plan or import one |
 | `playbooks.html` | [PLAYBOOKS](../README.md#playbooks) · build a procedure, ask an agent for a change, review drafts and follow a run on the same board |
-| `findings.html` | What the rack's agents reported and learned: a tab each for findings, lessons, reviews, memory and script runs. TO REVIEW in the rack counts what waits there |
+| `findings.html` | What the rack's agents reported and learned: a tab each for findings with the reviews, ideas, lessons, memory and script runs. TO REVIEW in the rack counts what waits there |
 | `decisions.html` | Every decision a lead has waiting on you, whole and at reading size (POP OUT on a lead's DECISIONS card) |
 | `stats.html` | What TLDRack itself uses: its own model calls, Laya calls, CPU and memory |
 

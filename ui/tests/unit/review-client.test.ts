@@ -27,7 +27,6 @@ import {
     cannot_rerun,
     cannot_start,
     freshness_text,
-    head_text,
     limits_text,
     outcome_text,
     save_text,
@@ -615,12 +614,64 @@ describe('a report', () => {
         await r.answer('/reviews/capability', CAN);
         await r.answer('/reviews', page([newer], 6));
         assert.equal(r.panel().list.more, true);
+        await r.poll();
+        await r.fail('/reviews');
+        assert.deepEqual([r.panel().list.status, r.panel().list.more], ['failed', true], 'what was read still has older ones');
+        await r.poll();
+        await r.answer('/reviews', page([newer], 6));
         await r.act({ do: 'more' });
         await r.act({ do: 'more' });
         await r.answer('/reviews', page([older]), 200, { before: '6' });
         assert.deepEqual(r.panel().list.reviews.map(({ seq }) => seq), [6, 1]);
         assert.equal(r.panel().list.more, false);
         assert.equal(r.waiting.length, 0);
+    });
+
+    test('MORE that is pressed while the list cannot be read says so, and its page comes after the next good read', async () => {
+        const older: ReviewStatus = { ...clean.review, seq: 1 };
+        const newer: ReviewStatus = { ...unsaved.review, seq: 6 };
+        const r = await folded();
+        await r.act({ do: 'open' });
+        await r.answer('/reviews/capability', CAN);
+        const list = () => [r.panel().list.status, r.panel().list.more_loading, r.panel().list.reviews.map(({ seq }) => seq)];
+        // Before it was read at all.
+        await r.act({ do: 'more' });
+        assert.deepEqual(list(), ['loading', true, []]);
+        await r.answer('/reviews', page([newer], 6));
+        await r.answer('/reviews', page([newer], 6), 200, { before: '6' });
+        assert.deepEqual(list(), ['ready', false, [6]]);
+        await r.poll();
+        await r.fail('/reviews');
+        await r.act({ do: 'more' });
+        assert.deepEqual(list(), ['failed', true, [6]]);
+        assert.equal(r.waiting.length, 0, 'nothing is asked until the list is read again');
+        await r.poll();
+        await r.fail('/reviews');
+        assert.deepEqual(list(), ['failed', true, [6]]);
+        await r.poll();
+        await r.answer('/reviews', page([newer], 6));
+        await r.answer('/reviews', page([older]), 200, { before: '6' });
+        assert.deepEqual(list(), ['ready', false, [6, 1]]);
+        await r.act({ do: 'more' });
+        assert.deepEqual([list()[1], r.waiting.length], [false, 0], 'there is none left to owe');
+    });
+
+    test('an older page whose answer comes too late is asked for again', async () => {
+        const older: ReviewStatus = { ...clean.review, seq: 1 };
+        const newer: ReviewStatus = { ...unsaved.review, seq: 6 };
+        const r = await folded();
+        await r.act({ do: 'open' });
+        await r.answer('/reviews/capability', CAN);
+        await r.answer('/reviews', page([newer], 6));
+        await r.act({ do: 'more' });
+        await r.act({ do: 'read', id: newer.id });
+        await r.answer('/reviews', page([older]), 200, { before: '6' });
+        assert.deepEqual([r.panel().list.more_loading, r.panel().list.reviews.length], [true, 1]);
+        await r.answer('/reviews/capability', CAN);
+        await r.answer('/reviews', page([newer], 6), 200, { id: undefined });
+        await r.answer('/reviews', { review: unsaved.review, report: unsaved.report }, 200, { id: newer.id });
+        await r.answer('/reviews', page([older]), 200, { before: '6' });
+        assert.deepEqual([r.panel().list.more_loading, r.panel().list.reviews.length], [false, 2]);
     });
 });
 
@@ -657,17 +708,9 @@ test('work that moved is out of date and not run again; a source that is gone is
     assert.match(moved('revision')!, /that is gone/);
 });
 
-test('the head never reads as a verdict, and an outcome is said once', () => {
+test('why nothing can start is said, and an outcome is said once', () => {
     const ready = { status: 'ready', capability: CAN } as ReviewsView['capability'];
-    assert.equal(head_text({ capability: ready, recent: [running.review, clean.review] }), '1 running');
-    assert.equal(head_text({ capability: ready, recent: [] }), 'none yet');
-    assert.equal(head_text({ capability: ready, recent: [clean.review] }), 'ready');
-    assert.equal(head_text({ capability: { status: 'ready', capability: { state: 'unavailable', reason: 'no_login' } }, recent: [] }), 'cannot run');
-    for (const status of ['loading', 'missing'] as const) {
-        assert.ok(head_text({ capability: { status }, recent: [] }));
-        assert.ok(cannot_start({ status }));
-    }
-    assert.equal(head_text({ capability: { status: 'failed', error: 'x' }, recent: [] }), 'cannot read');
+    for (const status of ['loading', 'missing'] as const) assert.ok(cannot_start({ status }));
     assert.match(cannot_start({ status: 'failed', error: 'x' })!, /x/);
     assert.equal(cannot_start(ready), null);
     const head = { action: 'start', target: A } as const;

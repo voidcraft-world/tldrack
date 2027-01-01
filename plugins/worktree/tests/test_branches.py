@@ -483,6 +483,7 @@ class TestParsePrList:
             "draft": False,
             "merged_at": "2026-08-31T02:00:00Z",
             "updated_at": "2026-08-31T02:00:00Z",
+            "created_at": None,
             "head_oid": full("a1b2c3d02"),
             "base_ref": "main",
         }
@@ -592,7 +593,7 @@ class TestBuilders:
             "--limit",
             "5000",
             "--json",
-            "number,headRefName,headRefOid,baseRefName,state,url,isDraft,mergedAt,updatedAt",
+            "number,headRefName,headRefOid,baseRefName,state,url,isDraft,mergedAt,updatedAt,createdAt",
         ]
 
     def test_is_ancestor_argv(self):

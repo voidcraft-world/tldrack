@@ -80,7 +80,7 @@ before editing. Coordinate overlaps, rebase on `main`, run affected tests and op
   (`tldrack kill` or its process). **Restart it in place, without asking, when your task needs it**
   (changed settings or plugins); tmux sessions keep running:
   `curl -s -X POST -H 'Content-Type: application/json' -d '{"action":"restart"}' http://127.0.0.1:7682/update`.
-  It checks first that the code starts and the settings parse, and holds while a plugin is busy. Poll
+  It checks first that the code starts and the settings parse, and holds while it is busy. Poll
   `GET /update` until `boot_id` changes, then say in one line that you restarted it and why. `error` or
   `waiting` set instead, or an HTTP error, means refused or held: report it, never force it with a kill
   or forged headers.

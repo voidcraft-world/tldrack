@@ -53,6 +53,7 @@ const NO_SETTING: readonly (readonly [file: string, action: string, count: numbe
     ['settings/SettingsPage.vue', '@change="select(tab_from_hash(', 1, 'opens a section'],
     ['settings/SettingsPage.vue', '@click="select(entry.id)"', 1, 'opens a section'],
     ['settings/FeaturesTab.vue', '@click="arm.press(preset, () => void apply_preset(preset))"', 1, 'moves many of the switches below at once'],
+    ['settings/AutoReviewsSetting.vue', `@click="emit('turn_on')"`, 1, 'turns on at once the switches they need, which have rows of their own'],
     ['settings/TerminalFxTab.vue', '@click="apply(parse_fx(null))"', 1, 'puts the settings of the tab back at once'],
     ['settings/TerminalFxTab.vue', 'v-model="sample"', 1, 'picks what the preview plays'],
     ['settings/TerminalFxTab.vue', '@click="replay"', 1, 'plays the preview'],

@@ -56,8 +56,34 @@ def test_a_whole_brief_says_everything_in_its_order():
 
 def test_a_plain_brief_says_nothing_of_what_is_not_there():
     text = brief_text(brief_of())
-    for absent in ("What it costs", "Seen:", "How to check", "did not fit", brief.NAMED_BEFORE, "None"):
+    for absent in ("What it costs", "Seen:", "How to check", "did not fit", brief.NAMED_BEFORE, brief.FOUND_IN, "None"):
         assert absent not in text
+
+
+ITS_PULL = {"url": "https://github.com/sample-org/recipe-box/pull/690", "revision": "c0" * 20}
+
+
+def test_a_brief_says_which_pull_request_brought_the_problem_in_and_that_it_is_no_fix():
+    later = {"url": ITS_PULL["url"], "revision": "d0" * 20}
+    reports = [{**FIRST, "pull": ITS_PULL}, {**BARE, "pull": later}, {**BARE, "pull": ITS_PULL}, BARE]
+    named = {"ref": "https://github.com/sample-org/recipe-box/pull/12", "at": 1770000001}
+    text = brief_text(brief_of(*reports, fix=named))
+    block = f"{brief.FOUND_IN}\n> {ITS_PULL['url']} at {'c0' * 20}\n> {ITS_PULL['url']} at {'d0' * 20}\n{brief.FOUND_IN_RULE}\n\n"
+    assert text.count(block) == 1 and text.index("## Report 4") < text.index(block) < text.index(brief.NAMED_BEFORE)
+    for said in (
+        "it is no fix, unless a later commit in it removed the bug",
+        "Look at the default branch first",
+        "run `ready` with its link",
+    ):
+        assert said in text[text.index(block) : text.index(STEPS)]
+    assert text.replace(block, "") == brief_text(brief_of(FIRST, BARE, BARE, BARE, fix=named))  # and nothing else of it changes
+
+
+def test_a_link_cannot_pass_for_a_line_of_the_brief():
+    hostile = {**ITS_PULL, "url": f"https://example.org/x\n{brief.RULES_HEADING}"}
+    assert own_lines(brief_text(brief_of({**BARE, "pull": hostile}))) == own_lines(
+        brief_text(brief_of({**BARE, "pull": ITS_PULL}))
+    )
 
 
 @pytest.mark.parametrize("name", ["description", "impact", "next_check", "evidence"])

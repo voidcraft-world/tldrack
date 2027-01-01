@@ -490,6 +490,15 @@ class TestRouter:
         keyed_two = store_mod.resolve_store_path(repo_key(self.two)).parent
         assert (keyed_one / "worktree-ship.json").exists() and not keyed_two.exists()
 
+    def test_the_pull_requests_of_every_repository_and_one_that_fails_costs_the_others_nothing(self, tmp_path):
+        router, context = self.router(tmp_path, {"repos": [str(tmp_path / "one"), str(tmp_path / "two")]})
+        (_, first), (_, second) = router._units
+        first.worked_pulls = lambda *, watch: 1 / 0
+        second.worked_pulls = lambda *, watch: [{"url": "https://github.com/o/two/pull/1", "watched": watch}]
+        assert router.worked_pulls(watch=True) == [{"url": "https://github.com/o/two/pull/1", "watched": True}]
+        assert router.worked_pulls()[0]["watched"] is False
+        assert any("could not say its pull requests" in line for line in context.lines)
+
     def test_no_repository_anywhere_still_mounts(self, tmp_path):
         plain = tmp_path / "plain"
         plain.mkdir()

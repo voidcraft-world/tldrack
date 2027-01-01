@@ -219,6 +219,16 @@ class RepoRouter:
         unit, _refusal = self._pick({"repo": [path]}, None)
         return unit.pull_request_view(Path(path)) if unit is not None else None
 
+    def worked_pulls(self, *, watch: bool = False) -> list[dict]:
+        """`WorktreePlugin.worked_pulls` of every repository. One that fails costs the others nothing."""
+        found: list[dict] = []
+        for spec, unit in self._units:
+            try:
+                found += unit.worked_pulls(watch=watch)
+            except Exception as exc:  # noqa: BLE001 — a repository git cannot read now is asked again at the next look
+                self._context.log(f"  worktree: {spec.label}: could not say its pull requests — {type(exc).__name__}")
+        return found
+
     def pull_request_merged(self, url: str, repo: str | None = None) -> None:
         """`WorktreePlugin.pull_request_merged` of the repository with this key (None: the first)."""
         unit, _refusal = self._pick({"repo": [repo]} if repo else {}, None)

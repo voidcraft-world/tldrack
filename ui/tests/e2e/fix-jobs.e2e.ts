@@ -33,6 +33,7 @@ describe('agents fix what agents reported', () => {
     let first = '';
     const row = (text: string, on: Page = page) => on.locator('.problems__row', { hasText: text });
     const says = (text: string | RegExp) => page.locator('.problems').getByText(text).first().waitFor({ timeout });
+    const view = (id: string) => page.locator(`[data-view="${id}"]`).click({ timeout });
     const stage = (text: string, word: string) => row(text).locator('.problems__standing', { hasText: word }).waitFor({ timeout: START_MS });
 
     before(async () => {
@@ -55,6 +56,8 @@ describe('agents fix what agents reported', () => {
         await eventually('START can be pressed', async () => start.isEnabled());
         await start.click({ timeout });
         await says('1 fix job queued.');
+        await row(BUGS[0]!).waitFor({ state: 'detached', timeout }); // what an agent has does not wait for the operator
+        await view('fixing');
         await stage(BUGS[0]!, 'Working');
         first = await eventually('the job has a session', async () => (await jobs())[0]?.session?.name, { timeout_ms: START_MS });
         const brief = await worker_brief(first);
@@ -63,8 +66,9 @@ describe('agents fix what agents reported', () => {
         await says(/^1 working · 0 queued · 0 ready$/);
         const { status, stderr } = await run_in_pane(first, ['fix', 'ready', '--pr', PULL]);
         assert.equal(status, 0, stderr);
+        await view('waiting');
         await stage(BUGS[0]!, 'Ready for you');
-        await row(BUGS[0]!).getByText('fix example/shop#12').waitFor({ timeout });
+        await row(BUGS[0]!).getByRole('link', { name: 'Its fix: example/shop#12' }).waitFor({ timeout });
     });
 
     test('FIX ALL starts the others, and no more than the limit are at work', async () => {
@@ -73,8 +77,10 @@ describe('agents fix what agents reported', () => {
         await says(/^At most 1 at once/);
         await page.locator('[data-act="start-fixes"]', { hasText: 'START 3' }).click({ timeout });
         await says('3 fix jobs queued.');
+        await view('fixing');
         await says(/^1 working · 2 queued · 1 ready$/);
         await eventually('one more agent', async () => briefed_sessions().length === 2, { timeout_ms: START_MS });
+        await page.locator('[data-act="more"]').click({ timeout });
         await page.locator('[data-act="stop-queued"]').click({ timeout });
         await page.locator('[data-act="stop-queued"]', { hasText: 'PRESS AGAIN' }).click({ timeout });
         await says(/^Stopped 2 queued jobs\./);
@@ -83,6 +89,7 @@ describe('agents fix what agents reported', () => {
     });
 
     test('a pull request is set aside from the open problem, and FIX is back', async () => {
+        await view('waiting');
         await row(BUGS[0]!).locator('.problems__open').click({ timeout });
         const aside = page.locator('.pane [data-act="stop-fix"]');
         await aside.click({ timeout });
@@ -96,6 +103,14 @@ describe('agents fix what agents reported', () => {
     test('on a phone a row is one column, and every press is as large as a finger', async () => {
         const phone = await open_page(`${FINDINGS_PAGE}#findings`, 'phone');
         await phone.locator('[data-act="fix"]').first().waitFor({ timeout });
+        await phone.locator('[data-act="more"]').click({ timeout });
+        const menu = await phone.evaluate(() => {
+            const { left, right } = document.querySelector('.more__items')!.getBoundingClientRect();
+            const low = [...document.querySelectorAll('.more__items button')].filter((one) => one.getBoundingClientRect().height < 44).map((one) => one.textContent);
+            return { inside: left >= 0 && right <= document.documentElement.clientWidth, low };
+        });
+        assert.deepEqual(menu, { inside: true, low: [] });
+        await phone.keyboard.press('Escape');
         await phone.locator('[data-act="fix-all"]').click({ timeout });
         await phone.locator('.start [data-start] select').first().waitFor({ timeout });
         const { small, wide, lefts } = await phone.evaluate(() => {

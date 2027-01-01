@@ -1,6 +1,7 @@
 """What the rack's engines share: the thread that looks, a session that never came, a session that is closed only while it is
 still the one that was looked at, and one that is closed once its work is done. `playbooks/engine.py` starts the steps of a run,
-`fixes/engine.py` the fix jobs; each owns what it starts and when. `lessons/closer.py` starts nothing: it closes reflections.
+`fixes/engine.py` the fix jobs; each owns what it starts and when. `auto_reviews.py` starts reviews, which are no sessions, and
+`lessons/closer.py` starts nothing: it closes reflections.
 
 A SESSION THAT IS NOT THERE YET. A start is on disk with a lineage before tmux is asked, so a bridge that was killed in between
 leaves one that nobody can tell about: a tmux call that is still under way can make the session a moment later. It is given up
@@ -132,6 +133,10 @@ class SessionEngine:
     def advance(self) -> None:
         """One pass: start what can start now."""
 
+    def _look_after(self) -> float:
+        """How long until the next look while there is work and nobody wakes it."""
+        return TICK_SECONDS
+
     def _log(self, line: str) -> None:
         """Say this line in the bridge's log."""
 
@@ -160,7 +165,7 @@ class SessionEngine:
 
     def _loop(self) -> None:
         while not self._stopped.is_set():
-            woken = self._wake.wait(TICK_SECONDS)
+            woken = self._wake.wait(self._look_after())
             self._wake.clear()
             if not (woken or self._open):
                 continue

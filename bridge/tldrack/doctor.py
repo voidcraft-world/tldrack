@@ -157,6 +157,8 @@ class Facts:
     #: Whether adversarial review is on (`features.py` `adversarial_review`), and its login as `review_login.py`
     #: `login_state` reads it: `none`, `ready`, or why it is refused. None when it was not read.
     reviews_on: bool = False
+    #: Whether each new pull request gets a review with no press: `features.py` `auto_reviews`, with both switches it needs on.
+    auto_reviews_on: bool = False
     review_login: str | None = None
     #: The Claude client reviews would start (`review_prove.py` `installed_client`). None when it was not asked or found.
     review_client: Installed | None = None
@@ -311,23 +313,24 @@ def optional_checks(facts: Facts) -> list[Check]:
     if (repos := worktree_repos_check(facts.snapshot, facts.worktree_repos)) is not None:
         checks.append(repos)
     checks.append(script_runner_check(facts.script_runner_on, facts.node_version, facts.system))
-    checks.append(review_check(facts.reviews_on, facts.review_login))
+    checks.append(review_check(facts.reviews_on, facts.review_login, auto=facts.auto_reviews_on))
     checks.append(lessons_check(facts.lessons_on))
     if facts.review_client is not None:
         checks.append(review_client_check(facts.reviews_on, facts.review_client))
     return checks
 
 
-def review_check(on: bool, login: str | None) -> Check:
+def review_check(on: bool, login: str | None, *, auto: bool = False) -> Check:
     """Adversarial review (review_service.py): the switch, and whether there is a login. A review needs both, and neither
-    sends anything."""
+    sends anything. What does is a press, or a new pull request with `auto` (auto_reviews.py)."""
     if not on:
         left = login not in (None, "none")
         kept = "; its login is still stored: `tldrack review logout` removes it" if left else ""
         return Check("adversarial review", OFF, f"off  (experimental{kept})")
     name = "adversarial review"
     if login == "ready":
-        return Check(name, OK, "on, with a login: each REVIEW press is one call on your Claude plan")
+        each = "each REVIEW press and each new pull request" if auto else "each REVIEW press"
+        return Check(name, OK, f"on, with a login: {each} is one call on your Claude plan")
     if login not in (None, "none"):
         return Check(name, WARN, f"on, but its login file is refused: {login}", "tldrack review logout, then login again")
     return Check(name, WARN, "on, with no login: nothing can be sent", "claude setup-token, then tldrack review login")

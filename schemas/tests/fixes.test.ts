@@ -43,6 +43,7 @@ const ACTION_REPLIES: Record<string, z.ZodType> = {
   start: fixes.fix_start_reply_schema,
   stop: fixes.fix_stop_reply_schema,
   stop_queued: fixes.fix_stop_queued_reply_schema,
+  start_now: fixes.fix_start_now_reply_schema,
   limit: fixes.fix_limit_reply_schema,
   close_sessions: fixes.fix_closed_reply_schema,
   finish: fixes.fix_finish_reply_schema,
@@ -213,6 +214,8 @@ describe('a job', () => {
       ['a cannot that does not say why', { ...ready, state: 'cannot', pr: null }],
       ['a reason of a ready job', { ...ready, reason: 'It is slow' }],
       ['held with its session up', { ...ready, held: 'no_account' }],
+      ['waiting for a pull request with its session up', { ...ready, held: 'pull_open' }],
+      ['held for no reason of the wire', { ...queued, held: 'pull_landed' }],
       ['a lesson that finishes by itself', { ...ready, subject: 'L-00000001', finish: finishing }],
       ['one at work that waits to be finished', { ...queued, finish: { ...finishing, waits: 'checks' } }],
       ['resolved and not merged', { ...ready, finish: { ...finishing, resolved_at: 5 } }],
@@ -220,6 +223,18 @@ describe('a job', () => {
       ['repaired too often', { ...ready, finish: { ...finishing, repairs: fixes.FIX_REPAIRS_MAX + 1 } }],
     ];
     for (const [why, job] of bad) assert.equal(accepts(fixes.fix_job_schema, job), false, why);
+  });
+
+  it('waits for the pull request its problem came in with, and says whether that can still land', () => {
+    const held = (note: string) => reply_to<{ jobs: [{ job: fixes.FixJob }] }>(note).jobs[0].job;
+    const said = ['The job waits until GitHub says it', 'The job waits for the pull request', 'The job waits still', 'It waits until that branch is merged'].map(held);
+    assert.deepEqual(said.map(({ state, held }) => [state, held]), [['queued', 'pull_unknown'], ['queued', 'pull_open'], ['queued', 'pull_closed'], ['queued', 'pull_elsewhere']]);
+    assert.deepEqual(said.map(({ held }) => held).toSorted(), fixes.FIX_PULL_HOLDS.toSorted());
+  });
+
+  it('waits for no pull request once the operator has it started now, and still for what else holds it', () => {
+    const said = ['The operator has it started now', 'The same press again: what else', 'START NOW of a job that has started'].map((note) => reply_to<fixes.FixStartNowReply>(note).job);
+    assert.deepEqual(said.map(({ state, held }) => [state, held]), [['queued', null], ['queued', 'no_account'], ['working', null]]);
   });
 
   it('gives its id to the claim, so that a finding holds it once', () => {
@@ -230,6 +245,15 @@ describe('a job', () => {
 });
 
 describe('what a press, a verb and a read say', () => {
+  it('tells a job which pull request a report is from, and at which commit', () => {
+    const { problem } = reply_to<fixes.FixBriefReply>('The brief holds every report');
+    const [report] = problem!.reports;
+    const pull = { url: 'https://github.com/sample-org/recipe-box/pull/690', revision: 'c0'.repeat(20) };
+    assert.ok(!('pull' in report!), 'a report from no pull request says nothing of one');
+    assert.deepEqual(fixes.fix_report_schema.parse({ ...report, pull }).pull, pull);
+    for (const half of [null, { url: pull.url }, { ...pull, revision: 'main' }, { ...pull, url: 'pr-690' }]) assert.equal(accepts(fixes.fix_report_schema, { ...report, pull: half }), false, JSON.stringify(half));
+  });
+
   it('refuses a request that says who asks', () => {
     for (const step of own.filter(({ act, verb }) => act ?? verb)) {
       const { act, verb } = step;

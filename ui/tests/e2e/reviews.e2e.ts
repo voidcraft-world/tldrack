@@ -4,7 +4,7 @@
  * checkout meanwhile, a third delivers a report and no code, and a fourth has a branch of its own: a big turn, then a small one.
  *
  * REVIEW is reached by the keyboard on a desk and by a finger on a phone, and opens the findings page; the scope, the model and the extra usage are read
- * before START; two quick presses start one review; one is cancelled, one answers, one is cut off by a restart and one finds
+ * before START; two quick presses start one review; one is cancelled, one answers, one is cut off by a stop and one finds
  * its work moved. The report tells the two defects apart, is drawn as text, saves its defects once Shared memory is on, and
  * is still there once its session is closed. Through all of it nothing was typed into a terminal, and no byte of the
  * checkout or the transcript moved.
@@ -14,8 +14,8 @@
  * whether a model would find the defects. The case, its answer and the score to hold a model to are shared with
  * `bridge/tests/test_review_acceptance.py`, which also has what a browser adds nothing to (a full store, a narrow scope).
  *
- * The planted breaks: `sending` taken out of `locked` in `ReviewPanel.vue` and out of `send` in `review-client.ts` fails
- * this at "one review"; `v-html` for a concern's description in `ReviewPanel.vue` fails it at "drawn as text".
+ * The planted breaks: `disabled` taken off both parts in `ReviewDesk.vue` and `sending` out of `send` in `review-client.ts` fails
+ * this at "one review"; `v-html` for a concern's description in `ReviewReport.vue` fails it at "drawn as text".
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -27,9 +27,9 @@ import { review_answer_schema, review_packet_schema, type ReviewPacket, type Rev
 import { report_hash } from '../../src/agent-rack/findings-window.ts';
 import { FINDINGS_PAGE, RACK_PAGE } from '../../src/config/pages.ts';
 import {
-    UI_TIMEOUT_MS, agent_session, capture_pane, close_session, come_back, current_rack, digests_of, eventually, git_in, open_phone, open_page, open_rack,
-    read_findings, read_reviews, restart_bridge, review_double, run_in_pane, session_row, set_feature, snapshot, spawn_shell, start_rack,
-    stop_rack, watch, type AgentSession,
+    UI_TIMEOUT_MS, agent_session, capture_pane, close_session, come_back, current_rack, digests_of, eventually, git_in, held_restart, open_phone, open_page,
+    open_rack, read_findings, read_reviews, restart_bridge, review_double, run_in_pane, session_row, set_feature, snapshot, spawn_shell, start_rack,
+    stop_and_start_bridge, stop_rack, watch, type AgentSession,
 } from './harness.ts';
 
 const SESSION = 'labels';
@@ -101,8 +101,8 @@ async function row_says(page: Page, session: string, text: string | RegExp): Pro
 }
 
 const findings_pages = new Map<Page, Page>();
-/** REVIEWS on the findings page, after a press on `page`: its first press opens the window, and each later one brings the
- *  same window to what it asked for. */
+/** The dialog of reviews on the findings page, after a press on `page`: its first press opens the window, and each later one
+ *  brings the same window to what it asked for. */
 async function reviews_by(page: Page, press: () => Promise<unknown>): Promise<Locator> {
     const held = findings_pages.get(page);
     if (held) await press();
@@ -111,6 +111,9 @@ async function reviews_by(page: Page, press: () => Promise<unknown>): Promise<Lo
     watch(opened);
     return opened.locator('.reviews');
 }
+
+/** All of a report but its bugs is behind this one press. */
+const open_more = (section: Locator): Promise<void> => section.locator('.reviews__more:not([open]) > summary').click({ timeout: UI_TIMEOUT_MS });
 
 async function ask_for_review(page: Page, session: string): Promise<Locator> {
     // A row's buttons show under the mouse, and a row whose session was just placed in its repository moves from under it.
@@ -168,8 +171,7 @@ describe('a finished change is challenged', () => {
     test('a bridge with no login for reviews says why, and has nothing to start', async () => {
         review_double.unavailable(true);
         const page = await open_page(`${FINDINGS_PAGE}#reviews`);
-        const section = page.locator('.reviews');
-        await section.locator('.reviews__head', { hasText: 'cannot run' }).waitFor({ timeout: UI_TIMEOUT_MS });
+        const section = page.locator('.review-desk');
         await section.getByRole('status').filter({ hasText: 'no login has been added' }).waitFor({ timeout: UI_TIMEOUT_MS });
         await shows(section, 'None yet.');
         assert.equal(await section.getByRole('button', { name: 'START REVIEW' }).count(), 0);
@@ -294,14 +296,16 @@ describe('a finished change is challenged', () => {
     test('its report tells the missed task from the weak test, and is drawn as text', async () => {
         const section = await reviews_by(desk, () => row_line(desk, SESSION).getByRole('button', { name: 'REPORT' }).click({ timeout: UI_TIMEOUT_MS }));
         await shows(section, '2 defects found');
+        await open_more(section);
         await shows(section, 'CONFIRMED DEFECTS · 2');
         const [weak, missed] = [section.locator('[data-concern="concern-1"]'), section.locator('[data-concern="concern-2"]')];
-        const described = async (card: Locator) => (await card.locator('.reviews__head-text, .reviews__card-body > .reviews__text:not(:has(b))').allInnerTexts()).join(' ');
+        const described = async (card: Locator) => (await card.locator('.reviews__head-text, .reviews__head-text + .reviews__text').allInnerTexts()).join(' ');
         assert.equal(await described(weak), WEAK_TEST!.description);
         assert.equal(await described(missed), `${MISSED_TASK!.description} ${HOSTILE}`, 'drawn as text');
         assert.equal(await section.locator('img, a').count(), 0);
-        assert.match(await weak.innerText(), /Read in: [^]*tests\/session\.test\.ts/);
-        assert.doesNotMatch(await missed.innerText(), /session\.test\.ts/);
+        const read_in = (concern: string) => section.locator(`[data-check="${concern}"]`).innerText();
+        assert.match(await read_in('concern-1'), /Read in: [^]*tests\/session\.test\.ts/);
+        assert.doesNotMatch(await read_in('concern-2'), /session\.test\.ts/);
         await shows(section, 'CLAIMS CHECKED · 3');
         const claims = await section.locator('[data-task] > summary > span:last-child').allInnerTexts();
         assert.deepEqual(claims, ['Held', 'Refuted', 'Refuted'].map((said, i) => `${said} · ${CASE.checklist.items[i]}`));
@@ -320,7 +324,9 @@ describe('a finished change is challenged', () => {
         await set_feature('shared_memory', true);
         await save.click({ timeout: UI_TIMEOUT_MS });
         await save.waitFor({ state: 'detached', timeout: UI_TIMEOUT_MS });
-        await shows(section, /Saved to FINDINGS as f-/);
+        await come_back(section.page()); // it reads the switches again, and has the findings from here on
+        const opens = section.getByRole('button', { name: 'OPEN FINDING' }).first();
+        assert.match((await opens.getAttribute('title', { timeout: UI_TIMEOUT_MS }))!, /^Saved to FINDINGS as f-/);
         const { findings } = await read_findings<{ findings: { description: string; state: string; source: { label: string } }[] }>({});
         assert.deepEqual(findings.map((one) => [one.state, one.source.label]), [['open', SESSION], ['open', SESSION]]);
         assert.deepEqual(new Set(findings.map((one) => one.description)), new Set([WEAK_TEST!.description, `${MISSED_TASK!.description} ${HOSTILE}`]));
@@ -346,15 +352,16 @@ describe('a finished change is challenged', () => {
         assert.deepEqual(await read_findings({}), held, 'a clean review adds no finding and settles none');
     });
 
-    test('a restart cuts a review off, and nothing sends it again', async () => {
+    test('a restart waits for a review that was sent; a bridge that is stopped cuts it off, and nothing sends it again', async () => {
         review_double.hold(true);
         const section = await reviews_by(desk, () => row_line(desk, WRITER).getByRole('button', { name: 'REPORT' }).click({ timeout: UI_TIMEOUT_MS }));
-        await section.getByText('Run it again').click({ timeout: UI_TIMEOUT_MS });
+        await open_more(section);
         await section.getByRole('button', { name: 'RUN AGAIN' }).click({ timeout: UI_TIMEOUT_MS });
         await sent(4);
         assert.deepEqual(await typed_now(), typed, 'nothing was typed into a terminal');
         assert.deepEqual(source_now(), source, 'no byte of the reviewed work moved');
-        await restart_bridge();
+        assert.match(await held_restart(), /because it is busy: reviewing/);
+        stop_and_start_bridge();
         await row_says(desk, WRITER, 'Incomplete: the bridge stopped while it ran');
         review_double.hold(false);
         assert.deepEqual((await reviews()).map(({ state, reason }) => reason ?? state), ['interrupted', 'complete', 'complete', 'cancelled']);
@@ -387,7 +394,7 @@ describe('a finished change is challenged', () => {
 
         const section = await ask_for_review(desk, BRANCHED);
         await shows(section, 'fix/keep-labels: 2 commits and 4 changed files since main');
-        assert.equal(await section.getByRole('radio', { name: /The whole branch/ }).isChecked(), true, 'the branch is what START sends');
+        assert.match(await section.locator('.reviews__pick').innerText(), /The whole branch/, 'the branch is what START sends');
         await shows(section, 'Left out · 2');
         await shows(section, 'scratch.txt: not known to be this session’s');
         await shows(section, 'A test run of this conversation: not found');
@@ -408,7 +415,8 @@ describe('a finished change is challenged', () => {
         await shows(section, 'This work already has a review.');
         const start = section.getByRole('button', { name: 'START REVIEW' });
         assert.equal(await start.count(), 0, 'the branch is not reviewed twice');
-        await section.getByText('Only the last turn').tap({ timeout: UI_TIMEOUT_MS });
+        await section.getByText('Review something else').tap({ timeout: UI_TIMEOUT_MS });
+        await section.getByRole('radio', { name: /Only the last turn/ }).tap({ timeout: UI_TIMEOUT_MS });
         await shows(section, /The whole finished turn/);
         const wide = await section.evaluate((one) => [one.scrollWidth, one.clientWidth]);
         assert.ok(wide[0]! <= wide[1]!, `the panel fits the phone: ${wide}`);
@@ -449,7 +457,7 @@ describe('a finished change is challenged', () => {
         const section = await ask_for_review(desk, MERGED);
         await shows(section, '#12 Count the labels');
         await shows(section, 'merged into main · 1 commit · 1 changed file · 1 check passed');
-        assert.equal(await section.getByRole('radio', { name: /#12/ }).isChecked(), true);
+        assert.match(await section.locator('.reviews__pick').innerText(), /^#12 /);
         await section.getByRole('button', { name: 'START REVIEW' }).click({ timeout: UI_TIMEOUT_MS });
         const packet = await sent(7);
         assert.deepEqual([packet.target.scope, packet.target.turn, packet.target.revision], ['pull_request', 'pr-12', head]);
@@ -476,9 +484,11 @@ describe('a finished change is challenged', () => {
         assert.deepEqual(rows.sort(), [SESSION, BESIDE, WRITER, BRANCHED, MERGED].sort(), 'no session was started');
         await close_session(SESSION);
         await session_row(desk, SESSION).waitFor({ state: 'detached', timeout: UI_TIMEOUT_MS });
-        const section = findings_pages.get(desk)!.locator('.reviews');
-        await section.getByRole('button', { name: 'EVERY SESSION' }).click({ timeout: UI_TIMEOUT_MS });
-        await section.locator('.reviews__open', { hasText: `${SESSION} (closed) · 2 confirmed defects` }).click({ timeout: UI_TIMEOUT_MS });
+        const findings = findings_pages.get(desk)!;
+        const section = findings.locator('.reviews');
+        await section.getByRole('button', { name: 'CLOSE' }).click({ timeout: UI_TIMEOUT_MS });
+        await findings.getByRole('button', { name: 'Recent reviews' }).click({ timeout: UI_TIMEOUT_MS });
+        await findings.locator('.review-list__row', { hasText: `${SESSION} (closed)` }).filter({ hasText: '2 bugs' }).click({ timeout: UI_TIMEOUT_MS });
         await shows(section, WEAK_TEST!.description);
         const newest = (await reviews()).find((one) => one.target.revision === commit && one.state === 'complete')!;
         const { report } = await read_reviews<{ report: ReviewReport }>({ id: newest.id });
@@ -487,7 +497,7 @@ describe('a finished change is challenged', () => {
         for (const page of [FINDINGS_PAGE, RACK_PAGE]) {
             const linked = await open_page(page + report_hash(newest.id));
             await shows(linked.locator('.reviews'), WEAK_TEST!.description);
-            assert.match(linked.url(), new RegExp(`/${FINDINGS_PAGE}#reviews$`));
+            assert.match(linked.url(), new RegExp(`/${FINDINGS_PAGE}#findings$`));
             await linked.close();
         }
         assert.deepEqual(source_now(), source);
@@ -497,7 +507,7 @@ describe('a finished change is challenged', () => {
     test('switched off again, the page says so and the reports stay on disk', async () => {
         const held = await reviews();
         await set_feature('adversarial_review', false);
-        await shows(findings_pages.get(desk)!.locator('main'), 'REVIEWS is off.');
+        await shows(findings_pages.get(desk)!.locator('main'), 'Adversarial review is off');
         await eventually('no row offers a review', async () => (await desk.locator('.row__btn--review').count()) === 0);
         await set_feature('adversarial_review', true);
         assert.deepEqual((await reviews()).map(({ id }) => id), held.map(({ id }) => id));

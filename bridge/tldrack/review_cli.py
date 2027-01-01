@@ -3,7 +3,7 @@ Claude Code release (`review_prove.py`).
 
 The token is read from a hidden prompt or from stdin, never from an argument or a variable: a command line is in the
 shell's history and in the process list. Nothing here prints any of it, and nothing here starts a review or switches
-the feature on: that is the Settings page's switch, and REVIEW on the rack. Only `prove` makes a call, after it asked.
+a feature on: those are the Settings page's switches, and REVIEW on the rack. Only `prove` makes a call, after it asked.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import sys
 import click
 
 from tldrack.claude_cli import PlanLedger
-from tldrack.features import ADVERSARIAL_REVIEW, FeatureSwitches
+from tldrack.features import ADVERSARIAL_REVIEW, AUTO_REVIEWS, FeatureSwitches
 from tldrack.profiles import ProfileRegistry, claude_client, claude_five_hour_limit, load_profiles
 from tldrack.review_clients import ClientsRefused, clients_path
 from tldrack.review_login import LoginRefused, check_token, login_path, read_login, remove_login, write_login
@@ -26,7 +26,7 @@ from tldrack.usage import UsageLimitsStore, resolve_usage_path
 _STDIN_MAX = 4 * 1024
 COST = (
     "Each review is one call to Anthropic on this login. It counts against its plan, at most 2.00 USD at list price.\n"
-    "Nothing is sent until Adversarial review is on in Settings and you press REVIEW.\n"
+    "Nothing is sent until Adversarial review is on in Settings and you press REVIEW, or switch on Automatic reviews too.\n"
     "A review past the plan's limit would be billed if extra usage is on in your Claude account: the rack refuses near\n"
     "the limit, and switching extra usage off there is the sure way."
 )
@@ -75,7 +75,9 @@ def login(profile_id: str | None, extra: tuple[str, ...]) -> None:
 @review.command(name="status")
 def status() -> None:
     """Whether reviews are on, and whether there is a login. Shows nothing of the token."""
-    click.echo(f"Adversarial review: {'on' if FeatureSwitches().on(ADVERSARIAL_REVIEW) else 'off (Settings → Features)'}")
+    switches = FeatureSwitches()
+    for name, key in (("Adversarial review", ADVERSARIAL_REVIEW), ("Automatic reviews", AUTO_REVIEWS)):
+        click.echo(f"{name}: {'on' if switches.on(key) else 'off (Settings → Features)'}")
     registry = load_profiles(log=lambda _message: None)
     click.echo(f"Client: {_client_line(installed_client(claude_client(registry)))}")
     try:

@@ -356,7 +356,7 @@ test('a whole pressed restart can fit between two reads: the new boot alone ends
 });
 
 test('a pressed restart that was held or refused ends at once, and the view’s own sentence is the answer', () => {
-    const held = 'the bridge was not restarted, because a plugin is busy: creating worktree feat-x';
+    const held = 'the bridge was not restarted, because it is busy: creating worktree feat-x';
     const broken = 'the code on disk does not start, so the bridge was not restarted: import tldrack.main: SyntaxError';
     for (const over of [{ waiting: held }, { error: broken }, { waiting: 'this bridge cannot restart itself; run `tldrack kill`, then `tldrack up`' }]) {
         // The press's own answer was already idle: the run was over before the bridge finished answering.
@@ -384,7 +384,7 @@ test('a bridge that predates the restart action refuses the press, and nothing i
 });
 
 test('a pressed restart’s verdict is never called an update’s, on the ⚙ or on the card', () => {
-    const held = 'the bridge was not restarted, because a plugin is busy: creating worktree feat-x';
+    const held = 'the bridge was not restarted, because it is busy: creating worktree feat-x';
     const broken = 'the code on disk does not start, so the bridge was not restarted: import tldrack.main: SyntaxError';
     assert.equal(notice_line(update_notice(seen(view({ waiting: held, last_run: 'restart' })))!), `RESTART WAITING · ${held}`);
     assert.equal(update_notice(seen(view({ error: broken, last_run: 'restart' })))?.label, 'RESTART FAILED');

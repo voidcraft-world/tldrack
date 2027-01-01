@@ -318,6 +318,37 @@ def test_landed_is_kept_and_the_rest_is_asked_again_after_a_pause(asker):
     assert len(asker.hub.calls) == calls + 2
 
 
+def test_what_waits_for_pull_requests_asks_about_all_of_them_in_one_read(asker):
+    asker.hub.pulls = {"1": ("MERGED", MAIN), "2": ("OPEN", None), "3": ("CLOSED", None), "4": ("MERGED", SIDE)}
+    links = [pull(number) for number in range(1, 6)]
+    said = asker.fixes.answers([*links, f"{links[0]}/files", "https://example.org/pull/1"])
+    assert said == {
+        links[0]: landed.LANDED,
+        links[1]: landed.OPEN,
+        links[2]: landed.CLOSED,
+        links[3]: landed.ELSEWHERE,  # the page is told `open`
+        links[4]: landed.unknown("not_readable"),
+        f"{links[0]}/files": landed.LANDED,
+        "https://example.org/pull/1": landed.unknown("not_github"),
+    }
+    asked = len(asker.hub.calls)
+    assert asker.fixes.answers(links) == {link: said[link] for link in links} and len(asker.hub.calls) == asked
+    assert asker.read(links[3]) == [("open", None)] and asker.fixes.state(links[3]) == "open"
+    assert len(asker.hub.calls) == asked
+    assert asker.fixes.answers([]) == {} and asker.git_calls == []
+
+
+def test_more_than_one_read_takes_are_told_as_later(asker):
+    links = [pull(number) for number in range(1, landed.ASKED_MAX + 3)]
+    said = asker.fixes.answers(links)
+    assert [link for link in links if said[link] == landed.unknown("later")] == links[landed.ASKED_MAX :]
+
+
+@pytest.mark.parametrize("same_for, pause", [(0, 15), (60, 15), (100, 25), (3600, 900), (10**6, 900)])
+def test_what_stays_the_same_is_asked_about_less_and_less(same_for, pause):
+    assert landed.next_pause(same_for) == pause
+
+
 def test_two_links_to_one_pull_request_are_one_question(asker):
     asker.hub.pulls["12"] = ("OPEN", None)
     assert asker.read(pull(12), pull(12) + "/files", pull(12, "Sample-Org/Recipe-Box")) == [("open", None)] * 3

@@ -734,3 +734,14 @@ def test_a_rack_db_from_before_the_store_is_migrated_in_place_and_reopens(path):
 def test_the_states_are_the_databases():
     (rung,) = [rung for rung in rack_db.MIGRATIONS if "CREATE TABLE review_audits " in rung]
     assert f"state IN {REVIEW_STATES}" in rung
+
+
+def test_a_pull_requests_link_is_kept_with_the_digest_and_set_once(store):
+    link = "https://github.com/sample-org/recipe-box/pull/12"
+    target = {**TARGET, "scope": "pull_request", "turn": "pr-12", "revision": "ab" * 20}
+    audit = store.reserve(target, label="rs-dev-a", model="opus").review.id
+    assert store.pull_of(audit) is None
+    store.pin(audit, DIGEST, pull=link)
+    assert store.pull_of(audit) == link and "pull" not in store.status(audit).wire()
+    with pytest.raises(sqlite3.IntegrityError), store.db.write() as conn:
+        conn.execute("UPDATE review_audits SET pull = ? WHERE id = ?", (link + "3", audit))

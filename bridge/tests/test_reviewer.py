@@ -718,3 +718,13 @@ def test_a_client_taken_over_by_the_evidence_reaches_nothing(bench):
     assert arrived == 0
     assert run.state == "complete"
     assert "private" not in json.dumps(run.report)
+
+
+def test_a_setup_with_lower_stops_is_refused_where_a_press_is_not(tmp_path):
+    bench = Bench(tmp_path)
+    bench.usage = reported(75.0, 5.0)
+    low = {"stops": {"five_hour": 0.70, "seven_day": 0.80}}
+    assert review_capability(bench.setup())["state"] == "available"
+    assert review_capability(bench.setup(**low))["reason"] == "plan_window"
+    ended = bench.run(**low)
+    assert (ended.reason, ended.sent, bench.sent) == ("plan_window", False, 0), "the launch asks it too"
