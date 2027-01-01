@@ -1,0 +1,3226 @@
+{
+  "about": [
+    "The one exchange of the goals of a project. schemas/tests/map-goals.test.ts and bridge/tests/test_map_goals.py both replay all of it, and the second holds it to what a store answers. Every name, id and number is invented.",
+    "exchange: a request, its status and the reply. A 200 is read as the reply to its op, anything else as a refusal.",
+    "accepted and refused: the request or the reply of a step (`of`) with the value at `at` changed: set to `value`, or removed (`absent`). `refused_at` is the place that both sides name."
+  ],
+  "exchange": [
+    {
+      "note": "Before there is a goal",
+      "request": {
+        "op": "goals",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 0,
+        "as_of": null,
+        "last": null,
+        "order": {
+          "rev": 0,
+          "goals": []
+        },
+        "goals": [],
+        "conflicts": []
+      }
+    },
+    {
+      "note": "The operator writes a draft down",
+      "request": {
+        "op": "create_goal",
+        "press": "press-0001",
+        "project": "prj-0a0a0a0a0a0a",
+        "state": "draft",
+        "reason": null,
+        "says": {
+          "title": "Boats that float",
+          "owner": "Ada",
+          "intent": null,
+          "cases": [
+            {
+              "id": "new-1",
+              "title": "It floats for an hour",
+              "conditions": "still water"
+            },
+            {
+              "id": "new-2",
+              "title": "It floats for an hour",
+              "conditions": "rain"
+            }
+          ],
+          "exclusions": [
+            {
+              "title": "No sails yet",
+              "feature": "feature-000000000002",
+              "case": null
+            },
+            {
+              "title": "Rain can wait",
+              "feature": null,
+              "case": "new-2"
+            }
+          ],
+          "revisit": null,
+          "features": [
+            "feature-000000000001"
+          ],
+          "plans": [
+            {
+              "plan": "0123456789abcdef",
+              "step": "1.1"
+            },
+            {
+              "plan": "0123456789abcdef",
+              "step": null
+            }
+          ],
+          "decisions": []
+        }
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "rev": 1,
+        "goals": [
+          {
+            "rev": 1,
+            "at": 1060,
+            "act": "create",
+            "reason": null,
+            "id": "goal-000000000003",
+            "state": "draft",
+            "split_from": null,
+            "title": "Boats that float",
+            "owner": "Ada",
+            "intent": null,
+            "cases": [
+              {
+                "id": "case-000000000004",
+                "title": "It floats for an hour",
+                "conditions": "still water"
+              },
+              {
+                "id": "case-000000000005",
+                "title": "It floats for an hour",
+                "conditions": "rain"
+              }
+            ],
+            "exclusions": [
+              {
+                "title": "No sails yet",
+                "feature": "feature-000000000002",
+                "case": null
+              },
+              {
+                "title": "Rain can wait",
+                "feature": null,
+                "case": "case-000000000005"
+              }
+            ],
+            "revisit": null,
+            "features": [
+              "feature-000000000001"
+            ],
+            "plans": [
+              {
+                "plan": "0123456789abcdef",
+                "step": "1.1"
+              },
+              {
+                "plan": "0123456789abcdef",
+                "step": null
+              }
+            ],
+            "decisions": []
+          }
+        ],
+        "order": {
+          "rev": 1,
+          "goals": [
+            "goal-000000000003"
+          ]
+        },
+        "replayed": false
+      }
+    },
+    {
+      "note": "The same press again",
+      "request": {
+        "op": "create_goal",
+        "press": "press-0001",
+        "project": "prj-0a0a0a0a0a0a",
+        "state": "draft",
+        "reason": null,
+        "says": {
+          "title": "Boats that float",
+          "owner": "Ada",
+          "intent": null,
+          "cases": [
+            {
+              "id": "new-1",
+              "title": "It floats for an hour",
+              "conditions": "still water"
+            },
+            {
+              "id": "new-2",
+              "title": "It floats for an hour",
+              "conditions": "rain"
+            }
+          ],
+          "exclusions": [
+            {
+              "title": "No sails yet",
+              "feature": "feature-000000000002",
+              "case": null
+            },
+            {
+              "title": "Rain can wait",
+              "feature": null,
+              "case": "new-2"
+            }
+          ],
+          "revisit": null,
+          "features": [
+            "feature-000000000001"
+          ],
+          "plans": [
+            {
+              "plan": "0123456789abcdef",
+              "step": "1.1"
+            },
+            {
+              "plan": "0123456789abcdef",
+              "step": null
+            }
+          ],
+          "decisions": []
+        }
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "rev": 1,
+        "goals": [
+          {
+            "rev": 1,
+            "at": 1060,
+            "act": "create",
+            "reason": null,
+            "id": "goal-000000000003",
+            "state": "draft",
+            "split_from": null,
+            "title": "Boats that float",
+            "owner": "Ada",
+            "intent": null,
+            "cases": [
+              {
+                "id": "case-000000000004",
+                "title": "It floats for an hour",
+                "conditions": "still water"
+              },
+              {
+                "id": "case-000000000005",
+                "title": "It floats for an hour",
+                "conditions": "rain"
+              }
+            ],
+            "exclusions": [
+              {
+                "title": "No sails yet",
+                "feature": "feature-000000000002",
+                "case": null
+              },
+              {
+                "title": "Rain can wait",
+                "feature": null,
+                "case": "case-000000000005"
+              }
+            ],
+            "revisit": null,
+            "features": [
+              "feature-000000000001"
+            ],
+            "plans": [
+              {
+                "plan": "0123456789abcdef",
+                "step": "1.1"
+              },
+              {
+                "plan": "0123456789abcdef",
+                "step": null
+              }
+            ],
+            "decisions": []
+          }
+        ],
+        "order": {
+          "rev": 1,
+          "goals": [
+            "goal-000000000003"
+          ]
+        },
+        "replayed": true
+      }
+    },
+    {
+      "note": "The operator accepts it",
+      "request": {
+        "op": "revise_goal",
+        "press": "press-0002",
+        "project": "prj-0a0a0a0a0a0a",
+        "goal": "goal-000000000003",
+        "if_rev": 1,
+        "state": "active",
+        "reason": "Worth a summer.",
+        "says": {
+          "title": "Boats that float",
+          "owner": "Ada",
+          "intent": "A child can sail one.",
+          "cases": [
+            {
+              "id": "case-000000000004",
+              "title": "It floats for an hour",
+              "conditions": "still water"
+            },
+            {
+              "id": "case-000000000005",
+              "title": "It floats for an hour",
+              "conditions": "rain"
+            }
+          ],
+          "exclusions": [
+            {
+              "title": "No sails yet",
+              "feature": "feature-000000000002",
+              "case": null
+            },
+            {
+              "title": "Rain can wait",
+              "feature": null,
+              "case": "case-000000000005"
+            }
+          ],
+          "revisit": null,
+          "features": [
+            "feature-000000000001"
+          ],
+          "plans": [
+            {
+              "plan": "0123456789abcdef",
+              "step": "1.1"
+            },
+            {
+              "plan": "0123456789abcdef",
+              "step": null
+            }
+          ],
+          "decisions": []
+        }
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "rev": 2,
+        "goals": [
+          {
+            "rev": 2,
+            "at": 1180,
+            "act": "revise",
+            "reason": "Worth a summer.",
+            "id": "goal-000000000003",
+            "state": "active",
+            "split_from": null,
+            "title": "Boats that float",
+            "owner": "Ada",
+            "intent": "A child can sail one.",
+            "cases": [
+              {
+                "id": "case-000000000004",
+                "title": "It floats for an hour",
+                "conditions": "still water"
+              },
+              {
+                "id": "case-000000000005",
+                "title": "It floats for an hour",
+                "conditions": "rain"
+              }
+            ],
+            "exclusions": [
+              {
+                "title": "No sails yet",
+                "feature": "feature-000000000002",
+                "case": null
+              },
+              {
+                "title": "Rain can wait",
+                "feature": null,
+                "case": "case-000000000005"
+              }
+            ],
+            "revisit": null,
+            "features": [
+              "feature-000000000001"
+            ],
+            "plans": [
+              {
+                "plan": "0123456789abcdef",
+                "step": "1.1"
+              },
+              {
+                "plan": "0123456789abcdef",
+                "step": null
+              }
+            ],
+            "decisions": []
+          }
+        ],
+        "order": {
+          "rev": 1,
+          "goals": [
+            "goal-000000000003"
+          ]
+        },
+        "replayed": false
+      }
+    },
+    {
+      "note": "An editor that is late",
+      "request": {
+        "op": "revise_goal",
+        "press": "press-0003",
+        "project": "prj-0a0a0a0a0a0a",
+        "goal": "goal-000000000003",
+        "if_rev": 1,
+        "state": "active",
+        "reason": "Worth a summer.",
+        "says": {
+          "title": "Boats that float",
+          "owner": "Bo",
+          "intent": "A child can sail one.",
+          "cases": [
+            {
+              "id": "case-000000000004",
+              "title": "It floats for an hour",
+              "conditions": "still water"
+            },
+            {
+              "id": "case-000000000005",
+              "title": "It floats for an hour",
+              "conditions": "rain"
+            }
+          ],
+          "exclusions": [
+            {
+              "title": "No sails yet",
+              "feature": "feature-000000000002",
+              "case": null
+            },
+            {
+              "title": "Rain can wait",
+              "feature": null,
+              "case": "case-000000000005"
+            }
+          ],
+          "revisit": null,
+          "features": [
+            "feature-000000000001"
+          ],
+          "plans": [
+            {
+              "plan": "0123456789abcdef",
+              "step": "1.1"
+            },
+            {
+              "plan": "0123456789abcdef",
+              "step": null
+            }
+          ],
+          "decisions": []
+        }
+      },
+      "status": 409,
+      "reply": {
+        "ok": false,
+        "code": "stale_rev",
+        "error": "this goal has changed since that revision",
+        "current": {
+          "kind": "goals",
+          "goal": "goal-000000000003",
+          "rev": 2
+        }
+      }
+    },
+    {
+      "note": "Another goal, about what the first leaves out",
+      "request": {
+        "op": "create_goal",
+        "press": "press-0004",
+        "project": "prj-0a0a0a0a0a0a",
+        "state": "active",
+        "reason": null,
+        "says": {
+          "title": "Flags on every boat",
+          "owner": "Bo",
+          "intent": "A child can sail one.",
+          "cases": [
+            {
+              "id": "new-1",
+              "title": "It floats",
+              "conditions": null
+            }
+          ],
+          "exclusions": [],
+          "revisit": "When a boat has a sail.",
+          "features": [
+            "feature-000000000001",
+            "feature-000000000002"
+          ],
+          "plans": [],
+          "decisions": []
+        }
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "rev": 3,
+        "goals": [
+          {
+            "rev": 3,
+            "at": 1300,
+            "act": "create",
+            "reason": null,
+            "id": "goal-000000000006",
+            "state": "active",
+            "split_from": null,
+            "title": "Flags on every boat",
+            "owner": "Bo",
+            "intent": "A child can sail one.",
+            "cases": [
+              {
+                "id": "case-000000000007",
+                "title": "It floats",
+                "conditions": null
+              }
+            ],
+            "exclusions": [],
+            "revisit": "When a boat has a sail.",
+            "features": [
+              "feature-000000000001",
+              "feature-000000000002"
+            ],
+            "plans": [],
+            "decisions": []
+          }
+        ],
+        "order": {
+          "rev": 3,
+          "goals": [
+            "goal-000000000003",
+            "goal-000000000006"
+          ]
+        },
+        "replayed": false
+      }
+    },
+    {
+      "note": "It gets another name, another owner and a decision",
+      "request": {
+        "op": "revise_goal",
+        "press": "press-0005",
+        "project": "prj-0a0a0a0a0a0a",
+        "goal": "goal-000000000003",
+        "if_rev": 2,
+        "state": "active",
+        "reason": "Ada left.",
+        "says": {
+          "title": "Boats that last",
+          "owner": "Cy",
+          "intent": "A child can sail one.",
+          "cases": [
+            {
+              "id": "case-000000000004",
+              "title": "It floats for an hour",
+              "conditions": "still water"
+            },
+            {
+              "id": "case-000000000005",
+              "title": "It floats for an hour",
+              "conditions": "rain"
+            }
+          ],
+          "exclusions": [
+            {
+              "title": "No sails yet",
+              "feature": "feature-000000000002",
+              "case": null
+            },
+            {
+              "title": "Rain can wait",
+              "feature": null,
+              "case": "case-000000000005"
+            }
+          ],
+          "revisit": null,
+          "features": [
+            "feature-000000000001"
+          ],
+          "plans": [
+            {
+              "plan": "0123456789abcdef",
+              "step": "1.1"
+            },
+            {
+              "plan": "0123456789abcdef",
+              "step": null
+            }
+          ],
+          "decisions": [
+            "decision-000000000008"
+          ]
+        }
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "rev": 5,
+        "goals": [
+          {
+            "rev": 5,
+            "at": 1360,
+            "act": "revise",
+            "reason": "Ada left.",
+            "id": "goal-000000000003",
+            "state": "active",
+            "split_from": null,
+            "title": "Boats that last",
+            "owner": "Cy",
+            "intent": "A child can sail one.",
+            "cases": [
+              {
+                "id": "case-000000000004",
+                "title": "It floats for an hour",
+                "conditions": "still water"
+              },
+              {
+                "id": "case-000000000005",
+                "title": "It floats for an hour",
+                "conditions": "rain"
+              }
+            ],
+            "exclusions": [
+              {
+                "title": "No sails yet",
+                "feature": "feature-000000000002",
+                "case": null
+              },
+              {
+                "title": "Rain can wait",
+                "feature": null,
+                "case": "case-000000000005"
+              }
+            ],
+            "revisit": null,
+            "features": [
+              "feature-000000000001"
+            ],
+            "plans": [
+              {
+                "plan": "0123456789abcdef",
+                "step": "1.1"
+              },
+              {
+                "plan": "0123456789abcdef",
+                "step": null
+              }
+            ],
+            "decisions": [
+              "decision-000000000008"
+            ]
+          }
+        ],
+        "order": {
+          "rev": 3,
+          "goals": [
+            "goal-000000000003",
+            "goal-000000000006"
+          ]
+        },
+        "replayed": false
+      }
+    },
+    {
+      "note": "What was meant when that decision was made",
+      "request": {
+        "op": "goals",
+        "project": "prj-0a0a0a0a0a0a",
+        "decision": "decision-000000000008"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 2,
+        "as_of": 1270,
+        "last": {
+          "rev": 2,
+          "at": 1180,
+          "act": "revise",
+          "reason": "Worth a summer.",
+          "goals": [
+            "goal-000000000003"
+          ]
+        },
+        "order": {
+          "rev": 1,
+          "goals": [
+            "goal-000000000003"
+          ]
+        },
+        "goals": [
+          {
+            "rev": 2,
+            "at": 1180,
+            "act": "revise",
+            "reason": "Worth a summer.",
+            "id": "goal-000000000003",
+            "state": "active",
+            "split_from": null,
+            "title": "Boats that float",
+            "owner": "Ada",
+            "intent": "A child can sail one.",
+            "cases": [
+              {
+                "id": "case-000000000004",
+                "title": "It floats for an hour",
+                "conditions": "still water"
+              },
+              {
+                "id": "case-000000000005",
+                "title": "It floats for an hour",
+                "conditions": "rain"
+              }
+            ],
+            "exclusions": [
+              {
+                "title": "No sails yet",
+                "feature": "feature-000000000002",
+                "case": null
+              },
+              {
+                "title": "Rain can wait",
+                "feature": null,
+                "case": "case-000000000005"
+              }
+            ],
+            "revisit": null,
+            "features": [
+              "feature-000000000001"
+            ],
+            "plans": [
+              {
+                "plan": "0123456789abcdef",
+                "step": "1.1"
+              },
+              {
+                "plan": "0123456789abcdef",
+                "step": null
+              }
+            ],
+            "decisions": []
+          }
+        ],
+        "conflicts": []
+      }
+    },
+    {
+      "note": "All of it now",
+      "request": {
+        "op": "goals",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 5,
+        "as_of": null,
+        "last": {
+          "rev": 5,
+          "at": 1360,
+          "act": "revise",
+          "reason": "Ada left.",
+          "goals": [
+            "goal-000000000003"
+          ]
+        },
+        "order": {
+          "rev": 3,
+          "goals": [
+            "goal-000000000003",
+            "goal-000000000006"
+          ]
+        },
+        "goals": [
+          {
+            "rev": 5,
+            "at": 1360,
+            "act": "revise",
+            "reason": "Ada left.",
+            "id": "goal-000000000003",
+            "state": "active",
+            "split_from": null,
+            "title": "Boats that last",
+            "owner": "Cy",
+            "intent": "A child can sail one.",
+            "cases": [
+              {
+                "id": "case-000000000004",
+                "title": "It floats for an hour",
+                "conditions": "still water"
+              },
+              {
+                "id": "case-000000000005",
+                "title": "It floats for an hour",
+                "conditions": "rain"
+              }
+            ],
+            "exclusions": [
+              {
+                "title": "No sails yet",
+                "feature": "feature-000000000002",
+                "case": null
+              },
+              {
+                "title": "Rain can wait",
+                "feature": null,
+                "case": "case-000000000005"
+              }
+            ],
+            "revisit": null,
+            "features": [
+              "feature-000000000001"
+            ],
+            "plans": [
+              {
+                "plan": "0123456789abcdef",
+                "step": "1.1"
+              },
+              {
+                "plan": "0123456789abcdef",
+                "step": null
+              }
+            ],
+            "decisions": [
+              "decision-000000000008"
+            ]
+          },
+          {
+            "rev": 3,
+            "at": 1300,
+            "act": "create",
+            "reason": null,
+            "id": "goal-000000000006",
+            "state": "active",
+            "split_from": null,
+            "title": "Flags on every boat",
+            "owner": "Bo",
+            "intent": "A child can sail one.",
+            "cases": [
+              {
+                "id": "case-000000000007",
+                "title": "It floats",
+                "conditions": null
+              }
+            ],
+            "exclusions": [],
+            "revisit": "When a boat has a sail.",
+            "features": [
+              "feature-000000000001",
+              "feature-000000000002"
+            ],
+            "plans": [],
+            "decisions": []
+          }
+        ],
+        "conflicts": [
+          {
+            "feature": "feature-000000000002",
+            "linked_by": [
+              "goal-000000000006"
+            ],
+            "excluded_by": [
+              "goal-000000000003"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "note": "Flags come first",
+      "request": {
+        "op": "order_goals",
+        "press": "press-0006",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_rev": 3,
+        "goals": [
+          "goal-000000000006",
+          "goal-000000000003"
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "rev": 6,
+        "goals": [],
+        "order": {
+          "rev": 6,
+          "goals": [
+            "goal-000000000006",
+            "goal-000000000003"
+          ]
+        },
+        "replayed": false
+      }
+    },
+    {
+      "note": "It is split in two",
+      "request": {
+        "op": "split_goal",
+        "press": "press-0007",
+        "project": "prj-0a0a0a0a0a0a",
+        "goal": "goal-000000000003",
+        "if_rev": 5,
+        "reason": "Two summers.",
+        "parts": [
+          {
+            "state": "active",
+            "says": {
+              "title": "In still water",
+              "owner": "Cy",
+              "intent": "A child can sail one.",
+              "cases": [
+                {
+                  "id": "case-000000000004",
+                  "title": "It floats for an hour",
+                  "conditions": "still water"
+                }
+              ],
+              "exclusions": [
+                {
+                  "title": "No sails yet",
+                  "feature": "feature-000000000002",
+                  "case": null
+                }
+              ],
+              "revisit": null,
+              "features": [
+                "feature-000000000001"
+              ],
+              "plans": [
+                {
+                  "plan": "0123456789abcdef",
+                  "step": "1.1"
+                },
+                {
+                  "plan": "0123456789abcdef",
+                  "step": null
+                }
+              ],
+              "decisions": [
+                "decision-000000000008"
+              ]
+            }
+          },
+          {
+            "state": "active",
+            "says": {
+              "title": "In the rain",
+              "owner": "Cy",
+              "intent": "A child can sail one.",
+              "cases": [
+                {
+                  "id": "case-000000000005",
+                  "title": "It floats for an hour",
+                  "conditions": "rain"
+                },
+                {
+                  "id": "new-1",
+                  "title": "It dries",
+                  "conditions": null
+                }
+              ],
+              "exclusions": [
+                {
+                  "title": "Rain can wait",
+                  "feature": null,
+                  "case": "case-000000000005"
+                }
+              ],
+              "revisit": null,
+              "features": [
+                "feature-000000000001"
+              ],
+              "plans": [
+                {
+                  "plan": "0123456789abcdef",
+                  "step": "1.1"
+                },
+                {
+                  "plan": "0123456789abcdef",
+                  "step": null
+                }
+              ],
+              "decisions": [
+                "decision-000000000008"
+              ]
+            }
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "rev": 7,
+        "goals": [
+          {
+            "rev": 7,
+            "at": 1600,
+            "act": "split",
+            "reason": "Two summers.",
+            "id": "goal-000000000003",
+            "state": "split",
+            "split_from": null,
+            "title": "Boats that last",
+            "owner": "Cy",
+            "intent": "A child can sail one.",
+            "cases": [
+              {
+                "id": "case-000000000004",
+                "title": "It floats for an hour",
+                "conditions": "still water"
+              },
+              {
+                "id": "case-000000000005",
+                "title": "It floats for an hour",
+                "conditions": "rain"
+              }
+            ],
+            "exclusions": [
+              {
+                "title": "No sails yet",
+                "feature": "feature-000000000002",
+                "case": null
+              },
+              {
+                "title": "Rain can wait",
+                "feature": null,
+                "case": "case-000000000005"
+              }
+            ],
+            "revisit": null,
+            "features": [
+              "feature-000000000001"
+            ],
+            "plans": [
+              {
+                "plan": "0123456789abcdef",
+                "step": "1.1"
+              },
+              {
+                "plan": "0123456789abcdef",
+                "step": null
+              }
+            ],
+            "decisions": [
+              "decision-000000000008"
+            ]
+          },
+          {
+            "rev": 7,
+            "at": 1600,
+            "act": "split",
+            "reason": "Two summers.",
+            "id": "goal-000000000009",
+            "state": "active",
+            "split_from": "goal-000000000003",
+            "title": "In still water",
+            "owner": "Cy",
+            "intent": "A child can sail one.",
+            "cases": [
+              {
+                "id": "case-000000000004",
+                "title": "It floats for an hour",
+                "conditions": "still water"
+              }
+            ],
+            "exclusions": [
+              {
+                "title": "No sails yet",
+                "feature": "feature-000000000002",
+                "case": null
+              }
+            ],
+            "revisit": null,
+            "features": [
+              "feature-000000000001"
+            ],
+            "plans": [
+              {
+                "plan": "0123456789abcdef",
+                "step": "1.1"
+              },
+              {
+                "plan": "0123456789abcdef",
+                "step": null
+              }
+            ],
+            "decisions": [
+              "decision-000000000008"
+            ]
+          },
+          {
+            "rev": 7,
+            "at": 1600,
+            "act": "split",
+            "reason": "Two summers.",
+            "id": "goal-00000000000a",
+            "state": "active",
+            "split_from": "goal-000000000003",
+            "title": "In the rain",
+            "owner": "Cy",
+            "intent": "A child can sail one.",
+            "cases": [
+              {
+                "id": "case-000000000005",
+                "title": "It floats for an hour",
+                "conditions": "rain"
+              },
+              {
+                "id": "case-00000000000b",
+                "title": "It dries",
+                "conditions": null
+              }
+            ],
+            "exclusions": [
+              {
+                "title": "Rain can wait",
+                "feature": null,
+                "case": "case-000000000005"
+              }
+            ],
+            "revisit": null,
+            "features": [
+              "feature-000000000001"
+            ],
+            "plans": [
+              {
+                "plan": "0123456789abcdef",
+                "step": "1.1"
+              },
+              {
+                "plan": "0123456789abcdef",
+                "step": null
+              }
+            ],
+            "decisions": [
+              "decision-000000000008"
+            ]
+          }
+        ],
+        "order": {
+          "rev": 7,
+          "goals": [
+            "goal-000000000006",
+            "goal-000000000009",
+            "goal-00000000000a"
+          ]
+        },
+        "replayed": false
+      }
+    },
+    {
+      "note": "All of it after the split",
+      "request": {
+        "op": "goals",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 7,
+        "as_of": null,
+        "last": {
+          "rev": 7,
+          "at": 1600,
+          "act": "split",
+          "reason": "Two summers.",
+          "goals": [
+            "goal-000000000003",
+            "goal-000000000009",
+            "goal-00000000000a"
+          ]
+        },
+        "order": {
+          "rev": 7,
+          "goals": [
+            "goal-000000000006",
+            "goal-000000000009",
+            "goal-00000000000a"
+          ]
+        },
+        "goals": [
+          {
+            "rev": 3,
+            "at": 1300,
+            "act": "create",
+            "reason": null,
+            "id": "goal-000000000006",
+            "state": "active",
+            "split_from": null,
+            "title": "Flags on every boat",
+            "owner": "Bo",
+            "intent": "A child can sail one.",
+            "cases": [
+              {
+                "id": "case-000000000007",
+                "title": "It floats",
+                "conditions": null
+              }
+            ],
+            "exclusions": [],
+            "revisit": "When a boat has a sail.",
+            "features": [
+              "feature-000000000001",
+              "feature-000000000002"
+            ],
+            "plans": [],
+            "decisions": []
+          },
+          {
+            "rev": 7,
+            "at": 1600,
+            "act": "split",
+            "reason": "Two summers.",
+            "id": "goal-000000000009",
+            "state": "active",
+            "split_from": "goal-000000000003",
+            "title": "In still water",
+            "owner": "Cy",
+            "intent": "A child can sail one.",
+            "cases": [
+              {
+                "id": "case-000000000004",
+                "title": "It floats for an hour",
+                "conditions": "still water"
+              }
+            ],
+            "exclusions": [
+              {
+                "title": "No sails yet",
+                "feature": "feature-000000000002",
+                "case": null
+              }
+            ],
+            "revisit": null,
+            "features": [
+              "feature-000000000001"
+            ],
+            "plans": [
+              {
+                "plan": "0123456789abcdef",
+                "step": "1.1"
+              },
+              {
+                "plan": "0123456789abcdef",
+                "step": null
+              }
+            ],
+            "decisions": [
+              "decision-000000000008"
+            ]
+          },
+          {
+            "rev": 7,
+            "at": 1600,
+            "act": "split",
+            "reason": "Two summers.",
+            "id": "goal-00000000000a",
+            "state": "active",
+            "split_from": "goal-000000000003",
+            "title": "In the rain",
+            "owner": "Cy",
+            "intent": "A child can sail one.",
+            "cases": [
+              {
+                "id": "case-000000000005",
+                "title": "It floats for an hour",
+                "conditions": "rain"
+              },
+              {
+                "id": "case-00000000000b",
+                "title": "It dries",
+                "conditions": null
+              }
+            ],
+            "exclusions": [
+              {
+                "title": "Rain can wait",
+                "feature": null,
+                "case": "case-000000000005"
+              }
+            ],
+            "revisit": null,
+            "features": [
+              "feature-000000000001"
+            ],
+            "plans": [
+              {
+                "plan": "0123456789abcdef",
+                "step": "1.1"
+              },
+              {
+                "plan": "0123456789abcdef",
+                "step": null
+              }
+            ],
+            "decisions": [
+              "decision-000000000008"
+            ]
+          },
+          {
+            "rev": 7,
+            "at": 1600,
+            "act": "split",
+            "reason": "Two summers.",
+            "id": "goal-000000000003",
+            "state": "split",
+            "split_from": null,
+            "title": "Boats that last",
+            "owner": "Cy",
+            "intent": "A child can sail one.",
+            "cases": [
+              {
+                "id": "case-000000000004",
+                "title": "It floats for an hour",
+                "conditions": "still water"
+              },
+              {
+                "id": "case-000000000005",
+                "title": "It floats for an hour",
+                "conditions": "rain"
+              }
+            ],
+            "exclusions": [
+              {
+                "title": "No sails yet",
+                "feature": "feature-000000000002",
+                "case": null
+              },
+              {
+                "title": "Rain can wait",
+                "feature": null,
+                "case": "case-000000000005"
+              }
+            ],
+            "revisit": null,
+            "features": [
+              "feature-000000000001"
+            ],
+            "plans": [
+              {
+                "plan": "0123456789abcdef",
+                "step": "1.1"
+              },
+              {
+                "plan": "0123456789abcdef",
+                "step": null
+              }
+            ],
+            "decisions": [
+              "decision-000000000008"
+            ]
+          }
+        ],
+        "conflicts": [
+          {
+            "feature": "feature-000000000002",
+            "linked_by": [
+              "goal-000000000006"
+            ],
+            "excluded_by": [
+              "goal-000000000009"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "note": "The split is taken back",
+      "request": {
+        "op": "undo_goals",
+        "press": "press-0008",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_rev": 7
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "rev": 8,
+        "goals": [
+          {
+            "rev": 8,
+            "at": 1720,
+            "act": "undo",
+            "reason": null,
+            "id": "goal-000000000003",
+            "state": "active",
+            "split_from": null,
+            "title": "Boats that last",
+            "owner": "Cy",
+            "intent": "A child can sail one.",
+            "cases": [
+              {
+                "id": "case-000000000004",
+                "title": "It floats for an hour",
+                "conditions": "still water"
+              },
+              {
+                "id": "case-000000000005",
+                "title": "It floats for an hour",
+                "conditions": "rain"
+              }
+            ],
+            "exclusions": [
+              {
+                "title": "No sails yet",
+                "feature": "feature-000000000002",
+                "case": null
+              },
+              {
+                "title": "Rain can wait",
+                "feature": null,
+                "case": "case-000000000005"
+              }
+            ],
+            "revisit": null,
+            "features": [
+              "feature-000000000001"
+            ],
+            "plans": [
+              {
+                "plan": "0123456789abcdef",
+                "step": "1.1"
+              },
+              {
+                "plan": "0123456789abcdef",
+                "step": null
+              }
+            ],
+            "decisions": [
+              "decision-000000000008"
+            ]
+          },
+          {
+            "rev": 8,
+            "at": 1720,
+            "act": "undo",
+            "reason": null,
+            "id": "goal-000000000009",
+            "state": "ended",
+            "split_from": "goal-000000000003",
+            "title": "In still water",
+            "owner": "Cy",
+            "intent": "A child can sail one.",
+            "cases": [
+              {
+                "id": "case-000000000004",
+                "title": "It floats for an hour",
+                "conditions": "still water"
+              }
+            ],
+            "exclusions": [
+              {
+                "title": "No sails yet",
+                "feature": "feature-000000000002",
+                "case": null
+              }
+            ],
+            "revisit": null,
+            "features": [
+              "feature-000000000001"
+            ],
+            "plans": [
+              {
+                "plan": "0123456789abcdef",
+                "step": "1.1"
+              },
+              {
+                "plan": "0123456789abcdef",
+                "step": null
+              }
+            ],
+            "decisions": [
+              "decision-000000000008"
+            ]
+          },
+          {
+            "rev": 8,
+            "at": 1720,
+            "act": "undo",
+            "reason": null,
+            "id": "goal-00000000000a",
+            "state": "ended",
+            "split_from": "goal-000000000003",
+            "title": "In the rain",
+            "owner": "Cy",
+            "intent": "A child can sail one.",
+            "cases": [
+              {
+                "id": "case-000000000005",
+                "title": "It floats for an hour",
+                "conditions": "rain"
+              },
+              {
+                "id": "case-00000000000b",
+                "title": "It dries",
+                "conditions": null
+              }
+            ],
+            "exclusions": [
+              {
+                "title": "Rain can wait",
+                "feature": null,
+                "case": "case-000000000005"
+              }
+            ],
+            "revisit": null,
+            "features": [
+              "feature-000000000001"
+            ],
+            "plans": [
+              {
+                "plan": "0123456789abcdef",
+                "step": "1.1"
+              },
+              {
+                "plan": "0123456789abcdef",
+                "step": null
+              }
+            ],
+            "decisions": [
+              "decision-000000000008"
+            ]
+          }
+        ],
+        "order": {
+          "rev": 8,
+          "goals": [
+            "goal-000000000006",
+            "goal-000000000003"
+          ]
+        },
+        "replayed": false
+      }
+    },
+    {
+      "note": "Every version of it",
+      "request": {
+        "op": "goal_history",
+        "project": "prj-0a0a0a0a0a0a",
+        "goal": "goal-000000000003"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "goal": "goal-000000000003",
+        "versions": [
+          {
+            "rev": 8,
+            "at": 1720,
+            "act": "undo",
+            "reason": null,
+            "id": "goal-000000000003",
+            "state": "active",
+            "split_from": null,
+            "title": "Boats that last",
+            "owner": "Cy",
+            "intent": "A child can sail one.",
+            "cases": [
+              {
+                "id": "case-000000000004",
+                "title": "It floats for an hour",
+                "conditions": "still water"
+              },
+              {
+                "id": "case-000000000005",
+                "title": "It floats for an hour",
+                "conditions": "rain"
+              }
+            ],
+            "exclusions": [
+              {
+                "title": "No sails yet",
+                "feature": "feature-000000000002",
+                "case": null
+              },
+              {
+                "title": "Rain can wait",
+                "feature": null,
+                "case": "case-000000000005"
+              }
+            ],
+            "revisit": null,
+            "features": [
+              "feature-000000000001"
+            ],
+            "plans": [
+              {
+                "plan": "0123456789abcdef",
+                "step": "1.1"
+              },
+              {
+                "plan": "0123456789abcdef",
+                "step": null
+              }
+            ],
+            "decisions": [
+              "decision-000000000008"
+            ]
+          },
+          {
+            "rev": 7,
+            "at": 1600,
+            "act": "split",
+            "reason": "Two summers.",
+            "id": "goal-000000000003",
+            "state": "split",
+            "split_from": null,
+            "title": "Boats that last",
+            "owner": "Cy",
+            "intent": "A child can sail one.",
+            "cases": [
+              {
+                "id": "case-000000000004",
+                "title": "It floats for an hour",
+                "conditions": "still water"
+              },
+              {
+                "id": "case-000000000005",
+                "title": "It floats for an hour",
+                "conditions": "rain"
+              }
+            ],
+            "exclusions": [
+              {
+                "title": "No sails yet",
+                "feature": "feature-000000000002",
+                "case": null
+              },
+              {
+                "title": "Rain can wait",
+                "feature": null,
+                "case": "case-000000000005"
+              }
+            ],
+            "revisit": null,
+            "features": [
+              "feature-000000000001"
+            ],
+            "plans": [
+              {
+                "plan": "0123456789abcdef",
+                "step": "1.1"
+              },
+              {
+                "plan": "0123456789abcdef",
+                "step": null
+              }
+            ],
+            "decisions": [
+              "decision-000000000008"
+            ]
+          },
+          {
+            "rev": 5,
+            "at": 1360,
+            "act": "revise",
+            "reason": "Ada left.",
+            "id": "goal-000000000003",
+            "state": "active",
+            "split_from": null,
+            "title": "Boats that last",
+            "owner": "Cy",
+            "intent": "A child can sail one.",
+            "cases": [
+              {
+                "id": "case-000000000004",
+                "title": "It floats for an hour",
+                "conditions": "still water"
+              },
+              {
+                "id": "case-000000000005",
+                "title": "It floats for an hour",
+                "conditions": "rain"
+              }
+            ],
+            "exclusions": [
+              {
+                "title": "No sails yet",
+                "feature": "feature-000000000002",
+                "case": null
+              },
+              {
+                "title": "Rain can wait",
+                "feature": null,
+                "case": "case-000000000005"
+              }
+            ],
+            "revisit": null,
+            "features": [
+              "feature-000000000001"
+            ],
+            "plans": [
+              {
+                "plan": "0123456789abcdef",
+                "step": "1.1"
+              },
+              {
+                "plan": "0123456789abcdef",
+                "step": null
+              }
+            ],
+            "decisions": [
+              "decision-000000000008"
+            ]
+          },
+          {
+            "rev": 2,
+            "at": 1180,
+            "act": "revise",
+            "reason": "Worth a summer.",
+            "id": "goal-000000000003",
+            "state": "active",
+            "split_from": null,
+            "title": "Boats that float",
+            "owner": "Ada",
+            "intent": "A child can sail one.",
+            "cases": [
+              {
+                "id": "case-000000000004",
+                "title": "It floats for an hour",
+                "conditions": "still water"
+              },
+              {
+                "id": "case-000000000005",
+                "title": "It floats for an hour",
+                "conditions": "rain"
+              }
+            ],
+            "exclusions": [
+              {
+                "title": "No sails yet",
+                "feature": "feature-000000000002",
+                "case": null
+              },
+              {
+                "title": "Rain can wait",
+                "feature": null,
+                "case": "case-000000000005"
+              }
+            ],
+            "revisit": null,
+            "features": [
+              "feature-000000000001"
+            ],
+            "plans": [
+              {
+                "plan": "0123456789abcdef",
+                "step": "1.1"
+              },
+              {
+                "plan": "0123456789abcdef",
+                "step": null
+              }
+            ],
+            "decisions": []
+          },
+          {
+            "rev": 1,
+            "at": 1060,
+            "act": "create",
+            "reason": null,
+            "id": "goal-000000000003",
+            "state": "draft",
+            "split_from": null,
+            "title": "Boats that float",
+            "owner": "Ada",
+            "intent": null,
+            "cases": [
+              {
+                "id": "case-000000000004",
+                "title": "It floats for an hour",
+                "conditions": "still water"
+              },
+              {
+                "id": "case-000000000005",
+                "title": "It floats for an hour",
+                "conditions": "rain"
+              }
+            ],
+            "exclusions": [
+              {
+                "title": "No sails yet",
+                "feature": "feature-000000000002",
+                "case": null
+              },
+              {
+                "title": "Rain can wait",
+                "feature": null,
+                "case": "case-000000000005"
+              }
+            ],
+            "revisit": null,
+            "features": [
+              "feature-000000000001"
+            ],
+            "plans": [
+              {
+                "plan": "0123456789abcdef",
+                "step": "1.1"
+              },
+              {
+                "plan": "0123456789abcdef",
+                "step": null
+              }
+            ],
+            "decisions": []
+          }
+        ],
+        "next_before": null
+      }
+    },
+    {
+      "note": "A goal of nobody",
+      "request": {
+        "op": "goal_history",
+        "project": "prj-0a0a0a0a0a0a",
+        "goal": "goal-ffffffffffff"
+      },
+      "status": 422,
+      "reply": {
+        "ok": false,
+        "code": "unknown_ref",
+        "error": "this project has no such source or record"
+      }
+    }
+  ],
+  "accepted": [
+    {
+      "why": "as many cases as a goal may have",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "says",
+        "cases"
+      ],
+      "value": [
+        {
+          "id": "new-1",
+          "title": "Case 1",
+          "conditions": null
+        },
+        {
+          "id": "new-2",
+          "title": "Case 2",
+          "conditions": null
+        },
+        {
+          "id": "new-3",
+          "title": "Case 3",
+          "conditions": null
+        },
+        {
+          "id": "new-4",
+          "title": "Case 4",
+          "conditions": null
+        },
+        {
+          "id": "new-5",
+          "title": "Case 5",
+          "conditions": null
+        },
+        {
+          "id": "new-6",
+          "title": "Case 6",
+          "conditions": null
+        },
+        {
+          "id": "new-7",
+          "title": "Case 7",
+          "conditions": null
+        },
+        {
+          "id": "new-8",
+          "title": "Case 8",
+          "conditions": null
+        },
+        {
+          "id": "new-9",
+          "title": "Case 9",
+          "conditions": null
+        },
+        {
+          "id": "new-10",
+          "title": "Case 10",
+          "conditions": null
+        },
+        {
+          "id": "new-11",
+          "title": "Case 11",
+          "conditions": null
+        },
+        {
+          "id": "new-12",
+          "title": "Case 12",
+          "conditions": null
+        },
+        {
+          "id": "new-13",
+          "title": "Case 13",
+          "conditions": null
+        },
+        {
+          "id": "new-14",
+          "title": "Case 14",
+          "conditions": null
+        },
+        {
+          "id": "new-15",
+          "title": "Case 15",
+          "conditions": null
+        },
+        {
+          "id": "new-16",
+          "title": "Case 16",
+          "conditions": null
+        },
+        {
+          "id": "new-17",
+          "title": "Case 17",
+          "conditions": null
+        },
+        {
+          "id": "new-18",
+          "title": "Case 18",
+          "conditions": null
+        },
+        {
+          "id": "new-19",
+          "title": "Case 19",
+          "conditions": null
+        },
+        {
+          "id": "new-20",
+          "title": "Case 20",
+          "conditions": null
+        },
+        {
+          "id": "new-21",
+          "title": "Case 21",
+          "conditions": null
+        },
+        {
+          "id": "new-22",
+          "title": "Case 22",
+          "conditions": null
+        },
+        {
+          "id": "new-23",
+          "title": "Case 23",
+          "conditions": null
+        },
+        {
+          "id": "new-24",
+          "title": "Case 24",
+          "conditions": null
+        },
+        {
+          "id": "new-25",
+          "title": "Case 25",
+          "conditions": null
+        },
+        {
+          "id": "new-26",
+          "title": "Case 26",
+          "conditions": null
+        },
+        {
+          "id": "new-27",
+          "title": "Case 27",
+          "conditions": null
+        },
+        {
+          "id": "new-28",
+          "title": "Case 28",
+          "conditions": null
+        },
+        {
+          "id": "new-29",
+          "title": "Case 29",
+          "conditions": null
+        },
+        {
+          "id": "new-30",
+          "title": "Case 30",
+          "conditions": null
+        }
+      ]
+    },
+    {
+      "why": "a draft that says nothing but its name",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "says"
+      ],
+      "value": {
+        "title": "Boats that float",
+        "owner": null,
+        "intent": null,
+        "cases": [],
+        "exclusions": [],
+        "revisit": null,
+        "features": [],
+        "plans": [],
+        "decisions": []
+      }
+    },
+    {
+      "why": "two cases of one title under two conditions",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "says",
+        "cases",
+        1,
+        "conditions"
+      ],
+      "value": "snow"
+    },
+    {
+      "why": "no reason for a goal that goes on",
+      "step": "The operator accepts it",
+      "of": "request",
+      "at": [
+        "reason"
+      ],
+      "value": null
+    },
+    {
+      "why": "a time",
+      "step": "Before there is a goal",
+      "of": "request",
+      "at": [
+        "known_at"
+      ],
+      "value": 1000
+    },
+    {
+      "why": "the first revision",
+      "step": "Before there is a goal",
+      "of": "request",
+      "at": [
+        "rev"
+      ],
+      "value": 0
+    },
+    {
+      "why": "an order of none",
+      "step": "Flags come first",
+      "of": "request",
+      "at": [
+        "goals"
+      ],
+      "value": []
+    },
+    {
+      "why": "a page past the last version",
+      "step": "Every version of it",
+      "of": "reply",
+      "at": [
+        "versions"
+      ],
+      "value": []
+    },
+    {
+      "why": "a goal that is ended and has nothing to prove",
+      "step": "All of it after the split",
+      "of": "reply",
+      "at": [
+        "goals",
+        3,
+        "state"
+      ],
+      "value": "ended"
+    }
+  ],
+  "refused": [
+    {
+      "why": "an op that there is not",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "op"
+      ],
+      "value": "accept_goal",
+      "refused_at": "request.op"
+    },
+    {
+      "why": "a field that there is not",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "actor"
+      ],
+      "value": "operator",
+      "refused_at": "request"
+    },
+    {
+      "why": "no press",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "press"
+      ],
+      "absent": true,
+      "refused_at": "request.press"
+    },
+    {
+      "why": "a new goal that is over",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "state"
+      ],
+      "value": "ended",
+      "refused_at": "request.state"
+    },
+    {
+      "why": "a new goal that is set aside for no reason",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "state"
+      ],
+      "value": "parked",
+      "refused_at": "request.reason"
+    },
+    {
+      "why": "a draft that is accepted and does not say what is wanted",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "state"
+      ],
+      "value": "active",
+      "refused_at": "request.says.intent"
+    },
+    {
+      "why": "a goal with no name",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "says",
+        "title"
+      ],
+      "value": " ",
+      "refused_at": "request.says.title"
+    },
+    {
+      "why": "an owner of two lines",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "says",
+        "owner"
+      ],
+      "value": "Ada\nBo",
+      "refused_at": "request.says.owner"
+    },
+    {
+      "why": "an intent that turns the text around",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "says",
+        "intent"
+      ],
+      "value": "A \u202ekite",
+      "refused_at": "request.says.intent"
+    },
+    {
+      "why": "more cases than a goal may have",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "says",
+        "cases"
+      ],
+      "value": [
+        {
+          "id": "new-1",
+          "title": "Case 1",
+          "conditions": null
+        },
+        {
+          "id": "new-2",
+          "title": "Case 2",
+          "conditions": null
+        },
+        {
+          "id": "new-3",
+          "title": "Case 3",
+          "conditions": null
+        },
+        {
+          "id": "new-4",
+          "title": "Case 4",
+          "conditions": null
+        },
+        {
+          "id": "new-5",
+          "title": "Case 5",
+          "conditions": null
+        },
+        {
+          "id": "new-6",
+          "title": "Case 6",
+          "conditions": null
+        },
+        {
+          "id": "new-7",
+          "title": "Case 7",
+          "conditions": null
+        },
+        {
+          "id": "new-8",
+          "title": "Case 8",
+          "conditions": null
+        },
+        {
+          "id": "new-9",
+          "title": "Case 9",
+          "conditions": null
+        },
+        {
+          "id": "new-10",
+          "title": "Case 10",
+          "conditions": null
+        },
+        {
+          "id": "new-11",
+          "title": "Case 11",
+          "conditions": null
+        },
+        {
+          "id": "new-12",
+          "title": "Case 12",
+          "conditions": null
+        },
+        {
+          "id": "new-13",
+          "title": "Case 13",
+          "conditions": null
+        },
+        {
+          "id": "new-14",
+          "title": "Case 14",
+          "conditions": null
+        },
+        {
+          "id": "new-15",
+          "title": "Case 15",
+          "conditions": null
+        },
+        {
+          "id": "new-16",
+          "title": "Case 16",
+          "conditions": null
+        },
+        {
+          "id": "new-17",
+          "title": "Case 17",
+          "conditions": null
+        },
+        {
+          "id": "new-18",
+          "title": "Case 18",
+          "conditions": null
+        },
+        {
+          "id": "new-19",
+          "title": "Case 19",
+          "conditions": null
+        },
+        {
+          "id": "new-20",
+          "title": "Case 20",
+          "conditions": null
+        },
+        {
+          "id": "new-21",
+          "title": "Case 21",
+          "conditions": null
+        },
+        {
+          "id": "new-22",
+          "title": "Case 22",
+          "conditions": null
+        },
+        {
+          "id": "new-23",
+          "title": "Case 23",
+          "conditions": null
+        },
+        {
+          "id": "new-24",
+          "title": "Case 24",
+          "conditions": null
+        },
+        {
+          "id": "new-25",
+          "title": "Case 25",
+          "conditions": null
+        },
+        {
+          "id": "new-26",
+          "title": "Case 26",
+          "conditions": null
+        },
+        {
+          "id": "new-27",
+          "title": "Case 27",
+          "conditions": null
+        },
+        {
+          "id": "new-28",
+          "title": "Case 28",
+          "conditions": null
+        },
+        {
+          "id": "new-29",
+          "title": "Case 29",
+          "conditions": null
+        },
+        {
+          "id": "new-30",
+          "title": "Case 30",
+          "conditions": null
+        },
+        {
+          "id": "new-31",
+          "title": "Case 31",
+          "conditions": null
+        }
+      ],
+      "refused_at": "request.says.cases"
+    },
+    {
+      "why": "a case with an id of its own making",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "says",
+        "cases",
+        0,
+        "id"
+      ],
+      "value": "case-1",
+      "refused_at": "request.says.cases.0.id"
+    },
+    {
+      "why": "one case twice",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "says",
+        "cases",
+        1,
+        "id"
+      ],
+      "value": "new-1",
+      "refused_at": "request.says.cases"
+    },
+    {
+      "why": "two cases that say one thing",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "says",
+        "cases",
+        1,
+        "conditions"
+      ],
+      "value": "still water",
+      "refused_at": "request.says.cases"
+    },
+    {
+      "why": "an exclusion of a feature and of a case",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "says",
+        "exclusions",
+        0,
+        "case"
+      ],
+      "value": "new-1",
+      "refused_at": "request.says.exclusions.0.case"
+    },
+    {
+      "why": "an exclusion of what the goal is about",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "says",
+        "exclusions",
+        0,
+        "feature"
+      ],
+      "value": "feature-000000000001",
+      "refused_at": "request.says.exclusions.0.feature"
+    },
+    {
+      "why": "an exclusion of a case that is not there",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "says",
+        "exclusions",
+        1,
+        "case"
+      ],
+      "value": "new-9",
+      "refused_at": "request.says.exclusions.1.case"
+    },
+    {
+      "why": "one exclusion twice",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "says",
+        "exclusions",
+        1,
+        "title"
+      ],
+      "value": "No sails yet",
+      "refused_at": "request.says.exclusions"
+    },
+    {
+      "why": "one feature twice",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "says",
+        "features"
+      ],
+      "value": [
+        "feature-000000000001",
+        "feature-000000000001"
+      ],
+      "refused_at": "request.says.features"
+    },
+    {
+      "why": "a feature by its name",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "says",
+        "features"
+      ],
+      "value": [
+        "Hulls"
+      ],
+      "refused_at": "request.says.features.0"
+    },
+    {
+      "why": "a plan by its path",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "says",
+        "plans",
+        0,
+        "plan"
+      ],
+      "value": "docs/plan.html",
+      "refused_at": "request.says.plans.0.plan"
+    },
+    {
+      "why": "one plan step twice",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "says",
+        "plans",
+        1,
+        "step"
+      ],
+      "value": "1.1",
+      "refused_at": "request.says.plans"
+    },
+    {
+      "why": "an idea where a decision goes",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "says",
+        "decisions"
+      ],
+      "value": [
+        "idea-0123456789ab"
+      ],
+      "refused_at": "request.says.decisions.0"
+    },
+    {
+      "why": "more links than a goal may have",
+      "step": "The operator writes a draft down",
+      "of": "request",
+      "at": [
+        "says",
+        "features"
+      ],
+      "value": [
+        "feature-000000000000",
+        "feature-000000000001",
+        "feature-000000000002",
+        "feature-000000000003",
+        "feature-000000000004",
+        "feature-000000000005",
+        "feature-000000000006",
+        "feature-000000000007",
+        "feature-000000000008",
+        "feature-000000000009",
+        "feature-00000000000a",
+        "feature-00000000000b",
+        "feature-00000000000c",
+        "feature-00000000000d",
+        "feature-00000000000e",
+        "feature-00000000000f",
+        "feature-000000000010",
+        "feature-000000000011",
+        "feature-000000000012",
+        "feature-000000000013",
+        "feature-000000000014",
+        "feature-000000000015",
+        "feature-000000000016",
+        "feature-000000000017",
+        "feature-000000000018",
+        "feature-000000000019",
+        "feature-00000000001a",
+        "feature-00000000001b",
+        "feature-00000000001c",
+        "feature-00000000001d",
+        "feature-00000000001e",
+        "feature-00000000001f",
+        "feature-000000000020",
+        "feature-000000000021",
+        "feature-000000000022",
+        "feature-000000000023",
+        "feature-000000000024",
+        "feature-000000000025",
+        "feature-000000000026",
+        "feature-000000000027",
+        "feature-000000000028",
+        "feature-000000000029",
+        "feature-00000000002a",
+        "feature-00000000002b",
+        "feature-00000000002c",
+        "feature-00000000002d",
+        "feature-00000000002e",
+        "feature-00000000002f",
+        "feature-000000000030",
+        "feature-000000000031",
+        "feature-000000000032"
+      ],
+      "refused_at": "request.says.features"
+    },
+    {
+      "why": "a goal that the operator says was split",
+      "step": "It gets another name, another owner and a decision",
+      "of": "request",
+      "at": [
+        "state"
+      ],
+      "value": "split",
+      "refused_at": "request.state"
+    },
+    {
+      "why": "no revision that it was made from",
+      "step": "It gets another name, another owner and a decision",
+      "of": "request",
+      "at": [
+        "if_rev"
+      ],
+      "value": 0,
+      "refused_at": "request.if_rev"
+    },
+    {
+      "why": "one part",
+      "step": "It is split in two",
+      "of": "request",
+      "at": [
+        "parts"
+      ],
+      "value": [
+        {
+          "state": "active",
+          "says": {
+            "title": "In still water",
+            "owner": "Cy",
+            "intent": "A child can sail one.",
+            "cases": [
+              {
+                "id": "case-000000000004",
+                "title": "It floats for an hour",
+                "conditions": "still water"
+              }
+            ],
+            "exclusions": [
+              {
+                "title": "No sails yet",
+                "feature": "feature-000000000002",
+                "case": null
+              }
+            ],
+            "revisit": null,
+            "features": [
+              "feature-000000000001"
+            ],
+            "plans": [
+              {
+                "plan": "0123456789abcdef",
+                "step": "1.1"
+              },
+              {
+                "plan": "0123456789abcdef",
+                "step": null
+              }
+            ],
+            "decisions": [
+              "decision-000000000008"
+            ]
+          }
+        }
+      ],
+      "refused_at": "request.parts"
+    },
+    {
+      "why": "a part that is set aside",
+      "step": "It is split in two",
+      "of": "request",
+      "at": [
+        "parts",
+        0,
+        "state"
+      ],
+      "value": "parked",
+      "refused_at": "request.parts.0.state"
+    },
+    {
+      "why": "an active part with nothing to prove",
+      "step": "It is split in two",
+      "of": "request",
+      "at": [
+        "parts",
+        1,
+        "says",
+        "cases"
+      ],
+      "value": [],
+      "refused_at": "request.parts.1.says.exclusions.0.case"
+    },
+    {
+      "why": "one goal twice in the order",
+      "step": "Flags come first",
+      "of": "request",
+      "at": [
+        "goals",
+        1
+      ],
+      "value": "goal-000000000006",
+      "refused_at": "request.goals"
+    },
+    {
+      "why": "two moments",
+      "step": "What was meant when that decision was made",
+      "of": "request",
+      "at": [
+        "rev"
+      ],
+      "value": 3,
+      "refused_at": "request.rev"
+    },
+    {
+      "why": "a goal where a decision goes",
+      "step": "What was meant when that decision was made",
+      "of": "request",
+      "at": [
+        "decision"
+      ],
+      "value": "goal-ffffffffffff",
+      "refused_at": "request.decision"
+    },
+    {
+      "why": "a page of nothing",
+      "step": "Every version of it",
+      "of": "request",
+      "at": [
+        "limit"
+      ],
+      "value": 0,
+      "refused_at": "request.limit"
+    },
+    {
+      "why": "a page before the first revision",
+      "step": "Every version of it",
+      "of": "request",
+      "at": [
+        "before"
+      ],
+      "value": 0,
+      "refused_at": "request.before"
+    },
+    {
+      "why": "goals that nobody wrote down",
+      "step": "All of it now",
+      "of": "reply",
+      "at": [
+        "last"
+      ],
+      "value": null,
+      "refused_at": "reply.last"
+    },
+    {
+      "why": "a change that is newer than the view",
+      "step": "All of it now",
+      "of": "reply",
+      "at": [
+        "last",
+        "rev"
+      ],
+      "value": 99,
+      "refused_at": "reply.last.rev"
+    },
+    {
+      "why": "a change after the moment that was asked for",
+      "step": "What was meant when that decision was made",
+      "of": "reply",
+      "at": [
+        "last",
+        "at"
+      ],
+      "value": 1271,
+      "refused_at": "reply.last.at"
+    },
+    {
+      "why": "an order that is newer than the last change",
+      "step": "All of it now",
+      "of": "reply",
+      "at": [
+        "order",
+        "rev"
+      ],
+      "value": 6,
+      "refused_at": "reply.order.rev"
+    },
+    {
+      "why": "an order with an open goal left out",
+      "step": "All of it now",
+      "of": "reply",
+      "at": [
+        "order",
+        "goals"
+      ],
+      "value": [
+        "goal-000000000003"
+      ],
+      "refused_at": "reply.order.goals"
+    },
+    {
+      "why": "goals that are not in the order",
+      "step": "All of it now",
+      "of": "reply",
+      "at": [
+        "order",
+        "goals"
+      ],
+      "value": [
+        "goal-000000000006",
+        "goal-000000000003"
+      ],
+      "refused_at": "reply.order.goals"
+    },
+    {
+      "why": "a goal newer than the last change",
+      "step": "All of it now",
+      "of": "reply",
+      "at": [
+        "goals",
+        0,
+        "rev"
+      ],
+      "value": 99,
+      "refused_at": "reply.goals.0.rev"
+    },
+    {
+      "why": "a part of a goal that is not there",
+      "step": "All of it after the split",
+      "of": "reply",
+      "at": [
+        "goals",
+        1,
+        "split_from"
+      ],
+      "value": "goal-ffffffffffff",
+      "refused_at": "reply.goals.1.split_from"
+    },
+    {
+      "why": "a part of itself",
+      "step": "All of it after the split",
+      "of": "reply",
+      "at": [
+        "goals",
+        1,
+        "split_from"
+      ],
+      "value": "goal-000000000009",
+      "refused_at": "reply.goals.1.split_from"
+    },
+    {
+      "why": "a goal that an order made",
+      "step": "All of it after the split",
+      "of": "reply",
+      "at": [
+        "goals",
+        0,
+        "act"
+      ],
+      "value": "order",
+      "refused_at": "reply.goals.0.act"
+    },
+    {
+      "why": "a kept case with no id",
+      "step": "All of it after the split",
+      "of": "reply",
+      "at": [
+        "goals",
+        0,
+        "cases",
+        0,
+        "id"
+      ],
+      "value": "new-1",
+      "refused_at": "reply.goals.0.cases.0.id"
+    },
+    {
+      "why": "a conflict of a goal with itself",
+      "step": "All of it now",
+      "of": "reply",
+      "at": [
+        "conflicts",
+        0,
+        "excluded_by"
+      ],
+      "value": [
+        "goal-000000000006"
+      ],
+      "refused_at": "reply.conflicts.0.excluded_by"
+    },
+    {
+      "why": "a conflict with a goal that is not there",
+      "step": "All of it now",
+      "of": "reply",
+      "at": [
+        "conflicts",
+        0,
+        "linked_by"
+      ],
+      "value": [
+        "goal-ffffffffffff"
+      ],
+      "refused_at": "reply.conflicts.0.linked_by"
+    },
+    {
+      "why": "a conflict of nobody",
+      "step": "All of it now",
+      "of": "reply",
+      "at": [
+        "conflicts",
+        0,
+        "excluded_by"
+      ],
+      "value": [],
+      "refused_at": "reply.conflicts.0.excluded_by"
+    },
+    {
+      "why": "one version twice",
+      "step": "Every version of it",
+      "of": "reply",
+      "at": [
+        "versions",
+        1,
+        "rev"
+      ],
+      "value": 8,
+      "refused_at": "reply.versions.1.rev"
+    },
+    {
+      "why": "a version of another goal",
+      "step": "Every version of it",
+      "of": "reply",
+      "at": [
+        "versions",
+        0,
+        "id"
+      ],
+      "value": "goal-ffffffffffff",
+      "refused_at": "reply.versions.0.id"
+    },
+    {
+      "why": "a next page after something else",
+      "step": "Every version of it",
+      "of": "reply",
+      "at": [
+        "next_before"
+      ],
+      "value": 99,
+      "refused_at": "reply.next_before"
+    },
+    {
+      "why": "goals that are over with the oldest first",
+      "step": "All of it after the split",
+      "of": "reply",
+      "at": [
+        "goals"
+      ],
+      "value": [
+        {
+          "rev": 3,
+          "at": 1300,
+          "act": "create",
+          "reason": null,
+          "id": "goal-000000000006",
+          "state": "active",
+          "split_from": null,
+          "title": "Flags on every boat",
+          "owner": "Bo",
+          "intent": "A child can sail one.",
+          "cases": [
+            {
+              "id": "case-000000000007",
+              "title": "It floats",
+              "conditions": null
+            }
+          ],
+          "exclusions": [],
+          "revisit": "When a boat has a sail.",
+          "features": [
+            "feature-000000000001",
+            "feature-000000000002"
+          ],
+          "plans": [],
+          "decisions": []
+        },
+        {
+          "rev": 7,
+          "at": 1600,
+          "act": "split",
+          "reason": "Two summers.",
+          "id": "goal-000000000009",
+          "state": "active",
+          "split_from": "goal-000000000003",
+          "title": "In still water",
+          "owner": "Cy",
+          "intent": "A child can sail one.",
+          "cases": [
+            {
+              "id": "case-000000000004",
+              "title": "It floats for an hour",
+              "conditions": "still water"
+            }
+          ],
+          "exclusions": [
+            {
+              "title": "No sails yet",
+              "feature": "feature-000000000002",
+              "case": null
+            }
+          ],
+          "revisit": null,
+          "features": [
+            "feature-000000000001"
+          ],
+          "plans": [
+            {
+              "plan": "0123456789abcdef",
+              "step": "1.1"
+            },
+            {
+              "plan": "0123456789abcdef",
+              "step": null
+            }
+          ],
+          "decisions": [
+            "decision-000000000008"
+          ]
+        },
+        {
+          "rev": 7,
+          "at": 1600,
+          "act": "split",
+          "reason": "Two summers.",
+          "id": "goal-00000000000a",
+          "state": "active",
+          "split_from": "goal-000000000003",
+          "title": "In the rain",
+          "owner": "Cy",
+          "intent": "A child can sail one.",
+          "cases": [
+            {
+              "id": "case-000000000005",
+              "title": "It floats for an hour",
+              "conditions": "rain"
+            },
+            {
+              "id": "case-00000000000b",
+              "title": "It dries",
+              "conditions": null
+            }
+          ],
+          "exclusions": [
+            {
+              "title": "Rain can wait",
+              "feature": null,
+              "case": "case-000000000005"
+            }
+          ],
+          "revisit": null,
+          "features": [
+            "feature-000000000001"
+          ],
+          "plans": [
+            {
+              "plan": "0123456789abcdef",
+              "step": "1.1"
+            },
+            {
+              "plan": "0123456789abcdef",
+              "step": null
+            }
+          ],
+          "decisions": [
+            "decision-000000000008"
+          ]
+        },
+        {
+          "rev": 1,
+          "at": 1600,
+          "act": "split",
+          "reason": "Two summers.",
+          "id": "goal-ffffffffffff",
+          "state": "split",
+          "split_from": null,
+          "title": "Boats that last",
+          "owner": "Cy",
+          "intent": "A child can sail one.",
+          "cases": [
+            {
+              "id": "case-000000000004",
+              "title": "It floats for an hour",
+              "conditions": "still water"
+            },
+            {
+              "id": "case-000000000005",
+              "title": "It floats for an hour",
+              "conditions": "rain"
+            }
+          ],
+          "exclusions": [
+            {
+              "title": "No sails yet",
+              "feature": "feature-000000000002",
+              "case": null
+            },
+            {
+              "title": "Rain can wait",
+              "feature": null,
+              "case": "case-000000000005"
+            }
+          ],
+          "revisit": null,
+          "features": [
+            "feature-000000000001"
+          ],
+          "plans": [
+            {
+              "plan": "0123456789abcdef",
+              "step": "1.1"
+            },
+            {
+              "plan": "0123456789abcdef",
+              "step": null
+            }
+          ],
+          "decisions": [
+            "decision-000000000008"
+          ]
+        },
+        {
+          "rev": 7,
+          "at": 1600,
+          "act": "split",
+          "reason": "Two summers.",
+          "id": "goal-000000000003",
+          "state": "split",
+          "split_from": null,
+          "title": "Boats that last",
+          "owner": "Cy",
+          "intent": "A child can sail one.",
+          "cases": [
+            {
+              "id": "case-000000000004",
+              "title": "It floats for an hour",
+              "conditions": "still water"
+            },
+            {
+              "id": "case-000000000005",
+              "title": "It floats for an hour",
+              "conditions": "rain"
+            }
+          ],
+          "exclusions": [
+            {
+              "title": "No sails yet",
+              "feature": "feature-000000000002",
+              "case": null
+            },
+            {
+              "title": "Rain can wait",
+              "feature": null,
+              "case": "case-000000000005"
+            }
+          ],
+          "revisit": null,
+          "features": [
+            "feature-000000000001"
+          ],
+          "plans": [
+            {
+              "plan": "0123456789abcdef",
+              "step": "1.1"
+            },
+            {
+              "plan": "0123456789abcdef",
+              "step": null
+            }
+          ],
+          "decisions": [
+            "decision-000000000008"
+          ]
+        }
+      ],
+      "refused_at": "reply.goals.4.rev"
+    },
+    {
+      "why": "a receipt of an order that came after it",
+      "step": "The split is taken back",
+      "of": "reply",
+      "at": [
+        "order",
+        "rev"
+      ],
+      "value": 99,
+      "refused_at": "reply.order.rev"
+    },
+    {
+      "why": "a receipt of a goal that came after it",
+      "step": "The split is taken back",
+      "of": "reply",
+      "at": [
+        "goals",
+        0,
+        "rev"
+      ],
+      "value": 99,
+      "refused_at": "reply.goals.0.rev"
+    },
+    {
+      "why": "a receipt that is none",
+      "step": "The split is taken back",
+      "of": "reply",
+      "at": [
+        "ok"
+      ],
+      "value": false,
+      "refused_at": "reply.ok"
+    },
+    {
+      "why": "a receipt with an open goal out of the order",
+      "step": "The split is taken back",
+      "of": "reply",
+      "at": [
+        "order",
+        "goals"
+      ],
+      "value": [],
+      "refused_at": "reply.order.goals"
+    },
+    {
+      "why": "a late editor who is not told what it is now",
+      "step": "An editor that is late",
+      "of": "reply",
+      "at": [
+        "current"
+      ],
+      "absent": true,
+      "refused_at": "reply.current"
+    },
+    {
+      "why": "what it is now of something else",
+      "step": "An editor that is late",
+      "of": "reply",
+      "at": [
+        "current",
+        "kind"
+      ],
+      "value": "features",
+      "refused_at": "reply.current.kind"
+    },
+    {
+      "why": "words of a goal in a refusal",
+      "step": "An editor that is late",
+      "of": "reply",
+      "at": [
+        "current",
+        "title"
+      ],
+      "value": "Boats",
+      "refused_at": "reply.current"
+    }
+  ]
+}

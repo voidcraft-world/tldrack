@@ -34,6 +34,10 @@ WHO MAY SAY IT ANEW. The operator anything, the bridge all but what the operator
 the bridge says what a source is and what proves a result: anyone else's result is a claim. It says no idea: what it reads can answer
 one, and closes none.
 
+SOME EVENTS ARE OF THE OPERATOR ALONE (`OWN_KINDS`): what the operator means, beside what the project shows. They take their place among
+the revisions, so that it can be said what was meant when something happened. The index leaves them out, and with it every page, search
+and link, and so does `observations`. Only `MapView.own` has them, and whoever asks for that lets nobody but the operator see it.
+
 FULL IS A REFUSAL, NEVER AN EVICTION. The last MAP_OPERATOR_BYTES of a project, and its last MAP_OPERATOR_EVENTS, are only
 the operator's, so no agent can take the room for a decision. A disk with no room is the same refusal. Either way the whole
 batch is rolled back.
@@ -104,6 +108,10 @@ QUOTED: Mapping[str, tuple[str, ...]] = MappingProxyType({"result": ("outcome", 
 #: scope of a settled idea: the operator says it with `settle`, and the wire rests on it. A title cannot be null, so it is none.
 DRAFTED = ("detail", "test", "owner", "revisit", "scope")
 
+#: The kinds of event that only the operator writes and reads (module note), and what has each: `goals.py`.
+OWN_KINDS = ("goals",)
+#: Events that are nothing to open or to cite. `history` is a run's cursor.
+_NOT_INDEXED = ("history", *OWN_KINDS)
 _RECORD_KINDS = MAP_NODE_KINDS[1:]
 _OPERATOR = "operator"
 _BRIDGE = "bridge"
@@ -172,6 +180,15 @@ class Kept:
     item: Item
     rev: int
     replayed: bool
+
+
+@dataclass(frozen=True)
+class Own:
+    """One event of OWN_KINDS: what was said at a revision, and when."""
+
+    rev: int
+    at: int
+    said: Mapping[str, Any]
 
 
 def _new_id(prefix: str) -> str:
@@ -366,6 +383,31 @@ class MapStore:
                 )
                 append.finish()
 
+    def change_own(
+        self, project: str, kind: str, change: Callable[[list[Own]], Mapping[str, Any] | None], *, press: str, asked: object
+    ) -> tuple[list[Own], bool]:
+        """Say one more thing of a kind of OWN_KINDS. `change` makes it of all that was said before, or refuses, or answers None: that is so
+        already. All of it up to this one, and whether nothing was kept. The same press again is answered with all up to the one that it
+        made. Who may: the route asks."""
+        if kind not in OWN_KINDS:
+            raise ValueError(f"{kind!r} is not of the operator alone")
+        self.opened(project)
+        with self._writing() as conn:
+            _switched_on(_known(conn, project))
+            _indexed(conn, project)
+            append = _Append(conn, project, self._now(), self.new_id)
+            digest = _digest([kind, asked])
+            before = append.pressed(_OPERATOR, press, digest)
+            if before is not None:
+                return _own(conn, project, kind, before), True
+            held = _own(conn, project, kind, append.rev)
+            said = change(held)
+            if said is None:
+                return held, True
+            append.insert(kind, kind, _OPERATOR, press, digest, _digest(said), compact_json(said), None)
+            append.finish()
+            return [*held, Own(append.rev, append.at, said)], False
+
     def purge_quotes(self, project: str, source: str | None = None) -> int:
         """Remove what the events of a project quote, or only those that cite `source`. How many had a quote. A draft goes at every
         version, when any of them rests on `source`, by way of other records too. It works in a project that is off or that
@@ -472,11 +514,16 @@ class MapView:
             rows = conn.execute(
                 "SELECT e.rev, e.kind, e.body, q.quotes FROM map_events e"
                 " LEFT JOIN map_quotes q ON q.project = e.project AND q.rev = e.rev"
-                " WHERE e.project = ? AND e.rev <= ? ORDER BY e.rev",
-                (self.project["id"], self.rev),
+                f" WHERE e.project = ? AND e.rev <= ? AND e.kind NOT IN {_LISTED} ORDER BY e.rev",
+                (self.project["id"], self.rev, compact_json(OWN_KINDS)),
             )
             for row in rows:
                 yield row["rev"], row["kind"], cast("dict[str, Any]", _item(row))
+
+    def own(self, kind: str) -> list[Own]:
+        """What the operator said of a kind of OWN_KINDS up to this revision, the first thing first. For the operator alone."""
+        with self.db.read() as conn:
+            return _own(conn, self.project["id"], kind, self.rev)
 
     def current(self) -> Iterator[dict[str, Any]]:
         """Each current source, record and link, newest first. No page cut before an audience has been applied."""
@@ -606,6 +653,14 @@ def _listed(ids: Collection[str]) -> str:
     return compact_json(wanted)
 
 
+def _own(conn: sqlite3.Connection, project: str, kind: str, rev: int) -> list[Own]:
+    rows = conn.execute(
+        "SELECT rev, observed_at, body FROM map_events WHERE project = ? AND subject = ? AND rev <= ? ORDER BY rev",
+        (project, kind, rev),
+    )
+    return [Own(row["rev"], row["observed_at"], json.loads(row["body"])) for row in rows]
+
+
 def _item(row: sqlite3.Row) -> Item:
     item = json.loads(row["body"])
     if row["kind"] != "source":  # a source has a revision of its own bytes, and none of the project's
@@ -710,7 +765,7 @@ def _index_is_of(conn: sqlite3.Connection, project: str, rev: int) -> None:
 
 def _index(conn: sqlite3.Connection, project: str, rev: int, subject: str, kind: str, body: Mapping[str, Any]) -> None:
     """Index one event. What it adds follows from the event and those before it, and from nothing else."""
-    if kind == "history":
+    if kind in _NOT_INDEXED:
         return
     conn.execute("UPDATE map_index SET until = ? WHERE project = ? AND subject = ? AND until IS NULL", (rev, project, subject))
     known = int(body["standing"] != "suggested") if kind == "edge" else None
@@ -755,9 +810,9 @@ class _Append:
             raise ValueError("an event that is not the bridge's has its press, and the revision that it changes")
         asked = _digest([event.kind, event.asked]) if event.press is not None else None
         if event.press is not None:
-            before = self._pressed(producer, event.press, asked)
+            before = self.pressed(producer, event.press, asked)
             if before is not None:
-                return before
+                return self._kept(before)
         subject = self._subject(event)
         current = self._current(subject)
         self._check_rev(event, current)
@@ -776,17 +831,22 @@ class _Append:
 
     # ── What there is ──
 
-    def _pressed(self, producer: str, press: str, asked: str | None) -> Kept | None:
+    def pressed(self, producer: str, press: str, asked: str | None) -> int | None:
+        """The revision that this press made before, or None: it is a new one."""
         if not FINDING_SUBMISSION_ID_RE.fullmatch(press):
             raise MapInvalid("press", "is malformed")
         row = self.conn.execute(
-            f"{_ITEMS} WHERE e.project = ? AND e.producer = ? AND e.press = ?", (self.project, producer, press)
+            "SELECT rev, asked FROM map_events WHERE project = ? AND producer = ? AND press = ?", (self.project, producer, press)
         ).fetchone()
         if row is None:
             return None
         if row["asked"] != asked:
             raise MapRefused("press_conflict", "this press was used for something else")
-        return Kept(_item(row), row["rev"], replayed=True)
+        return cast(int, row["rev"])
+
+    def _kept(self, rev: int) -> Kept:
+        row = self.conn.execute(f"{_ITEMS} WHERE i.project = ? AND i.rev = ?", (self.project, rev)).fetchone()
+        return Kept(_item(row), rev, replayed=True)
 
     def _subject(self, event: MapEvent) -> str:
         """The id of what is said: the one that is given, the one an edge has by what it joins, or a new one for a record."""

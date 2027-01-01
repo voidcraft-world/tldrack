@@ -33,6 +33,8 @@ Who owns what here:
 - `assignment.py`: which worker briefs the trial compares, and the side that each step got. `brief.py`: what was actually shown.
 - `features.py`: the parts of a project that the operator names, the place that each keeps, and what belongs to it or to none.
   `feature_routes.py`: its ops, and the Python twin of `schemas/src/map-features.ts`.
+- `goals.py`: what the operator wants of a project, in which order, and what was wanted at another time. `goal_routes.py`: its ops, for the
+  operator alone, and the Python twin of `schemas/src/map-goals.ts`.
 - `ideas.py`: an idea that the operator or a session keeps, and each decision about it.
 - `ops.py`: what an op is. `enrollment.py`, `reads.py` and `idea_routes.py`: the ops there are.
 - `cards.py`: what a turn says came of its own work, and how that is kept. `card_routes.py`: who may say it, and how one is read. The
