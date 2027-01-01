@@ -5,7 +5,7 @@ import { MAP_LINE_MAX, type MapRecord, type SourceRef } from '@tldrack/schemas/p
 import IdeaActions from './IdeaActions.vue';
 import { record_words } from './record-words.ts';
 
-const props = defineProps<{ reply: MapQuestionsReply }>();
+const props = defineProps<{ reply: MapQuestionsReply; reading?: boolean }>();
 defineEmits<{ open: [id: string, event: MouseEvent]; refresh: []; failed: [error: unknown] }>();
 const kinds = {
     contrary: 'Contrary evidence',
@@ -114,9 +114,10 @@ function suggestion(q: MapQuestion) {
             <span v-if="reply.unread">Unread runs · {{ reply.unread }}</span>
         </p>
         <p v-if="!reply.questions.length && !reply.gap && !reply.unread && !reply.left_out.length">
-            No next question yet. Older runs may have no recorded next decision. Explore the run index or search all turn cards below.
+            No next question yet. Older runs may have no recorded next decision.
+            <template v-if="!reading">Explore the run index or search all turn cards below.</template>
         </p>
-        <article v-for="({ q, key, index, record, origin, newer, evidence }, position) in choices" :key="key">
+        <article v-for="({ q, key, index, record, origin, newer, evidence }, position) in choices" :key="key" :data-shown="q.id">
             <small>
                 {{ index ? 'Alternative ' + index : 'First choice' }} · {{ kinds[q.kind]
                 }}<span v-if="newer && position && !expanded.has(key)"> · {{ newer.said }}</span>
@@ -136,9 +137,14 @@ function suggestion(q: MapQuestion) {
                     <b>{{ newer.said }}</b> · {{ newer.whose }}{{ newer.rows.length > 1 ? ', oldest first' : '' }}
                     <template v-for="(row, place) in listed.has(key) ? newer.rows : newer.in_sight" :key="row.id">
                         <p v-if="newer.unlisted && listed.has(key) && place === newer.rows.length - 1">
-                            {{ newer.unlisted }} more not listed here. Look under TURN CARDS or INDEXED RUNS below.
+                            {{ newer.unlisted }} more not listed here.
+                            <template v-if="!reading">Look under TURN CARDS or INDEXED RUNS below.</template>
                         </p>
-                        <button :aria-label="`Inspect · ${row.title} · ${row.outcome}`" @click="$emit('open', row.id, $event)">
+                        <button
+                            :data-shown="row.id"
+                            :aria-label="`Inspect · ${row.title} · ${row.outcome}`"
+                            @click="$emit('open', row.id, $event)"
+                        >
                             <b>{{ row.title }}</b>
                             <span>{{ row.outcome }}</span>
                         </button>
@@ -165,20 +171,22 @@ function suggestion(q: MapQuestion) {
                 </div>
                 <p v-if="!q.stop">No stop specified. Check once, then stop.</p>
                 <p v-else-if="!q.outcomes.some((item) => item.text === q.stop)"><b>Stop if</b> · {{ q.stop }}</p>
-                <button class="check" @click="$emit('open', q.check.ref, $event)">Inspect check · {{ label(q.check.ref) }} →</button>
+                <button class="check" :data-shown="q.check.ref" @click="$emit('open', q.check.ref, $event)">
+                    Inspect check · {{ label(q.check.ref) }} →
+                </button>
                 <details v-if="evidence.length">
                     <summary>More evidence · {{ evidence.length }}</summary>
-                    <button v-for="id in evidence" :key="id" @click="$emit('open', id, $event)">{{ label(id) }}</button>
+                    <button v-for="id in evidence" :key="id" :data-shown="id" @click="$emit('open', id, $event)">{{ label(id) }}</button>
                 </details>
                 <IdeaActions
-                    v-if="record?.kind === 'idea'"
+                    v-if="!reading && record?.kind === 'idea'"
                     :idea="record"
                     :project="record.project"
                     @refresh="$emit('refresh')"
                     @failed="$emit('failed', $event)"
                 />
                 <IdeaActions
-                    v-else-if="origin && record"
+                    v-else-if="!reading && origin && record"
                     :project="record.project"
                     :origin="origin"
                     :result="record.kind === 'result' ? record.id : undefined"
@@ -194,10 +202,10 @@ function suggestion(q: MapQuestion) {
         </article>
         <button v-if="dismissed.size" @click="dismissed.clear()">Restore dismissed questions · {{ dismissed.size }}</button>
         <p v-if="reply.left_out.length">Left out · {{ reply.left_out.map((row) => row.count + ' ' + omitted[row.why]).join(' · ') }}</p>
-        <p v-for="answer in reply.answered" :key="answer.question">
+        <p v-for="answer in reply.answered" :key="answer.question" :data-shown="answer.question">
             Answered since the last read ·
             {{ items.get(answer.question)?.title }}
-            <button @click="$emit('open', answer.by, $event)">Read answer · {{ label(answer.by) }}</button>
+            <button :data-shown="answer.by" @click="$emit('open', answer.by, $event)">Read answer · {{ label(answer.by) }}</button>
         </p>
     </div>
 </template>

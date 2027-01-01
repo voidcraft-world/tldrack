@@ -53,6 +53,7 @@ async function panel(results: unknown = summary, places = trial.places) {
 }
 
 afterEach(() => {
+    sessionStorage.clear();
     vi.restoreAllMocks();
 });
 
@@ -243,4 +244,26 @@ test('unmeasured excerpts never appear as zero bytes', async () => {
     await press('Open the evidence');
     expect(view.text()).toContain('Delivery unconfirmed for 2 of 2 assignments without a recorded size');
     expect(view.text()).not.toContain('UTF-8 bytes');
+});
+
+test('only the exposed case is marked, and a reload restores the case without its evidence', async () => {
+    const { view, press } = await panel();
+    await view.get('select').setValue('2');
+    await press('Open the evidence');
+    expect(view.text()).toContain('Skip this case');
+    const saved = JSON.stringify(sessionStorage);
+    expect(saved).toContain(trial.batch!.reading[2].case);
+    expect(saved).not.toMatch(/R0101|boats|folds|S12|Check the/i);
+    view.unmount();
+    vi.restoreAllMocks();
+    const reopened = await panel();
+    const select = reopened.view.get('select');
+    expect(select.element.value).toBe('2');
+    expect(reopened.view.text()).not.toContain('Check the folds');
+    expect(reopened.view.text()).toContain('Already shown');
+    await select.setValue('0');
+    expect(reopened.view.text()).not.toContain('Already shown');
+    await reopened.press('Withdraw pilot');
+    await reopened.press('Confirm withdrawal');
+    expect(JSON.stringify(sessionStorage)).not.toContain(trial.batch!.reading[2].case);
 });

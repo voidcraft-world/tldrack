@@ -5,6 +5,8 @@ import { FEATURE_SWITCH_POLL_MS } from '../../src/agent-rack/feature-switch.ts';
 import { DECISION_SECRET_HEADER } from '@tldrack/schemas/decision-secret.ts';
 import { map_tried_reply_schema } from '@tldrack/schemas/map-tried.ts';
 import catch_up from '../../../schemas/tests/fixtures/map-catch-up.json';
+import trial_fixture from '../../../schemas/tests/fixtures/map-trial.json';
+import { map_trial_reply_schema } from '@tldrack/schemas/map-trial.ts';
 import questions from '../../../schemas/tests/fixtures/map-questions.json';
 import { MAP_NEWER_MAX, map_questions_reply_schema } from '@tldrack/schemas/map-questions.ts';
 import points from '../../../schemas/tests/fixtures/map-return.json';
@@ -59,6 +61,7 @@ function visit(address: MapAddress) {
 }
 
 afterEach(() => {
+    sessionStorage.clear();
     decision_secret_cache(path => bridge_origin() + path).invalidate();
     history.replaceState(null, '', '/');
     vi.restoreAllMocks();
@@ -1216,4 +1219,91 @@ test('only a press reads the recap, including after a new link in the same windo
     await flushPromises();
     expect(ops).toEqual([]);
     await press();
+});
+
+test('the pilot entrance bypasses the index and opens only the assigned recap, with Back to the same case', async () => {
+    const trial = map_trial_reply_schema.parse(trial_fixture.exchange.find(item => item.note === 'What is kept so far')!.reply);
+    const batch = trial.batch!;
+    // Put the return reading second, with the question in the recap tied to just one other case.
+    batch.reading.unshift(batch.reading.splice(2, 1)[0]);
+    batch.decisions[0].outcomes = [[overnight.questions![0].id!, 34]];
+    const repository = 'paper-01234567';
+    const item = { ...projects[0], kind: 'project', enabled: true, rev: 7, repository, standing: null, enrolled_at: 1 };
+    const ops: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+        if (!init?.body) return Response.json({ secret });
+        const { op, ref, known_at } = JSON.parse(String(init.body));
+        ops.push(op);
+        if (op === 'projects') return Response.json({ projects });
+        if (op === 'enrolled') return Response.json({ projects: [item], repositories: [] });
+        if (op === 'trial') return Response.json(trial);
+        if (op === 'changes_since') return Response.json(morning);
+        if (op === 'return_point') return Response.json(changed);
+        if (op === 'next_questions') return Response.json({ ...overnight, rev: 52 });
+        if (op === 'select') return Response.json({ ...sample, selection: { project, ref, known_at }, next_before: null });
+        throw new Error('Unexpected operation ' + op);
+    });
+    const page = mount(ProjectMapPage, { attachTo: document.body, slots: { split: 'Extra pane' } });
+    await flushPromises();
+    await page.get('.map-notice button').trigger('click');
+    await flushPromises();
+    const link = page.get('.setting a');
+    expect(link.attributes('href')).toBe('#project=' + project + '&pilot=1');
+    await link.trigger('click');
+    await vi.waitFor(() => expect(page.find('.cases').exists()).toBe(true));
+    const cases = page.get<HTMLSelectElement>('.cases');
+    expect(ops).toEqual(['projects', 'enrolled', 'projects', 'trial']);
+    expect(page.text()).not.toMatch(/Indexed runs|Extra pane|IDEAS|reading digest|turn cards|Fold it|Check the folds|Below zero|open project recap/i);
+    await cases.setValue('1');
+    const open = page.findAll('button').find(node => node.text() === 'Open project recap')!;
+    await open.trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(page.get('.recap').text()).toContain('Fold it once more.');
+    expect(page.find('#map-runs, .idea-actions, .map-scene, #map-digest').exists()).toBe(false);
+    expect(page.text()).not.toMatch(/Go to reading digest|Extra pane/);
+    await page.get('.compare').trigger('click');
+    await page.findAll('.check')[1].trigger('click');
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(page.get('.comparison').text()).toContain(records.find(record => record.id === 'result-000000000003')!.title);
+    history.back();
+    await vi.waitFor(() => expect(page.find('.comparison').exists()).toBe(false));
+    await page.get('header button').trigger('click');
+    await vi.waitFor(() => expect(page.find('.recap').exists()).toBe(false));
+    expect(document.activeElement).toBe(open.element);
+    expect(cases.element.value).toBe('1');
+    expect(page.text()).not.toMatch(/Already shown|Fold it|Below zero/);
+    await cases.setValue('0');
+    expect(page.text()).toContain('Already shown');
+    expect(ops).not.toContain('runs');
+});
+
+test('the index and full map flag only cases linked to the records they showed', async () => {
+    const trial = map_trial_reply_schema.parse(trial_fixture.exchange.find(item => item.note === 'What is kept so far')!.reply);
+    const batch = trial.batch!;
+    const indexed = { ...report, id: batch.decisions[0].outcomes[0][0] };
+    const selected = { ...merge, id: batch.reading[1].case };
+    const read = async (selection: MapAddress) => ({
+        projects, selection,
+        runs: selection.pilot ? [] : [{ run: 'R0101-ab12', record: indexed }],
+        record: selection.ref ? selected : null,
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => Response.json(init?.body ? trial : { secret }));
+    const pilot = { project, ref: null, known_at: null, pilot: true };
+    visit(pilot);
+    const page = mount(ProjectMapPage, { props: { load: read }, attachTo: document.body });
+    const flags = () => page.findAll('.cases option').map(option => option.text().startsWith('•'));
+    await vi.waitFor(() => expect(flags()).toEqual([false, false, false, false]));
+    visit({ project, ref: selected.id, known_at: null });
+    await flushPromises();
+    expect(page.get('#map-runs').text()).toContain(indexed.title);
+    expect(page.get('.map-selection').text()).toContain(selected.title);
+    await page.get('a[href*="pilot=1"]').trigger('click');
+    await vi.waitFor(() => expect(flags()).toEqual([false, true, true, false]));
+    expect(page.text()).not.toContain(indexed.title);
+    expect(page.text()).not.toContain(selected.title);
+    trial.begun++;
+    visit(pilot);
+    await vi.waitFor(() => expect(flags()).toEqual([false, false, false, false]));
 });
