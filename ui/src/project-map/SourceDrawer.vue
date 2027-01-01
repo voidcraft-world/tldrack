@@ -9,7 +9,14 @@ import { read_source, revision_status } from './evidence.ts';
 
 const TurnWords = defineAsyncComponent(() => import('./TurnWords.vue'));
 
-const props = defineProps<{ result?: string; project: string; id: string; cited?: SourceRef; record: MapRecord | null }>();
+const props = defineProps<{
+    reading?: boolean;
+    result?: string;
+    project: string;
+    id: string;
+    cited?: SourceRef;
+    record: MapRecord | null;
+}>();
 const emit = defineEmits<{ pinned: []; close: []; checked: [source: SourceRef]; access_lost: [error: unknown] }>();
 const dialog = ref<HTMLDialogElement>();
 const back = ref<HTMLButtonElement>();
@@ -89,10 +96,11 @@ onUnmounted(() => pending.abort());
         </div>
         <p v-else-if="!current || !cited" role="status">Checking source…</p>
         <template v-else>
-            <strong>{{ current.locator.kind.replace('_', ' ') }} · {{ current.title }}</strong>
+            <strong v-if="reading">Saved report</strong>
+            <strong v-else>{{ current.locator.kind.replace('_', ' ') }} · {{ current.title }}</strong>
             <p>{{ Object.values(current.locator).slice(1).join(' · ') }}</p>
             <p>{{ revision_status(cited, current) }}</p>
-            <p v-if="current.abandoned">
+            <p v-if="!reading && current.abandoned">
                 Set aside by the lead
                 {{ current.abandoned.at === null ? '' : new Date(current.abandoned.at * 1000).toLocaleString() }} · Reason ·
                 {{ current.abandoned.reason ?? 'None recorded' }}
@@ -111,7 +119,7 @@ onUnmounted(() => pending.abort());
             <p v-if="current.effective_at !== null">Effective {{ new Date(current.effective_at * 1000).toLocaleString() }}</p>
             <a v-if="owner" :href="owner.href" target="_blank" rel="noopener noreferrer">{{ owner.label }} ↗</a>
             <IdeaActions
-                v-if="!['missing', 'unavailable'].includes(current.coverage.state)"
+                v-if="!reading && !['missing', 'unavailable'].includes(current.coverage.state)"
                 :key="message ?? undefined"
                 :project="project"
                 :origin="current.id"
@@ -128,7 +136,7 @@ onUnmounted(() => pending.abort());
                 :chosen="message"
                 @choose="choose_message"
             />
-            <slot name="actions" :source="current" :record="record" />
+            <slot v-if="!reading" name="actions" :source="current" :record="record" />
             <template v-if="reply?.excerpt">
                 <h3>Current excerpt{{ reply.excerpt.cut ? ' · truncated' : '' }}</h3>
                 <pre>{{ reply.excerpt.text }}</pre>

@@ -68,6 +68,15 @@ test('a turn with its words removed keeps the unknown fields without a report po
     expect(view.text()).not.toMatch(/saved report|Open report/i);
 });
 
+test('a comparison keeps the turn’s own fields without loading its neighbours or offering to pin ideas', async () => {
+    const idea = { ...pinned, origin: turn.id };
+    const { view, asked } = await open({}, { reading: true, page: { ...page, records: [record, idea] } });
+    expect(asked).toEqual([]);
+    expect(view.text()).toContain(record.card!.how);
+    expect(view.text()).not.toContain(idea.title);
+    expect(view.find('button, a, .session, .idea-actions').exists()).toBe(false);
+});
+
 test('an ordinary turn says why it is provisional, where its session is, and that nothing else of it was captured', async () => {
     const { asked, view } = await open({ session: session_reply });
     expect(asked).toEqual([{ op: 'session', project, card: record.id }]);

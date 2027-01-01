@@ -132,6 +132,38 @@ def test_places_are_resolved_on_an_old_draw_and_only_while_its_work_is_visible(w
     assert trial.pilot_of(world.map.store, world.project).batch == fixed
 
 
+def test_only_a_single_step_of_visible_outcomes_locates_an_unplaced_case(world):
+    project = world.project
+    world.report("S1", "First test.", "Try paper")
+    world.report("S2", "Second test.", "Try cloth")
+    key = world.ask("Which material?")
+    world.select(project, world.run_ref(project))
+    first, second = (record_id("result", project, world.run_id, step) for step in ("S1", "S2"))
+    (pinned,) = world.say(pin(idea("Paper?", evidence=[first])))
+    decision = record_id("decision", project, key)
+    original = world.run_id
+    world.run_id = world.start("Other materials", repo=BOATS)
+    world.report("S1", "Third test.", "Try wood")
+    world.select(project, world.run_ref(project))
+    other_run = record_id("result", project, world.run_id, "S1")
+
+    def places(case, *results):
+        row = {"id": case, "outcomes": [[ref, 1] for ref in results]}
+        inventory = {"reading": [{"case": case}], "decisions": [row]}
+        return trial_routes._case_places(world.call(), inventory)
+
+    for case in (pinned.item["id"], decision):
+        assert places(case) == {}
+        assert places(case, first, second) == places(case, first, other_run) == {case: "multiple"}
+
+    world.give_run_to(KITES)
+    for case in (pinned.item["id"], decision):
+        assert places(case, other_run) == {}
+        place = places(case, other_run, first)[case]
+        assert (place["run"], place["step"], place["name"]) == (original, "S1", "Try paper")
+        assert places(case, first) == {case: place}
+
+
 def test_each_case_is_read_once_and_each_view_has_as_many(world):
     for number in range(1, 6):
         world.case(number)

@@ -6,9 +6,19 @@ import { revision_status, select_result, stale_source } from './evidence.ts';
 import IdeaActions from './IdeaActions.vue';
 import SessionSource from './SessionSource.vue';
 
-const props = defineProps<{ record: MapRecord; page: MapSelectReply; records?: MapRecord[]; checked: ReadonlyMap<string, SourceRef> }>();
+const props = defineProps<{
+    reading?: boolean;
+    record: MapRecord;
+    page: MapSelectReply;
+    records?: MapRecord[];
+    checked: ReadonlyMap<string, SourceRef>;
+}>();
 defineEmits<{ inspect: [source: SourceRef, event: MouseEvent]; select: [id: string]; refresh: []; failed: [error: unknown] }>();
-const card = computed(() => select_result(props.record, props.page, props.records));
+const card = computed(() => {
+    const details = select_result(props.record, props.page, props.records);
+    if (!props.reading) return details;
+    return { conflicts: [], next: [], sources: details.sources.filter(({ source }) => source?.locator.kind === 'report') };
+});
 const proof = computed(() => (props.record.kind === 'result' ? props.record.proof : null));
 
 function can_open(source: SourceRef): boolean {
@@ -39,7 +49,7 @@ const report = computed(() => {
 const citations = computed(() => card.value.sources.filter(({ id }) => id !== report.value?.source?.id));
 const stale = computed(() => card.value.sources.some(({ source, id }) => source && stale_source(source, props.checked.get(id))));
 // A view of the past shows what was known then. Only the present one is checked again, and only from there is anything drafted.
-const live = computed(() => props.page.selection.known_at === null);
+const live = computed(() => !props.reading && props.page.selection.known_at === null);
 // The turn that wrote a card is its first evidence.
 const turn = computed(() => (props.record.kind === 'result' && props.record.card ? props.record.evidence[0] : undefined));
 const pinned = computed(() => props.page.records.filter((item) => item.kind === 'idea' && item.origin === turn.value));
@@ -61,7 +71,7 @@ const plan_area = computed(() => props.page.coverage.find(({ kind }) => kind ===
                 @refresh="$emit('refresh')"
                 @failed="$emit('failed', $event)"
             />
-            <p v-else-if="record.card">Turn card · {{ record.card.standing }} at that time</p>
+            <p v-else-if="record.card">Turn card · {{ record.card.standing }}{{ reading ? '' : ' at that time' }}</p>
             <p v-if="stale" class="conflict">Stale evidence · check the changed source before relying on this result.</p>
             <div v-if="report" class="citation">
                 <span v-if="!report.empty && report.missing">Not recorded on this card · {{ report.missing }}</span>
@@ -117,7 +127,7 @@ const plan_area = computed(() => props.page.coverage.find(({ kind }) => kind ===
             </template>
             <p v-else-if="record.card">Nothing left to decide.</p>
             <p v-else-if="!report && !card.next.length">Unknown · no linked question</p>
-            <button v-for="idea in turn ? pinned : []" :key="idea.id" @click="$emit('select', idea.id)">
+            <button v-for="idea in turn && !reading ? pinned : []" :key="idea.id" @click="$emit('select', idea.id)">
                 Pinned from this turn · {{ idea.title }}
             </button>
             <template v-for="{ id, edge, other } in card.next" :key="edge.id">
@@ -136,21 +146,25 @@ const plan_area = computed(() => props.page.coverage.find(({ kind }) => kind ===
         <p v-if="record.scope">
             Scope · {{ [...record.scope.paths, record.scope.conditions, record.scope.revision].filter(Boolean).join(' · ') }}
         </p>
-        <h3 v-if="citations.length || !report">Sources</h3>
-        <p v-if="!card.sources.length">No sources cited</p>
-        <div v-for="{ id, source, record: cited, gap, plan } in citations" :key="id" class="citation">
-            <span v-if="plan">Plan context · {{ plan.standing }}</span>
-            <template v-if="source">
-                <button v-if="can_open(source)" @click="$emit('inspect', source, $event)">
-                    {{ source.locator.kind.replace('_', ' ') }} · {{ source.title }}
-                </button>
-                <span v-else>Report · {{ source.title }}</span>
-                <span>{{ revision_status(source, checked.get(id)) }}</span>
-            </template>
-            <button v-else-if="cited" @click="$emit('select', id)">{{ cited.kind }} · {{ cited.title }}</button>
-            <span v-else>Citation {{ gap?.state ?? 'unavailable' }} · {{ gap?.reason?.replaceAll('_', ' ') ?? id }}</span>
-        </div>
-        <p v-if="plan_area && plan_area.state !== 'covered'">Plan · {{ plan_area.state }} · {{ plan_area.reason?.replaceAll('_', ' ') }}</p>
+        <template v-if="!reading">
+            <h3 v-if="citations.length || !report">Sources</h3>
+            <p v-if="!card.sources.length">No sources cited</p>
+            <div v-for="{ id, source, record: cited, gap, plan } in citations" :key="id" class="citation">
+                <span v-if="plan">Plan context · {{ plan.standing }}</span>
+                <template v-if="source">
+                    <button v-if="can_open(source)" @click="$emit('inspect', source, $event)">
+                        {{ source.locator.kind.replace('_', ' ') }} · {{ source.title }}
+                    </button>
+                    <span v-else>Report · {{ source.title }}</span>
+                    <span>{{ revision_status(source, checked.get(id)) }}</span>
+                </template>
+                <button v-else-if="cited" @click="$emit('select', id)">{{ cited.kind }} · {{ cited.title }}</button>
+                <span v-else>Citation {{ gap?.state ?? 'unavailable' }} · {{ gap?.reason?.replaceAll('_', ' ') ?? id }}</span>
+            </div>
+            <p v-if="plan_area && plan_area.state !== 'covered'">
+                Plan · {{ plan_area.state }} · {{ plan_area.reason?.replaceAll('_', ' ') }}
+            </p>
+        </template>
     </article>
 </template>
 

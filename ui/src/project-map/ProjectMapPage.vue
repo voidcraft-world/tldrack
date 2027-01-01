@@ -63,7 +63,7 @@ const messages = {
 const status = ref<keyof typeof messages | null>('loading');
 const view = shallowRef<MapView | null>(null);
 const others = computed(() => view.value?.records?.filter((item) => item.id !== view.value?.record?.id) ?? []);
-const address = computed(() => view.value?.selection ?? PICK_PROJECT);
+const address = computed<MapAddress>(() => view.value?.selection ?? PICK_PROJECT);
 const picker = ref<HTMLSelectElement>();
 const rows = ref<HTMLElement>();
 const card = ref<HTMLElement>();
@@ -248,9 +248,14 @@ function back(): void {
 function reset_details(reloading?: MapAddress | null): void {
     // Across a hidden tab keep only opaque ids. Both the selection and the path
     // have to pass their own fresh read before the event can be shown again.
-    if (trace.value && history.state?.trace && reloading && same_selection(trace.value.selection, reloading)) {
+    if (trace.value && history.state?.trace && reloading && !reloading.reading && same_selection(trace.value.selection, reloading)) {
         if (tree.value) trace.value.position = tree.value.position();
-    } else if (history.state?.trace && reloading?.ref?.startsWith('result-') && history.state.path === map_hash(reloading)) {
+    } else if (
+        history.state?.trace &&
+        !reloading?.reading &&
+        reloading?.ref?.startsWith('result-') &&
+        history.state.path === map_hash(reloading)
+    ) {
         // Back from another project can restore a path entry after its component is gone.
         trace.value = { selection: reloading };
     } else {
@@ -314,7 +319,12 @@ async function refresh(): Promise<void> {
     can_go_back.value = history.state?.map_back === true;
     const requested = parse_map_address(hash);
     if (hash !== launch_hash) rack_run = null;
-    const keep_index = !!requested?.project && requested.project === address.value.project && !document.hidden;
+    const keep_index =
+        !requested?.reading &&
+        !address.value.reading &&
+        !!requested?.project &&
+        requested.project === address.value.project &&
+        !document.hidden;
     if (requested?.known_at != null) {
         stop_opening();
         digest_open.value = false;
@@ -494,7 +504,8 @@ onUnmounted(() => {
         <header>
             <h1>PROJECT MAP</h1>
             <button v-if="can_go_back || trace" @click="back">← Back{{ trace ? ' to result' : '' }}</button>
-            <template v-if="view">
+            <template v-if="address.reading">Comparison reading</template>
+            <template v-else-if="view">
                 <select ref="picker" aria-label="Project" @keydown.esc.stop :value="address.project ?? ''" @change="choose_project">
                     <option value="">Choose a project</option>
                     <option v-for="project in view.projects" :key="project.id" :value="project.id">
@@ -561,6 +572,22 @@ onUnmounted(() => {
                     </div>
                 </template>
             </section>
+            <div v-else-if="address.reading" class="map-selection comparison">
+                <section ref="card" aria-label="Selection" tabindex="-1">
+                    <ResultCard
+                        v-if="view.record?.kind === 'result' && view.page"
+                        reading
+                        :record="view.record"
+                        :page="view.page"
+                        :checked="checked"
+                        @inspect="inspect_citation"
+                    />
+                </section>
+                <aside>
+                    <p>Other records and links are hidden for this comparison.</p>
+                    <button @click="navigate({ project: address.project, ref: address.ref, known_at: null })">Show full map</button>
+                </aside>
+            </div>
             <div v-else class="map-split">
                 <div class="map-flat">
                     <ProjectReturn
@@ -729,6 +756,7 @@ onUnmounted(() => {
             <SourceDrawer
                 v-if="drawer && address.project"
                 :id="drawer.id"
+                :reading="address.reading"
                 :project="address.project"
                 :cited="drawer.cited"
                 :result="view.record?.kind === 'result' ? view.record.id : undefined"
@@ -745,6 +773,11 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.comparison {
+    grid-template-columns: 1fr;
+    max-width: 44rem;
+    margin: 1rem auto;
+}
 header a {
     color: var(--fui-accent);
 }
