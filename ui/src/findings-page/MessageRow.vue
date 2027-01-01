@@ -38,7 +38,13 @@ const when = (at: number): string => new Date(at * 1000).toLocaleString(undefine
 
 <template>
     <li class="message" :data-tell="tell.id" :data-state="tell.state">
-        <span class="message__state"><PathIcon :path="STATES[tell.state].icon" />{{ STATES[tell.state].word }}</span>
+        <span class="message__state"
+            ><PathIcon :path="STATES[tell.state].icon" />{{ STATES[tell.state].word
+            }}<span v-if="tell.times" class="message__times" :title="`${tell.times} times`"
+                ><span aria-hidden="true">×{{ tell.times }}</span
+                ><span class="message__unseen">{{ tell.times }} times</span></span
+            ></span
+        >
         <p class="message__ends">
             <b>{{ tell.from }}</b>{{ ' '
             }}<span class="message__to"><span aria-hidden="true">→</span><span class="message__unseen">to</span></span
@@ -76,7 +82,7 @@ const when = (at: number): string => new Date(at * 1000).toLocaleString(undefine
 <style scoped>
 .message {
     display: grid;
-    grid-template-columns: 104px minmax(0, 1fr) auto 32px;
+    grid-template-columns: 112px minmax(0, 1fr) auto 32px;
     align-items: center;
     column-gap: 12px;
     padding: 10px 10px 12px 16px;
@@ -107,6 +113,10 @@ const when = (at: number): string => new Date(at * 1000).toLocaleString(undefine
 }
 .message[data-state='refused'] {
     --message-mark: var(--fui-bad);
+}
+.message__times {
+    position: relative;
+    font-variant-numeric: tabular-nums;
 }
 .message__ends {
     min-width: 0;

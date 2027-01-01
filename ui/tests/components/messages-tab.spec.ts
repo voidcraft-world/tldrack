@@ -42,19 +42,15 @@ const row = (id: string) => page.get(`[data-tell="${id}"]`);
 const words = (selector: string) => page.get(selector).text().replace(/\s+/g, ' ');
 
 test('each message says what became of it, who told whom, when, and why it has not arrived', async () => {
-    says({ ...LOG, tells: [...LOG.tells, tell({ ...TAKEN_BACK.tells[3]!, id: 'M-9' })] });
+    const dropped = TAKEN_BACK.tells.find(({ state }) => state === 'dropped')!;
+    says({ ...LOG, tells: [...LOG.tells, tell({ ...dropped, id: 'M-99' })] });
     await open();
     const said = page.findAll('[data-tell]').map((one) => [
-        one.attributes('data-tell'), one.get('.message__state').text(), one.find('.message__reason').exists() ? one.get('.message__reason').text() : null,
+        one.attributes('data-tell'), one.get('.message__state').text().match(/^[A-Z][a-z]+/)![0], one.find('.message__reason').exists() ? one.get('.message__reason').text() : null,
     ]);
-    expect(said).toEqual([
-        ['M-5', 'Refused', LOG.tells[0]!.reason],
-        ['M-4', 'Refused', LOG.tells[1]!.reason],
-        ['M-3', 'Refused', LOG.tells[2]!.reason],
-        ['M-2', 'Waiting', 'the session is in a turn'],
-        ['M-1', 'Delivered', null],
-        ['M-9', 'Dropped', 'the operator switched Session messages off'],
-    ]);
+    const WORDS = { queued: 'Waiting', delivered: 'Delivered', dropped: 'Dropped', refused: 'Refused' };
+    expect(said).toEqual([...LOG.tells.map(({ id, state, reason }) => [id, WORDS[state], reason]), ['M-99', 'Dropped', dropped.reason]]);
+    expect(new Set(said.map(([, word]) => word))).toEqual(new Set(Object.values(WORDS)));
     expect(row('M-1').get('.message__ends').text()).toBe('rs-dev-a →to rs-dev-b'); // the arrow is drawn, and `to` is read out
     expect(row('M-1').get('.message__text').text()).toBe('The dev server moved to port 5180.');
     expect(row('M-1').get('time').text()).toBe('3m');
@@ -64,6 +60,14 @@ test('each message says what became of it, who told whom, when, and why it has n
     await vi.advanceTimersByTimeAsync(60_000);
     await flushPromises();
     expect(row('M-1').get('time').text()).toBe('4m'); // the same answer, a minute later
+});
+
+test('a refusal that came again is one row with its count, which is read out too', async () => {
+    says({ enabled: true, tells: [tell({ id: 'M-7', state: 'refused', reason: 'why', times: 3 }), tell()] });
+    await open();
+    expect(row('M-7').get('.message__times [aria-hidden]').text()).toBe('×3');
+    expect(row('M-7').get('.message__times .message__unseen').text()).toBe('3 times');
+    expect(row('M-1').find('.message__times').exists()).toBe(false);
 });
 
 test('a long message opens where it is, stays open through the next reads, and says where it was cut', async () => {
@@ -118,7 +122,7 @@ test('switched off, it tells the page once, and is back when the bridge says so'
     expect(words('[role=status]')).toBe('Session messages is off.');
     says(LOG);
     await next_read();
-    expect(page.findAll('[data-tell]')).toHaveLength(5);
+    expect(page.findAll('[data-tell]')).toHaveLength(LOG.tells.length);
 });
 
 test('no answer is said at once, and with a list on screen after the second', async () => {
@@ -137,7 +141,7 @@ test('no answer is said at once, and with a list on screen after the second', as
     expect(page.find('[role=alert]').exists()).toBe(false); // a bridge that restarts misses one
     await next_read();
     expect(page.find('[role=alert]').exists()).toBe(true);
-    expect(page.findAll('[data-tell]')).toHaveLength(5);
+    expect(page.findAll('[data-tell]')).toHaveLength(LOG.tells.length);
     answer = () => Response.json({ enabled: true, tells: [{ id: 'M-1' }] }); // not what the schema says: no answer either
     await next_read();
     expect(page.find('[role=alert]').exists()).toBe(true);
