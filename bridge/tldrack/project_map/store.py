@@ -64,6 +64,7 @@ from tldrack.project_map.wire import (
     MAP_PROJECTS_MAX,
     MAP_REFUSALS,
     MAP_REPLY_MAX,
+    MAP_SEARCH_LOOK_MAX,
     Edge,
     MapInvalid,
     ProjectRef,
@@ -535,6 +536,23 @@ class MapView:
                 (project, self.rev, _listed(refs), project, self.rev, MAP_REPLY_MAX + 1),
             ).fetchall()
         return [row["subject"] for row in rows[:MAP_REPLY_MAX]], len(rows) > MAP_REPLY_MAX
+
+    def results_touched(self, since: int) -> list[str]:
+        """The results that the map learned something new of from `since` on: of the result itself, of a link of it, of what it cites, or
+        of a link of that. The newest first, and never more than MAP_SEARCH_LOOK_MAX."""
+        project = self.project["id"]
+        with self.db.read() as conn:
+            rows = conn.execute(
+                "WITH new AS (SELECT i.subject, i.kind, i.from_id, i.to_id FROM map_index i WHERE i.project = ? AND i.rev <= ?"
+                " AND i.rev >= (SELECT MIN(rev) FROM map_events WHERE project = ? AND observed_at >= ?)),"
+                " named(ref) AS (SELECT subject FROM new WHERE kind <> 'edge' UNION SELECT from_id FROM new WHERE kind = 'edge'"
+                " UNION SELECT to_id FROM new WHERE kind = 'edge')"
+                " SELECT i.subject FROM map_index i WHERE i.project = ? AND i.rev <= ? AND i.kind = 'result'"
+                f" AND {_SEEN} AND (i.subject IN (SELECT ref FROM named) OR i.rev IN (SELECT c.rev FROM named"
+                " CROSS JOIN map_index_cites c ON c.project = ? AND c.ref = named.ref)) ORDER BY i.rev DESC LIMIT ?",
+                (project, self.rev, project, since, project, self.rev, self.rev, project, MAP_SEARCH_LOOK_MAX),
+            ).fetchall()
+        return [row["subject"] for row in rows]
 
     def _page(self, among: str, args: tuple[object, ...], limit: int, before: int | None) -> tuple[list[Record], int | None]:
         if not 1 <= limit <= MAP_PAGE_MAX:

@@ -23,6 +23,7 @@ import { NEXT_STEP_ACTIONS } from '../src/next-step.ts';
 import { PLAN_ASK_ABOUT_MAX, PLAN_ID, PLAN_KEY } from '../src/plan.ts';
 import { ENV_PREFIX, LEASE_SCHEDULED_ENV, LEGACY_ENV_PREFIX } from '../src/resource-lease.ts';
 import * as playbooks from '../src/playbooks.ts';
+import * as map_digest from '../src/map-digest.ts';
 import * as map_return from '../src/map-return.ts';
 import * as map_tried from '../src/map-tried.ts';
 import * as project_map from '../src/project-map.ts';
@@ -498,6 +499,26 @@ describe('the Python twins', () => {
     assert.deepEqual(project_map.map_locator_schema.options.map(({ shape }) => shape.kind.value), [...project_map.MAP_SOURCE_KINDS]);
     assert.deepEqual(project_map.map_actor_schema.options.map(({ shape }) => shape.kind.value), [...project_map.MAP_ACTOR_KINDS]);
     assert.deepEqual(project_map.map_proof_schema.options.map(({ shape }) => shape.kind.value), [...project_map.MAP_PROOF_KINDS]);
+  });
+
+  it('what is worth reading today: bridge/tldrack/project_map/digest_routes.py and digest.py bounds, words, ops and fields', () => {
+    const wire = python('bridge/tldrack/project_map/digest_routes.py');
+    const rules = python('bridge/tldrack/project_map/digest.py');
+    assert.equal(integer(rules, 'MAP_DIGEST_DEFAULT'), map_digest.MAP_DIGEST_DEFAULT);
+    assert.equal(integer(wire, 'MAP_DIGEST_MAX'), map_digest.MAP_DIGEST_MAX);
+    assert.deepEqual(tuple(rules, 'MAP_WORTH_KINDS'), [...map_digest.MAP_WORTH_KINDS]);
+    assert.deepEqual(table(wire, 'MAP_DIGEST_OPS'), map_digest.MAP_DIGEST_OPS);
+    const shapes = {
+      DigestRequest: map_digest.map_digest_request_schema,
+      SeenRequest: map_digest.map_seen_request_schema,
+      LimitRequest: map_digest.map_digest_limit_request_schema,
+      WorthReason: map_digest.map_worth_schema,
+      DigestEntry: map_digest.map_digest_entry_schema,
+      DigestReply: map_digest.map_digest_reply_schema,
+      SeenReply: map_digest.map_seen_reply_schema,
+      LimitReply: map_digest.map_digest_limit_reply_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
   });
 
   it('project changes through a fixed revision', () => {
