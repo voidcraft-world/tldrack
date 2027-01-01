@@ -170,5 +170,6 @@ A second question of the same trial: does a short excerpt of the map in a worker
 - **Beside the two sides** the record counts the steps with no match, and those for which the map could not be asked in time. Report both with every result: a comparison in which most steps had no match says little of the project.
 - **Count delivery separately from the draw.** The bridge records the UTF-8 byte size of the first excerpt delivered and whether the worker used `tldrack map near` successfully. A step has no size if it received no excerpt or its first delivery predates size tracking. A lookup on the ordinary side is a crossover. See [brief.py](../bridge/tldrack/project_map/brief.py).
 - **Nobody who works on a step is told its side**, and the lead is not either.
+- **Advice in other words cannot be caught.** A card or an idea that repeats a lesson of its worker's own step is refused, but the same advice in other words is kept and can reach a brief. That limits what the comparison shows, of lessons as of the map.
 - **A lesson is drawn apart.** A step can have a lesson, an excerpt, both or neither, and neither draw looks at the other.
 - **Withdrawing the trial removes the switch and every side.** Turning only the switch off ends the draws and keeps what was drawn.

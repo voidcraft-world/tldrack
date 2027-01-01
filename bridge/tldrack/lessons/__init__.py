@@ -18,6 +18,7 @@ Who owns what here:
 - `service.py`: a press, from the attempt it stores to the end it gets, and what `/lessons` answers.
 - `match.py`: which lessons fit a step, by fixed rules, and what matched. It owns the glob dialect.
 - `assign.py`: what a step is given at its first spawn, and which steps go without, for the comparison.
+- `own_words.py`: whether a session repeats a lesson that its step was given, asked before the map keeps its card or its idea.
 - `compare.py`: whether lessons help, by a rule written before any result. Its docstring is the protocol.
 
 A new module adds its line here.

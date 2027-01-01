@@ -26,6 +26,7 @@ from types import MappingProxyType
 from typing import Any
 
 from tldrack.lead.runs import LeadError
+from tldrack.lessons.own_words import CannotTell
 from tldrack.project_map import (
     card_routes,
     catch_up_routes,
@@ -43,7 +44,7 @@ from tldrack.project_map import (
 from tldrack.project_map.access import Caller, check_caller, open_project
 from tldrack.project_map.brief import count_lookup
 from tldrack.project_map.enrollment import enrolled
-from tldrack.project_map.ops import MapCall, MapRack, Op
+from tldrack.project_map.ops import UNCHECKED, MapCall, MapRack, Op
 from tldrack.project_map.scope import ScopeRefused
 from tldrack.project_map.store import MapProject, MapRefused
 
@@ -147,6 +148,8 @@ class MapRoutes:
             return self._refused(refused)
         except ScopeRefused as refused:
             return self._refused(MapRefused("unplaced", str(refused)), reason=refused.reason)
+        except CannotTell:
+            return 500, {"ok": False, "error": UNCHECKED}
         except (sqlite3.Error, OSError, ValueError, LeadError) as fault:
             self.log(f"  map: {name if op is not None else 'request'}: {type(fault).__name__}")
             return 500, {"ok": False, "error": FAULT}
