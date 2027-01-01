@@ -560,7 +560,14 @@ def trained_on(entry: Mapping[str, Any], revision: str, base: Path) -> Record | 
         return next((_record(path) for name, path in found if infer.checkpoint_digest(name, path) == revision), None)
     if kind == "kev" and "folder" in entry:
         folder = base / entry["folder"]
-        return _record(folder) if folder.is_dir() and folder_digest(folder) == revision else None
+        if folder.is_dir():
+            return _record(folder) if folder_digest(folder) == revision else None
+        if folder.exists() or folder.is_symlink():
+            return None
+        from laya_lab import kev_train
+
+        report = kev_train.training_report(folder)
+        return _record(folder) if report and revision and report.get("revision") == revision else None
     if kind == "endpoint":
         said = entry.get("record")
         return Record() if said == RELEASED else _record(base / said) if said else None

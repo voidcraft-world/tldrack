@@ -646,6 +646,16 @@ def told(name: str, measured: Mapping[str, Any]) -> str:
     )
 
 
+def training_report(folder: Path) -> dict[str, Any] | None:
+    """The report lives beside the weights so it survives their replacement."""
+    try:
+        raw = files.read_capped(rows.record_folder(folder) / REPORT_FILE, 1024 * 1024)
+        report = files.loads(raw) if raw is not None else None
+    except (files.SourceError, ValueError, RecursionError):
+        return None
+    return report if isinstance(report, dict) else None
+
+
 def tuned(base: Path) -> list[Path]:
     """The tuned Kev checkpoints of the store: by name, so neither the checkout nor another voter is ever one."""
     folder = base / kev_server.VOTERS_DIRNAME

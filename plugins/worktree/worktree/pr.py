@@ -43,6 +43,11 @@ GH_MISSING_ERROR = "the `gh` CLI was not found — install with: brew install gh
 GH_UNAUTHED_ERROR = "`gh` is not authenticated — run: gh auth login"
 
 
+def build_status_command() -> list[str]:
+    """A probe killed at its timeout must not leave an index.lock behind."""
+    return ["git", "--no-optional-locks", "status", "--porcelain"]
+
+
 def build_commit_commands(message: str) -> list[list[str]]:
     """Stage everything, then commit. Pure.
 
@@ -146,13 +151,13 @@ def _run(command: list[str], cwd: Path, timeout: int, env: dict[str, str] | None
 
 
 def is_dirty(path: Path) -> bool:
-    code, out, _err = _run(["git", "status", "--porcelain"], path, PROBE_TIMEOUT_SECONDS)
+    code, out, _err = _run(build_status_command(), path, PROBE_TIMEOUT_SECONDS)
     return code == 0 and bool(out)
 
 
 def dirty_count(path: Path) -> int | None:
     """Files with uncommitted changes, untracked ones included; None when git did not answer in a hook's time."""
-    code, out, _err = _run(["git", "status", "--porcelain"], path, HOOK_PROBE_TIMEOUT_SECONDS)
+    code, out, _err = _run(build_status_command(), path, HOOK_PROBE_TIMEOUT_SECONDS)
     return len(out.splitlines()) if code == 0 else None
 
 

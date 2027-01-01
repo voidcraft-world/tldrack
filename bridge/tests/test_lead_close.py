@@ -20,6 +20,7 @@ from tldrack.lead.close import (
     merge_proof,
     read_pr,
     read_status,
+    tree_clean,
     verify_merge,
 )
 from tldrack.lead import cli as lead_cli
@@ -349,6 +350,14 @@ class StatusGit:
     def __call__(self, argv):
         self.calls.append(argv)
         return self.code, self.out
+
+
+def test_status_probes_do_not_lock_the_index_when_a_timeout_can_kill_git(tmp_path):
+    git = StatusGit()
+    assert tree_clean(tmp_path, git)
+    assert dirty_paths(tmp_path, git) == Dirty((), 0, 0)
+    assert len(git.calls) == 2
+    assert all(argv[3:5] == ["--no-optional-locks", "status"] for argv in git.calls)
 
 
 def test_dirty_paths_lists_untracked_files_and_says_git_failure_apart_from_clean(tmp_path):
