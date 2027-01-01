@@ -23,10 +23,14 @@ check costs as far as anybody said. Then the newest. `ahead_of` says which of th
 none, and then nothing in the answer says that there is one.
 
 WHAT CAME AFTER IS SAID, NEVER JUDGED. A question can stand first because it is near, and a later result of the same work may have
-overturned it. So each one that is shown names the newest result of its own session or step that came after it and that it does not rest
-on, and how many there are (`newer`). That is who made them and the order in which the map took them. Nothing is read out of their words,
-so one about something else is named too. It moves no question, closes none and contradicts none: the reader is told, and decides. Only
-what somebody says anew is later. That a card was settled since, which opening it does, is not. The worker's map has none of this.
+overturned it. So each one that is shown names the results of its own session or step that came after it and that it does not rest on
+(`newer`), and how many there are. That is who made them and the order in which the map took them. Nothing is read out of their words, so
+one about something else is named too. It moves no question, closes none and contradicts none: the reader is told, and decides. Only what
+somebody says anew is later. That a card was settled since, which opening it does, is not. The worker's map has none of this.
+
+Of more than MAP_NEWER_MAX the first ones after the question are named, and always the newest. Who asks something tends to go on with it
+before turning to other work, so what answers it is more likely among the first, and the newest alone can be about anything. The newest
+says where that work is now. This choice is by order and never by words, so it can miss: the count says that there are more.
 
 `visible_records` and `audience_projection` come before anything is counted or ranked: owned by `visibility.py`, see the note there.
 This is a question of a project, never a control of a rack row: those are `tldrack/next_step.py`'s, and neither reads the other.
@@ -51,6 +55,7 @@ MAP_QUESTION_KINDS = ("contrary", "criterion", "next_decision", "missing_check",
 MAP_CHECK_KINDS = ("test", "repeat", "compare", "weakest", "proof")
 MAP_LEADS_TO = ("change", "replace", "reopen", "settle", "decline", "keep")
 MAP_NEWER_BY = ("session", "step")
+MAP_NEWER_MAX = 5
 MAP_LEFT_OUT = ("routine", "no_check", "no_scope", "answered", "parked", "proposed", "unavailable")
 #: The facts that order questions, and the values of each, the one that comes first first.
 MAP_QUESTION_ORDER: Mapping[str, tuple[str, ...]] = MappingProxyType(
@@ -138,8 +143,12 @@ def next_questions(view: MapView | Projected, of_runs: Collection[str], focus: F
 
 def named_by(said: Mapping[str, Any]) -> list[str]:
     """Every id that a question names."""
-    newer = [said["newer"]["ref"]] if "newer" in said else []
-    return list(dict.fromkeys([*rests_on(said), *said["also"], *newer]))
+    return list(dict.fromkeys([*rests_on(said), *said["also"], *newer_of(said)]))
+
+
+def newer_of(said: Mapping[str, Any]) -> list[str]:
+    """The results that a question names as newer than itself, in the order they came."""
+    return [each["ref"] for each in said["newer"]["results"]] if "newer" in said else []
 
 
 def rests_on(said: Mapping[str, Any]) -> list[str]:
@@ -547,8 +556,9 @@ class _Held:
                 found.append((said_at, item["id"], by))
         if not found:
             return {}
-        _said_at, ref, by = max(found)
-        return {"newer": {"ref": ref, "by": by, "count": len(found)}}
+        found.sort()
+        named = found if len(found) <= MAP_NEWER_MAX else [*found[: MAP_NEWER_MAX - 1], found[-1]]
+        return {"newer": {"count": len(found), "results": [{"ref": ref, "by": by} for _said_at, ref, by in named]}}
 
     def _said_at(self, item: Row) -> int:
         """The revision at which the map took a record as its maker last said it. A card that was settled since has a later one."""

@@ -993,36 +993,56 @@ test('recap separates the old question from its answer, explains the ranking and
     expect(page.text()).toContain('1 parked');
 });
 
-test('a question names the newer result of its session or step before any press, and only says that it is newer', async () => {
+test('a question names what came after it before any press, and only says that it is newer', async () => {
     const [first, , third] = overnight.questions!;
-    const late = with_newer.newer!;
+    const [late] = with_newer.newer!.results;
     const { page } = return_page(morning, changed, { ...overnight, rev: 53, questions: [
-        { ...first, newer: late }, { ...with_newer, newer: { ...late, by: 'step', count: 2 } }, third] });
+        { ...first, newer: with_newer.newer }, { ...with_newer, newer: { count: 1, results: [{ ...late, by: 'step' }] } }, third] });
     await flushPromises();
     const [nearest, other, last] = page.findAll('article');
     const block = nearest.get('.newer');
-    expect(block.text()).toContain('Newer result · same session');
-    expect(block.text()).toContain('Three of ten were straight.');
-    expect(block.get('button').text()).toBe('Inspect newer · claim · Cut with a guide · r12 →');
-    expect(block.text()).not.toMatch(/against|contradict|replace|answer/i);
+    expect(block.text()).toMatch(/^1 newer result · same session\s*Cut with a guide\s*Three of ten were straight\.$/);
     expect(nearest.html().indexOf('class="newer"')).toBeLessThan(nearest.html().indexOf('Repeat under these conditions'));
     await block.get('button').trigger('click');
     expect(page.emitted('select')?.[0]?.[0]).toBe(late.ref);
-    expect(other.get('small').text()).toBe('Alternative 1 · Next decision · Newer result');
+    expect(other.get('small').text()).toBe('Alternative 1 · Next decision · 1 newer result');
     await other.get('.compare').trigger('click');
     expect(other.get('small').text()).toBe('Alternative 1 · Next decision');
-    expect(other.get('.newer').text()).toContain('2 newer results · the latest: same step');
-    expect(last.find('.newer').exists()).toBe(false);
+    expect(other.get('.newer').text()).toContain('same step');
     expect(last.text()).not.toMatch(/newer/i);
 });
 
-test('a newer result that says no outcome shows its limits, or that there is none', async () => {
-    for (const [limits, shown] of [['No merge recorded.', 'No merge recorded.'], [null, 'No outcome recorded']]) {
-        const records = overnight.records!.map((item) => (item.id === with_newer.newer!.ref ? { ...item, outcome: null, limits } : item));
-        const only = { ...with_newer, order: { ...with_newer.order, ahead_by: null } };
-        const { page } = return_page(morning, changed, { ...overnight, rev: 53, records, questions: [only] });
+test('the recap opens on the first control of the question, so what is newer stays in sight', async () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(390);
+    const [first, ...others] = overnight.questions!;
+    for (const [question, focused] of [[{ ...first, newer: with_newer.newer }, 'Cut with a guide'], [first, 'Inspect check']] as const) {
+        const focus = vi.spyOn(HTMLElement.prototype, 'focus').mockClear();
+        const { page } = return_page(morning, changed, { ...overnight, rev: 53, questions: [question, ...others] });
         await flushPromises();
-        expect(page.get('.newer p').text()).toBe(shown);
+        expect((focus.mock.contexts.at(-1) as HTMLElement).textContent).toContain(focused);
+        page.unmount();
+    }
+});
+
+test('five newer results are named, the newest last, with how many more there are and where', async () => {
+    const late = overnight.records!.find((item) => item.id === with_newer.newer!.results[0].ref)!;
+    const five = ['Brine', 'Linen', 'Pump', 'Stencil', 'Clock'].map((title, i) => ({ ...late, title, id: 'result-0000000000b' + i,
+        outcome: i ? null : 'It sank.', limits: i === 1 ? 'Dry cargo.' : null }));
+    for (const [count, more, whose] of [[5, '', 'same session'], [8, '3 more came in between', 'same session or step']] as const) {
+        const newer = { count, results: five.map(({ id }) => ({ ref: id, by: 'session' as const })) };
+        const only = { ...with_newer, newer, order: { ...with_newer.order, ahead_by: null } };
+        const { page } = return_page(morning, changed, { ...overnight, rev: 53, records: [...overnight.records!, ...five], questions: [only] });
+        await flushPromises();
+        const block = page.get('.newer');
+        expect(block.text()).toContain(count + ' newer results · ' + whose + ', oldest first');
+        expect(block.findAll('button').map((row) => row.attributes('aria-label'))).toEqual(['Inspect · Brine · It sank.',
+            'Inspect · Linen · Dry cargo.', ...['Pump', 'Stencil', 'Clock'].map((title) => 'Inspect · ' + title + ' · No outcome recorded')]);
+        expect(block.find('p').exists()).toBe(more !== '');
+        if (!more) continue;
+        expect(block.get('p').text()).toContain(more);
+        expect(block.get('p').text()).toContain('TURN CARDS');
+        expect(block.html().indexOf(more)).toBeGreaterThan(block.html().indexOf('Stencil'));
+        expect(block.html().indexOf(more)).toBeLessThan(block.html().indexOf('Clock'));
     }
 });
 

@@ -606,6 +606,7 @@ describe('the Python twins', () => {
       assert.deepEqual(tuple(rules, name), [...map_questions[name]], name);
     }
     assert.equal(integer(rules, 'MAP_QUESTIONS_MAX'), map_questions.MAP_QUESTIONS_MAX);
+    assert.equal(integer(rules, 'MAP_NEWER_MAX'), map_questions.MAP_NEWER_MAX);
     assert.deepEqual(table(rules, 'MAP_QUESTION_ORDER'), map_questions.MAP_QUESTION_ORDER);
     const wire = python('bridge/tldrack/project_map/question_routes.py');
     assert.deepEqual(table(wire, 'MAP_QUESTION_OPS'), map_questions.MAP_QUESTION_OPS);
@@ -617,6 +618,7 @@ describe('the Python twins', () => {
       Check: map_questions.map_question_check_schema,
       Outcome: map_questions.map_question_outcome_schema,
       Order: map_questions.map_question_order_schema,
+      NewerResult: map_questions.map_newer_result_schema,
       Newer: map_questions.map_newer_schema,
       Question: map_questions.map_question_schema,
       LeftOut: map_questions.map_left_out_schema,

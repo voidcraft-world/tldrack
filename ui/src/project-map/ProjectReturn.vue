@@ -145,7 +145,8 @@ function refresh() {
             !document.hidden &&
             section.value?.offsetWidth
         )
-            section.value.querySelector<HTMLButtonElement>('.check')?.focus();
+            // The first control of a question. Focus further down could scroll its newer results out of sight.
+            section.value.querySelector<HTMLButtonElement>('.newer button, .check')?.focus();
     }, 'Could not finish reading the recap.');
 }
 

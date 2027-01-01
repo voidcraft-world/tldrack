@@ -125,9 +125,13 @@
        "ahead_by": "consequence"
       },
       "newer": {
-       "ref": "result-00000000000a",
-       "by": "session",
-       "count": 1
+       "count": 1,
+       "results": [
+        {
+         "ref": "result-00000000000a",
+         "by": "session"
+        }
+       ]
       }
      },
      {
@@ -1088,10 +1092,12 @@
     "questions",
     1,
     "newer",
+    "results",
+    0,
     "ref"
    ],
    "value": "result-000000000003",
-   "refused_at": "reply.questions.1.newer.ref"
+   "refused_at": "reply.questions.1.newer.results"
   },
   {
    "why": "a newer thing that is no result",
@@ -1101,10 +1107,12 @@
     "questions",
     1,
     "newer",
+    "results",
+    0,
     "ref"
    ],
    "value": "idea-4608002c0fb5",
-   "refused_at": "reply.questions.1.newer.ref"
+   "refused_at": "reply.questions.1.newer.results.0.ref"
   },
   {
    "why": "a newer result that is not in the reply",
@@ -1114,6 +1122,8 @@
     "questions",
     1,
     "newer",
+    "results",
+    0,
     "ref"
    ],
    "value": "result-0000000000ff",
@@ -1127,13 +1137,75 @@
     "questions",
     1,
     "newer",
+    "results",
+    0,
     "by"
    ],
    "value": "words",
-   "refused_at": "reply.questions.1.newer.by"
+   "refused_at": "reply.questions.1.newer.results.0.by"
   },
   {
-   "why": "no newer result, and yet one",
+   "why": "a newer result that is there twice",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    1,
+    "newer",
+    "results"
+   ],
+   "value": [
+    {
+     "ref": "result-00000000000a",
+     "by": "session"
+    },
+    {
+     "ref": "result-00000000000a",
+     "by": "session"
+    }
+   ],
+   "refused_at": "reply.questions.1.newer.results"
+  },
+  {
+   "why": "more newer results than a question names",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    1,
+    "newer",
+    "results"
+   ],
+   "value": [
+    {
+     "ref": "result-000000000010",
+     "by": "session"
+    },
+    {
+     "ref": "result-000000000011",
+     "by": "session"
+    },
+    {
+     "ref": "result-000000000012",
+     "by": "session"
+    },
+    {
+     "ref": "result-000000000013",
+     "by": "session"
+    },
+    {
+     "ref": "result-000000000014",
+     "by": "session"
+    },
+    {
+     "ref": "result-000000000015",
+     "by": "session"
+    }
+   ],
+   "refused_at": "reply.questions.1.newer.results"
+  },
+  {
+   "why": "a newer result that is not counted",
    "step": "Three questions after a busy night",
    "of": "reply",
    "at": [
@@ -1143,6 +1215,19 @@
     "count"
    ],
    "value": 0,
+   "refused_at": "reply.questions.1.newer.count"
+  },
+  {
+   "why": "one that is not named though there was room",
+   "step": "Three questions after a busy night",
+   "of": "reply",
+   "at": [
+    "questions",
+    1,
+    "newer",
+    "count"
+   ],
+   "value": 2,
    "refused_at": "reply.questions.1.newer.count"
   },
   {

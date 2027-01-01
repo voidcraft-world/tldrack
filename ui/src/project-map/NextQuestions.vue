@@ -57,11 +57,21 @@ function label(id: string) {
 }
 
 /** What came after the question, in words that only say so: owned by bridge/tldrack/project_map/questions.py, see the note there. */
-function newer_result({ newer }: MapQuestion) {
-    const item = newer && items.value.get(newer.ref);
-    if (!newer || !item || !('outcome' in item)) return undefined;
-    const said = newer.count === 1 ? 'Newer result · ' : newer.count + ' newer results · the latest: ';
-    return { id: item.id, said: said + makers[newer.by], outcome: item.outcome ?? item.limits ?? 'No outcome recorded' };
+function newer_results({ newer }: MapQuestion) {
+    if (!newer) return undefined;
+    const rows = newer.results.flatMap(({ ref: id }) => {
+        const item = items.value.get(id);
+        return item && 'outcome' in item ? [{ id, title: item.title, outcome: item.outcome ?? item.limits ?? 'No outcome recorded' }] : [];
+    });
+    const more = newer.count - newer.results.length;
+    // Whose the ones are that are not named is not said.
+    const [by, ...others] = new Set(newer.results.map((result) => result.by));
+    return {
+        said: newer.count + (newer.count === 1 ? ' newer result' : ' newer results'),
+        whose: by && !more && !others.length ? makers[by] : 'same session or step',
+        rows,
+        more,
+    };
 }
 
 const expanded = ref(new Set<string>());
@@ -74,7 +84,7 @@ const choices = computed(() =>
             const origin = record?.evidence.find((id) => props.reply.sources.some((source) => source.id === id));
             const refs = new Set([q.id, q.at_stake.ref, q.why_now.ref, ...q.evidence, ...q.also]);
             refs.delete(q.check.ref);
-            return { q, key, index, record, origin, newer: newer_result(q), evidence: [...refs].filter((id) => id !== null) };
+            return { q, key, index, record, origin, newer: newer_results(q), evidence: [...refs].filter((id) => id !== null) };
         })
         .filter(({ key }) => !dismissed.value.has(key))
 );
@@ -103,7 +113,7 @@ function suggestion(q: MapQuestion) {
         <article v-for="({ q, key, index, record, origin, newer, evidence }, position) in choices" :key="key">
             <small>
                 {{ index ? 'Alternative ' + index : 'First choice' }} · {{ kinds[q.kind]
-                }}<span v-if="newer && position && !expanded.has(key)"> · Newer result</span>
+                }}<span v-if="newer && position && !expanded.has(key)"> · {{ newer.said }}</span>
             </small>
             <h2 v-if="!position">{{ q.question }}</h2>
             <h2 v-else>
@@ -117,9 +127,16 @@ function suggestion(q: MapQuestion) {
             </h2>
             <div v-show="!position || expanded.has(key)">
                 <div v-if="newer" class="newer">
-                    <b>{{ newer.said }}</b>
-                    <p>{{ newer.outcome }}</p>
-                    <button @click="$emit('open', newer.id, $event)">Inspect newer · {{ label(newer.id) }} →</button>
+                    <b>{{ newer.said }}</b> · {{ newer.whose }}{{ newer.rows.length > 1 ? ', oldest first' : '' }}
+                    <template v-for="(row, place) in newer.rows" :key="row.id">
+                        <p v-if="newer.more && place === newer.rows.length - 1">
+                            {{ newer.more }} more came in between, under TURN CARDS or INDEXED RUNS below. The newest:
+                        </p>
+                        <button :aria-label="`Inspect · ${row.title} · ${row.outcome}`" @click="$emit('open', row.id, $event)">
+                            <b>{{ row.title }}</b>
+                            <span>{{ row.outcome }}</span>
+                        </button>
+                    </template>
                 </div>
                 <p v-if="q.at_stake.text !== q.question && q.kind !== 'next_decision'"><b>At stake</b> · {{ q.at_stake.text }}</p>
                 <p v-if="q.why_now.text"><b>Why now</b> · {{ q.why_now.text }}</p>
@@ -196,9 +213,25 @@ article + article {
 }
 .newer p {
     margin: 4px 0;
+}
+.questions .newer button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    font-family: inherit;
+}
+.newer button > * {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+.newer button b {
+    flex: none;
+    max-width: 45%;
+}
+.newer button span {
+    font-weight: 400;
 }
 .outcomes {
     display: grid;
