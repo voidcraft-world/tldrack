@@ -870,8 +870,12 @@ class PlaybookStore:
             conn.execute("DELETE FROM playbook_drafts WHERE seq = ?", (draft["seq"],))
             if action["save"]:
                 self._write(conn, head, body, Made(by="draft"))
-                # Also one that joined alone before: the draft had it, so the playbook has it now.
-                saved = "UPDATE playbook_run_steps SET saved_as = ? WHERE run = ? AND step = ? AND added = 1 AND saved_as IS NULL"
+                # Earlier joins can still become playbook steps until they settle. A result already
+                # earned for this run alone stays immutable and out of the playbook's learned values.
+                saved = (
+                    "UPDATE playbook_run_steps SET saved_as = ? WHERE run = ? AND step = ? "
+                    "AND added = 1 AND saved_as IS NULL AND state NOT IN ('done', 'skipped')"
+                )
                 conn.executemany(saved, [(name, run["seq"], step) for name, step in made.ids.items()])
             self._hold_room(conn)
             return _whole(conn, _run(conn, action["run"]))
