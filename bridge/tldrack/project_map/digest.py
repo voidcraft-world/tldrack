@@ -29,7 +29,10 @@ is never given back. A receipt is its project's, and no statement here reads ano
 - Nothing fills a day up. What found no slot can have one on a later day, until WAIT_SECONDS after it became worth reading.
 - A lower limit holds at once: a receipt has its place in the day, and only the places within the limit are shown.
 
-ONLY A PRESS TAKES A SLOT (`digest_routes.py`). To look at the digest counts nothing and keeps nothing.
+ONLY A PRESS TAKES A SLOT (`digest_routes.py`, `question_routes.py`). To look at the digest counts nothing and keeps nothing.
+
+AN INVITATION TO RECONSIDER A BRANCH takes its slot here too (`revisit.py`), for it asks for the same attention. Its receipts have the branch in
+the place of a card and its own outcomes, so the digest never shows one, and a day that gave slots to either has fewer for the other.
 """
 
 from __future__ import annotations
@@ -263,8 +266,7 @@ class DigestSlots:
     def allocate_slots(self, project: str, day: str, at: int, found: Sequence[Worth]) -> int:
         """Give what is left of the day's slots to `found`, in its order, each outcome once. How many were given."""
         with writing(self.db) as conn:
-            row = conn.execute("SELECT used FROM map_digest_days WHERE day = ?", (day,)).fetchone()
-            before = used = row["used"] if row is not None else 0
+            before = used = _used(conn, day)
             limit, had = _limit(conn), _receipts(conn, project)
             for worth in found:
                 if used >= limit:
@@ -280,10 +282,43 @@ class DigestSlots:
                             (project, ground.outcome, worth.card["id"], day, used if place == 0 else None, at),
                         )
             if used > before:
-                conn.execute(
-                    "INSERT INTO map_digest_days VALUES (?, ?) ON CONFLICT (day) DO UPDATE SET used = excluded.used", (day, used)
-                )
+                _use(conn, day, used)
         return used - before
+
+    def days_of(self, project: str) -> dict[str, str | None]:
+        """The day on which each outcome of a project was shown, or None for one that was only seen."""
+        with self.db.read() as conn:
+            rows = conn.execute("SELECT outcome, day FROM map_digest_receipts WHERE project = ?", (project,)).fetchall()
+        return {row["outcome"]: row["day"] for row in rows}
+
+    def room(self, project: str, day: str) -> tuple[int, set[str]]:
+        """How many slots of the day are left, and what of this project has one within the limit."""
+        limit, shown = self.shown(project, day)
+        with self.db.read() as conn:
+            used = _used(conn, day)
+        return max(limit - used, 0), {each.card for each in shown}
+
+    def take(self, project: str, day: str, at: int, ref: str, outcomes: Sequence[str]) -> bool:
+        """Give `ref` one slot of the day for all of `outcomes`, or none more when it has one. False: none was left."""
+        with writing(self.db) as conn:
+            held = conn.execute(
+                "SELECT 1 FROM map_digest_receipts WHERE project = ? AND card = ? AND day = ? AND slot <= ?",
+                (project, ref, day, _limit(conn)),
+            ).fetchone()
+            had = _receipts(conn, project)
+            new = [outcome for outcome in outcomes if outcome not in had]
+            used = _used(conn, day)
+            if held is None and (not new or used >= _limit(conn)):
+                return False
+            slot = used + 1 if held is None else None
+            for place, outcome in enumerate(new):
+                conn.execute(
+                    "INSERT INTO map_digest_receipts (project, outcome, card, day, slot, at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (project, outcome, ref, day, slot if place == 0 else None, at),
+                )
+            if slot is not None:
+                _use(conn, day, slot)
+        return True
 
     def mark_seen(self, project: str, worth: Worth, at: int) -> tuple[int, bool]:
         """Keep that somebody opened this card for what it is worth now: since when, and whether that was kept before."""
@@ -309,6 +344,15 @@ class DigestSlots:
 def _limit(conn: sqlite3.Connection) -> int:
     row = conn.execute("SELECT slots FROM map_digest_limit").fetchone()
     return row["slots"] if row is not None else MAP_DIGEST_DEFAULT
+
+
+def _used(conn: sqlite3.Connection, day: str) -> int:
+    row = conn.execute("SELECT used FROM map_digest_days WHERE day = ?", (day,)).fetchone()
+    return row["used"] if row is not None else 0
+
+
+def _use(conn: sqlite3.Connection, day: str, used: int) -> None:
+    conn.execute("INSERT INTO map_digest_days VALUES (?, ?) ON CONFLICT (day) DO UPDATE SET used = excluded.used", (day, used))
 
 
 def _receipts(conn: sqlite3.Connection, project: str) -> set[str]:

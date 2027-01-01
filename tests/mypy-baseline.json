@@ -27,7 +27,7 @@
   "bridge/tldrack/notify.py": 4,
   "bridge/tldrack/open_work.py": 4,
   "bridge/tldrack/pane_typist.py": 1,
-  "bridge/tldrack/permission_ledger.py": 5,
+  "bridge/tldrack/permission_ledger.py": 4,
   "bridge/tldrack/plugin_context.py": 1,
   "bridge/tldrack/profiles.py": 16,
   "bridge/tldrack/rack_metrics.py": 14,

@@ -181,6 +181,7 @@ class Rack(Ideas):
             {"op": "timeline_at", **of, "feature": None, "cutoff": None, "known_at": None, "ref": None, "file": None},
             {"op": "goals", **of},
             {"op": "cases_at", **of},
+            {"op": "revisits", **of},
         ]
         headers = {} if session else PAGE
         said = []

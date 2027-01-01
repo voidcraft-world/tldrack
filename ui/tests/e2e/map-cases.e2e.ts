@@ -1,66 +1,33 @@
 /** A goal with a case for each load, with 3D on and off. What was measured under one is read against another only by the operator. */
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
-import type { Page } from 'playwright';
 import { MAP_PAGE } from '../../src/config/pages.ts';
-import { UI_TIMEOUT_MS, agent_session, current_rack, open_page, origin_repository, post_from_pane, set_feature, spawn_shell, start_rack, stop_rack, watch } from './harness.ts';
+import { UI_TIMEOUT_MS, open_page, start_rack, stop_rack, watch } from './harness.ts';
+import { ask_map, enroll_project, measuring_session, serve_map } from './map-desk.ts';
 
 const ON_TIME = 'The end of a turn is confirmed within a second';
 const CONDITIONS = ['quiet', 'busy', 'queued input'].flatMap((load) => [`${load}, 3D off`, `${load}, 3D on`]);
-
-/** One request of the operator to the map, as the page itself sends it. */
-function ask(map: Page, request: object): Promise<any> {
-    return map.evaluate(async (body) => {
-        const { secret } = await (await fetch('/decision-secret', { headers: { Accept: 'application/json' } })).json();
-        const headers = { 'Content-Type': 'application/json', 'X-VC-Decision-Secret': secret };
-        const reply = await fetch('/map', { method: 'POST', headers, body: JSON.stringify(body) });
-        const value = await reply.json();
-        if (!reply.ok) throw new Error(value.error);
-        return value;
-    }, request);
-}
 
 describe('the cases of a goal that still have no proof', () => {
     before(() => start_rack({ reviewer: 'double' }));
     after(() => stop_rack());
 
     test('a processor result is near a case and never shows it, and a trace against one is never hidden', async () => {
-        origin_repository();
-        await set_feature('project_map', true);
+        await serve_map();
         const map = await open_page(MAP_PAGE, 'phone');
         map.setDefaultTimeout(UI_TIMEOUT_MS);
-        await map.setViewportSize({ width: 390, height: 844 });
-        await map.getByText('Manage projects').tap();
-        await map.getByLabel('Repository').selectOption({ index: 1 });
-        await map.getByText('Enroll repository').tap();
-        await map.getByText('Choose a project to see its indexed runs.').waitFor();
+        await enroll_project(map);
 
-        await spawn_shell('testers');
-        const cwd = current_rack().root;
-        const agent = agent_session('testers', cwd);
-        const session_id = agent.transcript.split('/').at(-1)!.replace('.jsonl', '');
-        for (const [title, outcome, conditions] of [
-            ['Processor time with 3D on', 'It took 4% of one core.', 'busy, 3D on, nobody scrolled'],
-            ['A trace of a busy session', 'One ending was confirmed after 6 seconds.', 'busy, 3D off'],
-        ] as const) {
-            await agent.ask('Measure: ' + title);
-            await post_from_pane('testers', '/hook?event=PreToolUse', [{
-                hook_event_name: 'PreToolUse', session_id, transcript_path: agent.transcript, cwd,
-                tool_name: 'Bash', tool_input: { command: 'tldrack turn result' },
-            }]);
-            await post_from_pane('testers', '/turn/result', [{
-                title, outcome, how: 'One session.', weakest: 'One machine.', next: null,
-                scope: { paths: ['endings/confirm.ts'], revision: null, conditions }, pr: null, evidence: [], press: 'case-test-' + title.replace(/\W/g, ''),
-            }]);
-            await agent.say('Measured.');
-        }
+        const measure = await measuring_session('testers');
+        await measure('Processor time with 3D on', 'It took 4% of one core.', 'busy, 3D on, nobody scrolled');
+        await measure('A trace of a busy session', 'One ending was confirmed after 6 seconds.', 'busy, 3D off');
 
-        const project = (await ask(map, { op: 'projects' })).projects[0].id;
-        const { features } = await ask(map, {
+        const project = (await ask_map(map, { op: 'projects' })).projects[0].id;
+        const { features } = await ask_map(map, {
             op: 'commit_features', press: 'case-press-1', project, if_version: 0, overrides: [],
             features: [{ id: 'new-1', name: 'Endings', globs: ['endings/**'] }],
         });
-        await ask(map, {
+        await ask_map(map, {
             op: 'create_goal', press: 'case-press-2', project, state: 'active', reason: null,
             says: {
                 title: 'Turns that end on time', owner: null, intent: 'Nobody waits for a turn that is over.', revisit: null,

@@ -34,6 +34,7 @@ import * as map_links from '../src/map-links.ts';
 import * as map_near from '../src/map-near.ts';
 import * as map_questions from '../src/map-questions.ts';
 import * as map_return from '../src/map-return.ts';
+import * as map_revisit from '../src/map-revisit.ts';
 import * as map_trial from '../src/map-trial.ts';
 import * as map_tried from '../src/map-tried.ts';
 import * as project_map from '../src/project-map.ts';
@@ -765,7 +766,41 @@ describe('the Python twins', () => {
       Question: map_questions.map_question_schema,
       LeftOut: map_questions.map_left_out_schema,
       Answered: map_questions.map_answered_schema,
+      Revisits: map_questions.map_revisits_schema,
       QuestionsReply: map_questions.map_questions_reply_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+  });
+
+  it('a closed branch that is worth another look: bridge/tldrack/project_map/revisit_routes.py and revisit.py bounds, words, ops and fields', () => {
+    const wire = python('bridge/tldrack/project_map/revisit_routes.py');
+    const rules = python('bridge/tldrack/project_map/revisit.py');
+    assert.equal(integer(rules, 'MAP_REVISIT_PARTS_MAX'), map_revisit.MAP_REVISIT_PARTS_MAX);
+    assert.equal(integer(wire, 'MAP_REVISITS_MAX'), map_revisit.MAP_REVISITS_MAX);
+    for (const name of ['MAP_REVISIT_RELEVANCE', 'MAP_REVISIT_FRESH', 'MAP_REVISIT_COST', 'MAP_REVISIT_CHECKS', 'MAP_REVISIT_PATHS', 'MAP_REVISIT_TURNS'] as const) {
+      assert.deepEqual(tuple(rules, name), [...map_revisit[name]], name);
+    }
+    assert.deepEqual(tuple(wire, 'MAP_REVISIT_MISSING'), [...map_revisit.MAP_REVISIT_MISSING]);
+    assert.deepEqual(table(rules, 'MAP_REVISIT_STATES'), map_revisit.MAP_REVISIT_STATES);
+    assert.deepEqual(table(wire, 'MAP_REVISIT_OPS'), map_revisit.MAP_REVISIT_OPS);
+    const in_rules = {
+      RevisitBranch: map_revisit.map_revisit_branch_schema,
+      OtherBranch: map_revisit.map_other_branch_schema,
+      RevisitGoal: map_revisit.map_revisit_goal_schema,
+      Path: map_revisit.map_revisit_path_schema,
+      RevisitFact: map_revisit.map_revisit_fact_schema,
+      MissingCase: map_revisit.map_missing_case_schema,
+      RevisitCheck: map_revisit.map_revisit_check_schema,
+      RevisitOrder: map_revisit.map_revisit_order_schema,
+      More: map_revisit.map_revisit_more_schema,
+      Notice: map_revisit.map_revisit_notice_schema,
+    };
+    for (const [name, { shape }] of Object.entries(in_rules)) assert.deepEqual(fields(rules, name), Object.keys(shape), name);
+    const shapes = {
+      RevisitsRequest: map_revisit.map_revisits_request_schema,
+      DismissRequest: map_revisit.map_dismiss_revisit_request_schema,
+      RevisitsReply: map_revisit.map_revisits_reply_schema,
+      Receipt: map_revisit.map_revisit_receipt_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
   });

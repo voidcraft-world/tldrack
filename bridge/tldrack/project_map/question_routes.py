@@ -11,6 +11,10 @@ WHAT IS SHOWN WAS JUST READ. The runs that the chosen questions and their newer 
 then all is ranked again, until every run behind the choice was read. So an answer that came in meanwhile, or a proof that went, changes
 the choice and not only what the page finds when it opens one. A run that none of these rests on is as the store has it: `changes_since`
 reads them all.
+
+AN INVITATION TO RECONSIDER A CLOSED BRANCH comes only to a caller that asks for it with `revisits`, which a page does on the press that opens or
+refreshes the recap. It is a cue, so each one that is shown takes a slot of the day, and that is all that is kept here (`revisit.py`
+`Cues`). One that ranks below the questions that are shown takes none.
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from dataclasses import replace
 from types import MappingProxyType
 from typing import Any, TypedDict, cast
 
-from tldrack.project_map import wire
+from tldrack.project_map import revisit, revisit_routes, wire
 from tldrack.project_map.access import visible_records
 from tldrack.project_map.ops import MapCall, Op
 from tldrack.project_map.questions import (
@@ -34,6 +38,7 @@ from tldrack.project_map.questions import (
     MAP_QUESTIONS_MAX,
     Focus,
     Found,
+    Invited,
     named_by,
     newer_of,
     next_questions,
@@ -54,6 +59,7 @@ class QuestionsRequest(TypedDict, total=False):
     op: str
     project: str
     since: int
+    revisits: bool
 
 
 class AtStake(TypedDict):
@@ -122,7 +128,18 @@ class Answered(TypedDict):
     by: str
 
 
+class Revisits(TypedDict):
+    """`notices` are those of the questions of that kind, in their order. `more`: the others that stand."""
+
+    notices: list[revisit.Notice]
+    more: int
+    dismissed: int
+    unavailable: int
+
+
 class QuestionsReply(TypedDict):
+    """`revisits` is there when it was asked for."""
+
     project: wire.ProjectRef
     rev: int
     read_at: int
@@ -133,22 +150,25 @@ class QuestionsReply(TypedDict):
     gap: bool
     sources: list[wire.SourceRef]
     records: list[wire.Record]
+    revisits: Revisits
 
 
 # ── The checks ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
 def check_questions_request(value: object) -> QuestionsRequest:
-    asked = wire._fields("request", value, QuestionsRequest, optional=("since",))
+    asked = wire._fields("request", value, QuestionsRequest, optional=("since", "revisits"))
     wire._one_of("request.op", asked["op"], tuple(MAP_QUESTION_OPS))
     wire._match("request.project", asked["project"], wire.MAP_PROJECT_ID_RE)
     if "since" in asked:
         wire._at("request.since", asked["since"])
+    if "revisits" in asked:
+        wire._bool("request.revisits", asked["revisits"])
     return cast(QuestionsRequest, asked)
 
 
 def check_questions_reply(value: object) -> QuestionsReply:
-    reply = wire._fields("reply", value, QuestionsReply)
+    reply = wire._fields("reply", value, QuestionsReply, optional=("revisits",))
     project = wire.check_project(reply["project"], "reply.project")["id"]
     for name in ("rev", "read_at", "unread"):
         wire._at(f"reply.{name}", reply[name])
@@ -177,7 +197,22 @@ def check_questions_reply(value: object) -> QuestionsReply:
         wire._one_of(f"{at}.why", said["why"], MAP_LEFT_OUT)
         wire._rev(f"{at}.count", said["count"])
     wire._distinct("reply.left_out", [item["why"] for _at, item in left_out])
+    _invited_back(reply, [question for _at, question in asked])
     return cast(QuestionsReply, reply)
+
+
+def _invited_back(reply: Mapping[str, Any], questions: list[Question]) -> None:
+    """Each question of a branch to reconsider has its notice, and no notice is without one."""
+    asked = [question["at_stake"]["ref"] for question in questions if question["kind"] == "revisit"]
+    told: list[str] = []
+    if "revisits" in reply:
+        said = wire._fields("reply.revisits", reply["revisits"], Revisits)
+        for name in ("more", "dismissed", "unavailable"):
+            wire._count(f"reply.revisits.{name}", said[name])
+        notices = wire._items("reply.revisits.notices", said["notices"], most=MAP_QUESTIONS_MAX)
+        told = [revisit_routes.check_notice(at, notice)["branch"]["id"] for at, notice in notices]
+    if told != asked:
+        raise wire.MapInvalid("reply.revisits", "has the notice of each question that is one")
 
 
 def _held(project: str, reply: Mapping[str, Any]) -> set[str]:
@@ -274,15 +309,22 @@ def _answer(call: MapCall, asked: QuestionsRequest) -> QuestionsReply:
     if "since" in asked:
         store.read_as_of(project, rev=asked["since"])  # refused here when it is ahead, before a run is opened
     opened: set[str] = set()
+    cues = revisit.Cues(call) if asked.get("revisits") else None
     while True:
         call.check_on()
+        candidates = revisit.revisit_candidates(call) if cues is not None else None
+        may = cues.may_show(candidates.standing) if cues is not None and candidates is not None else []
         view = store.read_as_of(project)
         runs = {run.source: run for run in index.runs_of(project)}
         of_runs = index.sources_of(project)
-        found = next_questions(view, of_runs, _focus(call, view))
+        found = next_questions(view, of_runs, _focus(call, view), _invited(candidates, may))
         behind = [run for run in _runs_behind(call, found, runs) if run.source not in opened]
         if not behind:
-            break
+            chosen = [
+                each for question in found.shown if question["kind"] == "revisit" for each in may if each.ref == question["id"]
+            ]
+            if cues is None or cues.take(chosen):
+                break
         for run in behind:
             opened.add(run.source)
             _read_again(call, run)
@@ -290,18 +332,35 @@ def _answer(call: MapCall, asked: QuestionsRequest) -> QuestionsReply:
     named = [ref for question in found.shown for ref in named_by(question)]
     named += [ref for each in answered for ref in (each["question"], each["by"])]
     items = [found.items[ref] for ref in dict.fromkeys(named)]
-    return {
+    reply: dict[str, Any] = {
         "project": view.project,
         "rev": view.rev,
         "read_at": view.read_at,
-        "questions": cast("list[Question]", found.shown),
+        "questions": found.shown,
         "answered": answered,
         "left_out": [{"why": why, "count": count} for why, count in found.left_out.items()],
         "unread": unread_runs(call, view, list(runs.values())),
         "gap": found.gap,
-        "sources": cast("list[wire.SourceRef]", [item for item in items if "locator" in item]),
-        "records": cast("list[wire.Record]", [item for item in items if "locator" not in item]),
+        "sources": [item for item in items if "locator" in item],
+        "records": [item for item in items if "locator" not in item],
     }
+    if cues is not None and candidates is not None:
+        reply["revisits"] = {
+            "notices": [{**each.notice, "shown_on": cues.day} for each in chosen],
+            "more": len(candidates.standing) - len(chosen),
+            "dismissed": len(candidates.dismissed),
+            "unavailable": candidates.unavailable,
+        }
+    return cast(QuestionsReply, reply)
+
+
+def _invited(candidates: revisit.Candidates | None, may: Iterable[revisit.Candidate]) -> Invited | None:
+    if candidates is None:
+        return None
+    shown = list(may)
+    told = {pair for each in shown for pair in each.pairs}
+    told |= {pair for each in (*candidates.standing, *candidates.dismissed) for pair in each.known_pairs}
+    return Invited([each.notice for each in shown], told)
 
 
 def _focus(call: MapCall, view: MapView) -> Focus | None:

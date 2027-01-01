@@ -1,12 +1,14 @@
 """Which question is worth answering next: one whose answer could change what the operator does, and at most two others.
 
-EVERY WORD IS SOMEBODY'S. Nothing here writes a question, guesses one or calls a model. Five things that the map holds ask one (`kind`):
+EVERY WORD IS SOMEBODY'S. Nothing here writes a question, guesses one or calls a model. Six things that the map holds ask one (`kind`):
 
 - `contrary`: a known link says that a result contradicts something that still holds, and the result says where it was seen;
 - `criterion`: what a card was held to is not what it was (`digest.py` `worth_of`);
 - `next_decision`: a card names the decision that a further check would change (the same);
 - `missing_check`: the operator decided something, and nothing that it rests on can be looked at any more;
-- `idea`: an idea that the operator keeps open, with the check that would answer it.
+- `idea`: an idea that the operator keeps open, with the check that would answer it;
+- `revisit`: a closed branch that an active goal names and that something contrary came against since. Only a caller that gives `invited`
+  has it. Which branch, and why now: owned by `revisit.py`, see the note there.
 
 WHAT IS LEFT OUT IS COUNTED, by why (`MAP_LEFT_OUT`), so that an empty list can be told from a project where nothing was ready. A reminder
 that names no decision is `routine`. What is `answered` says by what. A parked idea stays parked, and only a contrary result that came
@@ -16,7 +18,8 @@ opened is `unavailable`: nobody could check why it was asked. An answer never se
 ONE QUESTION, ONCE. Two that share the decision at stake, by its record or its words, or the step that both were asked from, are one, and
 so is a card that asks an open idea in the same words: whichever ranks first stands, and the others are in `also`. Two cards that only
 ask in the same words are not: a "Merge it?" can be about anything. How many ask it moves nothing. So each alternative is about another
-decision.
+decision. Of those about one decision a `revisit` stands first, because it says why the decision was made, and a contrary result that its
+notice has, or that was dismissed with one, asks nothing beside it.
 
 THE ORDER IS THREE FACTS, and each is shown: how near it is to what the operator opened last, what would turn out otherwise, and what the
 check costs as far as anybody said. Then the newest. `ahead_of` says which of them put one before the next. A caller with no focus gives
@@ -52,7 +55,7 @@ from tldrack.project_map.store import MapView
 from tldrack.project_map.visibility import PROJECT, audience_projection, traced
 
 MAP_QUESTIONS_MAX = 3
-MAP_QUESTION_KINDS = ("contrary", "criterion", "next_decision", "missing_check", "idea")
+MAP_QUESTION_KINDS = ("contrary", "criterion", "next_decision", "missing_check", "idea", "revisit")
 MAP_CHECK_KINDS = ("test", "repeat", "compare", "weakest", "proof")
 MAP_LEADS_TO = ("change", "replace", "reopen", "settle", "decline", "keep")
 MAP_NEWER_BY = ("session", "step")
@@ -96,6 +99,14 @@ class Question:
         return *ranks, -self.said["why_now"]["since"], *(part or "" for part in self.name)
 
 
+@dataclass(frozen=True)
+class Invited:
+    """The notices that may be asked about now, and each branch with a contrary record that needs no question of its own."""
+
+    notices: Collection[Mapping[str, Any]] = ()
+    told: Collection[tuple[str, str]] = ()
+
+
 @dataclass
 class Found:
     """`shown` are the questions as the wire has them, and `items` every source and record that this audience may see. `standing` and
@@ -119,9 +130,11 @@ class Projected:
     near: Collection[str]
 
 
-def next_questions(view: MapView | Projected, of_runs: Collection[str], focus: Focus | None) -> Found:
+def next_questions(
+    view: MapView | Projected, of_runs: Collection[str], focus: Focus | None, invited: Invited | None = None
+) -> Found:
     """Rank what one view asks. `of_runs` is every source that the project's runs can have now (`RunIndex.sources_of`)."""
-    held = _Held(view, of_runs)
+    held = _Held(view, of_runs, invited or Invited())
     asked = [
         replace(each, order={**each.order, "near": _near(each, focus)})
         for each in held.questions()
@@ -198,7 +211,7 @@ def _one_each(asked: Iterable[Question]) -> list[list[Question]]:
 
 def _as_one(group: list[Question]) -> Question:
     """The one that stands first. When nobody wrote down a check for it, a test that somebody wrote for the same question is its check."""
-    first = group[0]
+    first = next((each for each in group if each.said["kind"] == "revisit"), group[0])
     test = next((each.said["check"] for each in group if each.said["check"]["kind"] == "test"), None)
     if first.order["cost"] != "unknown" or test is None:
         return first
@@ -217,8 +230,9 @@ def _words(text: str) -> tuple[str, str]:
 class _Held:
     """What a view holds that this audience may see, and what each part of it asks."""
 
-    def __init__(self, view: MapView | Projected, of_runs: Collection[str]) -> None:
+    def __init__(self, view: MapView | Projected, of_runs: Collection[str], invited: Invited) -> None:
         self.view = view
+        self.invited = invited
         self.gap = False
         self.left_out: dict[str, set[str]] = defaultdict(set)
         self.answered: dict[tuple[str, str, str | None], str] = {}
@@ -283,6 +297,7 @@ class _Held:
         return edge["relation"] == "settles" and wire.can_settle(cast(wire.Record, self.items[edge["from_id"]]))
 
     def questions(self) -> Iterator[Question]:
+        yield from self._revisits()
         yield from self._contrary()
         yield from self._of_cards()
         yield from self._missing()
@@ -290,10 +305,32 @@ class _Held:
 
     # ── What each kind asks ───────────────────────────────────────────────────────────────────────────────────────
 
+    def _revisits(self) -> Iterator[Question]:
+        for notice in self.invited.notices:
+            branch = self.items.get(notice["branch"]["id"])
+            if branch is None:
+                continue
+            self.contested.add(branch["id"])
+            fact, check, order = notice["facts"][0], notice["check"], notice["order"]
+            known = [each["ref"] for each in notice["facts"] if each["ref"] in self.items]
+            yield self._question(
+                "revisit",
+                branch,
+                question=branch["title"],
+                at_stake=(branch["title"], branch["id"]),
+                why_now=(fact["said"] or fact["title"], fact["ref"] if fact["ref"] in self.items else None, fact["at"]),
+                check=(check["kind"], check["text"], check["ref"] if check["ref"] in self.items else branch["id"]),
+                outcomes=((notice["turn"], fact["said"]), ("keep", branch.get("answer") or branch["reason"])),
+                evidence=known,
+                order={"consequence": self._weight(branch), "cost": order["cost"]},
+            )
+
     def _contrary(self) -> Iterator[Question]:
         for edge in self.known:
             new, old = self.items[edge["from_id"]], self.items[edge["to_id"]]
             if edge["relation"] != "contradicts" or new["kind"] != "result" or old.get("state") in ("asked", "proposed"):
+                continue
+            if (old["id"], new["id"]) in self.invited.told:
                 continue
             if not digest._in_force(cast(wire.Record, old)):
                 continue

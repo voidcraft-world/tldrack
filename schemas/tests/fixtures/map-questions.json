@@ -794,6 +794,211 @@
     "code": "ahead",
     "error": "that is still to come"
    }
+  },
+  {
+   "note": "A parked idea that something came against",
+   "request": {
+    "op": "next_questions",
+    "project": "prj-000000000004",
+    "revisits": true
+   },
+   "status": 200,
+   "reply": {
+    "project": {
+     "id": "prj-000000000004",
+     "label": "Paper boats"
+    },
+    "rev": 6,
+    "read_at": 1900000120,
+    "questions": [
+     {
+      "id": "idea-000000000003",
+      "kind": "revisit",
+      "question": "Would wax help?",
+      "at_stake": {
+       "text": "Would wax help?",
+       "ref": "idea-000000000003"
+      },
+      "why_now": {
+       "text": "It folds in two.",
+       "ref": "result-000000000005",
+       "since": 1900000120
+      },
+      "check": {
+       "kind": "repeat",
+       "text": "in rain",
+       "ref": "result-000000000005"
+      },
+      "outcomes": [
+       {
+        "leads_to": "reopen",
+        "text": "It folds in two."
+       },
+       {
+        "leads_to": "keep",
+        "text": "It costs an hour a boat"
+       }
+      ],
+      "stop": null,
+      "evidence": [
+       "idea-000000000003",
+       "result-000000000005"
+      ],
+      "also": [],
+      "order": {
+       "consequence": "undecided",
+       "cost": "stated",
+       "near": "unknown",
+       "ahead_by": null
+      }
+     }
+    ],
+    "answered": [],
+    "left_out": [],
+    "unread": 0,
+    "gap": false,
+    "sources": [],
+    "records": [
+     {
+      "title": "Would wax help?",
+      "effective_at": null,
+      "scope": null,
+      "reason": "It costs an hour a boat",
+      "revisit": null,
+      "evidence": [],
+      "kind": "idea",
+      "actor": {
+       "kind": "operator"
+      },
+      "state": "parked",
+      "detail": null,
+      "test": null,
+      "owner": null,
+      "origin": null,
+      "id": "idea-000000000003",
+      "project": "prj-000000000004",
+      "observed_at": 1900000000,
+      "rev": 3
+     },
+     {
+      "title": "Wax keeps rain out",
+      "effective_at": 1900000120,
+      "scope": {
+       "paths": [],
+       "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "conditions": "in rain"
+      },
+      "reason": null,
+      "revisit": null,
+      "evidence": [
+       "src-f344044f1fe4315d"
+      ],
+      "kind": "result",
+      "actor": {
+       "kind": "session",
+       "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+       "name": "rs-dev-a"
+      },
+      "proof": {
+       "kind": "claim",
+       "pr": null
+      },
+      "outcome": "It folds in two.",
+      "limits": null,
+      "card": {
+       "standing": "provisional",
+       "how": "By hand.",
+       "next": null
+      },
+      "id": "result-000000000005",
+      "project": "prj-000000000004",
+      "observed_at": 1900000120,
+      "rev": 5
+     }
+    ],
+    "revisits": {
+     "notices": [
+      {
+       "key": "sha256:d8f1be921942b58d3993d57dbb0bc8df1c4dd7a3834b8a53836f635f9b138f27",
+       "branch": {
+        "id": "idea-000000000003",
+        "kind": "idea",
+        "state": "parked",
+        "title": "Would wax help?",
+        "answer": null,
+        "reason": "It costs an hour a boat",
+        "revisit": null,
+        "rev": 3,
+        "at": 1900000000
+       },
+       "also": [],
+       "goals": [
+        {
+         "id": "goal-000000000002",
+         "rev": 2,
+         "title": "Dry boats"
+        }
+       ],
+       "facts": [
+        {
+         "ref": "result-000000000005",
+         "kind": "result",
+         "title": "Wax keeps rain out",
+         "said": "It folds in two.",
+         "conditions": "in rain",
+         "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "at": 1900000120,
+         "stale": [],
+         "paths": [
+          {
+           "by": "link",
+           "goal": null,
+           "case": null,
+           "title": null,
+           "reason": null
+          }
+         ],
+         "repeats": 0,
+         "source": "src-f344044f1fe4315d",
+         "owner": null,
+         "known": false
+        }
+       ],
+       "missing": [
+        {
+         "goal": "goal-000000000002",
+         "case": "case-000000000001",
+         "title": "A boat stays dry",
+         "conditions": "in rain",
+         "state": "unmeasured",
+         "stale": 0
+        }
+       ],
+       "more": {
+        "also": 0,
+        "facts": 0,
+        "missing": 0
+       },
+       "check": {
+        "kind": "repeat",
+        "text": "in rain",
+        "ref": "result-000000000005"
+       },
+       "turn": "reopen",
+       "order": {
+        "relevance": "link",
+        "fresh": "fresh",
+        "cost": "stated"
+       },
+       "dismissed": false,
+       "shown_on": "2030-03-17"
+      }
+     ],
+     "more": 0,
+     "dismissed": 0,
+     "unavailable": 0
+    }
+   }
   }
  ],
  "refused": [
@@ -1302,6 +1507,64 @@
    ],
    "value": true,
    "refused_at": "reply.questions.1.newer"
+  },
+  {
+   "why": "revisits that is no yes or no",
+   "step": "A parked idea that something came against",
+   "of": "request",
+   "at": [
+    "revisits"
+   ],
+   "value": 1,
+   "refused_at": "request.revisits"
+  },
+  {
+   "why": "an invitation with no notice",
+   "step": "A parked idea that something came against",
+   "of": "reply",
+   "at": [
+    "revisits",
+    "notices"
+   ],
+   "value": [],
+   "refused_at": "reply.revisits"
+  },
+  {
+   "why": "a notice of another branch",
+   "step": "A parked idea that something came against",
+   "of": "reply",
+   "at": [
+    "revisits",
+    "notices",
+    0,
+    "branch",
+    "id"
+   ],
+   "value": "idea-00000000000f",
+   "refused_at": "reply.revisits"
+  },
+  {
+   "why": "a notice with no fact",
+   "step": "A parked idea that something came against",
+   "of": "reply",
+   "at": [
+    "revisits",
+    "notices",
+    0,
+    "facts"
+   ],
+   "value": [],
+   "refused_at": "reply.revisits.notices.0.facts"
+  },
+  {
+   "why": "an invitation that nobody asked for",
+   "step": "A parked idea that something came against",
+   "of": "reply",
+   "at": [
+    "revisits"
+   ],
+   "absent": true,
+   "refused_at": "reply.revisits"
   }
  ]
 }
