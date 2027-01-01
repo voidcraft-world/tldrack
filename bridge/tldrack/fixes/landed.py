@@ -185,6 +185,16 @@ class LandedFixes:
         """What became of one pull request or commit, in the wire's words (`finish.py`)."""
         return str(self.read({"fixes": [{"ref": link}]})["fixes"][0]["state"])
 
+    def unproven(self, link: str) -> str | None:
+        """Why GitHub does not show that this fix has landed in a repository of the rack, or None when it does: what a session's
+        word is held to, of a problem (`finding_routes.py`) and of a lesson (`lessons/service.py`)."""
+        if not self.serves(link):
+            return "not_served"
+        state = self.state(link)
+        if state == "landed":
+            return None
+        return "unproven" if state == "unknown" else "not_landed"
+
     def answers(self, links: Iterable[str]) -> dict[str, Answer]:
         """What became of each of these, in one read and as far as that goes (`pull_waits.py`)."""
         end = self._clock() + READ_SECONDS

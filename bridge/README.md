@@ -493,6 +493,10 @@ one at a time: `reflect R…`, `brief`, `answer`. It waits its turn in the same 
 drafts waits for your **KEEP** like any draft. It cannot read a run that it led or worked in. It has 30 minutes for each run, and
 `tldrack lesson leave` gives one back unread. The rack does not close this session when it has answered.
 
+**A session can retire a lesson that became code**, a draft too: `tldrack lesson retire L… --pr URL --proof "…"`. The rack asks GitHub
+first and refuses while the change is not on the default branch. HISTORY names the session and shows its proof. Only you keep, drop or
+renew a lesson, or retire one with no change behind it. If a later run teaches it again, it comes back as one that did not hold.
+
 **MAKE A LESSON** does the same with a problem under FINDINGS that has three reports or more, also once it is resolved. It needs
 **Shared memory** too. The session gets the reports, the fix, your decisions and the lessons of the repository that you choose
 beside the button, and answers why so many sessions met the problem and what would have stopped it. A problem is read once. If it

@@ -48,7 +48,7 @@ const tried_facts = computed(() => {
 });
 
 const history = computed(() => props.detail?.history ?? []);
-/** Only a lesson that was kept can reach a step, and only that has a date. Null until its own read lands. */
+/** A draft reaches no step, and alone has no date. Null until its own read lands. */
 const uses = computed(() => {
     const steps = props.detail?.steps;
     return steps && props.lesson.expires_at !== null ? lesson_uses(props.lesson.id, steps, history.value) : null;

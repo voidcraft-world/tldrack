@@ -257,7 +257,7 @@ export function entry_text(entry: LessonEntry): string {
     if (entry.kind === 'reported') return `Reported wrong by ${entry.run} ${entry.step}`;
     if (entry.kind === 'claimed') return 'Pull request opened';
     if (entry.decision === 'renew') return 'Renewed';
-    if (entry.decision === 'applied') return `${STANDING_WORDS[entry.from]} → Fixed`;
+    if (entry.decision === 'applied') return `${STANDING_WORDS[entry.from]} → Fixed${entry.by ? `, says ${entry.by.name}` : ''}`;
     return `${STANDING_WORDS[entry.from]} → ${STANDING_WORDS[entry.to]}`;
 }
 

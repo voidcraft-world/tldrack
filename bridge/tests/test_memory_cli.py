@@ -10,7 +10,6 @@ import json
 import re
 import urllib.error
 import urllib.request
-from types import SimpleNamespace
 
 import pytest
 from click.testing import CliRunner
@@ -42,6 +41,7 @@ from tldrack.memory_cli import (
     OBSERVATIONS_PREFIX,
     memory,
 )
+from test_finding_routes import OnGitHub
 from test_memory_routes import PANE_OF, build_rack
 
 
@@ -612,14 +612,13 @@ def test_a_fix_is_claimed_once_however_often_it_is_run_and_decides_nothing(rack)
 
 def test_a_fix_with_a_proof_resolves_once_it_has_landed(rack, monkeypatch):
     first = submit(rack).stdout.strip()
-    says = {"served": True, "state": "open"}
-    landed = SimpleNamespace(serves=lambda _link: says["served"], state=lambda _link: says["state"])
-    monkeypatch.setattr(rack.handler.findings, "landed", landed)
+    github = OnGitHub("open", served=True)
+    monkeypatch.setattr(rack.handler.findings, "landed", github)
     proof = ("fixed", first, "--commit", FIX, "--proof", "The label is there")
     early = run(rack, "rs-dev-b", *proof)
     assert early.exit_code == 1 and early.stdout.strip() == first and "not on the default branch yet" in early.stderr
     assert finding_of(rack, first)["state"] == "open"
-    says["state"] = "landed"
+    github.says = "landed"
     done = run(rack, "rs-dev-b", *proof)
     assert done.exit_code == 0 and done.stderr.strip() == "resolved"
     stands = finding_of(rack, first)

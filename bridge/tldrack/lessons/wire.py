@@ -129,7 +129,7 @@ LESSON_TRANSITIONS: Mapping[str, Mapping[str, str]] = MappingProxyType(
         "drop": {"draft": "dropped"},
         "renew": {"kept": "kept"},
         "retire": {"kept": "retired", "paused": "retired"},
-        "applied": {"kept": "retired", "paused": "retired"},
+        "applied": {"draft": "retired", "kept": "retired", "paused": "retired"},
         "wrong": {"kept": "paused", "paused": "paused", "retired": "retired"},
     }
 )
@@ -144,6 +144,7 @@ LESSON_REFUSALS: Mapping[str, int] = MappingProxyType(
         "no_worker": 403,
         "no_reflection": 403,
         "stale_rev": 409,
+        "not_landed": 409,
         "unknown_run": 422,
         "unknown_problem": 422,
         "unknown_repository": 422,
@@ -467,6 +468,14 @@ class AppliedAction(TypedDict, total=False):
     reason: str
 
 
+class Retirement(TypedDict):
+    """What a session says of a lesson that became code: `link` is the change, `proof` what it saw that shows it."""
+
+    id: str
+    link: str
+    proof: str
+
+
 class Wrong(TypedDict):
     lesson: str
     reason: str
@@ -626,13 +635,13 @@ def check_wrong(value: object) -> Wrong:
 
 #: What a session may say at LESSON_SESSION_ROUTE, and the field each verb has beside it.
 _SAID_FIELD: Mapping[str, str | None] = MappingProxyType(
-    {"runs": None, "reflect": "run", "brief": None, "answer": "answer", "leave": None}
+    {"runs": None, "reflect": "run", "brief": None, "answer": "answer", "leave": None, "retire": "lesson"}
 )
 
 
 def check_said(value: object) -> tuple[str, object]:
     """What a session says: the verb, and its one field. With `answer` that is the answer as it came, which `check_answer` checks;
-    with `reflect`, the run it asks to read."""
+    with `reflect`, the run it asks to read; with `retire`, a `Retirement`."""
     verb = value.get("verb") if isinstance(value, dict) else None
     _one_of("said.verb", verb, tuple(_SAID_FIELD))
     said, field = cast("dict[str, object]", value), _SAID_FIELD[cast(str, verb)]
@@ -640,6 +649,12 @@ def check_said(value: object) -> tuple[str, object]:
         raise LessonInvalid("said", "has the fields of its verb and no other")
     if field == "run":
         _match("said.run", said["run"], RUN_ID_RE)
+    if verb == "retire":
+        retired = _fields("said.lesson", said["lesson"], Retirement)
+        _match("said.lesson.id", retired["id"], LESSON_ID_RE)
+        if not is_link(retired["link"]):
+            raise LessonInvalid("said.lesson.link", "is a plain https link")
+        _text("said.lesson.proof", retired["proof"], LESSON_TEXT_MAX)
     return cast(str, verb), said[field] if field is not None else None
 
 
@@ -736,8 +751,11 @@ def standing(state: str, expires_at: int | None, now: int) -> str:
 
 
 def date_after(state: str, expires_at: int | None, decision: str, now: int) -> int | None:
-    """A lesson's date after a decision about it in `state`: KEEP dates a draft, RENEW counts from now, else it stays."""
-    return now + LESSON_KEEP_SECONDS if decision == "renew" or (decision == "keep" and state == "draft") else expires_at
+    """A lesson's date after a decision about it in `state`: KEEP dates a draft, RENEW counts from now, else it stays.
+    A draft that is applied was never advice, so its date is that moment."""
+    if decision == "renew" or (decision == "keep" and state == "draft"):
+        return now + LESSON_KEEP_SECONDS
+    return now if decision == "applied" and state == "draft" else expires_at
 
 
 def edited(words: Words, action: KeepAction) -> Words:

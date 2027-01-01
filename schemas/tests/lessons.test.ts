@@ -223,7 +223,7 @@ describe('the exchange: reflections, decisions, assignments, wrong reports, read
     // A session that reads nothing is refused on a route of its own: bridge/tests/test_lesson_routes.py. What only a problem is
     // refused with is in the exchange below.
     const of_problems = ['unknown_problem', 'unknown_repository', 'too_few_reports'];
-    assert.deepEqual(new Set([...refused, ...of_problems, 'no_reflection']), new Set(Object.keys(lessons.LESSON_REFUSALS)));
+    assert.deepEqual(new Set([...refused, ...of_problems, 'no_reflection', 'not_landed']), new Set(Object.keys(lessons.LESSON_REFUSALS)));
 
     const attempts = exchange.steps.flatMap(({ settle, reply }) => (settle ? [(reply as lessons.LessonReflection).state] : []));
     assert.deepEqual(new Set(attempts), new Set(lessons.LESSON_REFLECTION_CHANGES.running));
