@@ -1866,6 +1866,8 @@
     }
   ],
   "accepted": [
+    {"why": "A step that its lead abandoned, and why", "step": "A run: a report with no commit, a merge, a claim, and links that go round", "of": "reply", "at": ["sources", 2, "abandoned"], "value": {"at": 1000020, "reason": "The sheets stuck together."}},
+    {"why": "An abandoned step of which nobody recorded when or why", "step": "A run: a report with no commit, a merge, a claim, and links that go round", "of": "reply", "at": ["sources", 2, "abandoned"], "value": {"at": null, "reason": null}},
     {
       "why": "The largest page",
       "step": "A run: a report with no commit, a merge, a claim, and links that go round",
@@ -2096,6 +2098,11 @@
     }
   ],
   "refused": [
+    {"why": "An abandoned run", "step": "A run: a report with no commit, a merge, a claim, and links that go round", "of": "reply", "at": ["sources", 0, "abandoned"], "refused_at": "reply.sources.0.abandoned", "value": {"at": 1000010, "reason": null}},
+    {"why": "A step that is abandoned after it was read", "step": "A run: a report with no commit, a merge, a claim, and links that go round", "of": "reply", "at": ["sources", 2, "abandoned"], "refused_at": "reply.sources.2.abandoned", "value": {"at": 1000021, "reason": null}},
+    {"why": "An abandoned step that leaves its reason out", "step": "A run: a report with no commit, a merge, a claim, and links that go round", "of": "reply", "at": ["sources", 2, "abandoned"], "refused_at": "reply.sources.2.abandoned.reason", "value": {"at": 1000020}},
+    {"why": "An abandoned step that names who did it", "step": "A run: a report with no commit, a merge, a claim, and links that go round", "of": "reply", "at": ["sources", 2, "abandoned"], "refused_at": "reply.sources.2.abandoned", "value": {"at": 1000020, "reason": null, "by": "operator"}},
+    {"why": "An abandoned step with a blank reason", "step": "A run: a report with no commit, a merge, a claim, and links that go round", "of": "reply", "at": ["sources", 2, "abandoned"], "refused_at": "reply.sources.2.abandoned.reason", "value": {"at": 1000020, "reason": " "}},
     {"why": "An empty edit", "step": "The operator edits a question", "of": "request", "at": ["changes"], "value": {}, "refused_at": "request.changes"},
     {"why": "Editing never decides", "step": "The operator edits a question", "of": "request", "at": ["changes", "state"], "value": "open", "refused_at": "request.changes"},
     {"why": "An edit needs a revision", "step": "The operator edits a question", "of": "request", "at": ["if_rev"], "value": 0, "refused_at": "request.if_rev"},

@@ -7,7 +7,7 @@ import { layout_branches, source_label, summary, type TracePosition } from './tr
 import IdeaActions from './IdeaActions.vue';
 import { map_call, MapFailure } from './client.ts';
 import { same_selection } from './selection.ts';
-import { revision_status } from './evidence.ts';
+import { path_evidence, revision_status, unread_answers } from './evidence.ts';
 
 const props = defineProps<{ card: MapRecord; page: MapSelectReply; resume?: TracePosition; checked: ReadonlyMap<string, SourceRef> }>();
 const emit = defineEmits<{ refresh: []; failed: [error: unknown]; inspect: [source: SourceRef, event: MouseEvent, record: MapRecord] }>();
@@ -15,6 +15,20 @@ const pending = new AbortController();
 const tree = shallowRef<MapTreeReply>();
 const model = computed(() => tree.value && layout_branches(tree.value));
 const board = ref<HTMLElement>();
+const set_aside = ref<HTMLElement>();
+// The path is pinned to the revision of its card, and the bridge does not say of a pinned view what a source is at now. The card's own
+// read did, of the same sources. A view of the past has none of it, and the page keeps no check for one.
+const read_now = computed(() => new Map(props.page.sources.map((source) => [source.id, source])));
+const current = (source: SourceRef) => props.checked.get(source.id) ?? read_now.value.get(source.id) ?? source;
+const evidence = computed(() => {
+    if (!tree.value || !model.value) return [];
+    const beside = new Set(model.value.aside.flatMap(({ source, linked }) => (linked ? [] : [source.id])));
+    return path_evidence(
+        tree.value.page.sources.filter((source) => !beside.has(source.id)),
+        current
+    );
+});
+const unread = computed(() => (tree.value ? unread_answers(tree.value.page) : []));
 const focus_id = ref<string>();
 const expanded = ref(new Set<string>());
 const nodes = shallowRef<Node[]>([]);
@@ -130,11 +144,16 @@ function show_record(id: string) {
         <p v-if="model.rows.length === 1">No linked events found for this result.</p>
         <p v-if="tree.page.absent.length">Some references are outside this view · {{ tree.page.absent.length }} unavailable here.</p>
         <div class="coverage">
-            <strong>Source checks</strong>
-            <span v-for="area in tree.page.coverage" :key="area.kind">
-                {{ area.kind.replace('_', ' ') }} · {{ area.state }} {{ area.reason?.replaceAll('_', ' ') }}
-            </span>
+            <strong>Sources on this path</strong>
+            <span v-for="line in evidence" :key="line">{{ line }}</span>
         </div>
+        <div v-if="unread.length" class="coverage">
+            <strong>Beyond this path · not read in full</strong>
+            <span v-for="line in unread" :key="line">{{ line }}</span>
+        </div>
+        <button v-if="model.aside.length" class="jump" @click="set_aside?.focus()">
+            {{ model.aside.length }} {{ model.aside.length === 1 ? 'step' : 'steps' }} set aside by the lead ↓
+        </button>
         <div v-if="edges.length" class="legend">
             <span>Linked</span><span v-if="model.links.some((l) => l.suggested)">Suggested</span
             ><span v-if="model.links.some((l) => l.shared)" class="context">Shared step</span>
@@ -209,6 +228,9 @@ function show_record(id: string) {
                         >
                         <b>{{ item.record.title }}</b>
                         <span>{{ summary(item.record) }}</span>
+                        <span v-for="step in item.steps.filter((s) => s.abandoned)" :key="step.id"
+                            >{{ source_label(step) }} · Set aside by the lead</span
+                        >
                         <span v-if="item.shared.length">Shared · {{ item.shared.join(' / ') }}</span>
                         <span v-for="ground in item.grounds.filter((g) => g.id !== item.id)" :key="ground.id"
                             >Because · {{ ground.reason }}</span
@@ -256,7 +278,7 @@ function show_record(id: string) {
                         </template>
                         <p v-for="gap in item.gaps" :key="gap.id">Citation {{ gap.state }} {{ gap.reason?.replaceAll('_', ' ') }}</p>
                         <button v-for="source in item.citations" :key="source.id" @click="emit('inspect', source, $event, item.record)">
-                            {{ source_label(source) }} · {{ revision_status(source, checked.get(source.id)) || 'Check source' }}
+                            {{ source_label(source) }} · {{ revision_status(source, current(source)) || 'Check source' }}
                         </button>
                         <IdeaActions
                             v-if="item.record.kind === 'idea' && page.selection.known_at === null"
@@ -269,6 +291,19 @@ function show_record(id: string) {
                 </li>
             </ol>
         </div>
+        <section v-if="model.aside.length" ref="set_aside" class="aside" tabindex="-1" aria-label="Set aside by the lead">
+            <h3>Set aside by the lead</h3>
+            <p>Steps the lead abandoned in this run. They have no result, and this is not recorded as the operator's decision.</p>
+            <ul>
+                <li v-for="item in model.aside" :key="item.source.id">
+                    <span class="stamp">{{ item.at === null ? 'Undated' : new Date(item.at * 1000).toLocaleString() }}</span>
+                    <b>{{ source_label(item.source) }}</b>
+                    <p>Reason · {{ item.reason ?? 'None recorded' }}</p>
+                    <p>{{ item.linked ? 'Named by a record on this path' : 'Same run · no recorded link to this result' }}</p>
+                    <button @click="emit('inspect', item.source, $event, card)">Inspect step ↗</button>
+                </li>
+            </ul>
+        </section>
     </section>
 </template>
 
@@ -320,6 +355,36 @@ h2 {
     position: absolute;
     inset: 0;
     pointer-events: none;
+}
+.aside {
+    padding: 12px 24px 24px;
+}
+.aside h3,
+.aside p {
+    margin: 0;
+}
+.aside ul {
+    display: grid;
+    gap: 12px;
+    margin: 12px 0 0;
+    padding: 0;
+    list-style: none;
+}
+.aside li {
+    display: grid;
+    gap: 6px;
+    padding: 14px;
+    border-top-style: dotted;
+    overflow-wrap: anywhere;
+}
+.trace .jump,
+.trace .aside button {
+    width: auto;
+    justify-self: start;
+    color: var(--fui-accent);
+}
+.trace .jump {
+    margin: 12px 16px 0;
 }
 .lanes,
 ol {

@@ -133,7 +133,7 @@ def test_a_measurement_a_challenge_and_a_merge_that_says_nothing_about_the_propo
     assert tree.center == (measure, check, merge)
     assert tree.edges == tuple(edges)
     assert tree.left == (Branch(batch, "settled", (measure["id"],)), Branch(verify, "settled", (verify["id"],)))
-    assert tree.right == (Branch(suppress, "open", ()),)
+    assert tree.right == (Branch(suppress, "proposed", ()),)
     assert tree.center[0]["revisit"] == "Check again with several viewers."
     assert tree == decision_tree(reply | {"edges": edges[::-1], "coverage": reply["coverage"][::-1]})
 
@@ -182,6 +182,37 @@ def test_shared_steps_keep_both_sources_without_pulling_in_the_entire_run_or_a_g
     assert {item["id"] for item in tree.sources} == {run["id"], STEP["id"], second["id"], inbox["id"]}
 
 
+@pytest.mark.parametrize("state", ["covered", "partial"])
+def test_a_draft_beside_the_operators_question_is_never_open_whatever_was_read(state):
+    result = record(1, "result", "Count")
+    mine = record(2, "idea", "Count again at night?", state="open", actor=OPERATOR, origin=STEP["id"])
+    draft = record(3, "idea", "Count by hand?", origin=STEP["id"])
+    reply = page([result, mine, draft], [])
+    if state == "partial":
+        reply["coverage"] = [area | {"state": state, "reason": "older_unread"} for area in reply["coverage"]]
+    held = "open" if state == "covered" else "unknown"
+    assert decision_tree(reply).right == (Branch(mine, held, ()), Branch(draft, "proposed", ()))
+
+
+def test_a_step_the_lead_abandoned_is_there_with_its_reason_and_joins_nothing():
+    given_up = {"at": 1, "reason": "The list grew too long."}
+    run = source("run")
+    linked, alone = (source("step", step=step) | {"abandoned": given_up} for step in ("S2", "S3"))
+    elsewhere = source("step", step="S4")
+    elsewhere["locator"]["run"] = "R0402-ffff"
+    elsewhere |= {"id": wire.source_id(PROJECT, elsewhere["locator"]), "abandoned": given_up}
+    first = record(1, "result", "Check")
+    shared = record(2, "decision", "Check both?", evidence=[STEP["id"], linked["id"]])
+    pinned = record(3, "idea", "Try a shorter list?", state="open", actor=OPERATOR, origin=alone["id"])
+    edges = [link(rev, step, "part_of", run) for rev, step in enumerate((STEP, linked, alone), 4)]
+    reply = page([first, shared, pinned], edges, sources=[run, STEP, linked, alone, elsewhere])
+    tree = decision_tree(reply)
+    assert tree.center == (first,) and not tree.left, "it is no result and it settles nothing"
+    assert [branch.question for branch in tree.right] == [shared]
+    assert [item["id"] for item in tree.sources if "abandoned" in item] == sorted([linked["id"], alone["id"]])
+    assert tree.edges == tuple(edges[:2]), "the same run is no link"
+
+
 def test_the_link_itself_can_cite_a_record_and_both_proofs_of_an_answer_survive():
     anchor = record(1, "result", "Baseline")
     question = record(2, "decision", "Keep the extra check?")
@@ -209,7 +240,7 @@ def test_the_view_before_an_operator_settles_an_idea_and_after_reopening():
             item.update(reason="The test covered one viewer.")
         tree = decision_tree(page([proof, item], edges, known_at=rev))
         if state in ("proposed", "open"):
-            assert tree.right == (Branch(item, "open", ()),)
+            assert tree.right == (Branch(item, state, ()),)
             assert not tree.left
         else:
             assert tree.left == (Branch(item, state, (idea["id"],)),)

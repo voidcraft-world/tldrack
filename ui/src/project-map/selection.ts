@@ -35,6 +35,8 @@ async function read_record(selection: MapSelection, signal: AbortSignal) {
     const request = { op: 'select', ...selection, limit: MAP_PAGE_MAX } as const;
     let page = await map_call(request, signal);
     const rev = page.rev;
+    // Only this first read says what each source is at now.
+    const read_now = new Map(page.sources.map((source) => [source.id, source]));
     const records = new Map<string, MapRecord>();
     let selected: MapSelectReply | undefined;
     let before: number | undefined;
@@ -53,7 +55,7 @@ async function read_record(selection: MapSelection, signal: AbortSignal) {
     }
     const record = selection.ref && records.get(selection.ref);
     if (!selected || !record) throw new MapFailure('unknown_ref');
-    return { page: selected, records: [...records.values()], record };
+    return { page: { ...selected, sources: selected.sources.map((s) => read_now.get(s.id) ?? s) }, records: [...records.values()], record };
 }
 
 async function* run_pages(project: string, signal: AbortSignal, pages = Infinity) {

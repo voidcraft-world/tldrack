@@ -1,3 +1,4 @@
+import { idea_word } from './record-words.ts';
 import { map_event_order, type MapRecord, type MapTreeReply, type SourceRef } from '@tldrack/schemas/project-map.ts';
 
 export interface TracePosition {
@@ -18,6 +19,14 @@ export interface TraceLink {
 
 export function source_label({ locator, title }: SourceRef): string {
     return locator.kind === 'step' ? [locator.run, locator.step, title].join(' · ') : locator.kind.replace('_', ' ') + ' · ' + title;
+}
+
+/** A step that the lead gave up. It is no event of the path: it is of the same run, and `linked` when a record here names it. */
+export interface SetAside {
+    source: SourceRef;
+    at: number | null;
+    reason: string | null;
+    linked: boolean;
 }
 
 // One ordering for focus and reading. The grid starts a row at each result or
@@ -65,7 +74,12 @@ export function layout_branches({ page, branches }: MapTreeReply) {
         const shared = record.kind === 'decision' && steps.length > 1 ? steps.map(source_label) : [];
         const gaps = page.absent.filter((item) => refs.has(item.id));
         const status = branch?.status;
-        const label = status === 'parked' ? 'Set aside' : (status ?? (record.kind === 'result' ? record.proof.kind : record.state));
+        const draft = record.kind === 'idea' && record.state === 'proposed';
+        const label = draft
+            ? idea_word(record.state)
+            : status === 'parked'
+              ? 'Set aside'
+              : (status ?? (record.kind === 'result' ? record.proof.kind : record.state));
         return {
             id,
             record,
@@ -114,7 +128,11 @@ export function layout_branches({ page, branches }: MapTreeReply) {
             targetHandle: from === to ? side : from < to ? 'left' : 'right',
         };
     });
-    return { rows, by_id, links: connections };
+    const named = new Set(rows.flatMap((row) => row.citations.map((source) => source.id)));
+    const aside: SetAside[] = page.sources
+        .flatMap((source) => (source.abandoned ? [{ source, ...source.abandoned, linked: named.has(source.id) }] : []))
+        .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity) || a.source.title.localeCompare(b.source.title));
+    return { rows, by_id, links: connections, aside };
 }
 
 export function summary(record: MapRecord): string {

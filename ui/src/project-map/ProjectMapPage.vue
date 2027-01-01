@@ -9,6 +9,7 @@ import { take_map_run } from '../agent-rack/map-open.ts';
 import { map_call, MapFailure } from './client.ts';
 import { load_map, load_rack_run, same_selection, type MapView, type RunRow } from './selection.ts';
 import type { TracePosition } from './tree-layout.ts';
+import { record_words } from './record-words.ts';
 
 provide_idea_drafts();
 const ResultCard = defineAsyncComponent(() => import('./ResultCard.vue'));
@@ -164,6 +165,11 @@ function popped(): void {
 
 function inspect_citation(source: SourceRef, event: MouseEvent, record = view.value?.record ?? null): void {
     inspect(source.id, event, source, record);
+}
+
+// A view of the past shows what was known then. The drawer says what a source is at now, and that stays in the drawer.
+function keep_check(source: SourceRef): void {
+    if (address.value.known_at === null) checked.value.set(source.id, source);
 }
 
 function row_id(row: RunRow): string {
@@ -462,8 +468,9 @@ onUnmounted(() => {
                             >
                                 <span>{{ row.run }}</span>
                                 <strong
-                                    >{{ row.record?.title ?? row.title
-                                    }}<template v-if="!row.record"> · No result or decision · Inspect run</template></strong
+                                    >{{ row.title ?? row.record?.title
+                                    }}<template v-if="!row.record"> · No result or decision · Inspect run</template
+                                    ><small v-else-if="row.title">Opens · {{ row.record.title }}</small></strong
                                 >
                             </button>
                         </div>
@@ -532,7 +539,7 @@ onUnmounted(() => {
                                                 @keydown="move($event, index)"
                                                 @click="select_record(item.id)"
                                             >
-                                                {{ item.kind === 'result' ? item.proof.kind : item.kind }} · {{ item.title }}
+                                                {{ record_words(item) }} · {{ item.title }}
                                             </button>
                                         </div>
                                     </template>
@@ -553,7 +560,7 @@ onUnmounted(() => {
                 :result="view.record?.kind === 'result' ? view.record.id : undefined"
                 @pinned="drawer.pinned = true"
                 :record="drawer.record"
-                @checked="checked.set($event.id, $event)"
+                @checked="keep_check"
                 @access_lost="fail"
                 @close="close_drawer"
             >
