@@ -364,6 +364,7 @@ from tldrack.profiles import (
     resolve_profiles_path,
 )
 from tldrack.project_map.access import Caller as MapCaller
+from tldrack.project_map.assignment import MapAssignment
 from tldrack.project_map.card_prompt import CardPrompts
 from tldrack.project_map.card_routes import CardRoutes
 from tldrack.project_map.cards import MAP_CARD_ROUTE
@@ -3489,6 +3490,7 @@ def build_status_handler(
     map_routes: MapRoutes | None = None
     card_routes: CardRoutes | None = None
     card_prompts: CardPrompts | None = None
+    map_assignment: MapAssignment | None = None
     if rack_db is not None and plans is not None:
         map_store = MapStore(rack_db, lambda: lead_service.served_repositories() if lead_service is not None else None)
         # What only the operator is shown beside a tree (project_map/visibility.py), each kind under the switch of its own part.
@@ -3505,6 +3507,7 @@ def build_status_handler(
         map_routes = MapRoutes(map_rack, log=lambda message: click.echo(message, err=True))
         card_prompts = CardPrompts(map_rack)
         card_routes = CardRoutes(map_rack, log=lambda message: click.echo(message, err=True))
+        map_assignment = MapAssignment(map_rack, log=lambda message: click.echo(message, err=True))
 
     if decision_inbox is not None:
         decision_inbox.on_resolved(inbox_settles_ask)
@@ -3514,7 +3517,11 @@ def build_status_handler(
         step_lessons = (
             StepLessons(lesson_service.store, on=lambda: switches.on(LEAD_LESSONS)) if lesson_service is not None else None
         )
-        lead_runs = LeadRuns(rack_db, first_spawn=step_lessons)
+        lead_runs = LeadRuns(
+            rack_db,
+            first_spawn=[hears for hears in (step_lessons, map_assignment) if hears is not None],
+            before_spawn=map_assignment.prepare if map_assignment is not None else None,
+        )
         plan_of = plans.get if plans is not None else (lambda _key: None)
         final_review = FinalReview(
             lead_runs,

@@ -87,7 +87,7 @@ class Delivery(Field):
         """A bridge on the rack's file and sessions: the first, or one that knows only what the last one stored."""
         self.service, self.fake, _ = build(self.root, self.clock, fake=self.fake, db=self.db)
         hook = self.hook()
-        self.service.runs.first_spawn, self.service.bridge.lessons_for = hook, hook.shown
+        self.service.runs.first_spawn, self.service.bridge.lessons_for = [hook], hook.shown
         lessons = LessonService(self.lessons, Mock(side_effect=AssertionError("nothing is read")), on=lambda: self.on)
         self.service.bridge.lesson_wrong = lambda sent, worker: (200, lessons.wrong(sent, worker))
 

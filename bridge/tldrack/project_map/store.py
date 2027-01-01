@@ -317,16 +317,8 @@ class MapStore:
         One with no key is of no project, never of the first. A key names a place, and another repository may be there before or
         after this one. So a project has a key only from when it was bound to it until it was last seen there. What is older than
         any binding of the key is its first project's: that is the history the operator enrolled it for."""
-        if repo_key is None:
-            return None
         with self.db.read() as conn:
-            rows = conn.execute("SELECT project, at, left_at FROM map_bindings WHERE repo_key = ? ORDER BY seq", (repo_key,))
-            held = {
-                row["project"]
-                for place, row in enumerate(rows)
-                if (place == 0 or at >= row["at"]) and (row["left_at"] is None or at <= row["left_at"])
-            }
-        return held.pop() if len(held) == 1 else None
+            return project_of_record_in(conn, repo_key, at)
 
     # ── Events ──
 
@@ -436,6 +428,19 @@ class MapStore:
 
     def _writing(self) -> AbstractContextManager[sqlite3.Connection]:
         return writing(self.db)
+
+
+def project_of_record_in(conn: sqlite3.Connection, repo_key: str | None, at: int) -> str | None:
+    """`MapStore.project_of_record` inside a transaction."""
+    if repo_key is None:
+        return None
+    rows = conn.execute("SELECT project, at, left_at FROM map_bindings WHERE repo_key = ? ORDER BY seq", (repo_key,))
+    held = {
+        row["project"]
+        for place, row in enumerate(rows)
+        if (place == 0 or at >= row["at"]) and (row["left_at"] is None or at <= row["left_at"])
+    }
+    return held.pop() if len(held) == 1 else None
 
 
 @contextmanager

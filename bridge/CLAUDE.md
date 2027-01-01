@@ -401,6 +401,7 @@ What one project's LEAD runs led to, who decided what, and what is open (wire: `
 - **Opening a card settles it; its turn's words are the operator's alone**: owned by `tldrack/project_map/card_links.py`.
 - **Worth reading is neither done nor seen, and only a press takes a day's slot**: owned by `tldrack/project_map/digest.py`.
 - **Nothing but a trial's own comparison reads what it collects**, and replies need a second consent: `metrics.py`, `reply_sample.py`.
+- **No lead or worker is told a step's side in the brief comparison**: owned by `tldrack/project_map/assignment.py`.
 
 Tests: `tests/test_map_*.py`, `tests/test_turn_result.py`.
 

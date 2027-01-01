@@ -212,6 +212,7 @@ report ends it, as `ready` does a change step's, and a new spawn starts with non
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import json
@@ -589,20 +590,34 @@ class FirstSpawn(Protocol):
     Each part runs in a savepoint of its own (`LeadRuns._aside`): one that raises is undone alone, and the spawn goes on as
     if nobody had listened. A part uses the connection it is given and opens no other: the claim holds the write lock. The
     step is as it was before the claim. A respawn and a follow-up are not said.
+
+    THERE MAY BE SEVERAL, and none of them learns of another. A fault of one costs only its own row, wherever it stands in
+    the order. SQLite answers a few faults, a full disk above all, by undoing the whole transaction, and then what every
+    listener wrote is gone: the claim is made again and each is told again, one that failed by its next part.
     """
 
     def chosen(self, conn: sqlite3.Connection, run: Mapping[str, Any], step: Mapping[str, Any]) -> None:
         """The step is claimed."""
 
-    def missed(self, conn: sqlite3.Connection) -> None:
+    def missed(self, conn: sqlite3.Connection, run: Mapping[str, Any], step: Mapping[str, Any]) -> None:
         """`chosen` failed, and what it wrote is undone."""
 
 
 class LeadRuns:
-    def __init__(self, db: RackDb, *, clock: Callable[[], float] = time.time, first_spawn: FirstSpawn | None = None) -> None:
+    def __init__(
+        self,
+        db: RackDb,
+        *,
+        clock: Callable[[], float] = time.time,
+        first_spawn: Sequence[FirstSpawn] = (),
+        before_spawn: Callable[[Mapping[str, Any], Mapping[str, Any]], None] | None = None,
+    ) -> None:
+        """`before_spawn` is told of a step that is about to be claimed for its first worker, before the claim's transaction:
+        the place for work that must not hold the write lock. The claim may still be refused."""
         self.db = db
         self._clock = clock
         self.first_spawn = first_spawn
+        self.before_spawn = before_spawn
         #: Notified on every event written: a blocked `lead wait` reads again (lead/service.py § THE BACKGROUND
         #: WAIT). A hint only: an event written inside a longer transaction is notified before its commit, so a
         #: waiter also reads again on its own short timeout.
@@ -1198,17 +1213,30 @@ class LeadRuns:
             follow_up=follow_up,
             brief=brief,
         )
-        hears = self.first_spawn
+        if self.before_spawn is not None:
+            with contextlib.suppress(Exception):  # whatever went wrong, the worker still starts
+                coming = self.step(run_id, step_id)
+                if coming["attempts"] == 0:
+                    self.before_spawn(self.run(run_id), coming if brief is None else {**coming, "brief": brief})
         with self.db.write() as conn:
             run, step = claim(conn)
-            if hears is not None and step["attempts"] == 0:
-                for part in (functools.partial(hears.chosen, conn, run, step), functools.partial(hears.missed, conn)):
-                    if self._aside(conn, part):
-                        break
-                    if not conn.in_transaction:  # SQLite answers some faults by undoing it all, the claim too
-                        conn.execute("BEGIN IMMEDIATE")
-                        claim(conn)
+            if step["attempts"] == 0:
+                self._tell_first(conn, run, step, functools.partial(claim, conn))
         return self.step(run_id, step_id)
+
+    def _tell_first(self, conn: sqlite3.Connection, run: dict, step: dict, claim: Callable[[], object]) -> None:
+        """Have each listener hear of the claim (`FirstSpawn`). `claim` makes it again once a fault undid it too."""
+        parts = [[hears.chosen, hears.missed] for hears in self.first_spawn]
+        at = 0
+        while at < len(parts):
+            if not parts[at] or self._aside(conn, functools.partial(parts[at][0], conn, run, step)):
+                at += 1
+                continue
+            del parts[at][0]
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+                claim()
+                at = 0
 
     @staticmethod
     def _aside(conn: sqlite3.Connection, part: Callable[[], None]) -> bool:

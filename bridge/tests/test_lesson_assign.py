@@ -71,7 +71,7 @@ class Field(Rack):
 
     def runs_on(self, db: RackDb | None = None) -> LeadRuns:
         """The LEAD's store of a bridge, a new one each time."""
-        return LeadRuns(db or self.db, clock=self.clock, first_spawn=self.hook(db))
+        return LeadRuns(db or self.db, clock=self.clock, first_spawn=[self.hook(db)])
 
     def pending(self, step: str, run: str = OPEN, brief: str = FITS, kind: str = "change") -> str:
         row = {"title": f"Step {step}", "brief": brief, "kind": kind, "lane": "claude", "after": "[]", "state": "pending"}
@@ -328,11 +328,11 @@ def test_a_failed_part_is_undone_alone(field):
             conn.execute("UPDATE lead_runs SET title = 'changed'")
             raise sqlite3.IntegrityError("planted")
 
-        def missed(self, conn):
+        def missed(self, conn, _run, _step):
             conn.execute("UPDATE lead_runs SET report = 'missed'")
 
     runs = field.runs_on()
-    runs.first_spawn = Listener()
+    runs.first_spawn = [Listener()]
     field.spawn(field.pending("S1"), runs=runs)
     run = runs.run(OPEN)
     assert (run["title"], run["report"], run["spawns"]) == ("A run", "missed", 1)
@@ -343,7 +343,7 @@ def test_choosing_that_takes_too_long_is_a_fault_like_any_other(field):
     field.kept(NEXT)
     ticks = count(0, CHOOSE_SECONDS * 0.6)
     runs = field.runs_on()
-    runs.first_spawn = StepLessons(field.lessons, on=lambda: True, elapsed=lambda: next(ticks))
+    runs.first_spawn = [StepLessons(field.lessons, on=lambda: True, elapsed=lambda: next(ticks))]
     assert field.spawn(field.pending("S1"), runs=runs)["state"] == "spawning"
     assert field.given() is None and field.unassigned() == 1
 
@@ -383,7 +383,8 @@ def told(root: Path, patch, mode: str) -> tuple[str, list[str], list[str]]:
     if mode != "no feature":
         field.on = mode != "off"
         field.draw = lambda: next(draws)
-        service.runs.first_spawn = hook = field.hook()
+        hook = field.hook()
+        service.runs.first_spawn = [hook]
         service.bridge.lessons_for = hook.shown
         if mode == "full":
             patch.setattr(lesson_store, "LESSON_STORE_MAX_BYTES", 0)
