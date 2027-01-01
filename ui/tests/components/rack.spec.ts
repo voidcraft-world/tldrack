@@ -838,6 +838,45 @@ test('a rack run waits for a project choice and a miss names that project withou
     page.unmount();
 });
 
+test('a second press keeps the project this window shows, and a run it does not hold asks again', async () => {
+    const projects = [{ id: 'prj-aaaaaaaaaaaa', label: 'Paper boats' }, { id: 'prj-bbbbbbbbbbbb', label: 'Gliders' }];
+    const chosen = projects[1];
+    const held = { source: 'src-aaaaaaaaaaaaaaaa', run: 'R0101-abcd', title: 'Fold a glider', started_at: 1, ended_at: 2, read: false, record: null };
+    vi.mocked(fetch).mockImplementation(async (_input, init) => {
+        const { op } = JSON.parse(String(init?.body));
+        return Response.json(op === 'projects' ? { projects } : { project: chosen, runs: [held], next_before: null });
+    });
+    vi.stubGlobal('open', vi.fn(() => ({ sessionStorage, location, focus: vi.fn() })));
+    // Each press loads the named window again, at an address with no project.
+    const press = async (run: string) => {
+        history.replaceState(null, '', '/');
+        expect(open_project_map(new MouseEvent('click'), run)).toBe(true);
+        const page = mount(ProjectMapPage);
+        await flushPromises();
+        return page;
+    };
+    const asked = await press(held.run);
+    expect(asked.text()).toContain('Choose the project for this run.');
+    await asked.get('select').setValue(chosen.id);
+    await flushPromises();
+    expect(asked.get('#map-runs').text()).toContain(held.title);
+    asked.unmount();
+
+    const again = await press(held.run);
+    expect(again.get('#map-runs').text()).toContain(held.title);
+    expect(location.hash).toBe('#project=' + chosen.id);
+    again.unmount();
+
+    const other = await press('R0101-beef');
+    expect(other.text()).toContain('Choose the project for this run.');
+    expect(other.find('#map-runs').exists()).toBe(false);
+    other.unmount();
+    const after = await press(held.run);
+    expect(after.text(), 'the picker shows no project, so none is kept').toContain('Choose the project for this run.');
+    after.unmount();
+    history.replaceState(null, '', '/');
+});
+
 test('MARK COMPLETE on the opened plan sends the state asked for, and nothing once the rack is frozen', async () => {
     const view = mount(AgentRackWindow, { attachTo: document.body });
     const plan = {

@@ -7,7 +7,7 @@ import { provide_idea_drafts } from './idea-drafts.ts';
 import { idea_hash, map_hash, parse_map_address, PICK_PROJECT, type MapAddress } from './address.ts';
 import { take_map_run } from '../agent-rack/map-open.ts';
 import { map_call, MapFailure } from './client.ts';
-import { load_map, load_rack_run, same_selection, type MapView, type RunRow } from './selection.ts';
+import { keep_shown_project, load_map, load_rack_run, same_selection, shown_project, type MapView, type RunRow } from './selection.ts';
 import type { TracePosition } from './tree-layout.ts';
 import { record_words } from './record-words.ts';
 
@@ -281,11 +281,14 @@ async function refresh(): Promise<void> {
     try {
         const launching = rack_run;
         const read = props.load ?? ((address, signal) => load_map(address, signal, pages));
-        const result = launching ? await load_rack_run(requested.project, launching, signal) : await read(requested, signal);
+        const result = launching
+            ? await load_rack_run(requested.project, launching, signal, shown_project())
+            : await read(requested, signal);
         if (signal.aborted || location.hash !== hash) return;
         if (typeof result === 'string') return clear(result);
         if (!matches(result, launching ? result.selection : requested)) return clear('removed');
         if (launching) accept_launch(result, launching);
+        keep_shown_project(result.selection.project);
         const resume = place;
         place = undefined;
         const moved = keep_index && initial_focus !== focus_id.value;

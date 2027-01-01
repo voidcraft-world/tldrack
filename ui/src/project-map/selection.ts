@@ -84,13 +84,51 @@ export async function load_map(selection: MapAddress, signal: AbortSignal, pages
     return selection.ref ? { ...view, ...(await read_record(selection, signal)) } : view;
 }
 
-// The rack knows no project id. Never search across projects, even for an exact run id.
-export async function load_rack_run(project: string | null, run: string, signal: AbortSignal): Promise<MapView> {
+// A press in the rack loads this window again at an address with no project. The project it showed is kept
+// here, in the window's own storage, as its opaque id: the rack neither sends nor learns it.
+const SHOWN_KEY = 'tldrack:project-map-shown';
+
+export function keep_shown_project(project: string | null): void {
+    try {
+        if (project === null) sessionStorage.removeItem(SHOWN_KEY);
+        else sessionStorage.setItem(SHOWN_KEY, project);
+    } catch {
+        // No storage: the next press asks for the project.
+    }
+}
+
+export function shown_project(): string | null {
+    try {
+        return sessionStorage.getItem(SHOWN_KEY);
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * The rack knows no project id. Never search across projects, even for an exact run id: with several, only the one
+ * the operator chose now (`project`) or the one this window already showed (`shown`), and that one only if it holds the run.
+ */
+export async function load_rack_run(
+    project: string | null,
+    run: string,
+    signal: AbortSignal,
+    shown: string | null = null
+): Promise<MapView> {
     const { projects } = await map_call({ op: 'projects' }, signal);
     const picker: MapView = { projects, selection: PICK_PROJECT, runs: [], record: null };
-    if (project === null && projects.length !== 1) return { ...picker, landing: 'choose' };
-    const searched = project === null ? projects[0] : projects.find((item) => item.id === project);
-    if (!searched) throw new MapFailure('unknown_project');
+    if (project !== null || projects.length === 1) {
+        const searched = project === null ? projects[0] : projects.find((item) => item.id === project);
+        if (!searched) throw new MapFailure('unknown_project');
+        return find_run(picker, searched, run, signal);
+    }
+    const kept = projects.find((item) => item.id === shown);
+    const found = kept && (await find_run(picker, kept, run, signal));
+    return found?.selection.project ? found : { ...picker, landing: 'choose' };
+}
+
+async function find_run(picker: MapView, searched: ProjectRef, run: string, signal: AbortSignal): Promise<MapView> {
+    const { projects } = picker;
     const runs: MapRun[] = [];
     let pages = 0;
     for await (const reply of run_pages(searched.id, signal)) {

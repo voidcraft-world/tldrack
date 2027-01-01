@@ -891,6 +891,18 @@ class LeadRuns:
             row = conn.execute("SELECT * FROM lead_runs WHERE state = 'open' AND lead_identity = ?", (identity,)).fetchone()
         return _run_row(row) if row is not None else None
 
+    def last_ended(self, identities: Iterable[str]) -> dict[str, str]:
+        """Of each of these leads that has ended a run, the id of the one it ended last."""
+        asked = sorted(identities)
+        if not asked:
+            return {}
+        sql = (
+            f"SELECT lead_identity, id FROM lead_runs WHERE state = 'ended' AND lead_identity IN ({', '.join('?' * len(asked))})"
+            " ORDER BY ended_at, created_at, rowid"
+        )
+        with self.db.read() as conn:
+            return {row["lead_identity"]: row["id"] for row in conn.execute(sql, asked)}
+
     def set_cap(self, run_id: str, parallel_max: object) -> dict:
         """Change a run's live-worker cap, at or below its lead's ceiling (§ THE WORKER CEILING). Lowering it below the
         number of live workers kills nobody: it only holds new spawns (`next_actions`, `verb_spawn`) until enough
