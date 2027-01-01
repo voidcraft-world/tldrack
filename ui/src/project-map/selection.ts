@@ -71,8 +71,14 @@ export function map_navigation(address: () => MapAddress, stack: Pick<History, '
         else stack.pushState(state, '');
         panels.value = next;
     }
+    function move_point(point: TimelinePoint, feature: string | null): TimelinePoint {
+        return point.feature === feature ? point : { feature, cutoff: point.cutoff, known_only: point.known_only, ref: null, file: null };
+    }
     function select_cell(next?: MapCell) {
-        if (next) write({ cell: next }, !!cell.value);
+        const point = timeline.value;
+        if (point && next) write({ cell: next, point: move_point(point, next.id) }, point.feature === next.id);
+        else if (point && cell.value) write({ point });
+        else if (next) write({ cell: next }, !!cell.value);
         else if (cell.value) stack.back();
     }
     function focus_tree() {
@@ -95,7 +101,7 @@ export function map_navigation(address: () => MapAddress, stack: Pick<History, '
                     ...panels.value,
                     cell: current ? target : undefined,
                     scene: next,
-                    point: same ? point : { feature, cutoff: point.cutoff, known_only: point.known_only, ref: null, file: null },
+                    point: move_point(point, feature),
                 },
                 same || !point.ref
             );

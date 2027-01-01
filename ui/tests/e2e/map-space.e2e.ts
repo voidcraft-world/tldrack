@@ -9,6 +9,9 @@ import { MAP_PAGE } from '../../src/config/pages.ts';
 import { UI_TIMEOUT_MS, open_page, origin_repository, set_feature, start_rack, stop_rack } from './harness.ts';
 
 const direction = map_direction_reply_schema.parse(fixture.exchange[1].reply);
+const check = direction.entries.find((entry) => entry.kind === 'verification')!;
+check.state = 'refuted';
+check.records[0].state = check.state;
 const chunk = /\/MapScene-[^/]+\.js$/;
 before(async () => {
     await start_rack();
@@ -95,6 +98,132 @@ async function open_map() {
     );
     return { page, grid, id, open: page.getByLabel('3D view', { exact: true }), pane: page.getByLabel('Linked 3D view') };
 }
+
+test('shared runs name their features and pick titled stops, and checks show their verdict', async () => {
+    const { page, pane, open, grid } = await open_map();
+    await open.tap();
+    const run = pane.locator('details').filter({ has: page.locator('summary', { hasText: 'Shared run' }) });
+    const summary = run.locator('summary');
+    assert.match(await summary.innerText(), /Hull.*Sail/);
+    await summary.press('Enter');
+    await run.getByRole('button', { name: /Sail.*Cut a sail/ }).press('Enter');
+    await grid.locator('.evidence-entry[open]', { hasText: 'Cut a sail' }).waitFor();
+    const sail = pane.locator('.feature', { hasText: 'Sail' });
+    assert.match(await sail.locator('summary').innerText(), /refuted/i);
+    assert.match(await sail.getByRole('button', { name: /Task 0/ }).innerText(), /×.*refuted/i);
+    assert.match(await sail.getByRole('button', { name: /Cut a sail/, pressed: true }).innerText(), /merge/);
+    await page.close();
+});
+
+test('one mouse click, tap or Enter opens a linked grid entry and the next closes it', async () => {
+    const { page, grid, open, pane } = await open_map();
+    await grid.locator('[data-column=both]', { hasText: 'Hull' }).tap();
+    await open.tap();
+    await pane.locator('.feature').first().waitFor();
+    for (const [i, kind] of ['click', 'tap', 'key'].entries()) {
+        const entry = grid.locator('.evidence-entry').nth(i);
+        const summary = entry.locator('summary');
+        for (const expected of [true, false]) {
+            if (kind === 'click') await summary.click();
+            else if (kind === 'tap') await summary.tap();
+            else await summary.press('Enter');
+            assert.equal(await entry.evaluate((el) => el.hasAttribute('open')), expected, kind);
+        }
+    }
+    await page.close();
+});
+
+test('the linked timeline opens in view and Forward restores later stops', async () => {
+    const { page, grid, open, pane } = await open_map();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await grid.locator('[data-column=both]', { hasText: 'Sail' }).tap();
+    await open.tap();
+    await pane.getByText('Open timeline', { exact: true }).tap();
+    const slider = page.getByRole('slider');
+    await slider.waitFor();
+    const dialog = page.getByRole('dialog');
+    const visible = await dialog.evaluate((el) => {
+        const { top, bottom } = el.getBoundingClientRect();
+        return top >= document.querySelector('header')!.getBoundingClientRect().bottom && bottom <= innerHeight + 1;
+    });
+    assert.equal(await slider.getAttribute('max'), '1');
+    await slider.press('Home');
+    await dialog.getByText('Fold a wide hull', { exact: true }).waitFor();
+    const date = await dialog.getByLabel('Through date').inputValue();
+    await grid.locator('[data-column=both]', { hasText: 'Hull' }).tap();
+    await dialog.locator('option:checked', { hasText: 'Hull' }).waitFor({ state: 'attached' });
+    assert.equal(await dialog.getByLabel('Through date').inputValue(), date);
+    await page.goBack();
+    await dialog.locator('option:checked', { hasText: 'Sail' }).waitFor({ state: 'attached' });
+    assert.equal(await dialog.getByLabel('Through date').inputValue(), date);
+    await page.goBack();
+    await slider.waitFor({ state: 'detached' });
+    const reads: (number | null)[] = [];
+    page.on('request', (request) => {
+        if (new URL(request.url()).pathname !== '/map') return;
+        const body = request.postDataJSON();
+        if (body.op === 'timeline_at') reads.push(body.cutoff);
+    });
+    await page.goForward();
+    await slider.waitFor();
+    assert.deepEqual(reads, [direction.entries[1].at]);
+    assert.ok(visible);
+    assert.equal(await slider.getAttribute('max'), '1');
+    assert.equal(await slider.inputValue(), '0');
+    assert.equal(await dialog.getByText('Cut a sail', { exact: true }).count(), 0);
+    await slider.press('End');
+    await page.getByRole('dialog').getByText('Cut a sail', { exact: true }).waitFor();
+    await page.close();
+});
+
+test('the desktop grid reveals the linked timeline and explains a date before the loaded windows', async () => {
+    const { page, grid, open, pane } = await open_map();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open.click();
+    await pane.locator('.feature').first().waitFor();
+    await grid.locator('[data-column=both]', { hasText: 'Hull' }).click();
+    await grid.getByText('Open timeline · Hull').click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('slider').waitFor();
+    assert.ok(await dialog.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight + 1));
+    await dialog.getByLabel('Through date').fill('1970-02-01');
+    await pane.getByText(/Older work is known but not loaded/).waitFor();
+    assert.equal(await pane.getByText(/0 plotted/).count(), 0);
+    assert.equal(await pane.locator('.key').count(), 0);
+    await page.close();
+});
+
+test('vertical touch on the canvas scrolls while horizontal touch turns and pinch zooms', async () => {
+    const { page, open, pane } = await open_map();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open.tap();
+    const canvas = pane.locator('canvas');
+    await canvas.scrollIntoViewIfNeeded();
+    const label = pane.locator('.stage span', { hasText: 'Hull' });
+    await label.waitFor();
+    const { x, y, width, height } = (await canvas.boundingBox())!;
+    const session = await page.context().newCDPSession(page);
+    async function swipe(dx: number, dy: number, pinch = false) {
+        for (let i = 0; i <= 8; i++) {
+            const offset = 30 + dx * i / 8;
+            const touchPoints = (pinch ? [-1, 1] : [1]).map((sign) =>
+                ({ x: x + width / 2 + sign * offset, y: y + height / 2 + dy * i / 8 }));
+            await session.send('Input.dispatchTouchEvent', { type: i ? 'touchMove' : 'touchStart', touchPoints });
+        }
+        await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    }
+    const position = () => pane.locator('.stage span').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().left));
+    const start = await position();
+    await swipe(45, 0);
+    const turned = await position();
+    assert.notDeepEqual(turned, start);
+    await swipe(10, 0, true);
+    assert.notDeepEqual(await position(), turned);
+    const scroll = await page.evaluate(() => scrollY);
+    await swipe(0, -128);
+    await page.waitForFunction((before) => scrollY > before, scroll);
+    await page.close();
+});
 
 test('the grid, tapped stack, date and keyboard list follow one selection', async () => {
     const { page, grid, open, pane } = await open_map();

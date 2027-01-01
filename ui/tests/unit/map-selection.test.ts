@@ -157,14 +157,19 @@ test('an idea cites its origin even when the pinned result is its only other evi
     assert.deepEqual(card.sources.map(({ id }) => id), [report.id, source.id]);
 });
 
-test('one project history restores the exact cell, cutoff, decision and links, never in a restricted view', () => {
-    const entries: unknown[] = [null];
-    const stack = {
+function panel_stack() {
+    const entries: unknown[] = [];
+    return {
+        entries,
         get state() { return entries.at(-1); },
         pushState(state: unknown) { entries.push(structuredClone(state)); },
         replaceState(state: unknown) { entries[entries.length - 1] = structuredClone(state); },
         back() { entries.pop(); },
     };
+}
+
+test('one project history restores the exact cell, cutoff, decision and links, never in a restricted view', () => {
+    const stack = panel_stack();
     const overview = { project: project.id, ref: null, known_at: null };
     let address: MapAddress = overview;
     const nav = map_navigation(() => address, stack);
@@ -200,7 +205,7 @@ test('one project history restores the exact cell, cutoff, decision and links, n
     assert.deepEqual(nav.cell.value, cell);
     nav.select_cell();
     nav.restore();
-    assert.deepEqual(entries, [null]);
+    assert.deepEqual(stack.entries, []);
     address = { ...overview, ref: report.id };
     nav.inspect_link();
     nav.reset();
@@ -212,26 +217,13 @@ test('one project history restores the exact cell, cutoff, decision and links, n
 });
 
 test('scene picks reuse the grid cell and timeline read, never push duplicate entries or carry evidence', () => {
-    const states: unknown[] = [];
-    const nav = map_navigation(() => ({ project: project.id, ref: null, known_at: null }), {
-        get state() {
-            return states.at(-1);
-        },
-        pushState(state) {
-            states.push(structuredClone(state));
-        },
-        replaceState(state) {
-            states[states.length - 1] = structuredClone(state);
-        },
-        back() {
-            states.pop();
-        },
-    });
+    const stack = panel_stack();
+    const nav = map_navigation(() => ({ project: project.id, ref: null, known_at: null }), stack);
     const pick = { feature: 'feature-000000000001', entry: 'entry-000000000001' };
     nav.pick_scene(pick, 7);
     const cell = nav.cell.value;
     nav.pick_scene({ ...pick }, 7);
-    assert.equal(states.length, 1);
+    assert.equal(stack.entries.length, 1);
     assert.deepEqual(cell, { id: pick.feature, days: 7, column: 'both' });
     nav.select_feature(pick.feature);
     assert.deepEqual(nav.scene.value, pick);
@@ -241,13 +233,19 @@ test('scene picks reuse the grid cell and timeline read, never push duplicate en
     assert.equal(nav.timeline.value, read);
     nav.pick_scene({ feature: 'feature-000000000002' }, 7);
     assert.equal(nav.timeline.value?.cutoff, 42);
-    assert.equal(states.length, 2);
+    assert.equal(stack.entries.length, 2);
     nav.reset();
     nav.restore();
     assert.equal(nav.scene.value?.feature, 'feature-000000000002');
     nav.focus_tree();
     assert.equal(nav.scene.value, undefined);
     nav.select_cell();
+    assert.equal(nav.cell.value, undefined);
+    assert.equal(nav.timeline.value?.cutoff, 42);
+    stack.back();
+    nav.restore();
+    assert.equal(nav.timeline.value?.cutoff, 42);
+    stack.back();
     nav.restore();
     assert.deepEqual(nav.scene.value, pick);
     const detail = map_navigation(() => ({ project: project.id, ref: report.id, known_at: null }), {
@@ -258,4 +256,23 @@ test('scene picks reuse the grid cell and timeline read, never push duplicate en
     });
     detail.pick_scene(pick, 7);
     assert.equal(detail.cell.value, undefined);
+});
+
+test('a grid pick keeps the timeline date and Back restores the previous feature at that date', () => {
+    const stack = panel_stack();
+    const nav = map_navigation(() => ({ project: project.id, ref: null, known_at: null }), stack);
+    const cell = { id: 'feature-000000000001', days: 7, column: 'prior' } as const;
+    nav.select_cell(cell);
+    nav.select_feature(cell.id);
+    nav.scrub({ feature: cell.id, cutoff: 42, known_only: true });
+    const other = 'feature-000000000002';
+    nav.select_cell({ ...cell, id: other });
+    assert.equal(nav.timeline.value?.feature, other);
+    assert.equal(nav.timeline.value?.cutoff, 42);
+    assert.equal(nav.timeline.value?.known_only, true);
+    stack.back();
+    nav.restore();
+    assert.deepEqual(nav.cell.value, cell);
+    assert.equal(nav.timeline.value?.feature, cell.id);
+    assert.equal(nav.timeline.value?.cutoff, 42);
 });
