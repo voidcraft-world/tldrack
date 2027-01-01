@@ -1,0 +1,1228 @@
+{
+  "about": [
+    "The one exchange of the trial of a project. schemas/tests/map-trial.test.ts and bridge/tests/test_map_metrics.py both replay all of it. Every name, id and number is invented.",
+    "exchange: a request, its status and the reply. A 200 is read as the reply to its op, anything else as a refusal.",
+    "accepted and refused: the request or the reply of a step (`of`) with the value at `at` changed: set to `value`, or removed (`absent`). `refused_at` is the place that both sides name."
+  ],
+  "exchange": [
+    {
+      "note": "Before anybody agreed to a trial",
+      "request": {
+        "op": "trial",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "begun": 0,
+        "began_rev": null,
+        "rules": null,
+        "batch": null,
+        "replies_since": null,
+        "kept": {
+          "readings": 0,
+          "sampled": 0,
+          "ratings": 0,
+          "drawn": 0,
+          "replied": 0
+        }
+      }
+    },
+    {
+      "note": "The operator begins one, and the project is sparse",
+      "request": {
+        "op": "begin_trial",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "begun": 1,
+        "began_rev": 20,
+        "rules": {
+          "version": 1,
+          "decisions": 3,
+          "quiet": 1,
+          "views": [
+            "close",
+            "card",
+            "return"
+          ],
+          "seconds": 300
+        },
+        "ready": false,
+        "inventory": {
+          "rev": 21,
+          "gap": true,
+          "found": {
+            "decisions": 1,
+            "quiet": 0
+          },
+          "missing": [
+            {
+              "what": "decisions",
+              "have": 1,
+              "need": 3
+            },
+            {
+              "what": "quiet",
+              "have": 0,
+              "need": 1
+            }
+          ],
+          "workers": {
+            "counted": 1,
+            "recorded": 2
+          },
+          "decisions": [
+            {
+              "id": "decision-000000000001",
+              "rev": 18,
+              "counts": true,
+              "choice": "answered",
+              "investigations": [
+                [
+                  "result-0000000000b1",
+                  14
+                ]
+              ],
+              "outcomes": [
+                [
+                  "result-0000000000b1",
+                  14
+                ]
+              ],
+              "missing": [],
+              "same_as": null
+            },
+            {
+              "id": "idea-000000000009",
+              "rev": 9,
+              "counts": false,
+              "choice": null,
+              "investigations": [],
+              "outcomes": [],
+              "missing": [
+                "choice",
+                "investigation",
+                "outcome"
+              ],
+              "same_as": null
+            }
+          ],
+          "left_out": 0,
+          "quiet": [],
+          "reading": []
+        },
+        "later": []
+      }
+    },
+    {
+      "note": "The work of a night later",
+      "request": {
+        "op": "trial_batch",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "begun": 1,
+        "began_rev": 20,
+        "rules": {
+          "version": 1,
+          "decisions": 3,
+          "quiet": 1,
+          "views": [
+            "close",
+            "card",
+            "return"
+          ],
+          "seconds": 300
+        },
+        "ready": true,
+        "inventory": {
+          "rev": 41,
+          "gap": false,
+          "found": {
+            "decisions": 3,
+            "quiet": 1
+          },
+          "missing": [],
+          "workers": {
+            "counted": 2,
+            "recorded": 2
+          },
+          "decisions": [
+            {
+              "id": "decision-000000000003",
+              "rev": 38,
+              "counts": true,
+              "choice": "waiting",
+              "investigations": [
+                [
+                  "result-0000000000b3",
+                  34
+                ]
+              ],
+              "outcomes": [
+                [
+                  "result-0000000000b3",
+                  34
+                ]
+              ],
+              "missing": [],
+              "same_as": null
+            },
+            {
+              "id": "decision-000000000002",
+              "rev": 30,
+              "counts": true,
+              "choice": "deferred",
+              "investigations": [
+                [
+                  "result-0000000000b2",
+                  26
+                ]
+              ],
+              "outcomes": [
+                [
+                  "result-0000000000b2",
+                  26
+                ]
+              ],
+              "missing": [],
+              "same_as": null
+            },
+            {
+              "id": "decision-000000000001",
+              "rev": 18,
+              "counts": true,
+              "choice": "answered",
+              "investigations": [
+                [
+                  "result-0000000000b1",
+                  14
+                ]
+              ],
+              "outcomes": [
+                [
+                  "result-0000000000b1",
+                  14
+                ]
+              ],
+              "missing": [],
+              "same_as": null
+            },
+            {
+              "id": "decision-000000000004",
+              "rev": 12,
+              "counts": false,
+              "choice": "answered",
+              "investigations": [
+                [
+                  "result-0000000000b1",
+                  14
+                ]
+              ],
+              "outcomes": [
+                [
+                  "result-0000000000b1",
+                  14
+                ]
+              ],
+              "missing": [],
+              "same_as": "decision-000000000001"
+            }
+          ],
+          "left_out": 0,
+          "quiet": [
+            [
+              "result-0000000000c1",
+              35
+            ]
+          ],
+          "reading": [
+            {
+              "case": "decision-000000000002",
+              "view": "return"
+            },
+            {
+              "case": "result-0000000000c1",
+              "view": "card"
+            },
+            {
+              "case": "decision-000000000003",
+              "view": "close"
+            },
+            {
+              "case": "decision-000000000001",
+              "view": "card"
+            }
+          ]
+        },
+        "later": []
+      }
+    },
+    {
+      "note": "One case is read in the view that it was given",
+      "request": {
+        "op": "record_exposure",
+        "project": "prj-0a0a0a0a0a0a",
+        "begun": 1,
+        "press": "read-00000001",
+        "case": "decision-000000000002",
+        "view": "return",
+        "seconds": 140,
+        "opens": 2,
+        "chosen_after": 95
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "case": "decision-000000000002",
+        "place": 1,
+        "sampled": true,
+        "replayed": false
+      }
+    },
+    {
+      "note": "The same press is sent again",
+      "request": {
+        "op": "record_exposure",
+        "project": "prj-0a0a0a0a0a0a",
+        "begun": 1,
+        "press": "read-00000001",
+        "case": "decision-000000000002",
+        "view": "return",
+        "seconds": 140,
+        "opens": 2,
+        "chosen_after": 95
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "case": "decision-000000000002",
+        "place": 1,
+        "sampled": true,
+        "replayed": true
+      }
+    },
+    {
+      "note": "The operator comes back to it",
+      "request": {
+        "op": "record_exposure",
+        "project": "prj-0a0a0a0a0a0a",
+        "begun": 1,
+        "press": "read-00000002",
+        "case": "decision-000000000002",
+        "view": "card",
+        "seconds": 20,
+        "opens": 0,
+        "chosen_after": null
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "case": "decision-000000000002",
+        "place": 2,
+        "sampled": false,
+        "replayed": false
+      }
+    },
+    {
+      "note": "The check that it proposed changed the choice",
+      "request": {
+        "op": "rate_result",
+        "project": "prj-0a0a0a0a0a0a",
+        "begun": 1,
+        "press": "read-00000003",
+        "record": "result-0000000000b2",
+        "rating": "useful",
+        "changed": true
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "record": "result-0000000000b2",
+        "replayed": false
+      }
+    },
+    {
+      "note": "Later replies, without that consent",
+      "request": {
+        "op": "sample_followup",
+        "project": "prj-0a0a0a0a0a0a",
+        "begun": 1
+      },
+      "status": 503,
+      "reply": {
+        "ok": false,
+        "code": "off",
+        "error": "nobody agreed to have later replies looked at"
+      }
+    },
+    {
+      "note": "The operator agrees to that too",
+      "request": {
+        "op": "allow_replies",
+        "project": "prj-0a0a0a0a0a0a",
+        "on": true
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "since": 1200
+      }
+    },
+    {
+      "note": "What was typed after the turns since",
+      "request": {
+        "op": "sample_followup",
+        "project": "prj-0a0a0a0a0a0a",
+        "begun": 1
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "coverage": {
+          "state": "covered",
+          "reason": null
+        },
+        "drawn": 2,
+        "new_replies": 1
+      }
+    },
+    {
+      "note": "The session ledger is off",
+      "request": {
+        "op": "sample_followup",
+        "project": "prj-0a0a0a0a0a0a",
+        "begun": 1
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "coverage": {
+          "state": "unavailable",
+          "reason": "not_checked"
+        },
+        "drawn": 0,
+        "new_replies": 0
+      }
+    },
+    {
+      "note": "What is kept so far",
+      "request": {
+        "op": "trial",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "begun": 1,
+        "began_rev": 20,
+        "rules": {
+          "version": 1,
+          "decisions": 3,
+          "quiet": 1,
+          "views": [
+            "close",
+            "card",
+            "return"
+          ],
+          "seconds": 300
+        },
+        "batch": {
+          "rev": 41,
+          "gap": false,
+          "found": {
+            "decisions": 3,
+            "quiet": 1
+          },
+          "missing": [],
+          "workers": {
+            "counted": 2,
+            "recorded": 2
+          },
+          "decisions": [
+            {
+              "id": "decision-000000000003",
+              "rev": 38,
+              "counts": true,
+              "choice": "waiting",
+              "investigations": [
+                [
+                  "result-0000000000b3",
+                  34
+                ]
+              ],
+              "outcomes": [
+                [
+                  "result-0000000000b3",
+                  34
+                ]
+              ],
+              "missing": [],
+              "same_as": null
+            },
+            {
+              "id": "decision-000000000002",
+              "rev": 30,
+              "counts": true,
+              "choice": "deferred",
+              "investigations": [
+                [
+                  "result-0000000000b2",
+                  26
+                ]
+              ],
+              "outcomes": [
+                [
+                  "result-0000000000b2",
+                  26
+                ]
+              ],
+              "missing": [],
+              "same_as": null
+            },
+            {
+              "id": "decision-000000000001",
+              "rev": 18,
+              "counts": true,
+              "choice": "answered",
+              "investigations": [
+                [
+                  "result-0000000000b1",
+                  14
+                ]
+              ],
+              "outcomes": [
+                [
+                  "result-0000000000b1",
+                  14
+                ]
+              ],
+              "missing": [],
+              "same_as": null
+            },
+            {
+              "id": "decision-000000000004",
+              "rev": 12,
+              "counts": false,
+              "choice": "answered",
+              "investigations": [
+                [
+                  "result-0000000000b1",
+                  14
+                ]
+              ],
+              "outcomes": [
+                [
+                  "result-0000000000b1",
+                  14
+                ]
+              ],
+              "missing": [],
+              "same_as": "decision-000000000001"
+            }
+          ],
+          "left_out": 0,
+          "quiet": [
+            [
+              "result-0000000000c1",
+              35
+            ]
+          ],
+          "reading": [
+            {
+              "case": "decision-000000000002",
+              "view": "return"
+            },
+            {
+              "case": "result-0000000000c1",
+              "view": "card"
+            },
+            {
+              "case": "decision-000000000003",
+              "view": "close"
+            },
+            {
+              "case": "decision-000000000001",
+              "view": "card"
+            }
+          ]
+        },
+        "replies_since": 1200,
+        "kept": {
+          "readings": 2,
+          "sampled": 1,
+          "ratings": 1,
+          "drawn": 2,
+          "replied": 1
+        }
+      }
+    },
+    {
+      "note": "A question was answered since",
+      "request": {
+        "op": "trial_batch",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "begun": 1,
+        "began_rev": 20,
+        "rules": {
+          "version": 1,
+          "decisions": 3,
+          "quiet": 1,
+          "views": [
+            "close",
+            "card",
+            "return"
+          ],
+          "seconds": 300
+        },
+        "ready": true,
+        "inventory": {
+          "rev": 41,
+          "gap": false,
+          "found": {
+            "decisions": 3,
+            "quiet": 1
+          },
+          "missing": [],
+          "workers": {
+            "counted": 2,
+            "recorded": 2
+          },
+          "decisions": [
+            {
+              "id": "decision-000000000003",
+              "rev": 38,
+              "counts": true,
+              "choice": "waiting",
+              "investigations": [
+                [
+                  "result-0000000000b3",
+                  34
+                ]
+              ],
+              "outcomes": [
+                [
+                  "result-0000000000b3",
+                  34
+                ]
+              ],
+              "missing": [],
+              "same_as": null
+            },
+            {
+              "id": "decision-000000000002",
+              "rev": 30,
+              "counts": true,
+              "choice": "deferred",
+              "investigations": [
+                [
+                  "result-0000000000b2",
+                  26
+                ]
+              ],
+              "outcomes": [
+                [
+                  "result-0000000000b2",
+                  26
+                ]
+              ],
+              "missing": [],
+              "same_as": null
+            },
+            {
+              "id": "decision-000000000001",
+              "rev": 18,
+              "counts": true,
+              "choice": "answered",
+              "investigations": [
+                [
+                  "result-0000000000b1",
+                  14
+                ]
+              ],
+              "outcomes": [
+                [
+                  "result-0000000000b1",
+                  14
+                ]
+              ],
+              "missing": [],
+              "same_as": null
+            },
+            {
+              "id": "decision-000000000004",
+              "rev": 12,
+              "counts": false,
+              "choice": "answered",
+              "investigations": [
+                [
+                  "result-0000000000b1",
+                  14
+                ]
+              ],
+              "outcomes": [
+                [
+                  "result-0000000000b1",
+                  14
+                ]
+              ],
+              "missing": [],
+              "same_as": "decision-000000000001"
+            }
+          ],
+          "left_out": 0,
+          "quiet": [
+            [
+              "result-0000000000c1",
+              35
+            ]
+          ],
+          "reading": [
+            {
+              "case": "decision-000000000002",
+              "view": "return"
+            },
+            {
+              "case": "result-0000000000c1",
+              "view": "card"
+            },
+            {
+              "case": "decision-000000000003",
+              "view": "close"
+            },
+            {
+              "case": "decision-000000000001",
+              "view": "card"
+            }
+          ]
+        },
+        "later": [
+          {
+            "id": "decision-000000000003",
+            "what": "decided",
+            "rev": 44
+          },
+          {
+            "id": "result-0000000000b1",
+            "what": "gone",
+            "rev": null
+          }
+        ]
+      }
+    },
+    {
+      "note": "That consent is withdrawn",
+      "request": {
+        "op": "allow_replies",
+        "project": "prj-0a0a0a0a0a0a",
+        "on": false
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "since": null
+      }
+    },
+    {
+      "note": "The trial is withdrawn",
+      "request": {
+        "op": "withdraw_trial",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "begun": 1
+      }
+    },
+    {
+      "note": "A page that was left open",
+      "request": {
+        "op": "rate_result",
+        "project": "prj-0a0a0a0a0a0a",
+        "begun": 1,
+        "press": "read-00000004",
+        "record": "result-0000000000b2",
+        "rating": "too_vague",
+        "changed": null
+      },
+      "status": 503,
+      "reply": {
+        "ok": false,
+        "code": "off",
+        "error": "no trial is on for this project"
+      }
+    },
+    {
+      "note": "Nothing is left but that there was one",
+      "request": {
+        "op": "trial",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "begun": 1,
+        "began_rev": null,
+        "rules": null,
+        "batch": null,
+        "replies_since": null,
+        "kept": {
+          "readings": 0,
+          "sampled": 0,
+          "ratings": 0,
+          "drawn": 0,
+          "replied": 0
+        }
+      }
+    },
+    {
+      "note": "A session asks",
+      "request": {
+        "op": "trial",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 403,
+      "reply": {
+        "ok": false,
+        "code": "not_operator",
+        "error": "the trial of a project is the operator's: no session's pane is told"
+      }
+    }
+  ],
+  "accepted": [
+    {
+      "why": "no choice was made",
+      "step": "One case is read in the view that it was given",
+      "of": "request",
+      "at": [
+        "chosen_after"
+      ],
+      "value": null
+    },
+    {
+      "why": "a choice at the very end",
+      "step": "One case is read in the view that it was given",
+      "of": "request",
+      "at": [
+        "chosen_after"
+      ],
+      "value": 140
+    },
+    {
+      "why": "a case that is an idea",
+      "step": "One case is read in the view that it was given",
+      "of": "request",
+      "at": [
+        "case"
+      ],
+      "value": "idea-000000000009"
+    },
+    {
+      "why": "no source was opened",
+      "step": "One case is read in the view that it was given",
+      "of": "request",
+      "at": [
+        "opens"
+      ],
+      "value": 0
+    },
+    {
+      "why": "what was said is taken back",
+      "step": "The check that it proposed changed the choice",
+      "of": "request",
+      "at": [
+        "rating"
+      ],
+      "value": null
+    },
+    {
+      "why": "whether it changed anything was not said",
+      "step": "The check that it proposed changed the choice",
+      "of": "request",
+      "at": [
+        "changed"
+      ],
+      "value": null
+    },
+    {
+      "why": "a decision that was stopped",
+      "step": "The work of a night later",
+      "of": "reply",
+      "at": [
+        "inventory",
+        "decisions",
+        0,
+        "choice"
+      ],
+      "value": "stopped"
+    }
+  ],
+  "refused": [
+    {
+      "why": "an op that is not one of these",
+      "step": "One case is read in the view that it was given",
+      "of": "request",
+      "at": [
+        "op"
+      ],
+      "value": "digest",
+      "refused_at": "request.op"
+    },
+    {
+      "why": "a session is never in a request",
+      "step": "One case is read in the view that it was given",
+      "of": "request",
+      "at": [
+        "session"
+      ],
+      "value": "rs-1",
+      "refused_at": "request"
+    },
+    {
+      "why": "whether it was sampled is the bridge's to say",
+      "step": "One case is read in the view that it was given",
+      "of": "request",
+      "at": [
+        "sampled"
+      ],
+      "value": true,
+      "refused_at": "request"
+    },
+    {
+      "why": "a view that is none",
+      "step": "One case is read in the view that it was given",
+      "of": "request",
+      "at": [
+        "view"
+      ],
+      "value": "blind",
+      "refused_at": "request.view"
+    },
+    {
+      "why": "a case that is a source",
+      "step": "One case is read in the view that it was given",
+      "of": "request",
+      "at": [
+        "case"
+      ],
+      "value": "src-78e70b8169a933f2",
+      "refused_at": "request.case"
+    },
+    {
+      "why": "no trial is named",
+      "step": "One case is read in the view that it was given",
+      "of": "request",
+      "at": [
+        "begun"
+      ],
+      "absent": true,
+      "refused_at": "request.begun"
+    },
+    {
+      "why": "a trial that never was",
+      "step": "One case is read in the view that it was given",
+      "of": "request",
+      "at": [
+        "begun"
+      ],
+      "value": 0,
+      "refused_at": "request.begun"
+    },
+    {
+      "why": "a press with no name",
+      "step": "One case is read in the view that it was given",
+      "of": "request",
+      "at": [
+        "press"
+      ],
+      "value": "1",
+      "refused_at": "request.press"
+    },
+    {
+      "why": "a time that is negative",
+      "step": "One case is read in the view that it was given",
+      "of": "request",
+      "at": [
+        "seconds"
+      ],
+      "value": -1,
+      "refused_at": "request.seconds"
+    },
+    {
+      "why": "more than a day",
+      "step": "One case is read in the view that it was given",
+      "of": "request",
+      "at": [
+        "seconds"
+      ],
+      "value": 86401,
+      "refused_at": "request.seconds"
+    },
+    {
+      "why": "more sources than there can be",
+      "step": "One case is read in the view that it was given",
+      "of": "request",
+      "at": [
+        "opens"
+      ],
+      "value": 1001,
+      "refused_at": "request.opens"
+    },
+    {
+      "why": "a choice after the reading was over",
+      "step": "One case is read in the view that it was given",
+      "of": "request",
+      "at": [
+        "chosen_after"
+      ],
+      "value": 141,
+      "refused_at": "request.chosen_after"
+    },
+    {
+      "why": "a word of its own",
+      "step": "The check that it proposed changed the choice",
+      "of": "request",
+      "at": [
+        "rating"
+      ],
+      "value": "nice",
+      "refused_at": "request.rating"
+    },
+    {
+      "why": "a note",
+      "step": "The check that it proposed changed the choice",
+      "of": "request",
+      "at": [
+        "note"
+      ],
+      "value": "It was the wax.",
+      "refused_at": "request"
+    },
+    {
+      "why": "whether it changed anything, as a number",
+      "step": "The check that it proposed changed the choice",
+      "of": "request",
+      "at": [
+        "changed"
+      ],
+      "value": 1,
+      "refused_at": "request.changed"
+    },
+    {
+      "why": "a consent that says neither",
+      "step": "The operator agrees to that too",
+      "of": "request",
+      "at": [
+        "on"
+      ],
+      "absent": true,
+      "refused_at": "request.on"
+    },
+    {
+      "why": "which turn is drawn is the bridge's to say",
+      "step": "What was typed after the turns since",
+      "of": "request",
+      "at": [
+        "card"
+      ],
+      "value": "result-0000000000b1",
+      "refused_at": "request"
+    },
+    {
+      "why": "a project that is none",
+      "step": "Before anybody agreed to a trial",
+      "of": "request",
+      "at": [
+        "project"
+      ],
+      "value": "boats",
+      "refused_at": "request.project"
+    },
+    {
+      "why": "something is kept and no trial is on",
+      "step": "Before anybody agreed to a trial",
+      "of": "reply",
+      "at": [
+        "kept",
+        "readings"
+      ],
+      "value": 1,
+      "refused_at": "reply.rules"
+    },
+    {
+      "why": "no trial is on, and one began at a revision",
+      "step": "Before anybody agreed to a trial",
+      "of": "reply",
+      "at": [
+        "began_rev"
+      ],
+      "value": 3,
+      "refused_at": "reply.began_rev"
+    },
+    {
+      "why": "more that was asked for than was read",
+      "step": "What is kept so far",
+      "of": "reply",
+      "at": [
+        "kept",
+        "sampled"
+      ],
+      "value": 3,
+      "refused_at": "reply.kept.sampled"
+    },
+    {
+      "why": "more replies than turns",
+      "step": "What is kept so far",
+      "of": "reply",
+      "at": [
+        "kept",
+        "replied"
+      ],
+      "value": 3,
+      "refused_at": "reply.kept.replied"
+    },
+    {
+      "why": "what the replies looked like",
+      "step": "What is kept so far",
+      "of": "reply",
+      "at": [
+        "kept",
+        "doubt"
+      ],
+      "value": 1,
+      "refused_at": "reply.kept"
+    },
+    {
+      "why": "a batch that lacks something",
+      "step": "The work of a night later",
+      "of": "reply",
+      "at": [
+        "inventory",
+        "missing"
+      ],
+      "value": [
+        {
+          "what": "quiet",
+          "have": 0,
+          "need": 1
+        }
+      ],
+      "refused_at": "reply.ready"
+    },
+    {
+      "why": "a batch with no order",
+      "step": "The work of a night later",
+      "of": "reply",
+      "at": [
+        "inventory",
+        "reading"
+      ],
+      "value": [],
+      "refused_at": "reply.inventory.reading"
+    },
+    {
+      "why": "a case that is read twice",
+      "step": "The work of a night later",
+      "of": "reply",
+      "at": [
+        "inventory",
+        "reading",
+        1,
+        "case"
+      ],
+      "value": "decision-000000000002",
+      "refused_at": "reply.inventory.reading"
+    },
+    {
+      "why": "a decision that counts and lacks something",
+      "step": "The work of a night later",
+      "of": "reply",
+      "at": [
+        "inventory",
+        "decisions",
+        0,
+        "missing"
+      ],
+      "value": [
+        "outcome"
+      ],
+      "refused_at": "reply.inventory.decisions.0.counts"
+    },
+    {
+      "why": "a record with no revision",
+      "step": "The work of a night later",
+      "of": "reply",
+      "at": [
+        "inventory",
+        "quiet",
+        0
+      ],
+      "value": [
+        "result-0000000000c1"
+      ],
+      "refused_at": "reply.inventory.quiet.0"
+    },
+    {
+      "why": "a title",
+      "step": "The work of a night later",
+      "of": "reply",
+      "at": [
+        "inventory",
+        "decisions",
+        0,
+        "title"
+      ],
+      "value": "Which way?",
+      "refused_at": "reply.inventory.decisions.0"
+    },
+    {
+      "why": "a second reading that the batch asked for",
+      "step": "The operator comes back to it",
+      "of": "reply",
+      "at": [
+        "sampled"
+      ],
+      "value": true,
+      "refused_at": "reply.sampled"
+    },
+    {
+      "why": "a coverage with no reason",
+      "step": "The session ledger is off",
+      "of": "reply",
+      "at": [
+        "coverage",
+        "reason"
+      ],
+      "value": null,
+      "refused_at": "reply.coverage.reason"
+    }
+  ]
+}

@@ -49,7 +49,7 @@ from tldrack.project_map import near, wire
 from tldrack.project_map.access import Caller
 from tldrack.project_map.ops import MapCall, MapRack
 from tldrack.project_map.store import MapRefused, MapStore, project_of_record_in, writing
-from tldrack.project_map.trial import NO_TRIAL
+from tldrack.project_map.trial import NO_TRIAL, pilot_in
 
 #: The two sides.
 SIDES = ("brief", "excerpt")
@@ -102,7 +102,7 @@ def compare_briefs(store: MapStore, project: str) -> None:
     """Compare the briefs of this project's steps from now on. WHO MAY ASK is not here: a route proves the operator."""
     store.known(project)
     with writing(store.db) as conn:
-        if conn.execute("SELECT 1 FROM map_pilots WHERE project = ? AND rules IS NOT NULL", (project,)).fetchone() is None:
+        if pilot_in(conn, project) is None:
             raise MapRefused("off", NO_TRIAL)
         conn.execute(
             "INSERT INTO map_brief_comparisons (project, since) VALUES (?, ?) ON CONFLICT (project) DO UPDATE SET stopped_at = NULL",

@@ -507,6 +507,13 @@ def test_while_it_is_off_nothing_is_opened_for_any_op(world, boats, monkeypatch)
         {"op": "words", "project": boats, "source": world.run_ref(boats)},
         {"op": "cards", "project": boats, "title": None, "evidence": None, "since": None, "until": None},
         search(boats, "way"),
+        *({"op": op, "project": boats} for op in ("trial", "begin_trial", "trial_batch", "withdraw_trial")),
+        {"op": "allow_replies", "project": boats, "on": True},
+        {"op": "sample_followup", "project": boats, "begun": 1},
+        {"op": "rate_result", "project": boats, "begun": 1, "press": "press-01", "record": "result-" + "0" * 12}
+        | {"rating": None, "changed": None},
+        {"op": "record_exposure", "project": boats, "begun": 1, "press": "press-01", "case": "result-" + "0" * 12}
+        | {"view": "card", "seconds": 1, "opens": 0, "chosen_after": None},
         {"op": "return_point", "project": boats},
         {"op": "changes_since", "project": boats},
         {"op": "remember_focus", "project": boats, "if_rev": 0, "ref": world.run_ref(boats), "rev": 1, "known_at": None},
@@ -666,7 +673,7 @@ def test_the_rack_asks_the_map_nothing(world, boats, monkeypatch):
 def test_every_part_of_the_map_has_its_line_and_two_of_them_cannot_have_one_op():
     waiting = {part for part, ops in routes.MODULES.items() if not ops}
     assert waiting == {
-        *("batch_history", "trial", "features"),
+        *("batch_history", "features"),
         *("history", "timeline", "goals", "proposals"),
     }
     with pytest.raises(ValueError, match="two ops"):

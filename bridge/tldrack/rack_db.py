@@ -1517,10 +1517,84 @@ WHEN NEW.project <> OLD.project
 BEGIN SELECT RAISE(ABORT, 'the rules and the batch of a trial are never edited'); END;
 """
 
+#: What a trial of the map collects: owned by project_map/metrics.py and, for the consent and the follow-ups, project_map/reply_sample.py
+#: — see the notes there. THE FILE HOLDS WHO CONSENTED: no row goes in without a trial that is on, and no follow-up without the consent
+#: to look at replies. To withdraw either removes what rested on it in the same write, and so does removing what a card quotes. No
+#: column has words of anybody: a `kind` is one of five, and `reply` is a digest of which prompt it was.
+_SCHEMA_V44 = """
+CREATE TABLE map_trial_readings (
+    project TEXT NOT NULL REFERENCES map_projects(id),
+    press TEXT NOT NULL,
+    record TEXT NOT NULL,
+    place INTEGER NOT NULL CHECK (place > 0),
+    view TEXT NOT NULL,
+    sampled INTEGER NOT NULL CHECK (sampled IN (0, 1)),
+    seconds INTEGER NOT NULL CHECK (seconds >= 0),
+    opens INTEGER NOT NULL CHECK (opens >= 0),
+    chosen_after INTEGER CHECK (chosen_after BETWEEN 0 AND seconds),
+    at INTEGER NOT NULL,
+    PRIMARY KEY (project, press),
+    CHECK (sampled = 0 OR place = 1)
+) WITHOUT ROWID;
+CREATE UNIQUE INDEX map_trial_readings_place ON map_trial_readings(project, record, place);
+CREATE TABLE map_trial_ratings (
+    project TEXT NOT NULL REFERENCES map_projects(id),
+    press TEXT NOT NULL,
+    record TEXT NOT NULL,
+    place INTEGER NOT NULL CHECK (place > 0),
+    rating TEXT,
+    changed INTEGER CHECK (changed IN (0, 1)),
+    at INTEGER NOT NULL,
+    PRIMARY KEY (project, press)
+) WITHOUT ROWID;
+CREATE UNIQUE INDEX map_trial_ratings_place ON map_trial_ratings(project, record, place);
+CREATE TABLE map_trial_consents (
+    project TEXT PRIMARY KEY REFERENCES map_projects(id),
+    token TEXT NOT NULL,
+    since INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE map_trial_followups (
+    project TEXT NOT NULL REFERENCES map_projects(id),
+    card TEXT NOT NULL,
+    drawn_at INTEGER NOT NULL,
+    kind TEXT CHECK (kind IN ('continuation', 'doubt', 'correction', 'direction', 'unknown')),
+    reply TEXT,
+    between_turns INTEGER CHECK (between_turns >= 0),
+    rules INTEGER,
+    PRIMARY KEY (project, card),
+    CHECK ((kind IS NULL) = (reply IS NULL) AND (kind IS NULL) = (between_turns IS NULL) AND (kind IS NULL) = (rules IS NULL))
+) WITHOUT ROWID;
+CREATE TRIGGER map_trial_readings_consented BEFORE INSERT ON map_trial_readings
+WHEN NOT EXISTS (SELECT 1 FROM map_pilots WHERE project = NEW.project AND rules IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'nothing is collected without a trial'); END;
+CREATE TRIGGER map_trial_ratings_consented BEFORE INSERT ON map_trial_ratings
+WHEN NOT EXISTS (SELECT 1 FROM map_pilots WHERE project = NEW.project AND rules IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'nothing is collected without a trial'); END;
+CREATE TRIGGER map_trial_consents_consented BEFORE INSERT ON map_trial_consents
+WHEN NOT EXISTS (SELECT 1 FROM map_pilots WHERE project = NEW.project AND rules IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'nothing is collected without a trial'); END;
+CREATE TRIGGER map_trial_followups_consented BEFORE INSERT ON map_trial_followups
+WHEN NOT EXISTS (SELECT 1 FROM map_trial_consents WHERE project = NEW.project)
+BEGIN SELECT RAISE(ABORT, 'no reply is looked at without consent'); END;
+CREATE TRIGGER map_trial_withdrawn AFTER UPDATE ON map_pilots WHEN NEW.rules IS NULL
+BEGIN
+    DELETE FROM map_trial_readings WHERE project = NEW.project;
+    DELETE FROM map_trial_ratings WHERE project = NEW.project;
+    DELETE FROM map_trial_consents WHERE project = NEW.project;
+END;
+CREATE TRIGGER map_trial_consent_withdrawn AFTER DELETE ON map_trial_consents
+BEGIN DELETE FROM map_trial_followups WHERE project = OLD.project; END;
+CREATE TRIGGER map_trial_source_removed AFTER DELETE ON map_quotes
+BEGIN
+    DELETE FROM map_trial_followups WHERE project = OLD.project
+      AND card = (SELECT subject FROM map_events WHERE project = OLD.project AND rev = OLD.rev);
+END;
+"""
+
 #: Which steps of a project are in the comparison of worker briefs, and which side each got: owned by project_map/assignment.py — see
 #: the note there. THE FILE HOLDS THE CONSENT: no comparison without a trial that is on, and no step without a comparison that is on. To
 #: withdraw the trial removes both in the same write. Ids and paths are all that is kept, never words of the map.
-_SCHEMA_V44 = """
+_SCHEMA_V45 = """
 CREATE TABLE map_brief_comparisons (
     project TEXT PRIMARY KEY REFERENCES map_projects(id),
     since INTEGER NOT NULL,
@@ -1602,6 +1676,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V42,
     _SCHEMA_V43,
     _SCHEMA_V44,
+    _SCHEMA_V45,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

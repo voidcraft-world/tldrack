@@ -2,7 +2,7 @@
 
 Does the map help the operator decide what to do next? This page says which finished work can answer that, how it is read, and what the answer is worth. The rules are fixed before anybody compares anything. The mechanism, and why it is as it is: owned by `bridge/tldrack/project_map/trial.py` — see the note there.
 
-No page or route starts a trial yet. Nothing is collected until the operator starts one, in one project at a time.
+The ops of a trial are on `/map`, for the operator alone (`schemas/src/map-trial.ts`). No page sends them yet. Nothing is collected until the operator starts a trial, in one project at a time.
 
 ## What counts
 
@@ -86,7 +86,7 @@ After that nothing changes the batch. What becomes of its records is listed besi
 
 Each project has its own trial. One that is sparse, off or withdrawn says nothing about another, and their numbers are never added up.
 
-Withdrawing removes the rules and the batch at once. Only the number of times that a trial was begun stays. A second start after a batch was seen shows as a second start.
+Withdrawing removes the rules, the batch and all that was collected at once. Only the number of times that a trial was begun stays. A second start after a batch was seen shows as a second start.
 
 ## How the cases are read
 
@@ -114,6 +114,43 @@ For each case the reader says what to do next, pursue, defer or stop, and why. "
 | Time to a justified next choice | Seconds to the first answer whose reason cites something on record. None, when there was no such answer |
 
 Give the counts themselves, with how many cases each rests on. A case that was skipped is a skipped case, not a zero.
+
+## What is collected
+
+All of it stays in the rack's own database on this machine. Each project has at most 1000 readings, 1000 ratings and 200 follow-ups. A full table refuses, and drops nothing.
+
+| What | When | What is kept |
+|---|---|---|
+| A reading | The operator read a case or any other record | The record, the view, the seconds, how many sources were opened, and after how many seconds there was a choice with a reason |
+| A rating | The operator says what a record was worth | `useful`, `already_answered`, `too_vague` or `missed`, and whether the check that it proposed changed a choice |
+| A follow-up | The operator also agreed to have later replies looked at | The card of the turn, one word for the reply, and how many turns were in between |
+
+- **Only the first reading of a case in the view that the batch gave it is a measure.** Every other one is a repeat visit.
+- **What was not said stays empty.** A skipped rating is no zero.
+
+### Later replies
+
+This has a switch of its own, off when a trial begins. With it on, the rack looks at what the operator typed next after some turns:
+
+- **Which turns**: those that left a card in this project and ended after the switch was turned on. One in two is drawn by chance, flagged or not, before anybody looks for a reply.
+- **Which reply**: the next prompt that a person typed in the same conversation, from the session ledger. What a machine, the rack or another agent typed is gone over. No transcript is opened.
+- **What is kept**: `continuation`, `doubt`, `correction`, `direction` or `unknown`. Never a word of the prompt. The word is a guess off a few English phrases, so much is `unknown`.
+
+**A reply is a reason to look again, and proves nothing.** "Are you sure?" may follow a right answer, and "go on" a wrong one. No reply yet means only that.
+
+The session ledger cannot always tell a prompt that an agent typed from the operator's own. `bridge/tldrack/ledger/relay.py` says which ones it misses.
+
+### What takes it away
+
+| What happens | What goes |
+|---|---|
+| The trial is withdrawn | Everything |
+| Later replies are switched off | Every follow-up |
+| A card's words are removed | The follow-up of that card, in the same write |
+| A turn is no longer in the ledger, or the ledger was removed | Its follow-up, at the next look |
+| The project or the map is switched off | Nothing. Nothing new is collected |
+
+Nothing else reads any of this: not Laya's scoring or training, no export, not `/snapshot`, no metric and no worker's brief.
 
 ## What a batch cannot show
 

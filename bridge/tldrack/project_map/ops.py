@@ -96,6 +96,18 @@ class Op:
     scoped: bool = True
 
 
+def for_no_session(answer: Callable[[MapCall, Any], object], why: str) -> Callable[[MapCall, Any], object]:
+    """`answer`, refused with `why` to a request that names a pane. That is a session's, whatever else it carries: owned by
+    `visibility.py`, see the note there."""
+
+    def answered(call: MapCall, asked: Any) -> object:
+        if call.caller.pane:
+            raise MapRefused("not_operator", why)
+        return answer(call, asked)
+
+    return answered
+
+
 def wire_ops(answers: Mapping[str, Callable[[MapCall, Any], object]], *, scoped: bool = True) -> Mapping[str, Op]:
     """The table of a module whose ops are the wire's (MAP_OPS): who asks each, and both its checks, are what `wire.py` says."""
     return MappingProxyType(

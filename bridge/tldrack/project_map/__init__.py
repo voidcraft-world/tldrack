@@ -26,7 +26,9 @@ Who owns what here:
 - `questions.py`: which open question could change what the operator does, and what is left out. `question_routes.py`: its op, and the
   Python twin of `schemas/src/map-questions.ts`.
 - `near.py`: evidence for one repository path. `near_routes.py`: the twin of `schemas/src/map-near.ts`. `cli.py`: `tldrack map`.
-- `trial.py`: the trial of the map in one project, and the finished work that it is judged by.
+- `trial.py`: the trial of the map in one project, and the finished work that it is judged by. `metrics.py`: what the operator's reading in
+  it comes to. `reply_sample.py`: what was typed after a turn, with a consent of its own. `trial_routes.py`: the ops of all three, and the
+  twin of `schemas/src/map-trial.ts`.
 - `assignment.py`: which worker briefs the trial compares, and the side that each step got.
 - `ideas.py`: an idea that the operator or a session keeps, and each decision about it.
 - `ops.py`: what an op is. `enrollment.py`, `reads.py` and `idea_routes.py`: the ops there are.

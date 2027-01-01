@@ -628,6 +628,11 @@ def _known(conn: sqlite3.Connection, project: str) -> MapProject:
     return _project_of(row)
 
 
+def switched_on_in(conn: sqlite3.Connection, project: str) -> MapProject:
+    """`MapStore.switched_on` inside a write, so that no switch can change between the question and the row."""
+    return _switched_on(_known(conn, project))
+
+
 def _switched_on(project: MapProject) -> MapProject:
     if not project.enabled:
         raise MapRefused("off", "the map of this project is off")
