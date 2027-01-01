@@ -25,6 +25,7 @@ const LEAVES = [
   'lead',
   'lessons',
   'map-cards',
+  'map-cases',
   'map-catch-up',
   'map-digest',
   'map-direction',

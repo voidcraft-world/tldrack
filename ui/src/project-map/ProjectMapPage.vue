@@ -77,6 +77,7 @@ const SourceDrawer = defineAsyncComponent(() => import('./SourceDrawer.vue'));
 const ReadingDigest = defineAsyncComponent(() => import('./ReadingDigest.vue'));
 const CardList = defineAsyncComponent(() => import('./CardList.vue'));
 const LinkInspector = defineAsyncComponent(() => import('./LinkInspector.vue'));
+const GoalMatrix = defineAsyncComponent(() => import('./GoalMatrix.vue'));
 const FeatureTimeline = defineAsyncComponent(() => import('./FeatureTimeline.vue'));
 const timeline_filter = ref('');
 const timeline_button = ref<HTMLButtonElement>();
@@ -852,6 +853,14 @@ onUnmounted(() => {
                             />
                         </div>
                     </section>
+                    <GoalMatrix
+                        :key="address.project"
+                        :project="address.project"
+                        :known_at="address.known_at"
+                        @select="select_record"
+                        @inspect="inspect"
+                        @failed="fail"
+                    />
                     <DecisionTree
                         v-if="trace && view.record && view.page"
                         ref="tree"

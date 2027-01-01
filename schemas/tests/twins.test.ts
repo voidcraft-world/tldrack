@@ -27,6 +27,7 @@ import * as map_digest from '../src/map-digest.ts';
 import * as map_timeline from '../src/map-timeline.ts';
 import * as map_direction from '../src/map-direction.ts';
 import * as map_features from '../src/map-features.ts';
+import * as map_cases from '../src/map-cases.ts';
 import * as map_goals from '../src/map-goals.ts';
 import * as idea_links from '../src/map-idea-links.ts';
 import * as map_links from '../src/map-links.ts';
@@ -685,6 +686,31 @@ describe('the Python twins', () => {
       HistoryReply: map_goals.map_goal_history_reply_schema,
       Receipt: map_goals.map_goal_receipt_schema,
       Current: map_goals.map_goals_current_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+  });
+
+  it('what shows the cases of a goal: bridge/tldrack/project_map/case_routes.py and coverage.py bounds, words, ops and fields', () => {
+    const wire = python('bridge/tldrack/project_map/case_routes.py');
+    const rules = python('bridge/tldrack/project_map/coverage.py');
+    assert.equal(integer(rules, 'MAP_CASE_READ_MAX'), map_cases.MAP_CASE_READ_MAX);
+    assert.equal(integer(wire, 'MAP_CASE_NEAR_MAX'), map_cases.MAP_CASE_NEAR_MAX);
+    assert.equal(pattern(wire, 'MAP_REVIEWED_RE'), map_cases.MAP_REVIEWED_RE.source);
+    for (const name of ['MAP_CASE_KINDS', 'MAP_CASE_STATES', 'MAP_CASE_VERDICTS', 'MAP_CASE_GROUPS', 'MAP_CASE_STALE', 'MAP_CASE_NEAR'] as const) assert.deepEqual(tuple(rules, name), [...map_cases[name]], name);
+    assert.deepEqual(table(wire, 'MAP_CASE_OPS'), map_cases.MAP_CASE_OPS);
+    const in_rules = { CaseWords: map_cases.map_case_words_schema, Reading: map_cases.map_case_reading_schema, CaseRow: map_cases.map_case_row_schema };
+    for (const [name, { shape }] of Object.entries(in_rules)) assert.deepEqual(fields(rules, name), Object.keys(shape), name);
+    const shapes = {
+      CasesRequest: map_cases.map_cases_request_schema,
+      EvidenceRequest: map_cases.map_case_evidence_request_schema,
+      ReadRequest: map_cases.map_read_case_request_schema,
+      CaseArea: map_cases.map_case_area_schema,
+      GoalRow: map_cases.map_case_goal_schema,
+      CaseEvidence: map_cases.map_case_evidence_schema,
+      CasesReply: map_cases.map_cases_reply_schema,
+      EvidenceReply: map_cases.map_case_evidence_reply_schema,
+      Receipt: map_cases.map_case_receipt_schema,
+      Current: map_cases.map_cases_current_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
   });
