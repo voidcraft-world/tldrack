@@ -19,9 +19,13 @@ POLLED = json.loads(
     (Path(__file__).resolve().parents[2] / "schemas/tests/fixtures/rack-polled-routes.json").read_text(encoding="utf-8")
 )
 COUNTS = [route for route in POLLED["counts"] if not route.startswith("/plugin/")]
+#: These say what is switched on or can be sent, and no number of stored rows. Every other count has to move with what `stored`
+#: adds: weighed over a store that it does not read, a route that builds the whole list weighs nothing.
+NUMBERLESS = {"/decision-secret", "/features", "/reviews/capability"}
 FEW, MANY = 5, 45
-#: Function calls for each stored row. To fold a row into a number takes about ten; to build it as a list draws it, hundreds.
-CALLS_A_ROW = 40
+#: Function calls for each stored row. To fold a row into a number takes up to 14; to read the cheapest list beside it, 30; to open
+#: each row, hundreds.
+CALLS_A_ROW = 22
 
 
 def stored(rack: Lessons, first: int, last: int) -> None:
@@ -31,25 +35,28 @@ def stored(rack: Lessons, first: int, last: int) -> None:
         rack.ended(f"R0102-{n:04x}", ago=-n)
 
 
-def calls_to_answer(rack: Lessons, route: str) -> int:
-    """What the bridge's thread calls for one read: no clock, so a busy machine changes nothing."""
+def weigh(rack: Lessons, route: str) -> tuple[int, object]:
+    """What the bridge's thread calls for one read, and what it said: no clock, so a busy machine changes nothing."""
     made: list[str] = []
     threading.setprofile(lambda _frame, event, _arg: made.append(event) if event in ("call", "c_call") else None)
     try:
-        said = rack.rack.call("GET", route, headers={"Origin": PAGE, "Sec-Fetch-Site": "same-origin"})[0]
+        said, body = rack.rack.call("GET", route, headers={"Origin": PAGE, "Sec-Fetch-Site": "same-origin"})
     finally:
         threading.setprofile(None)  # type: ignore[arg-type]
     assert said.status == 200 and made, route
-    return len(made)
+    return len(made), body
 
 
 def test_a_status_is_counted_from_the_stored_rows(fresh: Lessons) -> None:  # noqa: F811
     for feature in (SHARED_MEMORY, LEAD_LESSONS, ADVERSARIAL_REVIEW):
         fresh.switch(True, feature)
     stored(fresh, 0, FEW)
-    few = {route: calls_to_answer(fresh, route) for route in COUNTS}
+    few = {route: weigh(fresh, route) for route in COUNTS}
     stored(fresh, FEW, MANY)
-    a_row = {route: round((calls_to_answer(fresh, route) - few[route]) / (MANY - FEW)) for route in COUNTS}
+    many = {route: weigh(fresh, route) for route in COUNTS}
+    unmoved = {route for route in COUNTS if few[route][1] == many[route][1]}
+    assert unmoved == NUMBERLESS, "weighed over rows that it does not count: add some of its own to `stored`"
+    a_row = {route: round((many[route][0] - few[route][0]) / (MANY - FEW)) for route in COUNTS}
     assert fresh.ask("GET", "/lessons/counts")[1]["waiting"] == fresh.ask("GET", "/findings/counts")[1]["open"] == MANY
     heavy = {route: calls for route, calls in a_row.items() if calls > CALLS_A_ROW}
     assert not heavy, "calls for each stored row: count them in the store, and build no list"
