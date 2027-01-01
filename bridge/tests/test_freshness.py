@@ -402,6 +402,13 @@ def test_a_hung_busy_probe_reads_as_busy_and_is_not_asked_again_while_stuck():
     assert probe.reasons() == ["late", "fast job"]
 
 
+def test_a_part_that_is_built_later_is_asked_too(tree):
+    monitor = monitor_for(tree, plugins={"worktree": Plugin(["creating worktree feat-x"])})
+    monitor.also_busy("reviews", Plugin(["reviewing pull request #12"]))
+    monitor.also_busy("silent", object())
+    assert monitor.busy_now() == ["creating worktree feat-x", "reviewing pull request #12"]
+
+
 def test_the_monitor_asks_busy_live_on_every_snapshot(tree):
     plugin = Plugin([])
     monitor = monitor_for(tree, plugins={"worktree": plugin})

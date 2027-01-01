@@ -125,6 +125,15 @@ def test_automatic_reviews_are_a_yes_of_their_own_beside_the_reviewer(tmp_path):
     assert [switches.on(key) for key in (AUTO_REVIEWS, ADVERSARIAL_REVIEW, SHARED_MEMORY)] == [False, True, True]
 
 
+def test_what_these_three_say_of_each_other_is_so(tmp_path):
+    """Read where the operator decides: what may be billed, what still starts, and what stays on the findings page."""
+    rows = rows_of(store(tmp_path))
+    assert "billed if extra usage is on" in rows[AUTO_REVIEWS]["cost"]
+    assert "a LEAD run still are" in rows[AUTO_REVIEWS]["without"], "`lead/reviews.py` starts them whatever this switch says"
+    without = rows[SHARED_MEMORY]["without"]
+    assert "no MEMORY" in without and "FINDINGS stays only for the reports while Adversarial review is on" in without
+
+
 def test_a_missing_file_is_made_by_the_first_save_with_nothing_else_in_it(tmp_path):
     switches = FeatureSwitches(tmp_path / "not-made-yet" / "features.json", ["laya"])
     assert not switches.path.parent.exists()

@@ -82,7 +82,7 @@ from tldrack.review_evidence import (
     collect_evidence,
     resolve_target,
 )
-from tldrack.review_pulls import PinnedPull, PullReviews
+from tldrack.review_pulls import PinnedPull, PullReviews, pull_number
 from tldrack.review_store import Allowed, Bind, NoReportEnd, ReportEnd, ReviewStatus, ReviewStore, ReviewWrite
 from tldrack.review_wire import (
     REVIEW_AUTO_LIMIT_MAX,
@@ -200,13 +200,16 @@ class ReviewService:
         self._findings = findings
         self._findings_on = findings_on
         self._clock = clock
-        #: Called on an attempt's own thread once it is over, whoever asked for it. Set once, before anything starts.
+        #: Called on an attempt's own thread once it is over, whoever asked for it, while it still counts as busy. Set once,
+        #: before anything starts.
         self.ended: Callable[[], None] = lambda: None
         #: The automatic reviews' two requests, or None on a bridge that has none (`auto_reviews.py`).
         self.auto: AutoDesk | None = None
         self._lock = threading.Lock()
         #: Attempts with a thread, and what ends their client.
         self._running: dict[str, tuple[threading.Thread, threading.Event]] = {}
+        #: Of those, the ones that were sent, in words.
+        self._sent: dict[str, str] = {}
         self._stopping = threading.Event()
         #: Every session id a reviewer was given. Kept: a hook can arrive after its process is gone.
         self._reviewers: set[str] = set()
@@ -239,6 +242,12 @@ class ReviewService:
             for _thread, cancel in running.values():
                 cancel.set()
         self.wait(STOP_SECONDS)
+
+    def busy_reasons(self) -> list[str]:
+        """What a restart of the bridge would lose (`freshness.py`, The busy seam): a review that was sent is paid for, until its
+        report and its defects are stored. One that was not sent yet costs nothing."""
+        with self._lock:
+            return list(self._sent.values())
 
     def switched_off(self) -> None:
         """The operator switched reviews off: end every attempt, as a cancel does. One that starts beside this finds the
@@ -534,9 +543,12 @@ class ReviewService:
         except sqlite3.Error:
             pass  # what was stored stands: a defect not marked is unsaved, and an attempt left open is closed by `recover`
         finally:
-            with self._lock:
-                self._running.pop(audit.id, None)
-            self.ended()
+            try:
+                self.ended()
+            finally:
+                with self._lock:
+                    self._running.pop(audit.id, None)
+                    self._sent.pop(audit.id, None)
 
     def _attempt(self, audit: ReviewStatus, job: _Job, cancel: threading.Event) -> bool:
         """Run the reviewer and close the attempt, whatever happens. Whether this left a report."""
@@ -546,6 +558,8 @@ class ReviewService:
                 raise _NotSent("evidence_changed")
             if not self._on():
                 raise _NotSent("off")
+            with self._lock:  # before it is so, for a restart asks at any moment
+                self._sent[audit.id] = _in_words(audit)
             sent = self.store.send(audit.id, allowed=job.allowed) if job.allowed is not None else self.store.send(audit.id)
             if not sent.changed:
                 raise _NotSent(None)
@@ -669,6 +683,11 @@ class ReviewService:
                 if concern["id"] in saved:
                     found.setdefault(_words(concern), saved[concern["id"]])
         return found
+
+
+def _in_words(audit: ReviewStatus) -> str:
+    number = pull_number(audit.target)
+    return f"reviewing pull request #{number}" if number is not None else f"reviewing {audit.label}"
 
 
 def _words(concern: Mapping[str, Any]) -> tuple[str, ...]:

@@ -16,7 +16,8 @@ HOW A NEW ONE IS FOUND. No hook says "the pull request now exists", and a conver
 
 - THE CONVERSATION. A tool call that opens one (`pr_ask.opens_pr`, a subagent's too) arms its session. The address comes back in
   the call's result, which the transcript or the rollout has a moment later (`PullReviews.opened`, `made`). A call whose result is
-  written nowhere, as an MCP tool's, leaves a link: that counts only when GitHub says it was opened at that very moment.
+  written nowhere, as an MCP tool's, leaves a link: that counts only when GitHub says it was opened at that very moment. Each call
+  is followed to a pull request of its own: a second one often begins before the first one's address was read.
 - THE WORKTREE PLUGIN (`worked_pulls`): what the task-group runner opened for a worker, what the PR button did, and what GitHub's
   list has on the branch of a worktree. The list is looked at after something moved, never by a clock: a turn ended, or a call
   was armed. SHIP's branches are nobody's work.
@@ -26,18 +27,24 @@ worktree of its branch. With nobody, nothing is stored, and it is asked again wh
 
 A SEAT is a copy of what joins a session to its evidence (its row, its conversation, where its transcript is). It is taken when the
 pull request is found, because a session may close long before its turn: LEAD closes a worker as it lands. The transcript, the
-commits and the main checkout stay, and with the seat they are found again.
+commits and the main checkout stay, and with the seat they are found again. The row keeps it over a restart: the names and the
+places, and no word of the conversation, which is read again from its file (`seat_from`). The rung's triggers drop it.
 
 THE ORDER OF A PASS, cheapest first. Own attempts that ended before they were sent wait again, TRIES_MAX times. What is too old, or
 over the limit of the day, is skipped for good: a queue for tomorrow would be reviews of merged work. Then one start at most, and
 only while no other review runs, the store has room (STORE_SHARE of it: a press always finds some), the last ones brought reports,
-and the plan has room (STOPS, far below the limit of a press). A LEAD step that the operator gave a review waits for that one, LEAD_SECONDS at most.
+and the plan has room (STOPS, far below the limit of a press). A LEAD step that the operator gave a review waits for that one: as
+long as its worker is at it, and LEAD_SECONDS from the delivery on.
 
 WHAT A DAY COUNTS is what was sent, from local midnight: in the transaction that writes `sent_at`, so that no two can pass the
 limit together, and an attempt that ends unsent costs nothing. A sent one is never sent again, whatever became of it.
 
-FAILING. FAILED_MAX sent in a row with no report, or one that was not the plan's to pay for, stops every start until the operator
-switches off and on again.
+FAILING. FAILED_MAX sent in a row with no report stop every start until the operator switches off and on again, and so does one
+that was not the plan's to pay for, at once (`billed`).
+
+A RESTART THAT WAITS. A sent review holds a restart of the bridge, as a busy plugin does (`ReviewService.busy_reasons`), or its
+report would be lost and paid for. So while a restart is held nothing starts here, and for RESTART_SECONDS after: each review would
+hold it again, and the operator has to press once more.
 
 A LOOK WITH NOTHING TO DO reads the stores and what the plugin holds: no git, no GitHub, no sandbox and no snapshot. The title of a
 pull request is on `GET /reviews/auto` alone. No line of the log has it.
@@ -45,6 +52,7 @@ pull request is on `GET /reviews/auto` alone. No line of the log has it.
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
@@ -58,12 +66,13 @@ from functools import partial
 from typing import Any, Protocol, cast
 
 from tldrack.lead.merge import repo_of
+from tldrack.lead.reviews import Cover
 from tldrack.pr_ask import opens_pr
 from tldrack.rack_db import RackDb
 from tldrack.review_evidence import EvidenceRefused, ReviewSources, one_line, scrub
 from tldrack.review_pulls import Pull, PullReviews, PullUnread
 from tldrack.review_service import ReviewService, RunAudit
-from tldrack.review_store import REVIEW_STORE_MAX, REVIEW_STORE_MAX_BYTES, find_audit
+from tldrack.review_store import REVIEW_STORE_MAX, REVIEW_STORE_MAX_BYTES, ReviewStatus, find_audit
 from tldrack.review_wire import (
     REVIEW_AUTO_DAYS,
     REVIEW_AUTO_FEATURE,
@@ -80,7 +89,7 @@ from tldrack.review_wire import (
 from tldrack.reviewer import DEFAULT_REVIEW_MODEL
 from tldrack.session_engine import TICK_SECONDS, SessionEngine
 from tldrack.session_lineage import clean_lineage
-from tldrack.transcript import TranscriptTracker
+from tldrack.transcript import MAX_READ_BYTES, TranscriptTracker, normalize_transcript_path
 
 Json = dict[str, Any]
 Key = tuple[str, int]
@@ -90,7 +99,8 @@ STOPS: Mapping[str, float] = {"five_hour": 0.70, "seven_day": 0.80}
 #: Attempts that ended before they were sent, of one pull request.
 TRIES_MAX = 3
 MAX_AGE_SECONDS = 2 * 60 * 60.0
-#: The part of the review store they may fill.
+#: They start only while the review store is less full than this, whoever asked for the audits in it: counted by their own alone,
+#: they could fill the rest, and a press would find no room. No audit is ever removed, so once it is reached they stay stopped.
 STORE_SHARE = 0.75
 FAILED_MAX = 3
 #: Ends of a sent review that say it may have been billed past the plan.
@@ -110,8 +120,10 @@ WATCH_SECONDS, WATCH_EVERY_SECONDS = 100.0, 35.0
 EVIDENCE_SECONDS = 30 * 60.0
 AGAIN_SECONDS, AGAIN_MAX_SECONDS = 30.0, 600.0
 DRAFT_SECONDS, DRAFT_MAX_SECONDS = 120.0, 30 * 60.0
-#: How long the review of a LEAD step is waited for.
+#: How long the review of a LEAD step is waited for once its work was delivered.
 LEAD_SECONDS = 30 * 60.0
+#: Once nothing holds a restart any more, how long nothing starts here so that it can be made.
+RESTART_SECONDS = 300.0
 SEAT_SECONDS = MAX_AGE_SECONDS + EVIDENCE_SECONDS
 
 #: The limit as the settings catalogue has it (`settings_catalogue.py`).
@@ -174,6 +186,8 @@ class AutoPull:
     seen_at: float
     tries: int
     at: float
+    #: As `Seat.stored` wrote it.
+    seat: str | None = None
 
     @property
     def key(self) -> Key:
@@ -186,7 +200,16 @@ class AutoPull:
 
 
 class _Covered(Exception):
-    """A press or a LEAD run has a review of it."""
+    """A press or a LEAD run has a review of it: `reason` is the skip word."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _had(review: ReviewStatus) -> str:
+    """Somebody's review of a pull request, as the reason it gets no other. A cancel is the operator's no, and no review."""
+    return "cancelled" if review.reason == "cancelled" else "reviewed"
 
 
 class _NotNow(Exception):
@@ -211,14 +234,14 @@ class AutoReviewStore:
         row = conn.execute("SELECT since FROM auto_review_switch").fetchone()
         return row["since"] if row is not None else None
 
-    def switched(self, on: bool) -> bool:
-        """Note the switch as it stands now, and whether that is news. A restart is none."""
+    def switched(self, on: bool, at: float | None = None) -> bool:
+        """Note the switch as it stands since `at`, or now, and whether that is news. A restart is none."""
         if (self.since() is not None) == on:
             return False
         with self.db.write() as conn:
             if (self._since(conn) is not None) == on:
                 return False
-            now = self.clock()
+            now = self.clock() if at is None else at
             sql = (
                 "INSERT INTO auto_review_switch (one, since) VALUES (1, ?) ON CONFLICT (one) DO UPDATE SET since = excluded.since"
             )
@@ -257,7 +280,9 @@ class AutoReviewStore:
         with self.db.read() as conn:
             return [row["url"] for row in conn.execute("SELECT url FROM auto_reviews WHERE lineage = ?", (lineage,))]
 
-    def add(self, key: Key, url: str, title: str, lineage: str, opened_at: float, *, draft: bool) -> bool:
+    def add(
+        self, key: Key, url: str, title: str, lineage: str, opened_at: float, *, draft: bool, seat: str | None = None
+    ) -> bool:
         """A new pull request, once. Whether it is stored by this: not while they are off, and not from before."""
         now = self.clock()
         shown = one_line(scrub(title), TITLE_MAX) or f"Pull request {key[1]}"
@@ -267,21 +292,33 @@ class AutoReviewStore:
                 return False
             return (
                 conn.execute(
-                    "INSERT INTO auto_reviews (repo, number, url, title, lineage, opened_at, seen_at, state, at)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?) ON CONFLICT (repo, number) DO NOTHING",
-                    (*key, url, shown, lineage, opened_at, now, max(now, opened_at + 1) if draft else opened_at),
+                    "INSERT INTO auto_reviews (repo, number, url, title, lineage, opened_at, seen_at, state, at, seat)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?) ON CONFLICT (repo, number) DO NOTHING",
+                    (*key, url, shown, lineage, opened_at, now, max(now, opened_at + 1) if draft else opened_at, seat),
                 ).rowcount
                 == 1
             )
 
     def waiting(self) -> list[AutoPull]:
         """The oldest first."""
-        names = "seq, repo, number, url, lineage, opened_at, seen_at, tries, at"
+        names = "seq, repo, number, url, lineage, opened_at, seen_at, tries, at, seat"
         with self.db.read() as conn:
             return [
                 AutoPull(**dict(row))
                 for row in conn.execute(f"SELECT {names} FROM auto_reviews WHERE state = 'waiting' ORDER BY seq")
             ]
+
+    def keep_seat(self, pull: AutoPull, seat: str) -> None:
+        with self.db.write() as conn:
+            conn.execute("UPDATE auto_reviews SET seat = ? WHERE seq = ? AND state = 'waiting'", (seat, pull.seq))
+
+    def rename_seats(self, old: str, new: str) -> None:
+        named = "json_extract(seat, '$.session') = ?"
+        with self.db.read() as conn:
+            if conn.execute(f"SELECT 1 FROM auto_reviews WHERE {named}", (old,)).fetchone() is None:
+                return
+        with self.db.write() as conn:
+            conn.execute(f"UPDATE auto_reviews SET seat = json_set(seat, '$.session', ?) WHERE {named}", (new, old))
 
     def still_draft(self, pull: AutoPull) -> None:
         with self.db.write() as conn:
@@ -296,23 +333,25 @@ class AutoReviewStore:
             )
 
     def settle(self) -> int:
-        """Let every pull request whose attempt ended unsent wait again, or give it up at TRIES_MAX, and say how many there were. A
-        cancel is the operator's no, and stands."""
+        """Let every pull request whose attempt ended unsent wait again, or give it up at TRIES_MAX, and say how many there were.
+        One from before `since`, or ended while they are off, is let go as what waited was (`switched`). A cancel is the
+        operator's no, and stands."""
         unsent = (
-            "SELECT a.seq, a.tries FROM auto_reviews a JOIN review_audits r ON r.id = a.audit"
+            "SELECT a.seq, a.tries, a.opened_at FROM auto_reviews a JOIN review_audits r ON r.id = a.audit"
             f" WHERE a.state = 'bound' AND r.sent_at IS NULL AND r.state NOT IN {_ACTIVE} AND r.reason <> 'cancelled'"
         )
         with self.db.read() as conn:
             if conn.execute(unsent).fetchone() is None:
                 return 0
         with self.db.write() as conn:
-            rows = conn.execute(unsent).fetchall()
+            rows, since, now = conn.execute(unsent).fetchall(), self._since(conn), self.clock()
             for row in rows:
                 tries = row["tries"] + 1
-                over = tries >= TRIES_MAX
+                past = since is None or row["opened_at"] <= since
+                reason = "too_old" if past else "gave_up" if tries >= TRIES_MAX else None
                 conn.execute(
-                    "UPDATE auto_reviews SET audit = NULL, tries = ?, state = ?, reason = ? WHERE seq = ?",
-                    (tries, "skipped" if over else "waiting", "gave_up" if over else None, row["seq"]),
+                    "UPDATE auto_reviews SET audit = NULL, tries = ?, state = ?, reason = ?, at = COALESCE(?, at) WHERE seq = ?",
+                    (tries, "skipped" if reason else "waiting", reason, now if reason else None, row["seq"]),
                 )
             return len(rows)
 
@@ -334,49 +373,54 @@ class AutoReviewStore:
             "day_full": self.sent_today(conn) >= self._limit(conn),
             "busy": self._busy(conn),
             "store_full": kept >= REVIEW_STORE_MAX * STORE_SHARE or used >= REVIEW_STORE_MAX_BYTES * STORE_SHARE,
-            "failing": self._failing(conn),
         }
-        return {name for name, so in said.items() if so}
+        trouble = self._trouble(conn)
+        return {name for name, so in said.items() if so} | ({trouble} if trouble is not None else set())
 
     @staticmethod
     def _busy(conn: sqlite3.Connection, but: str = "") -> bool:
         sql = f"SELECT 1 FROM review_audits WHERE state IN {_ACTIVE} AND id <> ?"
         return conn.execute(sql, (but,)).fetchone() is not None
 
-    def _failing(self, conn: sqlite3.Connection) -> bool:
-        """See FAILING. Counted since they were switched on, and a cancel says nothing of the reviewer."""
+    def _trouble(self, conn: sqlite3.Connection) -> str | None:
+        """See FAILING: `billed`, `failing` or None. Counted since they were switched on. A cancel says nothing of the reviewer, and
+        neither does `interrupted`: of a sent one only a bridge that stopped says that (`ReviewService._end_without`)."""
         since = self._since(conn)
         rows = conn.execute(
             "SELECT r.reason, r.counts IS NOT NULL AS reported FROM auto_reviews a JOIN review_audits r ON r.id = a.audit"
-            " WHERE r.sent_at > ? AND r.ended_at IS NOT NULL AND r.reason IS NOT 'cancelled' ORDER BY r.seq DESC LIMIT ?",
+            " WHERE r.sent_at > ? AND r.ended_at IS NOT NULL AND COALESCE(r.reason, '') NOT IN ('cancelled', 'interrupted')"
+            " ORDER BY r.seq DESC LIMIT ?",
             (since if since is not None else math.inf, FAILED_MAX),
         ).fetchall()
         if rows and rows[0]["reason"] in _BILLED:
-            return True
-        return len(rows) == FAILED_MAX and not any(row["reported"] for row in rows)
+            return "billed"
+        return "failing" if len(rows) == FAILED_MAX and not any(row["reported"] for row in rows) else None
 
     # ── One start ──
 
-    def reviewed(self, pull: AutoPull, head: str) -> bool:
-        """Has a press or a LEAD run a review of this pull request, or of the same commit? One that was cancelled is the
-        operator's no. Own attempts that ended unsent are none."""
+    def reviewed(self, pull: AutoPull, head: str) -> str | None:
+        """Why it gets none, where a press or a LEAD run has a review of this pull request, or of the same commit: `reviewed`, or
+        `cancelled` when the operator cancelled every one. Own attempts that ended unsent are none."""
         sql = (
-            f"SELECT 1 FROM review_audits r WHERE (r.sent_at IS NOT NULL OR r.state IN {_ACTIVE} OR r.reason = 'cancelled')"
+            f"SELECT r.id FROM review_audits r WHERE (r.sent_at IS NOT NULL OR r.state IN {_ACTIVE} OR r.reason = 'cancelled')"
             " AND (lower(r.pull) = lower(?) OR (r.revision = ? AND (r.scope IN ('pull_request', 'branch', 'commit')"
             " OR EXISTS (SELECT 1 FROM lead_reviews l WHERE l.audit = r.id))))"
+            " ORDER BY r.reason IS 'cancelled' LIMIT 1"
         )
         with self.db.read() as conn:
-            return conn.execute(sql, (pull.url, head)).fetchone() is not None
+            row = conn.execute(sql, (pull.url, head)).fetchone()
+            found = find_audit(conn, row["id"]) if row is not None else None
+        return _had(found) if found is not None else None
 
     def bind(self, conn: sqlite3.Connection, pull: AutoPull, audit: str, new: bool) -> None:
         """Tie a new audit to its row in the transaction that makes it, or raise, and then nothing was made. An audit that was
         there, and a next attempt after one that was sent or cancelled, are somebody else's review."""
-        if not new:
-            raise _Covered
         found = find_audit(conn, audit)
+        if not new:
+            raise _Covered(_had(found) if found is not None else "reviewed")
         before = find_audit(conn, found.rerun_of) if found is not None and found.rerun_of is not None else None
         if before is not None and (before.sent_at is not None or before.reason == "cancelled"):
-            raise _Covered
+            raise _Covered(_had(before))
         if self._since(conn) is None or self._busy(conn, but=audit) or self.sent_today(conn) >= self._limit(conn):
             raise _NotNow
         sql = "UPDATE auto_reviews SET state = 'bound', audit = ? WHERE seq = ? AND state = 'waiting'"
@@ -384,9 +428,10 @@ class AutoReviewStore:
             raise _NotNow
 
     def may_send(self, conn: sqlite3.Connection, pull: AutoPull, audit: str) -> bool:
-        """Asked in the transaction that writes `sent_at`."""
-        mine = conn.execute("SELECT 1 FROM auto_reviews WHERE seq = ? AND audit = ?", (pull.seq, audit)).fetchone()
-        return mine is not None and self._since(conn) is not None and self.sent_today(conn) < self._limit(conn)
+        """Asked in the transaction that writes `sent_at`. Off and on again since it was bound, it is from before."""
+        sql = "SELECT 1 FROM auto_reviews WHERE seq = ? AND audit = ? AND opened_at > (SELECT since FROM auto_review_switch)"
+        mine = conn.execute(sql, (pull.seq, audit)).fetchone()
+        return mine is not None and self.sent_today(conn) < self._limit(conn)
 
     # ── The view ──
 
@@ -400,17 +445,23 @@ class AutoReviewStore:
             return self._holds(conn), {**stored, "today": days[-1], "days": days, "recent": self._recent(conn)}
 
     def _days(self, conn: sqlite3.Connection) -> list[AutoDay]:
-        """The last REVIEW_AUTO_DAYS local days, by when each review was sent. The time of one that was interrupted is not known:
-        its end is written at the next start of a bridge."""
+        """The last REVIEW_AUTO_DAYS local days, by when each review was sent. One that did not say how long it took ran from there to
+        its end. The time of one that was interrupted is not known: its end is written at the next start of a bridge."""
         now = self.clock()
         starts = [midnight(now, ago) for ago in range(REVIEW_AUTO_DAYS - 1, -1, -1)]
         sql = (
-            "SELECT r.sent_at, r.ended_at IS NOT NULL AS over, json_extract(r.counts, '$.defects') AS bugs,"
+            "SELECT r.sent_at, r.ended_at IS NOT NULL AS over,"
+            " CASE WHEN r.reason IS NOT 'interrupted' THEN r.ended_at - r.sent_at END AS took,"
+            " json_extract(r.counts, '$.defects') AS bugs,"
             " json_extract(r.usage, '$.input_tokens') AS input_tokens, json_extract(r.usage, '$.output_tokens') AS output_tokens,"
             " json_extract(r.usage, '$.duration_ms') AS duration_ms, json_extract(r.usage, '$.list_usd') AS list_usd"
             " FROM auto_reviews a JOIN review_audits r ON r.id = a.audit WHERE r.sent_at >= ?"
         )
         sent = conn.execute(sql, (starts[0],)).fetchall()
+
+        def time_of(row: sqlite3.Row) -> int:
+            return row["duration_ms"] if row["duration_ms"] is not None else max(0, round((row["took"] or 0) * 1000))
+
         days: list[AutoDay] = []
         for start, end in zip(starts, [*starts[1:], math.inf], strict=True):
             rows = [row for row in sent if start <= row["sent_at"] < end]
@@ -422,7 +473,7 @@ class AutoReviewStore:
                     "bugs": sum(row["bugs"] or 0 for row in rows),
                     "input_tokens": sum(row["input_tokens"] or 0 for row in rows),
                     "output_tokens": sum(row["output_tokens"] or 0 for row in rows),
-                    "duration_ms": sum(row["duration_ms"] or 0 for row in rows),
+                    "duration_ms": sum(time_of(row) for row in rows),
                     "list_usd": round(math.fsum(prices), 6) if prices or not rows else None,
                     "unknown": sum(bool(row["over"]) and row["list_usd"] is None for row in rows),
                 }
@@ -472,6 +523,13 @@ class Seat:
 
     def renamed(self, name: str) -> Seat:
         return replace(self, row={**self.row, "session": name})
+
+    def stored(self) -> str:
+        """As the row keeps it, for `seat_from`."""
+        place = self.row.get("work_tree")
+        tree = {name: place.get(name) for name in ("path", "main", "branch")} if isinstance(place, Mapping) else None
+        where = {"profile": self.row.get("profile"), "cwd": self.row.get("cwd"), "work_tree": tree}
+        return json.dumps({"session": self.name, "conversation": self.conversation, "path": self.path, **where})
 
     def size(self) -> int:
         """Of its conversation's file: unchanged, there is nothing new to read."""
@@ -532,19 +590,54 @@ def seat_of(sources: ReviewSources, row: Mapping[str, Any], now: float) -> Seat 
     return Seat(kept, lineage["id"], conversation, path, opening, tuple(sources.transcripts.pr_links(name)), now)
 
 
+def seat_from(sources: ReviewSources, lineage: str, stored: str, now: float) -> Seat | None:
+    """A seat that a row kept, or None when its conversation is no longer there. Its path is held to the same fence as a hook's."""
+    said = json.loads(stored)  # the column takes nothing else
+    name, conversation, profile = said.get("session"), said.get("conversation"), said.get("profile")
+    if not isinstance(name, str) or not isinstance(conversation, str):
+        return None
+    row = {
+        "session": name,
+        "live": True,
+        "lineage": {"id": lineage},
+        **{key: said.get(key) for key in ("profile", "cwd", "work_tree")},
+    }
+    kind = sources.kind_of(profile)
+    if kind == "codex":
+        path = sources.rollout_of(profile, conversation)
+        return Seat(row, lineage, conversation, path, None, (), now) if path is not None else None
+    if kind not in (None, "claude"):
+        return Seat(row, lineage, conversation, None, None, (), now)
+    path, tracker = normalize_transcript_path(said.get("path")), TranscriptTracker()
+    try:
+        parts = os.stat(path).st_size // (MAX_READ_BYTES // 2) + 1 if path is not None else 0
+    except OSError:
+        return None
+    for _ in range(parts):  # it reads one part at a time, to the last whole line of that
+        tracker.update(name, path)
+    opening = tracker.turn_opening(name)
+    if opening is None or opening.get("sessionId") != conversation:
+        return None
+    return Seat(row, lineage, conversation, path, opening, tuple(tracker.pr_links(name)), now)
+
+
 # ── The engine ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
-@dataclass
+@dataclass(eq=False)
 class _Arm:
-    """A session whose conversation is followed for a pull request. `called`: a tool call of it opens one; else it only has a link
-    that nobody looked at, and one reading says whose that is."""
+    """A conversation that is followed for the pull requests its calls open. With no call it only has a link that nobody looked
+    at, and one reading says whose that is."""
 
     session: str
+    #: When it was last armed.
     at: float
-    began: float
-    called: bool
+    #: When each call of it that opens one began, and how many were found.
+    calls: list[float] = field(default_factory=list)
+    found: int = 0
     seat: Seat | None = None
+    #: Its seat is to be taken anew: the session may stand elsewhere by this call.
+    moved: bool = True
     size: int = -1
     due: float = 0.0
     #: The links of it that GitHub was asked about: when one was opened never changes.
@@ -561,8 +654,8 @@ class _Found:
     opened_at: float | None = None
     draft: bool | None = None
     seat: Seat | None = None
-    #: The moment of a call it must have been opened at.
-    near: float | None = None
+    #: The moments of the calls, one of which it must have been opened at. Empty: a call's own result names it.
+    near: tuple[float, ...] = ()
 
 
 class Led(Protocol):
@@ -570,13 +663,14 @@ class Led(Protocol):
 
     def worker_of(self, group: str, branch: str) -> str | None: ...
 
-    def covers(self, lineage: str) -> str | None: ...
+    def covers(self, lineage: str) -> Cover | None: ...
 
 
 @dataclass
 class AutoReviews(SessionEngine):
     """A pass finds what is new, and starts one review at most (module note). `on` asks a switch by its key. `worked` is the
-    worktree plugin's `worked_pulls`, with its `watch`. `lead`: None on a bridge without one."""
+    worktree plugin's `worked_pulls`, with its `watch`. `lead`: None on a bridge without one. `restart_held`: whether a restart of
+    the bridge is held or about to be made (`update.py`)."""
 
     store: AutoReviewStore
     service: ReviewService
@@ -585,6 +679,7 @@ class AutoReviews(SessionEngine):
     on: Callable[[str], bool]
     worked: Callable[[bool], Iterable[Mapping[str, Any]]] = lambda _watch: ()
     lead: Callable[[], Led | None] = lambda: None
+    restart_held: Callable[[], bool] = lambda: False
     log: Callable[[str], None] = lambda _line: None
 
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
@@ -597,6 +692,8 @@ class AutoReviews(SessionEngine):
     #: Nobody's so far, and when that was last asked.
     _nobodys: dict[Key, float] = field(default_factory=dict, init=False, repr=False)
     _drafts: set[Key] = field(default_factory=set, init=False, repr=False)
+    #: Whether the plugin's list had each for a draft at the last look. That list can be hours old, so only a change of it is news.
+    _listed: dict[Key, bool] = field(default_factory=dict, init=False, repr=False)
     #: The links a conversation had when it was last read for whose they are, by its file.
     _met: set[tuple[str, Key]] = field(default_factory=set, init=False, repr=False)
     #: When a pull request is looked at again, how often it was put off, and since when.
@@ -609,6 +706,11 @@ class AutoReviews(SessionEngine):
     #: The capability with STOPS as it was last read: when, and its reason. None: never, since they were switched on.
     _room: tuple[float, str | None] | None = field(default=None, init=False, repr=False)
     _ran: bool | None = field(default=None, init=False, repr=False)
+    #: Each way the switch went that is not written yet, and when, oldest first: the file may be busy at the press.
+    _owed: list[tuple[bool, float]] = field(default_factory=list, init=False, repr=False)
+    _noting: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
+    #: Nothing starts before this (A RESTART THAT WAITS).
+    _hold_until: float = field(default=-math.inf, init=False, repr=False)
 
     NAME = "auto-reviews"
 
@@ -625,10 +727,13 @@ class AutoReviews(SessionEngine):
     # ── From the bridge ──
 
     def switched(self) -> None:
-        """A switch was saved, or the bridge starts: note when they went on or off, and look."""
-        moved = self.store.switched(self.on(REVIEW_AUTO_FEATURE))
-        if moved:
-            self._meet_links(arm=False)  # every one is from before
+        """A switch was saved, or the bridge starts: note when they went on or off, and look. The switch stands whatever becomes of
+        the note: a file that is busy now is written at the next pass."""
+        try:
+            moved = self._note_switch()
+        except sqlite3.Error as err:
+            self._log(f"{self.NAME}: when they were switched is written later ({type(err).__name__})")
+            moved = True
         ran, self._ran = self._ran, self.enabled()
         if moved or ran != self._ran:
             self._room = None
@@ -636,6 +741,20 @@ class AutoReviews(SessionEngine):
             self._stir()
         else:
             self.wake()
+
+    def _note_switch(self) -> bool:
+        """Write which way the switch went, and when it did. Whether that was news."""
+        at = self.store.clock()
+        with self._noting:
+            on, moved = self.on(REVIEW_AUTO_FEATURE), False
+            if not self._owed or self._owed[-1][0] != on:
+                self._owed.append((on, at))
+            while self._owed:
+                moved |= self.store.switched(*self._owed[0])
+                del self._owed[0]
+        if moved:
+            self._meet_links(arm=False)  # every one is from before
+        return moved
 
     def recover(self) -> int:
         """Once, at the bridge's start, after `ReviewStore.recover`: what was never sent waits again. What was sent stays so."""
@@ -658,6 +777,15 @@ class AutoReviews(SessionEngine):
         if domain in ("lead", "worktree") and self.enabled():
             self.wake()
 
+    def review_ended(self) -> None:
+        """A review is over, whoever asked for it, and it still counts as busy: a restart that it held can be made now."""
+        self._note_restart()
+        self.wake()
+
+    def _note_restart(self) -> None:
+        if self.restart_held():
+            self._hold_until = self.monotonic() + RESTART_SECONDS
+
     def rename(self, old: str, new: str) -> None:
         with self._lock:
             for arm in self._arms:
@@ -666,6 +794,10 @@ class AutoReviews(SessionEngine):
         for key, seat in list(self._seats.items()):
             if seat.name == old:
                 self._seats[key] = seat.renamed(new)
+        try:
+            self.store.rename_seats(old, new)
+        except sqlite3.Error as err:  # it costs the report its session's newer name, after a restart
+            self._log(f"{self.NAME}: a seat keeps its old name ({type(err).__name__})")
 
     def forget(self, session: str) -> None:
         """The name is about to be another session's. An arm with a seat goes on: it is of the conversation, not the name."""
@@ -691,17 +823,27 @@ class AutoReviews(SessionEngine):
         holds, stored = self.store.shown()
         room = self._room
         reason = self.service.last_reason() if room is None or not on or needs else room[1]
-        # What the operator can do something about stands first; `busy` is no trouble at all.
-        waits = reason or next((name for name in ("failing", "day_full", "store_full", "busy") if name in holds), None)
+        # What may have cost money stands first, then what the operator can do something about; `busy` is no trouble at all.
+        held = next((name for name in ("failing", "day_full", "store_full", "busy") if name in holds), None)
+        waits = "billed" if "billed" in holds else reason or held
         said = {"on": on, "needs": needs, "since": self.store.since() if on else None, "waits": waits if on else reason}
         return {**said, "limit_max": REVIEW_AUTO_LIMIT_MAX, **stored}
 
     def _arm(self, session: str, *, called: bool) -> None:
         now = self.monotonic()
         with self._lock:
-            self._arms = [arm for arm in self._arms if arm.session != session or (arm.called and not called)]
-            if called or not any(arm.session == session for arm in self._arms):
-                self._arms.append(_Arm(session, now, self.store.clock(), called))
+            arm = next((arm for arm in self._arms if arm.session == session and self._same_conversation(arm)), None)
+            if arm is None:
+                arm = _Arm(session, now)
+                self._arms.append(arm)
+            elif arm.calls and not called:
+                return
+            if called:
+                arm.calls.append(self.store.clock())
+            arm.at, arm.due, arm.size, arm.moved, arm.judged = now, 0.0, -1, True, set()
+
+    def _same_conversation(self, arm: _Arm) -> bool:
+        return arm.seat is None or arm.seat.conversation == self.sources.conversation_of(arm.session)
 
     def _stir(self) -> None:
         self._watch_until = self.monotonic() + WATCH_SECONDS
@@ -718,7 +860,9 @@ class AutoReviews(SessionEngine):
     def tick(self) -> None:
         """One look. Module note, THE ORDER OF A PASS."""
         with self._pass:
-            self.store.switched(self.on(REVIEW_AUTO_FEATURE))
+            self._note_switch()
+            if self.store.settle():  # also while they are off: nothing was sent, and the page would say that it was
+                self._room = None  # what ended it may be the plan, or the login
             since = self.store.since()
             if since is None or not self.enabled():
                 with self._lock:
@@ -726,13 +870,12 @@ class AutoReviews(SessionEngine):
                 self._open = False
                 return
             self._rows = None
-            if self.store.settle():
-                self._room = None  # what ended it may be the plan, or the login
             busy = self._gather(since)
             busy |= self._start_one(since)
-            if self._seats:  # a draft can wait for days, and an attempt that was not sent needs its seat once more
+            if self._seats or self._drafts:  # a draft can wait for days, and an unsent attempt needs its seat once more
                 old, waiting = self.monotonic() - SEAT_SECONDS, {pull.key for pull in self.store.waiting()}
                 self._seats = {key: seat for key, seat in self._seats.items() if seat.taken > old or key in waiting}
+                self._drafts &= waiting
             self._rows = None
             self._open = busy or bool(self._arms) or self.monotonic() < self._watch_until
 
@@ -757,16 +900,20 @@ class AutoReviews(SessionEngine):
         watch = now < self._watch_until and now >= self._watch_next
         if watch:
             self._watch_next = now + WATCH_EVERY_SECONDS
+        listed: dict[Key, bool] = {}
         for one in self._worked(watch=watch):
             key = key_of(one.get("url"))
             if key is None:
                 continue
-            if one.get("draft") is False and key in self._drafts:
-                self._drafts.discard(key)
-                self._later.pop(key, None)
+            if (draft := one.get("draft")) is not None:
+                listed[key] = bool(draft)
+                if not draft and key in self._drafts and self._listed.get(key) is not False:
+                    self._drafts.discard(key)
+                    self._later.pop(key, None)
             owner = partial(self._owner, one, self._live)
-            found = _Found(key, str(one["url"]), owner, one.get("opened_at"), one.get("draft"))
+            found = _Found(key, str(one["url"]), owner, one.get("opened_at"), draft)
             again |= self._consider(found, since) is None
+        self._listed = listed
         return again
 
     def _worked(self, *, watch: bool) -> list[Mapping[str, Any]]:
@@ -784,7 +931,7 @@ class AutoReviews(SessionEngine):
             named = [row for row in rows() if row.get("session") == one.get("session")] if led is None else []
             return led if led is not None or not named else _lineage(named[0])
         with self._lock:
-            arms = [arm.seat for arm in self._arms if arm.called and arm.seat is not None and _stands(arm.seat.row, one)]
+            arms = [arm.seat for arm in self._arms if arm.calls and arm.seat is not None and _stands(arm.seat.row, one)]
         if arms:
             return arms[-1].lineage
         standing = [row for row in rows() if _stands(row, one)]
@@ -804,53 +951,56 @@ class AutoReviews(SessionEngine):
 
     def _follow_arms(self, since: float) -> None:
         with self._lock:
-            arms = list(self._arms)
-        done: list[_Arm] = []
-        for arm in arms:
+            arms = [(arm, len(arm.calls)) for arm in self._arms]
+        done: set[tuple[_Arm, int]] = set()
+        for arm, calls in arms:
             now = self.monotonic()
             if now - arm.at > ARM_SECONDS:
-                done.append(arm)
+                done.add((arm, calls))
                 continue
             if now < arm.due:
                 continue
             # Most results come within seconds. A call that takes long is asked about less often.
             arm.due = now + max(ARMED_TICK_SECONDS, (now - arm.at) / 4)
-            if arm.seat is None:
+            if arm.moved:
                 row = next((row for row in self._live() if row.get("session") == arm.session), None)
-                arm.seat = seat_of(self.sources, row, now) if row is not None else None
-                if arm.seat is None:
-                    if row is None or not arm.called:
-                        done.append(arm)
-                    continue
-            if (size := arm.seat.size()) != arm.size:
+                seat = seat_of(self.sources, row, now) if row is not None else None
+                if seat is not None and (arm.seat is None or arm.seat.conversation == seat.conversation):
+                    arm.seat = seat
+                arm.moved = arm.seat is None
+                if arm.seat is None and (row is None or not calls):
+                    done.add((arm, calls))
+            if arm.seat is not None and (size := arm.seat.size()) != arm.size:
                 arm.size = size
                 if self._read_arm(arm, arm.seat, since):
-                    done.append(arm)
-        with self._lock:
-            self._arms = [arm for arm in self._arms if not any(arm is one for one in done)]
+                    done.add((arm, calls))
+        with self._lock:  # one that got another call meanwhile goes on
+            self._arms = [arm for arm in self._arms if (arm, len(arm.calls)) not in done]
 
     def _read_arm(self, arm: _Arm, seat: Seat, since: float) -> bool:
-        """Read its conversation. Whether it is done with."""
+        """Read its conversation. Whether it is done with: each of its calls has its pull request."""
+        near = tuple(arm.calls)
         try:
             opened = self.pulls.at(seat.sources(self.sources)).opened(seat.lineage)
         except (EvidenceRefused, PullUnread):
-            return not arm.called
-        calls: dict[int, float | None] = dict.fromkeys(opened.made)
-        if arm.called:
-            calls |= dict.fromkeys(opened.linked - opened.made - arm.judged, arm.began)
-        stored, again = False, False
-        for number, near in sorted(calls.items(), reverse=True):
+            return not near
+        named: dict[int, tuple[float, ...]] = dict.fromkeys(opened.made, ())
+        if near:
+            named |= dict.fromkeys(opened.linked - opened.made - arm.judged, near)
+        stored, again = 0, opened.unsure
+        for number, moments in sorted(named.items(), reverse=True):
             url = f"https://github.com/{opened.slug}/pull/{number}"
             key = key_of(url)
             if key is not None:
-                said = self._consider(_Found(key, url, lambda: seat.lineage, seat=seat, near=near), since)
-                stored |= said is True
+                said = self._consider(_Found(key, url, lambda: seat.lineage, seat=seat, near=moments), since)
+                stored += said is True
                 again |= said is None
-                if near is not None and said is False:
+                if moments and said is False:
                     arm.judged.add(number)
         if again:
             arm.size = -1  # GitHub did not answer: read it again
-        return stored or not (arm.called or again)
+        arm.found += stored
+        return arm.found >= len(near) if near else bool(stored) or not again
 
     def _consider(self, found: _Found, since: float) -> bool | None:
         """Store it, if it is new and somebody's. True: by this. False: it is no business of this pass. None: ask again."""
@@ -885,14 +1035,15 @@ class AutoReviews(SessionEngine):
         if pull.branch.startswith(SHIP_PREFIX):
             self._passed.add(key)
             return False
-        if found.near is not None and not _at_the_call(pull, found.near):
+        if found.near and not _at_the_call(pull, found.near):
             return False  # it was only mentioned
         self._later.pop(key, None)
         row = self._row_of(lineage) if found.seat is None else None
         seat = found.seat or (seat_of(self.sources, row, self.monotonic()) if row is not None else None)
         if seat is not None:
             self._seats[key] = seat
-        return self.store.add(key, found.url, pull.title, lineage, pull.opened_at, draft=pull.draft)
+        kept = seat.stored() if seat is not None else None
+        return self.store.add(key, found.url, pull.title, lineage, pull.opened_at, draft=pull.draft, seat=kept)
 
     # ── Putting one off ──
 
@@ -918,12 +1069,13 @@ class AutoReviews(SessionEngine):
 
     def _start_one(self, since: float) -> bool:
         """Start the oldest that can start. Whether there is something to look at again."""
+        self._note_restart()
         holds = self.store.holds()
         waiting = [pull for pull in self.store.waiting() if not self._let_go(pull, since, full="day_full" in holds)]
         if not waiting:
             # Nothing to send: what was refused is read again, so that a page does not ask for a login that is there.
-            return not holds & {"failing"} and self._refused() is not None
-        if holds:
+            return not holds & {"failing", "billed"} and self._refused() is not None
+        if holds or self.monotonic() < self._hold_until:
             return True
         for pull in waiting:
             if self._put_off(pull.key) or self._led(pull):
@@ -966,11 +1118,13 @@ class AutoReviews(SessionEngine):
     def _led(self, pull: AutoPull) -> bool:
         """Is its LEAD step's own review the one? Then it is skipped, or waits for that."""
         lead = self.lead()
-        said = lead.covers(pull.lineage) if lead is not None else None
-        if said == "reviewed":
+        cover = lead.covers(pull.lineage) if lead is not None else None
+        if cover is None:
+            return False
+        if cover.said == "reviewed":
             self.store.skip(pull, "reviewed")
             return True
-        return said == "waits" and self.store.clock() - pull.seen_at < LEAD_SECONDS
+        return cover.said == "working" or self.store.clock() - cover.since < LEAD_SECONDS
 
     def _refused(self) -> str | None:
         """Why nothing can be sent now. It proves the sandbox, so a yes and a no both stand for a while."""
@@ -982,22 +1136,25 @@ class AutoReviews(SessionEngine):
         return self._room[1]
 
     def _seat_for(self, pull: AutoPull) -> Seat | None:
-        """Its seat, taken now when this bridge has none. None: it waits for one, or was skipped."""
+        """Its seat: this bridge's own, the one its row kept, or one that is taken now."""
         seat = self._seats.get(pull.key)
+        if seat is None and pull.seat is not None:
+            seat = seat_from(self.sources, pull.lineage, pull.seat, self.monotonic())
+        if seat is None and (row := self._row_of(pull.lineage)) is not None:
+            seat = seat_of(self.sources, row, self.monotonic())
+            if seat is not None:
+                self.store.keep_seat(pull, seat.stored())
         if seat is not None:
-            return seat
-        row = self._row_of(pull.lineage)
-        if row is None:
-            if self._never_came(pull.lineage):
-                self.store.skip(pull, "session_gone")
-            return None
-        self._missing.pop(pull.lineage, None)
-        seat = seat_of(self.sources, row, self.monotonic())
-        if seat is None:
-            self._give_up_later(pull, "no_evidence")
-        else:
             self._seats[pull.key] = seat
         return seat
+
+    def _without_seat(self, pull: AutoPull) -> None:
+        """It waits for one a while: its session may still come, or say where its conversation is."""
+        if self._row_of(pull.lineage) is not None:
+            self._missing.pop(pull.lineage, None)
+            self._give_up_later(pull, "no_evidence")
+        elif self._never_came(pull.lineage):
+            self.store.skip(pull, "session_gone")
 
     def _give_up_later(self, pull: AutoPull, reason: str) -> None:
         if not self._again(pull.key):
@@ -1005,24 +1162,26 @@ class AutoReviews(SessionEngine):
 
     def _begin(self, pull: AutoPull) -> bool:
         """Read its evidence and start its review. Whether this pass is over: one was started, or nothing can be now."""
-        seat = self._seat_for(pull)
-        if seat is None:
-            return False
-        pulls = self.pulls.at(seat.sources(self.sources))
+        seat = self._seat_for(pull)  # a draft's too: its session may close before it is ready
         try:
-            said = pulls.look(_slug(pull.url), pull.number)
+            said = self.pulls.look(_slug(pull.url), pull.number)
             if said.state == "closed":
                 self.store.skip(pull, "closed")
                 return False
             if said.draft and said.state == "open":
                 self._wait_for_draft(pull)
                 return False
-            if self.store.reviewed(pull, said.head):
-                self.store.skip(pull, "reviewed")
+            if (had := self.store.reviewed(pull, said.head)) is not None:
+                self.store.skip(pull, had)
                 return False
+            if seat is None:
+                self._without_seat(pull)
+                return False
+            pulls = self.pulls.at(seat.sources(self.sources))
             pinned = pulls.pin(pull.lineage, _slug(pull.url), said)
         except PullUnread as unread:
-            final = {"too_large": "too_large", "unsupported_client": "unsupported"}.get(unread.reason)
+            skips = {"too_large": "too_large", "unsupported_client": "unsupported", "other_repository": "no_evidence"}
+            final = skips.get(unread.reason)
             if final is not None:
                 self.store.skip(pull, final)
             else:
@@ -1044,12 +1203,12 @@ class AutoReviews(SessionEngine):
                     list_usd=None,
                     moved=lambda: pulls.freshness(target)["state"] == "stale",
                     bind=lambda conn, audit, new: self.store.bind(conn, pull, audit, new),
-                    allowed=lambda conn, audit: self.enabled() and self.store.may_send(conn, pull, audit),
+                    allowed=lambda conn, audit: self.enabled() and not self._owed and self.store.may_send(conn, pull, audit),
                     stops=STOPS,
                 )
             )
-        except _Covered:
-            self.store.skip(pull, "reviewed")
+        except _Covered as covered:
+            self.store.skip(pull, covered.reason)
             return False
         except _NotNow:  # a press came first, or the switch: the next pass says which
             return True
@@ -1074,8 +1233,9 @@ def _slug(url: str) -> str:
     return named[0]
 
 
-def _at_the_call(pull: Pull, began: float) -> bool:
-    return pull.opened_at is not None and began - LINK_BEFORE_SECONDS <= pull.opened_at <= began + LINK_AFTER_SECONDS
+def _at_the_call(pull: Pull, calls: Iterable[float]) -> bool:
+    opened = pull.opened_at
+    return opened is not None and any(-LINK_BEFORE_SECONDS <= opened - began <= LINK_AFTER_SECONDS for began in calls)
 
 
 def _stands(row: Mapping[str, Any], one: Mapping[str, Any]) -> bool:

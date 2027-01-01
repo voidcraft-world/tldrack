@@ -3337,9 +3337,12 @@ def build_status_handler(
             switches.on,
             worked=worked_pulls,
             lead=lambda: lead_service.reviews if lead_service is not None else None,
+            restart_held=updater.restart_held if updater is not None else lambda: False,
             log=lambda message: click.echo(message, err=True),
         )
-        review_service.auto, review_service.ended = auto_reviews, auto_reviews.wake
+        review_service.auto, review_service.ended = auto_reviews, auto_reviews.review_ended
+    if freshness is not None and review_service is not None:
+        freshness.also_busy("reviews", review_service)
 
     # Lessons from finished LEAD runs (lessons/service.py), in the same file, on a switch of their own. The LEAD service has two
     # things of them, what a worker's own brief shows and that worker's word that one is wrong: a run ends the same whatever

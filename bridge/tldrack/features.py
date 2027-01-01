@@ -262,8 +262,9 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "A table in the rack's database, written only when an agent records something. An open rack reads how many "
         "problems wait every 15 s, and MEMORY rereads every 5 s while you look at it. Only your FIX starts an agent: at most "
         "three at once until you change that.",
-        "`/memory`, `/findings` and `/fixes` refuse every read and write and store nothing; the findings page has no FINDINGS and no "
-        "MEMORY. No fix job starts, and one that works cannot answer. What is stored stays on disk for when it is back on.",
+        "`/memory`, `/findings` and `/fixes` refuse every read and write and store nothing; the findings page has no MEMORY and keeps "
+        "no problems, and FINDINGS stays only for the reports while Adversarial review is on. No fix job starts, and one that "
+        "works cannot answer. What is stored stays on disk for when it is back on.",
         lite=True,
         default=False,
         marks=(SPENDS, ACTS),
@@ -338,10 +339,11 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "confirms goes to FINDINGS. It never holds up a merge and writes nothing on GitHub. Only pull requests opened while "
         "this is on are checked, and none that changes only docs.",
         "Each review is one call to Anthropic on your own Claude login: it counts against your plan, at most 2.00 USD at "
-        "list price. It makes at most 40 a day, or the number you set, and waits while your plan is nearly full. It needs "
-        "Adversarial review, Shared memory and a login (`tldrack review login`).",
-        "No review starts by itself. One that was already sent finishes. REVIEW on a session works as before, and every "
-        "report and finding stays.",
+        "list price. It makes at most 40 a day, or the number you set, and waits while your plan is nearly full. A review past "
+        "the plan's limit would be billed if extra usage is on in your Claude account: switching it off there is the sure way. "
+        "It needs Adversarial review, Shared memory and a login (`tldrack review login`).",
+        "No new pull request is reviewed by itself. The reviews you gave a LEAD run still are. One that was already sent "
+        "finishes. REVIEW on a session works as before, and every report and finding stays.",
         lite=True,
         default=False,
         marks=(SPENDS, SENDS, ACTS),

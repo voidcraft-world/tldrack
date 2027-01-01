@@ -54,7 +54,8 @@ optional, duck-typed `busy_reasons() -> list[str]` — short human strings such 
 asks every plugin on each snapshot, under a time budget: a raise contributes
 nothing (logged once — a buggy probe must not pin the bridge to the old code
 that a restart would fix), while a hang reads as busy (a probe stuck on a lock
-is most likely waiting on the very job it would report).
+is most likely waiting on the very job it would report). A part of the bridge that
+is built after the watcher joins them with `also_busy`.
 """
 
 from __future__ import annotations
@@ -310,25 +311,25 @@ class BusyProbe:
     def __init__(
         self, plugins: Mapping[str, object] | None, log: Callable[[str], None] | None = None, budget: float = BUSY_BUDGET_SECONDS
     ) -> None:
-        self._probes = [
-            (name, plugin.busy_reasons)
-            for name, plugin in (plugins or {}).items()
-            if callable(getattr(plugin, "busy_reasons", None))
-        ]
+        self._probes = busy_probes(plugins or {})
         self._log = log or (lambda _message: None)
         self._budget = budget
         self._lock = threading.Lock()
         self._hung: dict[str, threading.Thread] = {}
         self._warned: set[str] = set()
 
+    def add(self, name: str, part: object) -> None:
+        self._probes = [*self._probes, *busy_probes({name: part})]
+
     def reasons(self) -> list[str]:
-        if not self._probes:
+        known = self._probes
+        if not known:
             return []
         with self._lock:
             for name in [n for n, t in self._hung.items() if not t.is_alive()]:
                 del self._hung[name]
             hung = set(self._hung)
-        probes = [(name, call) for name, call in self._probes if name not in hung]
+        probes = [(name, call) for name, call in known if name not in hung]
         results: dict[str, list[str]] = {}
         current: list[str | None] = [None]
 
@@ -352,7 +353,7 @@ class BusyProbe:
                 self._hung[current[0]] = worker
             hung.add(current[0])
         reasons: list[str] = []
-        for name, _call in self._probes:
+        for name, _call in known:
             if name in results:
                 reasons.extend(results[name])
             elif name in hung or worker.is_alive():
@@ -363,6 +364,11 @@ class BusyProbe:
         if name not in self._warned:
             self._warned.add(name)
             self._log(f"  freshness: plugin '{name}' busy_reasons() raised — {detail}")
+
+
+def busy_probes(parts: Mapping[str, object]) -> list[tuple[str, Callable[[], object]]]:
+    asked = ((name, getattr(part, "busy_reasons", None)) for name, part in parts.items())
+    return [(name, ask) for name, ask in asked if callable(ask)]
 
 
 def clean_reasons(raw: object) -> list[str]:
@@ -509,6 +515,10 @@ class FreshnessMonitor:
         if fingerprint_key(Fingerprinter().fingerprint(watched_paths(self._spec))) != fingerprint_key(current):
             return True, "failed", "the code changed again while it was being checked"
         return stale, status, error
+
+    def also_busy(self, name: str, part: object) -> None:
+        """Ask this part of the bridge too, as a plugin is asked (module docstring § The busy seam)."""
+        self._busy.add(name, part)
 
     def busy_now(self) -> list[str]:
         """Every plugin's `busy_reasons()`, asked live."""

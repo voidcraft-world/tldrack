@@ -957,11 +957,36 @@ def test_a_chosen_steps_worker_is_covered_by_its_review(steps):
     lead, run_id = steps.chosen()
     worker = steps.spawned(lead, run_id)
     covers = steps.service.reviews.covers
-    assert covers(lineage_of(steps, run_id)) == "waits"
+    lineage = lineage_of(steps, run_id)
+    assert covers(lineage) == ("working", 0.0), "it has delivered nothing, however long that takes"
     steps.ready(run_id, worker, steps.commit(run_id))
     steps.settle()
-    assert covers(lineage_of(steps, run_id)) == "reviewed"
+    assert covers(lineage).said == "reviewed"
     assert covers("b0b0b0b0-0000-4000-8000-00000000000b") is None, "nobody of a run"
+
+
+def test_a_delivered_step_waits_for_its_review_since_the_delivery(steps, monkeypatch):
+    lead, run_id = steps.chosen()
+    worker = steps.spawned(lead, run_id)
+    monkeypatch.setattr(steps.mode, "review_step", lambda _event: None)  # it was lost
+    before = steps.clock()
+    steps.ready(run_id, worker, steps.commit(run_id))
+    steps.settle()
+    cover = steps.service.reviews.covers(lineage_of(steps, run_id))
+    assert cover.said == "waits" and before <= cover.since <= steps.clock()
+    with steps.service.runs.db.write() as conn:
+        conn.execute("UPDATE lead_steps SET state = 'reopened' WHERE run_id = ?", (run_id,))
+    assert steps.service.reviews.covers(lineage_of(steps, run_id)).said == "working"
+
+
+def test_a_reserved_review_is_waited_for_since_it_was_reserved(steps):
+    lead, run_id = steps.chosen()
+    steps.spawned(lead, run_id)
+    head = steps.commit(run_id)
+    at = steps.clock()
+    assert steps.service.reviews.reserve_review(run_id, "step:1.2", head).new
+    cover = steps.service.reviews.covers(lineage_of(steps, run_id))
+    assert cover.said == "waits" and at <= cover.since <= steps.clock()
 
 
 def test_a_step_nobody_chose_is_not_covered(steps):

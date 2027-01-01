@@ -147,10 +147,10 @@ CURRENT, STALE, UNKNOWN = "current", "stale", "unknown"
 
 RESTART_BY_HAND = "the new code is on disk; restart the bridge to run it: `tldrack kill`, then `tldrack up`"
 RESTART_WAITS = "the restart waits for:"
-#: A PRESSED restart that a busy plugin held. It must not start with `RESTART_WAITS`: the timer
-#: retries on that prefix every `RETRY_SECONDS`, and a restart somebody pressed is not the timer's
-#: to press again (nor a reason for it to fetch).
-RESTART_HELD = "the bridge was not restarted, because a plugin is busy:"
+#: A PRESSED restart that a plugin's job or a sent review held. It must not start with
+#: `RESTART_WAITS`: the timer retries on that prefix every `RETRY_SECONDS`, and a restart somebody
+#: pressed is not the timer's to press again (nor a reason for it to fetch).
+RESTART_HELD = "the bridge was not restarted, because it is busy:"
 #: A pressed restart on a bridge that cannot restart itself (status-only mode, where the ttyd is
 #: somebody else's, or a bridge with no code watch to check the tree first).
 RESTART_NOT_IN_PLACE = "this bridge cannot restart itself; run `tldrack kill`, then `tldrack up`"
@@ -599,8 +599,17 @@ class Updater:
             self._phase = phase
 
     def _others_busy(self) -> list[str]:
-        """The plugins with a job in flight, without this module's own entry."""
+        """What has a job in flight, a plugin or a review that was sent, without this module's own entry."""
         return [reason for reason in self._busy() if not reason.startswith(OWN_BUSY)]
+
+    def restart_held(self) -> bool:
+        """Whether a restart is being made, or is held by what is busy now. What starts by itself and would hold it again asks this
+        first (`auto_reviews.py`, A RESTART THAT WAITS)."""
+        with self._lock:
+            phase, waiting = self._phase, self._waiting or ""
+        return phase in (VERIFYING, RESTARTING) or (
+            waiting.startswith((RESTART_WAITS, RESTART_HELD)) and bool(self._others_busy())
+        )
 
     def _held_passed(self) -> None:
         """Drop a pressed restart's hold once nothing is busy (module docstring § Whose verdict).

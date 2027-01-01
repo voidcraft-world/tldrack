@@ -21,6 +21,7 @@ from tldrack.models import SessionModelStore
 from tldrack.own_python import restart_argv
 from tldrack.update import GitState, Updater
 from test_freshness import monitor_for, tree, write  # noqa: F401
+from test_memory_routes import build_rack
 from test_session_routes import Recorder, _with_body
 from dev_page import DEV_OPERATOR, DEV_PAGE, DEV_SECRET, DEV_SETTINGS, NOT_THE_OPERATOR, NOT_THE_OPERATOR_IDS
 
@@ -710,7 +711,7 @@ def test_a_busy_plugin_holds_a_pressed_restart_and_the_timer_does_not_retry_it(r
     updater.restart()
     view = updater.view()
     assert rack.restarts == 0 and view["phase"] == "idle" and view["error"] is None
-    assert view["waiting"] == "the bridge was not restarted, because a plugin is busy: creating worktree feat-x"
+    assert view["waiting"] == "the bridge was not restarted, because it is busy: creating worktree feat-x"
     # The timer's fast retry is keyed on `RESTART_WAITS`: a pressed restart must not look like one.
     assert not view["waiting"].startswith(update.RESTART_WAITS)
     assert not update.RESTART_HELD.startswith(update.RESTART_WAITS) and not update.RESTART_NOT_IN_PLACE.startswith(
@@ -750,6 +751,44 @@ def test_a_pressed_restarts_hold_is_dropped_once_nothing_is_busy(rack, switches)
     held.restart()
     held.bind(stale=lambda: False, preflight=lambda _always: (False, None, None), busy=explode, restart=rack.restart)
     assert held.view()["waiting"].startswith(update.RESTART_HELD)
+
+
+def test_a_held_restart_is_said_while_something_is_busy(rack, switches):
+    """What starts by itself asks: another job of it would hold the restart again."""
+    updater = rack.updater(switches)
+    rack.busy = ["creating worktree feat-x"]
+    assert not updater.restart_held(), "busy, and nobody wants a restart"
+    updater.restart()
+    assert updater.restart_held()
+    rack.busy = []
+    assert not updater.restart_held()
+    rack.land("bridge/tldrack/code.py", "VALUE = 2\n", "New code")
+    rack.stale, rack.busy = True, ["creating worktree feat-x"]
+    updater.apply()
+    assert updater.restart_held(), "an update's too"
+    rack.busy = []
+    updater.restart()
+    assert updater.view()["phase"] == "restarting" and updater.restart_held()
+
+
+def test_a_sent_review_holds_a_restart_and_the_automatic_ones_hear_of_it(rack, switches, tree, tmp_path, monkeypatch):  # noqa: F811
+    monitor, updater = monitor_for(tree), rack.updater(switches)
+    updater.bind(stale=lambda: False, preflight=rack.check_tree, busy=monitor.busy_now, restart=rack.restart)
+    handler_root = tmp_path / "rack"
+    handler_root.mkdir()
+    built, httpd = build_rack(handler_root, monkeypatch, freshness=monitor, updater=updater)
+    try:
+        assert not built.handler.auto_reviews.restart_held()
+        built.handler.reviews._sent["audit-1"] = "reviewing pull request #12"
+        updater.restart()
+        assert rack.restarts == 0 and updater.view()["waiting"].endswith("reviewing pull request #12")
+        assert built.handler.auto_reviews.restart_held()
+        built.handler.reviews._sent.clear()
+        updater.restart()
+        assert rack.restarts == 1
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
 
 
 def test_the_view_says_which_kind_of_run_its_verdict_is_about(rack, switches):

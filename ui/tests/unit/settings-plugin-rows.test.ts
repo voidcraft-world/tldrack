@@ -445,7 +445,7 @@ function pressed_then(over: Record<string, unknown>): UpdateState {
 }
 
 const BY_HAND = 'this bridge cannot restart itself; run `tldrack kill`, then `tldrack up`';
-const HELD = 'the bridge was not restarted, because a plugin is busy: creating worktree feat-x';
+const HELD = 'the bridge was not restarted, because it is busy: creating worktree feat-x';
 const BROKEN = 'the code on disk does not start, so the bridge was not restarted: import tldrack.main: SyntaxError';
 const OLD_BRIDGE = 'Send {"action": "check"} or {"action": "apply"}';
 

@@ -28,6 +28,7 @@ from test_reviewer import SESSION, TOKEN, Bench, Unheld, stream
 
 from tldrack import main as main_module
 from tldrack import review_service, transcript
+from tldrack.auto_reviews import AutoReviewStore
 from tldrack.claude_cli import PlanLedger
 from tldrack.decision_secret import SECRET_HEADER
 from tldrack.features import ADVERSARIAL_REVIEW, AUTO_REVIEWS, SHARED_MEMORY
@@ -391,6 +392,28 @@ def test_the_view_answers_off_and_has_the_moment_it_went_on(reviews: Reviews) ->
     assert auto_view(reviews)["since"] == view["since"]
     features(reviews, **{AUTO_REVIEWS: False})
     assert auto_view(reviews)["since"] is None
+
+
+@pytest.mark.parametrize("on", [True, False], ids=["RUN", "PAUSE"])
+def test_a_switch_is_answered_while_the_file_is_busy(reviews: Reviews, monkeypatch, on: bool) -> None:
+    """It is saved by then, and no answer would say that the bridge is down. When it was pressed is written a little later."""
+    needs = {ADVERSARIAL_REVIEW: True, SHARED_MEMORY: True}
+    features(reviews, **needs, **{AUTO_REVIEWS: not on})
+
+    def locked(*_asked) -> bool:
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as busy:
+        busy.setattr(AutoReviewStore, "switched", locked)
+        pressed = time.time()
+        features(reviews, **{AUTO_REVIEWS: on})
+        answered = time.time()
+    assert auto_view(reviews)["on"] is on
+    auto = reviews.rack.handler.auto_reviews
+    assert (auto.store.since() is None) is on, "not yet"
+    auto.tick()
+    since = auto.store.since()
+    assert pressed <= since <= answered if on else since is None
 
 
 def test_the_view_takes_no_query_and_answers_no_other_page(reviews: Reviews) -> None:

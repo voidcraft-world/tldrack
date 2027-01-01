@@ -27,7 +27,8 @@ A RESTART sends nothing. `ReviewStore.recover` ends the audits first. A row with
 sent, because no audit is made without its row: `recover` ends it as `interrupted`.
 
 A WORKER'S PULL REQUEST is reviewed once. Where the operator chose its step, that review is the one, and the automatic one waits
-for it or stands back (`covers`, asked by `auto_reviews.py`).
+for it or stands back (`covers`, asked by `auto_reviews.py`). A worker may open its pull request long before it says `lead ready`,
+and its step gets its review only then, so the two waits are two words: `working` has no end of its own.
 
 A REVIEW NEVER STARTS ANOTHER. No route, no CLI verb and no hook reaches `reserve_review`; the callbacks are called by the
 bridge for a worker's step or a run's end. The reviewer is neither: it has no pane, no lineage and no tool.
@@ -43,9 +44,10 @@ import sqlite3
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, NamedTuple
 
 from tldrack.lead.review_choice import LEAD_REVIEWS_MAX
+from tldrack.lead.runs import FINAL as FINAL_STATES
 from tldrack.lead.runs import LeadRuns, plan_step_in
 from tldrack.review_evidence import EvidenceRefused, PinnedEvidence
 from tldrack.review_service import UNAVAILABLE, ReviewService, RunAudit
@@ -56,6 +58,8 @@ Json = dict[str, Any]
 
 LEAD_REVIEW_SKIP_REASONS = (*UNAVAILABLE, "calls_used", "plan_changed", "ambiguous_step")
 FINAL = "final"
+#: A step's states once its worker said it is done, until it goes on (`runs.py` `STATES`).
+DELIVERED_STATES = ("ready", "published", "reported")
 _STEP = "step:"
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 
@@ -116,6 +120,14 @@ class RunEvidence:
     pinned: PinnedEvidence
     label: str
     moved: Callable[[], bool]
+
+
+class Cover(NamedTuple):
+    """What a chosen step means for its worker's pull request. `reviewed`: a review of it was sent or brought a report. `working`:
+    its worker has not delivered it yet. `waits`: its review may still come, `since` the delivery or the reservation."""
+
+    said: str
+    since: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -452,13 +464,12 @@ class LeadReviews:
             row = conn.execute(sql, (group, branch)).fetchone()
         return row["worker_lineage"] if row is not None else None
 
-    def covers(self, lineage: str) -> str | None:
-        """What the chosen step of this worker means for its pull request: `reviewed` once a review of that step was sent or
-        brought a report, `waits` while one may still come. None: no such step was chosen, or its review could not run."""
+    def covers(self, lineage: str) -> Cover | None:
+        """See `Cover`. None: no step of this worker was chosen, or its review could not run."""
         with self._db.read() as conn:
             sql = "SELECT run_id, step_id FROM lead_steps WHERE worker_lineage = ? ORDER BY rowid DESC"
             steps = [(row["run_id"], row["step_id"]) for row in conn.execute(sql, (lineage,))]
-        said = None
+        said: Cover | None = None
         for run_id, step_id in steps:
             run, step = self._runs.run(run_id), self._runs.step(run_id, step_id)
             target = self.chosen(run, step)
@@ -467,11 +478,17 @@ class LeadReviews:
             with self._db.read() as conn:
                 conn.execute("BEGIN")  # one view of the file: a row and its audit
                 rows = [row for row in _rows(conn, run_id) if row.target == target]
+                sql = "SELECT MAX(at) AS at FROM lead_events WHERE run_id = ? AND step_id = ? AND kind = 'ready'"
+                delivered_at = conn.execute(sql, (run_id, step_id)).fetchone()["at"]
             if any(row.review is not None and (row.review.sent_at is not None or row.review.counts is not None) for row in rows):
-                return "reviewed"
-            over = run["state"] != "open" or step["state"] in ("closed", "abandoned")
-            if any(row.uses_call for row in rows) or not (rows or over):
-                said = "waits"
+                return Cover("reviewed")
+            if said is not None and said.said == "working":
+                continue
+            reserved = max((row.at for row in rows if row.uses_call), default=None)
+            if reserved is not None:
+                said = Cover("waits", reserved)
+            elif not rows and run["state"] == "open" and step["state"] not in FINAL_STATES:
+                said = Cover("waits", delivered_at or 0.0) if step["state"] in DELIVERED_STATES else Cover("working")
         return said
 
     def recover(self) -> int:

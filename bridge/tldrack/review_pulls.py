@@ -10,6 +10,8 @@ all there is of a Codex session, and the ones the bridge itself opened for it or
 says `lead ready` and a press of the PR button leave no word of theirs in the conversation. Only those of the repository its checkout came from: no other's commits are here. Merged and
 open ones stand first, then those it made itself, then the newest: a demonstration that was closed unmerged is not its work.
 A request names a number, and one the session does not have is refused. Linked is not made: Claude Code links each one it meets.
+A repository that was renamed or moved is the same one: its checkout still says the old name, and every address the new. GitHub is
+asked what the checkout's is called now, and only when an address has another name (`_canonical`).
 
 WHAT A REVIEWER GETS. Everything the operator typed in the conversation, the title and description, one difference per file from
 where the branch left its base to its head, and every check with its result; while none of those has ended, as when it was just
@@ -90,6 +92,8 @@ REVIEW_PULL_UNREAD = ("github", "commits", "too_large")
 GH_SECONDS = 12.0
 #: How long what GitHub said is shown in an offer. A start asks again.
 KEPT_SECONDS = 60.0
+#: How long a repository's name stands. That GitHub did not say it stands for KEPT_SECONDS.
+NAME_SECONDS = 3600.0
 FIELDS = "number,title,body,state,headRefName,headRefOid,baseRefName,changedFiles,statusCheckRollup,createdAt,isDraft"
 
 #: Changed files that say least about whether the code is right: prose, data and what a tool writes.
@@ -97,6 +101,7 @@ _LESS_RE = re.compile(r"(?:\.(?:md|mdx|rst|txt|svg|json|lock|snap|csv|html)|(?:^
 #: Places in a packet for what is no changed file: the messages, the description and the checks or the runs.
 OTHER_ITEMS = 24
 _SKIPPED = frozenset({"SKIPPED", "NEUTRAL"})
+_NAME_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
 
 @dataclass(frozen=True)
@@ -143,6 +148,8 @@ class _Told:
     #: Its own: the ones a call of it opened, and the ones the bridge knows for its.
     made: frozenset[int]
     linked: frozenset[int]
+    #: See `Opened`.
+    unsure: bool = False
 
 
 @dataclass(frozen=True)
@@ -166,16 +173,19 @@ class PinnedPull(PinnedEvidence):
 
 @dataclass(frozen=True)
 class Opened:
-    """What a conversation says of the pull requests of `slug`: the ones a call of it opened, and every one it met."""
+    """What a conversation says of the pull requests of `slug`: the ones a call of it opened, and every one it met. `unsure`: it
+    has an address under another name, and GitHub did not say whether that is the same repository."""
 
     slug: str
     made: frozenset[int]
     linked: frozenset[int]
+    unsure: bool = False
 
 
 class PullUnread(Exception):
     """The pull request cannot be reviewed: `reason` is one of REVIEW_PULL_UNREAD, or from `pin` and `opened` also why the
-    session itself cannot be read (`review_evidence.py` `_NoTurn`), and `place` where its checkout is of no such repository."""
+    session itself cannot be read (`review_evidence.py` `_NoTurn`), `place` where its checkout is of no repository on GitHub, and
+    `other_repository` where it is of another one."""
 
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
@@ -193,6 +203,8 @@ class PullReviews:
     known: Callable[[Mapping[str, Any]], Collection[str]] = lambda _row: ()
     _lock: threading.Lock = field(default_factory=threading.Lock)
     _kept: dict[tuple[str, int], tuple[float, Pull]] = field(default_factory=dict)
+    #: What GitHub calls a repository, by the name it was asked with. None: it did not say.
+    _names: dict[str, tuple[float, str | None]] = field(default_factory=dict)
 
     def offer(self, lineage: str, latest: Latest) -> Json:
         """What an offer has of pull requests: `pulls`, and `pulls_unread` for the ones that cannot be. Neither when there
@@ -291,14 +303,18 @@ class PullReviews:
     def opened(self, lineage: str) -> Opened:
         """The pull requests in a session's conversation, as it stands. EvidenceRefused (`unknown_session`), PullUnread."""
         told = self._read(lineage)
-        return Opened(told.slug, told.made, told.linked)
+        return Opened(told.slug, told.made, told.linked, told.unsure)
 
     def pin(self, lineage: str, slug: str, pull: Pull) -> PinnedPull:
         """The packet of a pull request the caller vouches for, at the head it just read: no word of it is needed in the
         conversation. EvidenceRefused (`unknown_session`), PullUnread."""
         told = self._read(lineage)
         if told.slug.lower() != slug.lower():
-            raise PullUnread("place")
+            here, there = self._canonical(told.slug), self._canonical(slug)
+            if here is None or there is None:
+                raise PullUnread("github")
+            if here.lower() != there.lower():
+                raise PullUnread("other_repository")
         return self._pinned(told, pull, self._packed(told, pull))
 
     # ── The session's ──
@@ -338,26 +354,46 @@ class PullReviews:
             raise PullUnread(unread.reason) from None
         record = _record_of(entries)
         conversation = _conversation_of(entries, record, session.opening, clipped=clipped)
-        made = [
-            int(number)
+        calls = [
+            (repo, int(number))
             for command in record.commands
             if command.text is not None and GH_PR_CREATE.search(command.command)
             for repo, number in PR_URL_RE.findall(command.text)
-            if repo.lower() == slug.lower()
         ]
-        linked = [link["number"] for link in self._links(session) if link["repo"].lower() == slug.lower()]
-        named = filter(None, map(repo_of, self.known(row)))
-        made += sorted(int(number) for repo, number in named if repo.lower() == slug.lower())
+        links = [(link["repo"], link["number"]) for link in self._links(session)]
+        known = sorted((repo, int(number)) for repo, number in filter(None, map(repo_of, self.known(row))))
+        ours, unsure = {slug.lower()}, False
+        if any(repo.lower() not in ours for repo, _number in (*calls, *links, *known)):
+            name = self._canonical(slug)
+            unsure = name is None
+            if name is not None and name.lower() not in ours:
+                ours.add(name.lower())
+                slug = name
+        made = [number for repo, number in (*calls, *known) if repo.lower() in ours]
+        linked = [number for repo, number in links if repo.lower() in ours]
         numbers = tuple(dict.fromkeys([*linked, *reversed(made)]))
         # The ones it made come first, so that a session which looked at many others still has its own offered.
         ordered = sorted(numbers, key=lambda number: number not in made)
-        return _Told(session, root, slug, conversation, record, tuple(ordered), frozenset(made), frozenset(linked))
+        return _Told(session, root, slug, conversation, record, tuple(ordered), frozenset(made), frozenset(linked), unsure)
 
     def _links(self, session: _Session) -> Sequence[Mapping[str, Any]]:
         """The tracker follows no rollout: what it has under a Codex session's name is another conversation's."""
         return () if session.rollout is not None else self.sources.transcripts.pr_links(session.name)
 
     # ── GitHub's ──
+
+    def _canonical(self, slug: str) -> str | None:
+        """What GitHub calls this repository now: it answers to an old name too. None: it did not say."""
+        key = slug.lower()
+        with self._lock:
+            kept = self._names.get(key)
+        if kept is not None and self.clock() - kept[0] < (KEPT_SECONDS if kept[1] is None else NAME_SECONDS):
+            return kept[1]
+        code, out = self.gh(["gh", "repo", "view", slug, "--json", "nameWithOwner"], GH_SECONDS)
+        name = _name_of(out) if code == 0 else None
+        with self._lock:
+            self._names[key] = (self.clock(), name)
+        return name
 
     def _pull(self, slug: str, number: int, max_age: float) -> Pull:
         key = (slug, number)
@@ -464,6 +500,16 @@ def _checks_part(pull: Pull) -> _Part:
     text = "\n".join([*lines, f"Read from GitHub, at commit {pull.head}: {counts}."])
     part.add("test_result", label, text, {"from": "github", "commit": pull.head})
     return part
+
+
+def _name_of(text: str) -> str | None:
+    """`gh repo view --json nameWithOwner`, or None for anything else."""
+    try:
+        view = json.loads(text)
+    except ValueError:
+        return None
+    name = view.get("nameWithOwner") if isinstance(view, dict) else None
+    return name if isinstance(name, str) and _NAME_RE.fullmatch(name) else None
 
 
 def pull_of(text: str) -> Pull | None:
