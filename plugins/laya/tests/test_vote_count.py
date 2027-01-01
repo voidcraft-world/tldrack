@@ -13,7 +13,7 @@ import pytest
 from laya_bridge import files, lab_files, ledger, paths, review_data, review_log, rows, turns, vote_count, votes
 from laya_bridge.review_surfaces import REVIEW_SURFACES
 
-from test_contract import SCHEMAS
+from test_contract import REPO
 from test_kev_live import NOON, pair, plugin  # noqa: F401
 from test_vote_routes import opus
 from test_review_data import SURFACE, FakeAddressees, operator, public_golden, record, snap  # noqa: F401
@@ -51,7 +51,7 @@ def test_the_status_builds_no_deck_also_right_after_a_ledger_write(tree, plugin,
 #: Each route of this plugin that every open rack page asks by itself, without its mount: `ui/tests/unit/rack-polled-routes.test.ts`.
 POLLED = [
     route.removeprefix("/plugin/laya")
-    for kind in json.loads((SCHEMAS / "tests/fixtures/rack-polled-routes.json").read_text(encoding="utf-8")).values()
+    for kind in json.loads((REPO / "schemas/tests/fixtures/rack-polled-routes.json").read_text(encoding="utf-8")).values()
     for route in kind
     if route.startswith("/plugin/laya/")
 ]
