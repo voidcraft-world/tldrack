@@ -30,6 +30,8 @@ the top-level path groups that the page drew before there were features (`ui/src
 A QUESTION is what a stored link says the work was for: each decision that names the step, each idea that cites its result or has a
 confirmed link from it, the plan's step and the finding that it fixed. With none it is the step's own, so that a review of it still is
 further evidence. Titles are never compared.
+What the operator said of a suggested match (`hints.py`) is not read: it says that two records are related, not that one is evidence on
+the other.
 
 Everything below `evidence_of` is a pure function of what was read.
 """

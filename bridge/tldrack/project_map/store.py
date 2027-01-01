@@ -520,10 +520,11 @@ class MapView:
             ).fetchone()
         return row["rev"] if row is not None else None
 
-    def edges(self, ids: Collection[str]) -> tuple[list[Edge], bool]:
+    def edges(self, ids: Collection[str], *, known_only: bool = False) -> tuple[list[Edge], bool]:
         """The edges with an end in these ids, newest first, and whether there are more than MAP_REPLY_MAX."""
+        known = " AND m.known = 1" if known_only else ""
         joined = " UNION ".join(
-            f"SELECT m.rev FROM json_each(?) j CROSS JOIN map_index m ON m.project = ? AND m.{end} = j.value"
+            f"SELECT m.rev FROM json_each(?) j CROSS JOIN map_index m ON m.project = ? AND m.{end} = j.value{known}"
             for end in ("from_id", "to_id")
         )
         project, listed = self.project["id"], _listed(ids)
