@@ -187,7 +187,12 @@ def held() -> tracemalloc.Snapshot:
     re.purge()
     gc.collect()
     return tracemalloc.take_snapshot().filter_traces(
-        [tracemalloc.Filter(False, "<frozen os>"), tracemalloc.Filter(False, tracemalloc.__file__)]
+        [
+            tracemalloc.Filter(False, "<frozen os>"),
+            tracemalloc.Filter(False, tracemalloc.__file__),
+            # Only coverage's own allocations. A store called under coverage still counts in full.
+            tracemalloc.Filter(False, "*/coverage/*.py"),
+        ]
     )
 
 
