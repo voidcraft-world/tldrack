@@ -268,16 +268,16 @@ test('only the exposed case is marked, and a reload restores the case without it
     expect(JSON.stringify(localStorage)).not.toContain(trial.batch!.reading[2].case);
 });
 
-test('the end of the first block says that the comparison is complete, and what a later case is worth', async () => {
+test('the end of the first block says only that, and what a later case is worth', async () => {
     const { view } = await panel();
     const select = view.get('select');
     for (const index of ['0', '1', '2']) {
         await select.setValue(index);
-        expect(view.text()).not.toContain('comparison is complete');
+        expect(view.text()).not.toContain('first block ends');
     }
     await select.setValue('3');
-    expect(view.text()).toContain('The comparison is complete after case 4.');
-    expect(view.text()).not.toContain('given away.');
+    expect(view.text()).toContain('The first block ends after case 4.');
+    expect(view.text()).not.toMatch(/given away\.|complete/);
     view.unmount();
     vi.restoreAllMocks();
 
@@ -288,8 +288,174 @@ test('the end of the first block says that the comparison is complete, and what 
     const second = await panel(summary, trial.places, longer);
     for (const index of ['3', '4']) {
         await second.view.get('select').setValue(index);
-        expect(second.view.text()).toContain('The comparison is complete after case 4. Later cases may have been given away.');
+        expect(second.view.text()).toContain('The first block ends after case 4. Later cases may have been given away.');
     }
+});
+
+// What the scorer answers for each: bridge/tests/test_map_comparison.py.
+type Row = (typeof summary)['views'][number];
+const row = (view: Row['view'], read: number, matched: number, more: Partial<Row> = {}): Row => ({
+    view,
+    replay: true,
+    quiet: false,
+    assigned: 1,
+    read,
+    seconds: read * 20,
+    opens: read,
+    chosen: 0,
+    choice_seconds: 0,
+    matched,
+    matched_seconds: matched * 20,
+    matched_choices: 0,
+    ...more,
+});
+// A fixed batch of these decisions, by revision, and its quiet case. The pilot began at revision 20.
+function fixed(...revs: number[]) {
+    const kept = structuredClone(trial);
+    const sample = kept.batch!.decisions.find((item) => item.counts)!;
+    kept.batch!.decisions = revs.map((rev, i) => ({ ...sample, rev, id: 'decision-0000000000' + (10 + i) }));
+    const views = ['close', 'card', 'return'] as const;
+    kept.batch!.reading = [
+        { case: kept.batch!.quiet[0]![0], view: 'card' },
+        ...kept.batch!.decisions.map(({ id }, i) => ({ case: id, view: views[i % 3]! })),
+    ];
+    return kept;
+}
+const quiet = (read: number) => row('card', read, 0, { quiet: true, replay: false });
+const warns = 'The first 3 decisions mix work from before this pilot began (replay) with work since (fresh), so';
+const unable = 'The views cannot be compared yet: ';
+const cases: [string, number[], Row[], { counts: string; why: string; singles: number; over?: number; warning?: string }][] = [
+    [
+        'no reading',
+        [12, 11, 10],
+        [row('close', 0, 0), row('card', 0, 0), row('return', 0, 0), quiet(0)],
+        { counts: '0 replay · 0 fresh', why: unable + '1 set is missing a reading.', singles: 0 },
+    ],
+    [
+        'one skipped',
+        [12, 11, 10],
+        [row('close', 0, 0), row('card', 1, 0), row('return', 1, 0), quiet(1)],
+        { counts: '0 replay · 0 fresh', why: unable + '1 set is missing a reading.', singles: 3 },
+    ],
+    [
+        'one over the limit',
+        [12, 11, 10],
+        [row('close', 0, 0), row('card', 1, 0), row('return', 1, 0), quiet(1)],
+        { counts: '0 replay · 0 fresh', why: unable + '1 set is missing a reading within the limit.', singles: 3, over: 1 },
+    ],
+    [
+        'mixed replay and fresh, all read',
+        [30, 11, 10],
+        [row('card', 1, 0), row('return', 1, 0), row('close', 1, 0, { replay: false }), quiet(1)],
+        {
+            counts: '0 replay · 0 fresh',
+            why: unable + '1 set mixes replay and fresh decisions.',
+            singles: 4,
+            warning: warns + ' this batch cannot give a matched set',
+        },
+    ],
+    [
+        'one matched set',
+        [12, 11, 10],
+        [row('close', 1, 1), row('card', 1, 1), row('return', 1, 1), quiet(1)],
+        { counts: '1 replay · 0 fresh', why: 'Compare the views only by the matched readings in Replay.', singles: 1 },
+    ],
+    [
+        'two blocks, the later one matched',
+        [30, 29, 12, 11, 10, 9],
+        [
+            ...(['close', 'card'] as const).map((view) => row(view, 1, 0, { replay: false })),
+            row('close', 1, 1),
+            row('card', 1, 1),
+            row('return', 2, 1, { assigned: 2 }),
+            quiet(1),
+        ],
+        {
+            counts: '1 replay · 0 fresh',
+            why: 'Compare the views only by the matched readings in Replay.',
+            singles: 4,
+            warning: warns + ' the first block cannot give a matched set',
+        },
+    ],
+    [
+        'two blocks, one mixed and one unread',
+        [30, 12, 11, 10, 9, 8],
+        [row('close', 1, 0), row('card', 1, 0), row('close', 1, 0, { replay: false }), quiet(0)],
+        {
+            counts: '0 replay · 0 fresh',
+            why: unable + '1 set mixes replay and fresh decisions and 1 set is missing a reading.',
+            singles: 3,
+            warning: warns + ' the first block cannot give a matched set',
+        },
+    ],
+    [
+        'a matched set of each period',
+        [32, 31, 30, 12, 11, 10],
+        [true, false].flatMap((replay) => (['close', 'card', 'return'] as const).map((view) => row(view, 1, 1, { replay }))),
+        { counts: '1 replay · 1 fresh', why: 'Compare the views only by the matched readings, replay and fresh apart.', singles: 0 },
+    ],
+    [
+        'a quiet case only',
+        [32, 31, 30],
+        [...(['close', 'card', 'return'] as const).map((view) => row(view, 0, 0, { replay: false })), quiet(1)],
+        { counts: '0 replay · 0 fresh', why: unable + '1 set is missing a reading.', singles: 1 },
+    ],
+];
+test.each(cases)('the results say how many sets matched: %s', async (_name, revs, views, { counts, why, singles, over = 0, warning }) => {
+    const kept = fixed(...revs);
+    const results = { ...summary, over, views };
+    async function open() {
+        const opened = await panel(results, {}, kept);
+        const answer = vi.mocked(fetch).getMockImplementation()!;
+        vi.mocked(fetch).mockImplementation(async (url, init) =>
+            String(init?.body).includes('"trial_batch"')
+                ? Response.json({ ...(reply('A question was answered since') as object), inventory: kept.batch })
+                : answer(url, init)
+        );
+        return opened;
+    }
+    // The second time is a reload: the warning is there again at once, and the results after the same press.
+    for (let visit = 0; visit < 2; visit++) {
+        const { view, press } = await open();
+        const notes = () => view.findAll('fieldset [role=note]').map((node) => node.text());
+        expect(notes().filter((text) => text.includes('The first 3 decisions'))).toHaveLength(warning ? 1 : 0);
+        if (warning) {
+            expect(notes()[0]).toContain(warning);
+            expect(notes()[0]).not.toMatch(/Ordinary close|Result card|Project recap|decision-|result-/);
+            expect(view.html().indexOf('The first 3 decisions')).toBeLessThan(view.html().indexOf('Case and view'));
+        }
+        await view.get('select').setValue(String(kept.batch!.reading.length - 1));
+        expect(view.text()).not.toMatch(/complete|Matched sets/);
+        await press('Check evidence');
+        await press('Open the evidence');
+        const text = view.get('[aria-label="Reading comparison"]').text();
+        expect(text).toContain('Matched sets of decisions · ' + counts);
+        expect(text).toContain(why);
+        expect(text.includes(unable)).toBe(counts === '0 replay · 0 fresh');
+        expect(text).not.toContain('complete');
+        const marked = view.findAll('.grid > div').filter((node) => node.text().includes('outside a matched set. Not a comparison.'));
+        expect(marked).toHaveLength(singles);
+        // No time without either a matched time or the mark beside it.
+        for (const node of view.get('[aria-label="Reading comparison"]').findAll('.grid > div'))
+            if (node.text().includes('average')) expect(node.text()).toMatch(/single reading|matched reading/);
+        view.unmount();
+        vi.restoreAllMocks();
+    }
+});
+
+test('without a batch the results say that none is fixed', async () => {
+    const { view, press } = await panel(summary, {}, { ...trial, batch: null });
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    const taken = map_trial_batch_reply_schema.parse(reply('A question was answered since'));
+    const missing = [{ what: 'quiet' as const, have: 0, need: 1 }];
+    vi.mocked(fetch).mockImplementation(async (url, init) =>
+        String(init?.body).includes('"trial_batch"')
+            ? Response.json({ ...taken, ready: false, inventory: { ...taken.inventory, reading: [], quiet: [], missing } })
+            : answer(url, init)
+    );
+    await press('Check evidence');
+    expect(view.text()).toContain('More evidence needed');
+    expect(view.text()).toContain(unable + 'no batch is fixed.');
 });
 
 test('the order effect is said of a comparison whose recap came last, and not of an older one', async () => {

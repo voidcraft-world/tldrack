@@ -16,6 +16,7 @@ import { is_valid_session_name } from '../engine/terminal/session-name.ts';
 import { new_press } from '../utils/new-press.ts';
 import { MapFailure } from './client.ts';
 import { map_hash } from './address.ts';
+import { matched_sets, mixed_sets, why_unmatched } from './pilot-sets.ts';
 import { use_visit } from './pilot-visit.ts';
 import { pilot_call } from './pilot-client.ts';
 
@@ -45,6 +46,14 @@ const exposed = computed(() => new Set(inventory.value?.reading.map((item) => it
 const first_block = computed(() => {
     const decisions = inventory.value?.decisions.filter((item) => item.counts).length ?? 0;
     return Math.min(decisions, state.value?.rules?.views.length ?? 0) + (inventory.value?.quiet.length ?? 0);
+});
+const mixed = computed(() => {
+    const { rules, began_rev } = state.value ?? {};
+    return inventory.value && rules && typeof began_rev === 'number' ? mixed_sets(inventory.value, rules.views.length, began_rev) : [];
+});
+const sets = computed(() => {
+    const count = (replay: boolean) => matched_sets(summary.value?.views ?? [], state.value?.rules?.views ?? [], replay);
+    return { replay: count(true), fresh: count(false) };
 });
 
 function choose_case(event: Event) {
@@ -352,7 +361,7 @@ onUnmounted(() => controller.abort());
                     {{ counted(state.kept.replied, 'reply', 'replies') }} to
                     {{ counted(state.kept.drawn, 'sampled turn') }}
                 </p>
-                <p v-if="!batch">Check evidence to refresh the inventory and see comparisons.</p>
+                <p v-if="!batch">Check evidence to refresh the inventory and see the results.</p>
                 <section v-if="inventory" aria-label="Decision evidence">
                     <h3>{{ inventory.reading.length ? 'Fixed batch' : 'More evidence needed' }} · revision {{ inventory.rev }}</h3>
                     <p>
@@ -380,6 +389,11 @@ onUnmounted(() => controller.abort());
                                 Read cases in order in the assigned view. Decide whether to pursue, defer or stop and why. Log only readings
                                 made for this comparison, and save each before the next case. Leave a skipped case blank.
                             </p>
+                            <p v-if="mixed[0]" role="note" class="warning">
+                                The first {{ state.rules.views.length }} decisions mix work from before this pilot began (replay) with work
+                                since (fresh), so {{ mixed.includes(false) ? 'the first block' : 'this batch' }} cannot give a matched set
+                                to compare the views.
+                            </p>
                             <p v-if="exposed.size">• marks a case this browser may have given away.</p>
                             <label
                                 >Case and view
@@ -395,7 +409,7 @@ onUnmounted(() => controller.abort());
                                 Maybe already shown in this browser. Skip this case if you saw how it ended before deciding.
                             </p>
                             <p v-if="position >= first_block - 1">
-                                The comparison is complete after case {{ first_block
+                                The first block ends after case {{ first_block
                                 }}{{ inventory.reading.length > first_block ? '. Later cases may have been given away' : '' }}.
                             </p>
                             <div v-if="place" class="place">
@@ -509,12 +523,23 @@ onUnmounted(() => controller.abort());
                     <section aria-label="Reading comparison">
                         <h3>{{ counted(summary.reviewed, 'distinct decision') }} reviewed</h3>
                         <p>
+                            <strong>Matched sets of decisions · {{ sets.replay }} replay · {{ sets.fresh }} fresh</strong>
+                        </p>
+                        <p v-if="!sets.replay && !sets.fresh">
+                            The views cannot be compared yet: {{ why_unmatched(mixed, summary.over > 0) }}.
+                        </p>
+                        <p v-else>
+                            Compare the views only by the matched readings{{
+                                sets.replay && sets.fresh ? ', replay and fresh apart' : sets.replay ? ' in Replay' : ' in Fresh'
+                            }}.
+                        </p>
+                        <p>
                             {{ counted(summary.repeats, 'repeat visit') }} · {{ counted(summary.other, 'other visit') }} ·
                             {{ summary.over }} over the reading limit. All three are excluded.
                         </p>
                         <p>
-                            Only first readings in the assigned view count. Matched decisions come from complete sets of three of similar
-                            age, one per view. Difficulty may differ. Small batches are inconclusive.
+                            Only first readings in the assigned view count. A matched set is three decisions, all replay or all fresh, with
+                            one read in each view. Difficulty may differ. Small batches are inconclusive.
                         </p>
                         <p v-if="state.rules.version > 1">
                             The project recap is always read last in its set, so practice or tiredness can count for or against it. No quiet
@@ -528,6 +553,9 @@ onUnmounted(() => controller.abort());
                                 >
                                 <p>{{ row.read }} of {{ row.assigned }} read · {{ row.assigned - row.read }} missing</p>
                                 <template v-if="row.read">
+                                    <p v-if="row.read > row.matched">
+                                        {{ counted(row.read - row.matched, 'single reading') }} outside a matched set. Not a comparison.
+                                    </p>
                                     <p>{{ average_time(row.seconds, row.read, 'reading') }} · {{ counted(row.opens, 'source') }} opened</p>
                                     <p v-if="row.chosen">{{ average_time(row.choice_seconds, row.chosen, 'justified choice') }}</p>
                                     <p v-else>0 justified choices</p>
