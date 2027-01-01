@@ -1,6 +1,6 @@
 /** What several journeys of the map begin with: a project that is on, a request of the operator, and a turn that leaves a result. */
 import type { Page } from 'playwright';
-import { agent_session, current_rack, origin_repository, post_from_pane, set_feature, spawn_shell } from './harness.ts';
+import { agent_session, bridge_json, current_rack, origin_repository, post_from_pane, set_feature, snapshot, spawn_shell } from './harness.ts';
 
 /** One request of the operator to the map, as the page itself sends it. */
 export function ask_map(map: Page, request: object): Promise<any> {
@@ -32,6 +32,8 @@ export async function enroll_project(map: Page): Promise<void> {
 /** A session, and what has one turn of it measure something and say so. */
 export async function measuring_session(name: string) {
     await spawn_shell(name);
+    // A pane that is new to the bridge is looked for only so often: `PaneSessionCache.MISS_SECONDS` in bridge/tldrack/snapshot.py.
+    await new Promise((done) => setTimeout(done, 500));
     const cwd = current_rack().root;
     const agent = agent_session(name, cwd);
     const session_id = agent.transcript.split('/').at(-1)!.replace('.jsonl', '');
@@ -119,4 +121,16 @@ export async function bell_question(page: Page, project: string, plan?: string, 
         evidence: [],
     });
     return { goal, late };
+}
+
+/** What no press on the map may change: the sessions, and what the rack has of fixes, reviews and plans. */
+export async function around_the_map() {
+    const { sessions } = await snapshot();
+    const [fixes, reviews, plans] = await Promise.all(['/fixes', '/reviews', '/plans'].map((path) => bridge_json<any>(path)));
+    return {
+        sessions: sessions.map((row) => row.session).sort(),
+        fixes: fixes.jobs,
+        reviews: reviews.reviews,
+        plans: plans.plans.map((each: any) => each.plan),
+    };
 }

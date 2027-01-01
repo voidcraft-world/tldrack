@@ -137,5 +137,9 @@ export const independent_words = (count: number) =>
         ? 'No other session measured this. The suggestion has only its own side to go by.'
         : `${count} other ${count === 1 ? 'session' : 'sessions'} did work that you read against this case.`;
 /** Whether an approved text can be carried on now. */
-export const holds_words = ({ broken }: Pick<MapProposal, 'broken'>) =>
-    broken.length ? `No longer holds: ${broken.map((why) => BROKEN_WORDS[why]).join(', ')}.` : 'Still holds.';
+export const holds_words = ({ broken, there }: Pick<MapProposal, 'broken' | 'there'>) =>
+    there
+        ? 'Its step has this note.'
+        : broken.length
+          ? `No longer holds: ${broken.map((why) => BROKEN_WORDS[why]).join(', ')}.`
+          : 'Still holds.';

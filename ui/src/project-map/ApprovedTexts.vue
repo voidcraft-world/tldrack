@@ -5,7 +5,9 @@ import type { MapProposal, MapProposalsReply } from '@tldrack/schemas/map-propos
 import { is_map_lost } from './case-client.ts';
 import { decision_sender, holds_words, read_proposals, refused_as } from './proposal-client.ts';
 
+const PlanHandoff = defineAsyncComponent(() => import('./PlanHandoff.vue'));
 const PlaybookHandoff = defineAsyncComponent(() => import('./PlaybookHandoff.vue'));
+
 const props = defineProps<{ project: string; goals: ReadonlyMap<string, string> }>();
 const emit = defineEmits<{ failed: [error: unknown] }>();
 const reply = shallowRef<MapProposalsReply>();
@@ -15,6 +17,14 @@ const status = ref<HTMLElement>();
 const controller = new AbortController();
 const { signal } = controller;
 const decide = decision_sender();
+/** The text that is being carried on. */
+const handing = ref<string>();
+
+/** One of the list as it was just read by itself. */
+function seen(now: MapProposal) {
+    if (reply.value)
+        reply.value = { ...reply.value, proposals: reply.value.proposals.map((each) => (each.proposal === now.proposal ? now : each)) };
+}
 
 async function read(note = '') {
     message.value = note || 'Reading the texts…';
@@ -66,6 +76,25 @@ onUnmounted(() => controller.abort());
             <template v-if="each.act === 'approve'">
                 <p>{{ holds_words(each) }}</p>
                 <pre v-if="each.says">{{ each.says.text }}</pre>
+                <div class="map-bar">
+                    <button
+                        v-if="!each.broken.length || handing === each.proposal"
+                        :aria-expanded="handing === each.proposal"
+                        :disabled="busy"
+                        @click="handing = handing === each.proposal ? undefined : each.proposal"
+                    >
+                        {{ handing === each.proposal ? 'Close' : each.target ? 'Add to the step…' : 'Start a plan…' }}
+                    </button>
+                    <button :disabled="busy" @click="take_back(each)">Take back</button>
+                </div>
+                <PlanHandoff
+                    v-if="handing === each.proposal"
+                    :key="each.version"
+                    :project="project"
+                    :proposal="each.proposal"
+                    @seen="seen"
+                    @failed="emit('failed', $event)"
+                />
                 <PlaybookHandoff
                     v-if="each.says && !each.broken.length"
                     :key="each.version"
@@ -73,7 +102,6 @@ onUnmounted(() => controller.abort());
                     :approval="each"
                     @failed="emit('failed', $event)"
                 />
-                <button :disabled="busy" @click="take_back(each)">Take back</button>
             </template>
         </article>
         <p v-if="reply?.more">{{ reply.more }} more are not listed.</p>

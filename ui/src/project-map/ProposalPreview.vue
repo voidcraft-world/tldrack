@@ -132,7 +132,10 @@ async function press(wish: { key: string; text: string } | { if_version: number 
 
 function approve() {
     if (!ready.value || !reply.value?.key || reply.value.text.now === null) return;
-    return press({ key: reply.value.key, text: reply.value.text.now }, 'Approved and kept here. Nothing was sent or started.');
+    return press(
+        { key: reply.value.key, text: reply.value.text.now },
+        'Approved and kept here. Nothing was sent or started. Texts to hand on carries it further.'
+    );
 }
 function decline() {
     return press({ if_version: reply.value?.kept?.version ?? 0 }, 'Declined. The idea, the goal and the plan stay as they are.');

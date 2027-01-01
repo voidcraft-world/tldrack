@@ -32,6 +32,7 @@ import * as map_goals from '../src/map-goals.ts';
 import * as idea_links from '../src/map-idea-links.ts';
 import * as map_links from '../src/map-links.ts';
 import * as map_near from '../src/map-near.ts';
+import * as map_handoff from '../src/map-handoff.ts';
 import * as handoff from '../src/map-playbook.ts';
 import * as map_proposals from '../src/map-proposals.ts';
 import * as map_questions from '../src/map-questions.ts';
@@ -864,6 +865,19 @@ describe('the Python twins', () => {
       ProposalsReply: map_proposals.map_proposals_reply_schema,
       Receipt: map_proposals.map_proposal_receipt_schema,
       Current: map_proposals.map_proposals_current_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+  });
+
+  it('one approved text on its way to a plan step: bridge/tldrack/project_map/handoff.py ops and fields', () => {
+    const wire = python('bridge/tldrack/project_map/handoff.py');
+    assert.deepEqual(table(wire, 'MAP_HANDOFF_OPS'), map_handoff.MAP_HANDOFF_OPS);
+    const shapes = {
+      ShowRequest: map_handoff.map_show_note_request_schema,
+      TakeRequest: map_handoff.map_take_note_request_schema,
+      NoteStep: map_handoff.map_note_step_schema,
+      ShowReply: map_handoff.map_show_note_reply_schema,
+      TakeReply: map_handoff.map_take_note_reply_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
   });

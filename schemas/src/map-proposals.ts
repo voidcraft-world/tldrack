@@ -14,6 +14,8 @@
  * - **What is approved is what was reviewed.** A page sends the `key` of the preview that showed exactly this text. Null: it cannot be
  *   approved. `stale_rev` means that something moved: keep what the operator typed, and preview it again.
  * - **An approved text is good while `broken` is empty.** It is asked anew at each read, so what carries a text on reads it right before.
+ * - **`there`: the step has the text by now.** It is then not as it was approved, so `broken` has `target`, and nothing is left to do.
+ *   What adds it: `map-handoff.ts`.
  * - **They are the operator's alone**, to read too: no session previews, approves or declines one, or learns of it here.
  *
  * They are ops of `POST /map` (`project-map.ts`), with the refusals of that, and strict like all of it.
@@ -176,6 +178,7 @@ export const map_proposal_schema = z
     key: key_schema.nullable(),
     says: map_proposal_says_schema.nullable(),
     broken: z.array(z.enum(MAP_PROPOSAL_BROKEN)).refine(distinct, 'a reason is there once'),
+    there: z.boolean(),
   })
   .superRefine((said, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
@@ -183,7 +186,8 @@ export const map_proposal_schema = z
     for (const name of ['case', 'key'] as const) if ((said[name] !== null) !== approved) return issue(name, 'is there for an approval');
     if (said.evidence.length > 0 !== approved) return issue('evidence', 'is that of an approval');
     if (said.broken.length > 0 && !approved) return issue('broken', 'is of an approval');
-    if ((said.says !== null) !== (approved && !said.broken.includes('purged'))) issue('says', 'is there for an approval until what it was made of is removed');
+    if ((said.says !== null) !== (approved && !said.broken.includes('purged'))) return issue('says', 'is there for an approval until what it was made of is removed');
+    if (said.there && (said.says === null || said.target === null)) issue('there', 'is of a text that was approved for a step');
   });
 export type MapProposal = z.infer<typeof map_proposal_schema>;
 

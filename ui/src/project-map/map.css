@@ -87,6 +87,12 @@
     font: inherit;
 }
 
+.map-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
 .map-notice {
     position: relative;
     margin: 14px;

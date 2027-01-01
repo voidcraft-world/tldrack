@@ -497,10 +497,12 @@ CUE, LESSON = "a boat gets wet in rain", "Gull-feather hulls need wax along the 
 class Rack(Revisits):
     """The goal of a real project, whose case a saved report speaks against, and an idea that cites it."""
 
+    plan_file = "docs/boats.plan.html"
+
     def set_out(self):
         self.report("S1", "The third boat sank.", "Fold a hull")
         project = self.begin()
-        self.plan = self.plans.put(f"{self.rows[0]['path']}/docs/boats.plan.html", plan_with("1.1", "1.2"))["key"]
+        self.plan = self.plans.put(f"{self.rows[0]['path']}/{self.plan_file}", plan_with("1.1", "1.2"))["key"]
         says = {**sent(self.goal), "plans": [{"plan": self.plan, "step": "1.1"}]}
         of = {"goal": self.goal["id"], "if_rev": self.goal["rev"], "state": "active", "reason": None}
         self.goal = self.map_op("revise_goal", press="press-goal-2", **of, says=says)["goals"][0]

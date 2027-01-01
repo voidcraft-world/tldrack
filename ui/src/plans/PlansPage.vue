@@ -47,6 +47,7 @@ import { fetch_plugin_state } from '../agent-rack/plugin-poller.ts';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { RACK_PAGE } from '../config/pages.ts';
+import { take_brief } from './brief-door.ts';
 import { create_plans_feed, type PlansView } from './plans-feed.ts';
 import {
     NEW_SESSION,
@@ -267,6 +268,13 @@ function open_form(kind: 'new' | 'import'): void {
     arm.disarm();
     if (form.value) void read_directories();
 }
+
+onMounted(() => {
+    const brief = take_brief();
+    if (brief === null) return;
+    open_form('new');
+    about.value = brief;
+});
 
 /** In a box of paragraphs Enter is a new line, so the form's send is ⌘ or Ctrl with it. */
 function send_on_chord(event: KeyboardEvent): void {

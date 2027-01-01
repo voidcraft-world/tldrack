@@ -11,17 +11,15 @@ import { after, before, test } from 'node:test';
 import { MAP_PAGE } from '../../src/config/pages.ts';
 import {
     UI_TIMEOUT_MS,
-    bridge_json,
     current_rack,
     open_page,
     push_plan,
     set_feature,
-    snapshot,
     start_rack,
     stop_rack,
     watch,
 } from './harness.ts';
-import { ask_map, bell_question, enroll_project, serve_map } from './map-desk.ts';
+import { around_the_map, ask_map, bell_question, enroll_project, serve_map } from './map-desk.ts';
 
 const { base } = JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/plan-vectors.json', import.meta.url), 'utf8'));
 const MINE = 'Ring the bell once on the phone while three are queued.\nStop when one ring takes longer than a second.';
@@ -40,17 +38,7 @@ test('a follow-up is previewed, edited, approved and taken back, and starts noth
     const step = base.steps.find((each: { state: string }) => each.state === 'todo').id as string;
     const plan = await push_plan(join(current_rack().root, 'docs/plans/endings.html'), base);
     const { late } = await bell_question(page, project, plan, step);
-    async function others() {
-        const { sessions } = await snapshot();
-        const [fixes, reviews, plans] = await Promise.all(['/fixes', '/reviews', '/plans'].map((path) => bridge_json<any>(path)));
-        return {
-            sessions: sessions.map((row) => row.session).sort(),
-            fixes: fixes.jobs,
-            reviews: reviews.reviews,
-            plans: plans.plans.map((each: any) => each.plan),
-        };
-    }
-    const before_it = await others();
+    const before_it = await around_the_map();
 
     await page.getByLabel('Project', { exact: true }).selectOption(project);
     await page.getByRole('button', { name: /GOAL CASES/ }).tap();
@@ -95,7 +83,7 @@ test('a follow-up is previewed, edited, approved and taken back, and starts noth
     await approve.press('Enter');
     await preview.getByText('Approved and kept here. Nothing was sent or started.').waitFor();
     await preview.getByText(/You approved version 1/).waitFor();
-    assert.deepEqual(await others(), before_it);
+    assert.deepEqual(await around_the_map(), before_it);
     await preview.getByRole('button', { name: 'Close' }).tap();
 
     await panel.getByRole('button', { name: 'Texts to hand on' }).tap();

@@ -1,0 +1,697 @@
+{
+  "about": [
+    "The one exchange of an approved text on its way to a plan step. schemas/tests/map-handoff.test.ts and bridge/tests/test_map_plan_handoff.py both replay all of it, and the second holds it to what a store answers. Every name, id, path and number is invented.",
+    "exchange: a request, its status and the reply. A 200 is read as the reply to its op, anything else as a refusal.",
+    "refused: the request or the reply of a step (`of`) with the value at `at` set to `value`. `refused_at` is the place that both sides name."
+  ],
+  "exchange": [
+    {
+      "note": "Nothing was approved",
+      "request": {
+        "op": "show_note",
+        "project": "prj-0a0a0a0a0a0a",
+        "proposal": "proposal-000000000000"
+      },
+      "status": 422,
+      "reply": {
+        "ok": false,
+        "code": "unknown_ref",
+        "error": "this project has no such approved text"
+      }
+    },
+    {
+      "note": "A text for a plan that is not there yet",
+      "request": {
+        "op": "show_note",
+        "project": "prj-0a0a0a0a0a0a",
+        "proposal": "proposal-97a7bcb5b034"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 12,
+        "read_at": 8640360,
+        "proposal": {
+          "proposal": "proposal-97a7bcb5b034",
+          "act": "approve",
+          "goal": "goal-00000000000a",
+          "goal_rev": 5,
+          "case": "case-00000000000c",
+          "question": {
+            "id": "idea-00000000000e",
+            "kind": "idea",
+            "ref": "idea-00000000000e"
+          },
+          "target": null,
+          "evidence": [
+            {
+              "ref": "result-1b572b1c9f69",
+              "side": "against",
+              "travels": true,
+              "place": "report of step S2, run R1231-00aa",
+              "rev": 7,
+              "revision": "sha256:0000000000000000000000000000000000000000000000000000000000000002",
+              "digest": "sha256:2a1f51122fe7685e8163a4d52df5835a36d941db6a5478713d0a672d01968a13"
+            },
+            {
+              "ref": "idea-00000000000e",
+              "side": "asks",
+              "travels": true,
+              "place": null,
+              "rev": 10,
+              "revision": null,
+              "digest": "sha256:2fcdcdc692ad9bea9fa96b59b2143a6c7500733b8b5bc89d3588f45f0c6c93aa"
+            }
+          ],
+          "key": "sha256:12306fa80529c75188718c776e818943f5bf34a07ffca4287a1bb5513973c0ee",
+          "says": {
+            "question": "Would a push notice confirm it sooner?",
+            "check": "Push ten endings to a phone",
+            "outcomes": [
+              {
+                "leads_to": "settle",
+                "text": null
+              },
+              {
+                "leads_to": "decline",
+                "text": null
+              }
+            ],
+            "stop": null,
+            "text": "Question: Would a push notice confirm it sooner?\nCheck: Push ten endings to a phone\nSources: report of step S2, run R1231-00aa"
+          },
+          "version": 1,
+          "rev": 11,
+          "at": 8640360,
+          "broken": [],
+          "there": false
+        },
+        "evidence": [
+          {
+            "ref": "result-1b572b1c9f69",
+            "travels": true,
+            "place": "report of step S2, run R1231-00aa",
+            "rev": 7,
+            "revision": "sha256:0000000000000000000000000000000000000000000000000000000000000002",
+            "side": "against",
+            "title": "Late on the phone",
+            "said": "One took 6 seconds.",
+            "reason": "One took 6 seconds.",
+            "stale": [],
+            "maker": "boats-1",
+            "same": true,
+            "digest": "sha256:2a1f51122fe7685e8163a4d52df5835a36d941db6a5478713d0a672d01968a13"
+          },
+          {
+            "ref": "idea-00000000000e",
+            "travels": true,
+            "place": null,
+            "rev": 10,
+            "revision": null,
+            "side": "asks",
+            "title": "Would a push notice confirm it sooner?",
+            "said": null,
+            "reason": null,
+            "stale": [],
+            "maker": "boats-1",
+            "same": true,
+            "digest": "sha256:2fcdcdc692ad9bea9fa96b59b2143a6c7500733b8b5bc89d3588f45f0c6c93aa"
+          }
+        ],
+        "step": null
+      }
+    },
+    {
+      "note": "A note for a step",
+      "request": {
+        "op": "show_note",
+        "project": "prj-0a0a0a0a0a0a",
+        "proposal": "proposal-6099b5fea08f"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 12,
+        "read_at": 8640360,
+        "proposal": {
+          "proposal": "proposal-6099b5fea08f",
+          "act": "approve",
+          "goal": "goal-00000000000a",
+          "goal_rev": 5,
+          "case": "case-00000000000c",
+          "question": {
+            "id": "idea-00000000000e",
+            "kind": "idea",
+            "ref": "idea-00000000000e"
+          },
+          "target": {
+            "plan": "0123456789abcdef",
+            "step": "1.1",
+            "revision": "sha256:cf98aa746725a48e8c3bee1ad9d57a6ba2e7d75f1fd4247e300f05ea731646ee"
+          },
+          "evidence": [
+            {
+              "ref": "result-1b572b1c9f69",
+              "side": "against",
+              "travels": true,
+              "place": "report of step S2, run R1231-00aa",
+              "rev": 7,
+              "revision": "sha256:0000000000000000000000000000000000000000000000000000000000000002",
+              "digest": "sha256:2a1f51122fe7685e8163a4d52df5835a36d941db6a5478713d0a672d01968a13"
+            },
+            {
+              "ref": "idea-00000000000e",
+              "side": "asks",
+              "travels": true,
+              "place": null,
+              "rev": 10,
+              "revision": null,
+              "digest": "sha256:2fcdcdc692ad9bea9fa96b59b2143a6c7500733b8b5bc89d3588f45f0c6c93aa"
+            }
+          ],
+          "key": "sha256:e1fd30678f60afa7cdf77144e8b3f6a4546c3bb79bf477efde30a824d5cb0b6a",
+          "says": {
+            "question": "Would a push notice confirm it sooner?",
+            "check": "Push ten endings to a phone",
+            "outcomes": [
+              {
+                "leads_to": "settle",
+                "text": null
+              },
+              {
+                "leads_to": "decline",
+                "text": null
+              }
+            ],
+            "stop": null,
+            "text": "Try a push notice on one phone. Stop when ten endings in a row came within a second."
+          },
+          "version": 1,
+          "rev": 12,
+          "at": 8640360,
+          "broken": [],
+          "there": false
+        },
+        "evidence": [
+          {
+            "ref": "result-1b572b1c9f69",
+            "travels": true,
+            "place": "report of step S2, run R1231-00aa",
+            "rev": 7,
+            "revision": "sha256:0000000000000000000000000000000000000000000000000000000000000002",
+            "side": "against",
+            "title": "Late on the phone",
+            "said": "One took 6 seconds.",
+            "reason": "One took 6 seconds.",
+            "stale": [],
+            "maker": "boats-1",
+            "same": true,
+            "digest": "sha256:2a1f51122fe7685e8163a4d52df5835a36d941db6a5478713d0a672d01968a13"
+          },
+          {
+            "ref": "idea-00000000000e",
+            "travels": true,
+            "place": null,
+            "rev": 10,
+            "revision": null,
+            "side": "asks",
+            "title": "Would a push notice confirm it sooner?",
+            "said": null,
+            "reason": null,
+            "stale": [],
+            "maker": "boats-1",
+            "same": true,
+            "digest": "sha256:2fcdcdc692ad9bea9fa96b59b2143a6c7500733b8b5bc89d3588f45f0c6c93aa"
+          }
+        ],
+        "step": {
+          "plan_title": "Confirm endings",
+          "title": "Show the receipt",
+          "state": "todo"
+        }
+      }
+    },
+    {
+      "note": "The command takes it",
+      "request": {
+        "op": "take_note",
+        "ref": "sha256:e1fd30678f60afa7cdf77144e8b3f6a4546c3bb79bf477efde30a824d5cb0b6a"
+      },
+      "status": 200,
+      "reply": {
+        "project": "prj-0a0a0a0a0a0a",
+        "plan": "0123456789abcdef",
+        "path": "/srv/boats/docs/endings.html",
+        "step": "1.1",
+        "revision": "sha256:cf98aa746725a48e8c3bee1ad9d57a6ba2e7d75f1fd4247e300f05ea731646ee",
+        "line": "sha256:7841db43f999ef0462eeb19680dd1b545226d184305b8490bacb4917b37f9891",
+        "text": "Try a push notice on one phone. Stop when ten endings in a row came within a second."
+      }
+    },
+    {
+      "note": "A reference to nothing",
+      "request": {
+        "op": "take_note",
+        "ref": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "status": 422,
+      "reply": {
+        "ok": false,
+        "code": "unknown_ref",
+        "error": "this session's project has no approved note with that reference"
+      }
+    },
+    {
+      "note": "A text with no step is not taken",
+      "request": {
+        "op": "take_note",
+        "ref": "sha256:12306fa80529c75188718c776e818943f5bf34a07ffca4287a1bb5513973c0ee"
+      },
+      "status": 422,
+      "reply": {
+        "ok": false,
+        "code": "bad_transition",
+        "error": "that text is for a plan that is not there yet: NEW PLAN on the PLANS page starts one"
+      }
+    },
+    {
+      "note": "The step has the note",
+      "request": {
+        "op": "show_note",
+        "project": "prj-0a0a0a0a0a0a",
+        "proposal": "proposal-6099b5fea08f"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 12,
+        "read_at": 8640360,
+        "proposal": {
+          "proposal": "proposal-6099b5fea08f",
+          "act": "approve",
+          "goal": "goal-00000000000a",
+          "goal_rev": 5,
+          "case": "case-00000000000c",
+          "question": {
+            "id": "idea-00000000000e",
+            "kind": "idea",
+            "ref": "idea-00000000000e"
+          },
+          "target": {
+            "plan": "0123456789abcdef",
+            "step": "1.1",
+            "revision": "sha256:cf98aa746725a48e8c3bee1ad9d57a6ba2e7d75f1fd4247e300f05ea731646ee"
+          },
+          "evidence": [
+            {
+              "ref": "result-1b572b1c9f69",
+              "side": "against",
+              "travels": true,
+              "place": "report of step S2, run R1231-00aa",
+              "rev": 7,
+              "revision": "sha256:0000000000000000000000000000000000000000000000000000000000000002",
+              "digest": "sha256:2a1f51122fe7685e8163a4d52df5835a36d941db6a5478713d0a672d01968a13"
+            },
+            {
+              "ref": "idea-00000000000e",
+              "side": "asks",
+              "travels": true,
+              "place": null,
+              "rev": 10,
+              "revision": null,
+              "digest": "sha256:2fcdcdc692ad9bea9fa96b59b2143a6c7500733b8b5bc89d3588f45f0c6c93aa"
+            }
+          ],
+          "key": "sha256:e1fd30678f60afa7cdf77144e8b3f6a4546c3bb79bf477efde30a824d5cb0b6a",
+          "says": {
+            "question": "Would a push notice confirm it sooner?",
+            "check": "Push ten endings to a phone",
+            "outcomes": [
+              {
+                "leads_to": "settle",
+                "text": null
+              },
+              {
+                "leads_to": "decline",
+                "text": null
+              }
+            ],
+            "stop": null,
+            "text": "Try a push notice on one phone. Stop when ten endings in a row came within a second."
+          },
+          "version": 1,
+          "rev": 12,
+          "at": 8640360,
+          "broken": [
+            "target"
+          ],
+          "there": true
+        },
+        "evidence": [
+          {
+            "ref": "result-1b572b1c9f69",
+            "travels": true,
+            "place": "report of step S2, run R1231-00aa",
+            "rev": 7,
+            "revision": "sha256:0000000000000000000000000000000000000000000000000000000000000002",
+            "side": "against",
+            "title": "Late on the phone",
+            "said": "One took 6 seconds.",
+            "reason": "One took 6 seconds.",
+            "stale": [],
+            "maker": "boats-1",
+            "same": true,
+            "digest": "sha256:2a1f51122fe7685e8163a4d52df5835a36d941db6a5478713d0a672d01968a13"
+          },
+          {
+            "ref": "idea-00000000000e",
+            "travels": true,
+            "place": null,
+            "rev": 10,
+            "revision": null,
+            "side": "asks",
+            "title": "Would a push notice confirm it sooner?",
+            "said": null,
+            "reason": null,
+            "stale": [],
+            "maker": "boats-1",
+            "same": true,
+            "digest": "sha256:2fcdcdc692ad9bea9fa96b59b2143a6c7500733b8b5bc89d3588f45f0c6c93aa"
+          }
+        ],
+        "step": {
+          "plan_title": "Confirm endings",
+          "title": "Show the receipt",
+          "state": "todo"
+        }
+      }
+    },
+    {
+      "note": "The command is run again",
+      "request": {
+        "op": "take_note",
+        "ref": "sha256:e1fd30678f60afa7cdf77144e8b3f6a4546c3bb79bf477efde30a824d5cb0b6a"
+      },
+      "status": 200,
+      "reply": {
+        "project": "prj-0a0a0a0a0a0a",
+        "plan": "0123456789abcdef",
+        "path": "/srv/boats/docs/endings.html",
+        "step": "1.1",
+        "revision": "sha256:cf98aa746725a48e8c3bee1ad9d57a6ba2e7d75f1fd4247e300f05ea731646ee",
+        "line": "sha256:7841db43f999ef0462eeb19680dd1b545226d184305b8490bacb4917b37f9891",
+        "text": null
+      }
+    },
+    {
+      "note": "Its evidence is gone",
+      "request": {
+        "op": "show_note",
+        "project": "prj-0a0a0a0a0a0a",
+        "proposal": "proposal-6099b5fea08f"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 12,
+        "read_at": 8640360,
+        "proposal": {
+          "proposal": "proposal-6099b5fea08f",
+          "act": "approve",
+          "goal": "goal-00000000000a",
+          "goal_rev": 5,
+          "case": "case-00000000000c",
+          "question": {
+            "id": "idea-00000000000e",
+            "kind": "idea",
+            "ref": "idea-00000000000e"
+          },
+          "target": {
+            "plan": "0123456789abcdef",
+            "step": "1.1",
+            "revision": "sha256:cf98aa746725a48e8c3bee1ad9d57a6ba2e7d75f1fd4247e300f05ea731646ee"
+          },
+          "evidence": [
+            {
+              "ref": "result-1b572b1c9f69",
+              "side": "against",
+              "travels": true,
+              "place": "report of step S2, run R1231-00aa",
+              "rev": 7,
+              "revision": "sha256:0000000000000000000000000000000000000000000000000000000000000002",
+              "digest": "sha256:2a1f51122fe7685e8163a4d52df5835a36d941db6a5478713d0a672d01968a13"
+            },
+            {
+              "ref": "idea-00000000000e",
+              "side": "asks",
+              "travels": true,
+              "place": null,
+              "rev": 10,
+              "revision": null,
+              "digest": "sha256:2fcdcdc692ad9bea9fa96b59b2143a6c7500733b8b5bc89d3588f45f0c6c93aa"
+            }
+          ],
+          "key": "sha256:e1fd30678f60afa7cdf77144e8b3f6a4546c3bb79bf477efde30a824d5cb0b6a",
+          "says": {
+            "question": "Would a push notice confirm it sooner?",
+            "check": "Push ten endings to a phone",
+            "outcomes": [
+              {
+                "leads_to": "settle",
+                "text": null
+              },
+              {
+                "leads_to": "decline",
+                "text": null
+              }
+            ],
+            "stop": null,
+            "text": "Try a push notice on one phone. Stop when ten endings in a row came within a second."
+          },
+          "version": 1,
+          "rev": 12,
+          "at": 8640360,
+          "broken": [
+            "target"
+          ],
+          "there": true
+        },
+        "evidence": [
+          {
+            "ref": "result-1b572b1c9f69",
+            "travels": true,
+            "place": "report of step S2, run R1231-00aa",
+            "rev": 7,
+            "revision": "sha256:0000000000000000000000000000000000000000000000000000000000000002",
+            "side": "against",
+            "title": null,
+            "said": null,
+            "reason": "One took 6 seconds.",
+            "stale": [],
+            "maker": null,
+            "same": false,
+            "digest": "sha256:2a1f51122fe7685e8163a4d52df5835a36d941db6a5478713d0a672d01968a13"
+          },
+          {
+            "ref": "idea-00000000000e",
+            "travels": true,
+            "place": null,
+            "rev": 10,
+            "revision": null,
+            "side": "asks",
+            "title": "Would a push notice confirm it sooner?",
+            "said": null,
+            "reason": null,
+            "stale": [],
+            "maker": "boats-1",
+            "same": true,
+            "digest": "sha256:2fcdcdc692ad9bea9fa96b59b2143a6c7500733b8b5bc89d3588f45f0c6c93aa"
+          }
+        ],
+        "step": {
+          "plan_title": "Confirm endings",
+          "title": "Show the receipt",
+          "state": "todo"
+        }
+      }
+    },
+    {
+      "note": "A plan whose path may not be in a prompt",
+      "request": {
+        "op": "take_note",
+        "ref": "sha256:e1fd30678f60afa7cdf77144e8b3f6a4546c3bb79bf477efde30a824d5cb0b6a"
+      },
+      "status": 200,
+      "reply": {
+        "project": "prj-0a0a0a0a0a0a",
+        "plan": "0123456789abcdef",
+        "path": null,
+        "step": "1.1",
+        "revision": "sha256:cf98aa746725a48e8c3bee1ad9d57a6ba2e7d75f1fd4247e300f05ea731646ee",
+        "line": "sha256:7841db43f999ef0462eeb19680dd1b545226d184305b8490bacb4917b37f9891",
+        "text": null
+      }
+    }
+  ],
+  "refused": [
+    {
+      "why": "an op of another part",
+      "step": "A note for a step",
+      "of": "request",
+      "at": [
+        "op"
+      ],
+      "value": "goals",
+      "refused_at": "request.op"
+    },
+    {
+      "why": "a project with no id",
+      "step": "A note for a step",
+      "of": "request",
+      "at": [
+        "project"
+      ],
+      "value": "boats",
+      "refused_at": "request.project"
+    },
+    {
+      "why": "a proposal that is none",
+      "step": "A note for a step",
+      "of": "request",
+      "at": [
+        "proposal"
+      ],
+      "value": "proposal-1",
+      "refused_at": "request.proposal"
+    },
+    {
+      "why": "who asks",
+      "step": "A note for a step",
+      "of": "request",
+      "at": [
+        "session"
+      ],
+      "value": "rs-1",
+      "refused_at": "request"
+    },
+    {
+      "why": "a reference that runs something",
+      "step": "The command takes it",
+      "of": "request",
+      "at": [
+        "ref"
+      ],
+      "value": "$(id)",
+      "refused_at": "request.ref"
+    },
+    {
+      "why": "a project beside the reference",
+      "step": "The command takes it",
+      "of": "request",
+      "at": [
+        "project"
+      ],
+      "value": "prj-0123456789ab",
+      "refused_at": "request"
+    },
+    {
+      "why": "no evidence while it holds",
+      "step": "A note for a step",
+      "of": "reply",
+      "at": [
+        "evidence"
+      ],
+      "value": [],
+      "refused_at": "reply.evidence"
+    },
+    {
+      "why": "a step of a text that has none",
+      "step": "A text for a plan that is not there yet",
+      "of": "reply",
+      "at": [
+        "step"
+      ],
+      "value": {
+        "plan_title": "A",
+        "title": "B",
+        "state": "todo"
+      },
+      "refused_at": "reply.step"
+    },
+    {
+      "why": "a note that is there, of a text that has no step",
+      "step": "A text for a plan that is not there yet",
+      "of": "reply",
+      "at": [
+        "proposal",
+        "there"
+      ],
+      "value": true,
+      "refused_at": "reply.proposal.there"
+    },
+    {
+      "why": "a path that runs something",
+      "step": "The command takes it",
+      "of": "reply",
+      "at": [
+        "path"
+      ],
+      "value": "/srv/$(id).html",
+      "refused_at": "reply.path"
+    },
+    {
+      "why": "a path that is not whole",
+      "step": "The command takes it",
+      "of": "reply",
+      "at": [
+        "path"
+      ],
+      "value": "docs/endings.html",
+      "refused_at": "reply.path"
+    },
+    {
+      "why": "a plan by its path",
+      "step": "The command takes it",
+      "of": "reply",
+      "at": [
+        "plan"
+      ],
+      "value": "docs/endings.html",
+      "refused_at": "reply.plan"
+    },
+    {
+      "why": "a text with no line",
+      "step": "The command takes it",
+      "of": "reply",
+      "at": [
+        "line"
+      ],
+      "value": null,
+      "refused_at": "reply.line"
+    },
+    {
+      "why": "why it does not hold",
+      "step": "The command takes it",
+      "of": "reply",
+      "at": [
+        "broken"
+      ],
+      "value": [
+        "lesson"
+      ],
+      "refused_at": "reply"
+    }
+  ]
+}
