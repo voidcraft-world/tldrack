@@ -33,7 +33,15 @@ const confirm = ref(false);
 const heading = ref<HTMLElement>();
 const position = ref(0);
 const turn = computed(() => inventory.value?.reading[position.value]);
-const case_info = computed(() => inventory.value?.decisions.find((item) => item.id === turn.value?.case));
+const result_links = computed(() => {
+    const id = turn.value?.case;
+    const decision = inventory.value?.decisions.find((item) => item.id === id);
+    // A quiet case is itself a result.
+    const results = decision?.outcomes ?? inventory.value?.quiet.filter(([ref]) => ref === id) ?? [];
+    return results
+        .filter(([ref]) => !batch.value?.later.some((change) => change.id === ref && change.what === 'gone'))
+        .map(([ref]) => ({ id: ref, href: map_hash({ project, ref, known_at: null }) }));
+});
 const places = computed(() => state.value?.places ?? batch.value?.places ?? {});
 const place = computed(() => turn.value && places.value[turn.value.case]);
 const session_link = computed(() => {
@@ -362,7 +370,13 @@ onUnmounted(() => controller.abort());
                                 <template v-else>Skip this reading if you cannot locate the ordinary close in the rack.</template>
                             </p>
                             <p v-else-if="turn.view === 'return'">Use the project recap above.</p>
-                            <p v-else>Read the result card for this case before checking the decision.</p>
+                            <p v-else-if="result_links.length">
+                                Read the result card for this case before checking the decision.
+                                <a v-for="{ id, href } in result_links" :key="id" target="_blank" rel="noopener" :href="href"
+                                    >Result · {{ id }}</a
+                                >
+                            </p>
+                            <p v-else>No result card is available for this case. Skip this reading.</p>
                             <form @submit.prevent="record">
                                 <label
                                     >Reading seconds (up to {{ state.rules.seconds }})
@@ -381,14 +395,11 @@ onUnmounted(() => controller.abort());
                                 {{ evidence ? 'Hide evidence' : 'Open the evidence after deciding' }}
                             </button>
                             <p v-if="evidence">
-                                <a
-                                    v-for="[id] in case_info?.outcomes"
-                                    :key="id"
-                                    target="_blank"
-                                    rel="noopener"
-                                    :href="map_hash({ project, ref: id, known_at: null })"
-                                    >Result · {{ id }}</a
-                                >
+                                <template v-if="turn.view !== 'card'">
+                                    <a v-for="{ id, href } in result_links" :key="id" target="_blank" rel="noopener" :href="href"
+                                        >Result · {{ id }}</a
+                                    >
+                                </template>
                                 <a target="_blank" rel="noopener" :href="map_hash({ project, ref: turn.case, known_at: null })"
                                     >Check case · {{ turn.case }}</a
                                 >

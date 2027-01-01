@@ -96,20 +96,42 @@ test('each view names the work without revealing the answer, including two cases
         await select.setValue(String(index));
         expect(view.get('.identity').text()).toBe(item.case);
         expect(view.text()).not.toMatch(/contradicted|decided|outcome|rating|already answered|no longer visible|check case/i);
-        expect(view.find('a[href*="record="]').exists()).toBe(false);
-        if (index === 0) expect(view.text()).toContain('Use the project recap');
-        if (index === 1) expect(view.text()).toContain('Session · boats-1');
-        if (index === 2) {
+        const links = view.findAll('a[href*="record="]');
+        if (item.view === 'return') {
+            expect(view.text()).toContain('Use the project recap');
+            expect(links).toHaveLength(0);
+        }
+        if (index === 1) {
+            expect(view.text()).toContain('Session · boats-1');
+            expect(links.map((link) => link.text())).toEqual(['Result · ' + item.case]);
+        }
+        if (item.view === 'close') {
+            expect(links).toHaveLength(0);
             expect(view.text()).toContain('Read the ordinary close in the rack for R0101-ab12 · S12');
             expect(view.get('.place').text()).toContain('Check the folds');
             expect(view.get('.place').text()).toContain(new Date(1797000000000).toLocaleString());
             expect(view.get('a').attributes('href')).toBe('index.html#session=boats-12');
         }
-        if (index === 3) expect(view.text()).toContain('place and date of this case are unknown');
+        if (index === 3) {
+            expect(view.text()).toContain('place and date of this case are unknown');
+            expect(view.text()).toContain('No result card is available');
+            expect(links).toHaveLength(0);
+        }
         await press('Open the evidence');
         expect(view.text()).toContain('Check case · ' + item.case);
         expect(view.text()).toContain('decided');
     }
+});
+
+test('the assigned card opens before deciding while the case stays closed', async () => {
+    const { view, press } = await panel();
+    await view.get('select').setValue('3');
+    const links = () => view.findAll('a[href*="record="]').map((link) => link.attributes('href'));
+    const result = '#project=' + project + '&record=result-0000000000b1';
+    expect(links()).toEqual([result]);
+    expect(view.text()).not.toContain('Check case');
+    await press('Open the evidence');
+    expect(links()).toEqual([result, '#project=' + project + '&record=decision-000000000001']);
 });
 
 test('comparison includes losses, later changes and uncertainty alongside the point estimate', async () => {
