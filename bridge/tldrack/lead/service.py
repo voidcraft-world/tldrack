@@ -768,9 +768,11 @@ class LeadService:
         if target is None:
             return None
         bases = [(r, [b for b in (_absolute(r["path"]), _absolute(r.get("worktree_root"))) if b]) for r in repos]
-        for row, roots in bases:
-            if any(target == base or base in target.parents for base in roots):
-                return row
+        # A served checkout can itself contain another served checkout.
+        matches = ((row, base) for row, roots in bases for base in roots if target == base or base in target.parents)
+        closest = max(matches, key=lambda pair: len(pair[1].parts), default=None)
+        if closest is not None:
+            return closest[0]
         code, common = self.bridge.git(["git", "-C", str(target), "rev-parse", "--path-format=absolute", "--git-common-dir"])
         main = _absolute(common.strip()) if code == 0 and common.strip() else None
         if main is None:
