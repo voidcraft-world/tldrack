@@ -556,7 +556,15 @@ def test_a_share_with_no_times_is_red(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "argv", [["budget"], ["ran", "--seconds", "240"], ["ran", "--shard", "4/3"], ["run", "--shard", "900/900"]]
+    "argv",
+    [
+        ["budget"],
+        ["weigh"],
+        ["ran", "--run", "1"],
+        ["ran", "--seconds", "240"],
+        ["ran", "--shard", "4/3"],
+        ["run", "--shard", "900/900"],
+    ],
 )
 def test_a_budget_with_no_number_and_a_shard_that_is_none_are_usage_errors(tmp_path, argv):
     tree, results = lay_out(tmp_path, CASES["all ran"])

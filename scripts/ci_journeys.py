@@ -4,7 +4,7 @@
     python3 scripts/ci_journeys.py verdict --shard 1/6    # the journeys failed: into the run summary, exit 1 on any
     python3 scripts/ci_journeys.py ran --shard 1/6        # every journey of the share ran, and the sanitize half: exit 1 otherwise
     python3 scripts/ci_journeys.py budget --shard 1/6 --seconds 240   # what each journey took: exit 1 past the budget
-    gh run view <run> --log | python3 scripts/ci_journeys.py weigh   # the times the shares are dealt by, from a green run
+    python3 scripts/ci_journeys.py weigh --run <id>       # the times the shares are dealt by, read with `gh` from a green run
 
 Run from the root, where `ui/tests/e2e/*.e2e.ts` is the inventory of journeys the tree holds. It reads two
 environment variables the workflow sets: `RESULTS`, the directory the runs wrote (`journeys.xml` and
@@ -94,6 +94,16 @@ def share(shard: Shard | None) -> list[str]:
     return deal(names, shard.count, json.loads(SECONDS.read_text()))[shard.index - 1] if shard else names
 
 
+def logs_of(run: str) -> str:
+    """What the journeys' jobs of a run printed. Job by job: `gh` refuses the log of a run with as many jobs as the gate's."""
+
+    def gh(*args: str) -> str:
+        return subprocess.run(["gh", "run", "view", *args], capture_output=True, text=True, check=True).stdout
+
+    jobs = json.loads(gh(run, "--json", "jobs"))["jobs"]
+    return "".join(gh("--job", str(job["databaseId"]), "--log") for job in jobs if "journeys (" in job["name"])
+
+
 def weigh(log: str) -> int:
     """Write the times a run's log holds, and keep the last one of a journey it does not name."""
     timed = {name: int(seconds) for name, seconds in TIMED.findall(log)}
@@ -169,7 +179,7 @@ def budget(results: Path, shard: Shard | None, seconds: float) -> tuple[list[str
         lines += ["", f"- {label} was stopped in `{cut}`: a journey that hangs, or a share too long for its limit"]
     over = over_budget(label, sum(took.values()), seconds)
     if over:
-        lines += ["", "- deal the shares again by newer times: `gh run view <run> --log | python3 scripts/ci_journeys.py weigh`"]
+        lines += ["", "- deal the shares again by newer times: `python3 scripts/ci_journeys.py weigh --run <a green run's id>`"]
     return lines, over or cut is not None
 
 
@@ -251,11 +261,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--shard", type=Shard.parse, metavar="K/N", help="that share of the journeys (default: all)")
     parser.add_argument("--seconds", type=float, help="with budget: the most the share may take")
+    parser.add_argument("--run", metavar="ID", help="with weigh: the CI run whose times to take")
     given = parser.parse_args(argv)
     if (given.mode == "budget") != (given.seconds is not None):
         parser.error("--seconds goes with budget, and budget needs it")
-    if given.mode == "weigh":
-        return weigh(sys.stdin.read())
+    if (given.mode == "weigh") != (given.run is not None):
+        parser.error("--run goes with weigh, and weigh needs it")
+    if given.run:
+        return weigh(logs_of(given.run))
     results = Path(os.environ["RESULTS"])
     in_tree = share(given.shard)
     if given.shard and not in_tree:
