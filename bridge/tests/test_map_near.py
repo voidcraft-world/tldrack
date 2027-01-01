@@ -110,17 +110,17 @@ def test_identity_and_checkout_choose_one_project(world, boats, tmp_path):
 
 def test_real_merge_folded_scope_root_file_and_no_hit(world, boats):
     repo = Repo(world.rows[0]["path"])
-    merged_step(world, "S1", repo.merge("NOTICE", *(f"fleet/keel{i}.py" for i in range(24))))
+    merged_step(world, "S1", repo.merge("NOTICE", *(f"harbour/keel{i}.py" for i in range(24))))
     world.ask("Which paper?", "S1", answer="Thick")
     world.read(boats)
     tried, decided = lookup(world, "NOTICE")["rows"]
     assert tried["why"] == "exact path" and tried["text"].startswith("merge")
     assert decided["kind"] == "decided" and "Thick" in decided["text"]
-    empty = lookup(world, "fleet/unrelated.txt")
+    empty = lookup(world, "harbour/unrelated.txt")
     assert empty["rows"] == []
     rendered = cli.render(empty)
     assert "No matching evidence found." in rendered and "Active work unknown" in rendered
-    assert lookup(world, "fleet/fold.txt")["rows"][0]["why"] == "hint, shared terms fold"
+    assert lookup(world, "harbour/fold.txt")["rows"][0]["why"] == "hint, shared terms fold"
 
 
 def test_only_rare_words_in_the_project_give_hints(world, boats):
@@ -150,14 +150,14 @@ def test_a_hidden_fourth_record_cannot_silence_a_small_project_hint(world, boats
 
 
 def test_deepest_directory_first_across_folds_and_siblings(world, boats):
-    path = "fleet/deck/rails/port.py"
-    deep = world.write(boats, "Rail", None, scope={**COLD, "paths": ["fleet/deck/rails"]})
-    shallow = world.write(boats, "Deck", None, scope={**COLD, "paths": ["fleet/deck"]})
+    path = "harbour/deck/rails/port.py"
+    deep = world.write(boats, "Rail", None, scope={**COLD, "paths": ["harbour/deck/rails"]})
+    shallow = world.write(boats, "Deck", None, scope={**COLD, "paths": ["harbour/deck"]})
     first, second = lookup(world, path)["rows"]
-    assert (first["ref"], first["why"]) == (deep, "hint, change under fleet/deck/rails/")
+    assert (first["ref"], first["why"]) == (deep, "hint, change under harbour/deck/rails/")
     assert second["ref"] == shallow
-    sibling = world.write(boats, "Starboard", None, scope={**COLD, "paths": ["fleet/deck/rails/starboard.py"]})
-    world.write(boats, "Newer deck", None, scope={**COLD, "paths": ["fleet/deck"]})
+    sibling = world.write(boats, "Starboard", None, scope={**COLD, "paths": ["harbour/deck/rails/starboard.py"]})
+    world.write(boats, "Newer deck", None, scope={**COLD, "paths": ["harbour/deck"]})
     assert [row["ref"] for row in lookup(world, path)["rows"]] == [sibling, deep]
     exact = world.write(boats, "Port", None, scope={**COLD, "paths": [path]})
     assert [row["ref"] for row in lookup(world, path)["rows"]] == [exact, sibling]
