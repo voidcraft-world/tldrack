@@ -475,6 +475,25 @@ def test_a_lesson_of_another_repository_and_a_dropped_one_are_no_evidence(rack, 
     assert lesson != kept
 
 
+def test_a_run_that_is_not_proven_to_be_the_projects_gives_nothing(rack, boats, monkeypatch):
+    rack.finding(), rack.review(), rack.lesson()
+    page = rack.tree(boats)["page"]
+    monkeypatch.setattr("tldrack.project_map.run_index.RunIndex.runs_of", lambda *_asked: [])
+    asked = {"op": "tried", "project": boats, "ref": page["selection"]["ref"], "known_at": None, "rev": page["rev"]}
+    reply = tried_wire.check_tried_reply(json.loads(rack.rack.call("POST", "/map", asked, headers=OPERATOR)[1]))
+    assert reply["rows"] == [] and set(areas(reply).values()) == {("unavailable", "unproven_scope")}
+
+
+def test_a_session_with_more_than_is_looked_through_says_so(rack, boats, monkeypatch):
+    for name in ("FINDINGS_LOOKED", "REVIEWS_LOOKED"):
+        monkeypatch.setattr(f"tldrack.project_map.review_sources.{name}", 1)
+    rack.finding(), rack.review(), rack.review(revision="e" * 40, bound=False)
+    newest = rack.finding(2)
+    reply = rack.tried(boats)
+    assert [row["id"] for row in reply["rows"] if row["kind"] == "finding"] == [newest]
+    assert areas(reply)["finding"] == areas(reply)["review"] == ("partial", "limit")
+
+
 def test_a_view_of_the_past_has_only_what_was_there_and_the_reply_is_bounded(rack, boats, monkeypatch):
     rack.tree(boats)
     then = int(rack.clock.now)
