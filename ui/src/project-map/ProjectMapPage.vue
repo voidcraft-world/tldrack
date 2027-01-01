@@ -275,7 +275,9 @@ async function refresh(): Promise<void> {
     try {
         const launching = rack_run;
         const read = props.load ?? ((address, signal) => load_map(address, signal, pages));
-        const result = launching ? await load_rack_run(requested.project, launching, signal, shown_project()) : await read(requested, signal);
+        const result = launching
+            ? await load_rack_run(requested.project, launching, signal, shown_project())
+            : await read(requested, signal);
         if (signal.aborted || location.hash !== hash) return;
         if (typeof result === 'string') return clear(result);
         if (!matches(result, launching ? result.selection : requested)) return clear('removed');
