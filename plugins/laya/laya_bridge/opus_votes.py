@@ -28,7 +28,7 @@ its window resets, or REST_S when it does not say when.
 
 WHAT HOLDS ACROSS A RESTART is `kept` in the status file (`lab_files.OPUS_KEPT`) beside the day's count of calls. A call is
 counted there BEFORE it is sent, and one that cannot be counted is not sent. A status file that is there and does not read
-counts as a full day.
+counts as a full day, and so does none at all beside a vote of today.
 
 OFF MEANS OFF. The setting is read before each look, right before each send and while the call runs. Off ends the client, keeps
 nothing of its answer and ends the thread, and `press` returns only when it has ended. While off there is no thread, no process
@@ -309,6 +309,11 @@ class OpusVotes:
     def _today(self) -> str:
         return f"{datetime.fromtimestamp(self._clock()):%Y-%m-%d}"
 
+    @staticmethod
+    def _day_of(stamp: str) -> str | None:
+        at = votes.moment(stamp)
+        return None if at is None else f"{at.replace(tzinfo=timezone.utc).astimezone():%Y-%m-%d}"
+
     def _now(self) -> datetime:
         return datetime.fromtimestamp(self._clock(), timezone.utc).replace(tzinfo=None)
 
@@ -323,6 +328,8 @@ class OpusVotes:
         elif os.path.lexists(opus_votes_status_path(run.base)):
             run.calls_today = CALLS_A_DAY
         held, code = lab_files.read_votes(run.base, "opus")
+        if said is None and any(self._day_of(row["scored_at"]) == run.day for row in held):
+            run.calls_today = CALLS_A_DAY
         run.voted = {row["key"] for row in held}
         if code not in (files.OK, files.MISSING):
             run.failed = FATAL["unsaved"]
