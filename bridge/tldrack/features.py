@@ -476,6 +476,11 @@ PLUGIN_NOTES: dict[str, tuple[str, str, str]] = {
         "A long-lived `adb track-devices` when adb is installed, and a check every 30 s while a phone is attached.",
         "The phone app shows UNLINKED.",
     ),
+    "code-map": (
+        "The Code page: every tracked file of your saved repositories, drawn by its lines.",
+        "Nothing until the page is open; then one read of the repository, about a second for a large one.",
+        "The Code page says it is off.",
+    ),
     "coordinator": (
         "Audits local Claude Code sessions for unfinished work.",
         "A model call per audit, when one is asked for.",

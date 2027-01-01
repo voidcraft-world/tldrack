@@ -11,6 +11,7 @@ under `plugins`.
 | [`worktree/`](worktree/) | Worktree-backed agent sessions, the PR button, the branch harbor, the `wt` command | on |
 | [`agent-canvas/`](agent-canvas/) | A small pane per agent: typed docs, diagrams, one-click answers typed back | on |
 | [`claude-skills/`](claude-skills/) | Every Claude Code skill on this machine; `/run` starts an allow-listed one | on, `/run` empty |
+| [`code-map/`](code-map/) | Every tracked file of your saved repositories by size in lines, and its text, for the Code page | on |
 | [`coordinator/`](coordinator/) | Audits local Claude Code sessions for unfinished work | off |
 | [`devices/`](devices/) | CPU and memory of this machine and each compute host | off |
 | [`laya/`](laya/) | Laya, the local model that decides when a finished turn needs the operator | on |
@@ -97,6 +98,7 @@ none of them.
 | `operator_refusal(headers)` | why a request is not the operator's own press, or None when it is: it carries the page's decision secret (`bridge/tldrack/decision_secret.py`). Ask it in `handle_request`, before an action that is the operator's alone | nobody is the operator: refuse the action |
 | `subscription_calls` | one question to Claude in the background, on the operator's subscription or not at all: `missing()`, `room(stops)`, `ask(…)` and `scrub(text)`, which goes over any text that leaves (`bridge/tldrack/subscription_calls.py`) | no such call can be made |
 | `offer_settings(name, read)` | adds the plugin's own settings to the list that agents read and may ask the operator to change (`tldrack settings`). `read()` answers them as they are now, each with an `apply` that runs what the plugin's own route runs. What an entry holds: `bridge/tldrack/settings_catalogue.py` | the plugin's settings are on its own page only |
+| `saved_directories()` | the folders saved on Settings, Directories, each `{"label", "path"}`, read as they are now; `[]` while the list cannot be read | no saved folders: use `start_dir` |
 | `changed(domain)` | the plugin's answers say something new, so the open pages read them again now: called after the commit, and only for a real change. `domain` is one of the bridge's (`bridge/tldrack/events.py` `ChangeHints`) | the pages find it at their next poll |
 | `turn_addressees()` | who each Laya verdict's turn was for, the operator or another agent (a LEAD's worker answering its lead), read from the session ledger: an object with `stamp` and `of(decision_id, subject)`, or None while the ledger cannot say. The rule: owned by `bridge/tldrack/ledger/addressee.py` — see the note there | every turn counts as the operator's |
 

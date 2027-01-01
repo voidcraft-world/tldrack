@@ -1,0 +1,28 @@
+{
+  "repos": { "version": 1, "repos": [{ "id": "0123456789ab", "name": "garden" }] },
+  "state": {
+    "version": 1,
+    "repo": "0123456789ab",
+    "name": "garden",
+    "branch": "main",
+    "sha": "abc1234",
+    "files": [
+      { "path": "src/beds/rose.ts", "bytes": 9000, "lines": 300, "kind": "source", "lang": "ts", "vendored": false, "modified": true },
+      { "path": "src/beds/fern.py", "bytes": 3000, "lines": 100, "kind": "source", "lang": "py", "vendored": false, "modified": false },
+      { "path": "src/main.ts", "bytes": 1500, "lines": 50, "kind": "source", "lang": "ts", "vendored": false, "modified": false },
+      { "path": "docs/guide.md", "bytes": 2000, "lines": 80, "kind": "doc", "lang": "md", "vendored": false, "modified": false },
+      { "path": "package.json", "bytes": 400, "lines": 20, "kind": "config", "lang": "json", "vendored": false, "modified": false },
+      { "path": "vendor/lib.js", "bytes": 30000, "lines": 900, "kind": "source", "lang": "js", "vendored": true, "modified": false },
+      { "path": "docs/rose.png", "bytes": 50000, "lines": null, "kind": "asset", "lang": "png", "vendored": false, "modified": false }
+    ],
+    "scan_ms": 12
+  },
+  "file": {
+    "version": 1,
+    "path": "src/main.ts",
+    "from": 0,
+    "lines": ["import { rose } from './beds/rose.ts';", "", "rose();"],
+    "total_lines": 3,
+    "truncated": false
+  }
+}

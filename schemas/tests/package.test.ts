@@ -14,6 +14,7 @@ const LEAVES = [
   'bench-results',
   'closed-sessions',
   'cloud-host',
+  'code-map',
   'decide',
   'decision-secret',
   'finding-parts',
