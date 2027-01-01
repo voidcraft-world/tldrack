@@ -97,6 +97,14 @@ test('a feature, an unassigned report and its live corrections share Back withou
         assert.ok(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth));
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }
+    await dialog.getByRole('button', { name: /Open decision tree/ }).press('Enter');
+    await dialog.locator('.trace .event', { hasText: 'Saved report' }).tap();
+    await page.locator('dialog pre', { hasText: 'The weekly menu reads it.' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('dialog pre').waitFor({ state: 'detached' });
+    await page.keyboard.press('Escape');
+    await live.waitFor();
+    assert.equal(cuts.at(-1)!.cutoff, cutoff);
     await live.tap();
     const report = page.getByRole('button', { name: 'Open report', exact: true });
     await report.waitFor();
