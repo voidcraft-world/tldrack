@@ -1641,6 +1641,18 @@ CREATE TABLE map_brief_exposures (
 ) WITHOUT ROWID;
 """
 
+#: V46 never measured its deliveries. Leave their sizes unknown and require a size from the next delivery on.
+_SCHEMA_V47 = """
+ALTER TABLE map_brief_exposures ADD COLUMN bytes INTEGER
+    CHECK (bytes IS NULL OR (kind = 'delivery' AND typeof(bytes) = 'integer' AND bytes BETWEEN 1 AND 800));
+CREATE TRIGGER map_brief_delivery_size BEFORE INSERT ON map_brief_exposures
+WHEN NEW.kind = 'delivery' AND NEW.bytes IS NULL
+BEGIN SELECT RAISE(ABORT, 'a delivery needs its size'); END;
+CREATE TRIGGER map_brief_delivery_size_kept BEFORE UPDATE OF kind, bytes ON map_brief_exposures
+WHEN NEW.kind = 'delivery' AND NEW.bytes IS NULL AND (OLD.kind <> 'delivery' OR OLD.bytes IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'a delivery needs its size'); END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1688,6 +1700,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V44,
     _SCHEMA_V45,
     _SCHEMA_V46,
+    _SCHEMA_V47,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
