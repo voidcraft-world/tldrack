@@ -41,6 +41,7 @@ from tldrack.project_map import (
     wire,
 )
 from tldrack.project_map.access import Caller, check_caller, open_project
+from tldrack.project_map.brief import count_lookup
 from tldrack.project_map.enrollment import enrolled
 from tldrack.project_map.ops import MapCall, MapRack, Op
 from tldrack.project_map.scope import ScopeRefused
@@ -163,6 +164,8 @@ class MapRoutes:
         if op.who == "reader":
             call.check_on()
         op.check(reply)
+        if asked["op"] == "near":
+            count_lookup(call, reply["project"])
         return reply
 
     def _refused(self, refused: MapRefused, *, reason: str | None = None) -> tuple[int, Mapping[str, Any]]:

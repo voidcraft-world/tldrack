@@ -365,6 +365,7 @@ from tldrack.profiles import (
 )
 from tldrack.project_map.access import Caller as MapCaller
 from tldrack.project_map.assignment import MapAssignment
+from tldrack.project_map.brief import shown_context
 from tldrack.project_map.card_prompt import CardPrompts
 from tldrack.project_map.card_routes import CardRoutes
 from tldrack.project_map.cards import MAP_CARD_ROUTE
@@ -3574,6 +3575,7 @@ def build_status_handler(
                 log=lambda message: click.echo(message, err=True),
                 plan_for_path=plans.plan_for_path if plans is not None else (lambda path: None),
                 result_hint=card_prompts.worker if card_prompts is not None else (lambda run, kind: None),
+                shown_context=partial(shown_context, map_routes.rack) if map_routes is not None else None,
                 lessons_for=step_lessons.shown if step_lessons is not None else (lambda run, step: []),
                 lesson_wrong=lesson_wrong,
             ),

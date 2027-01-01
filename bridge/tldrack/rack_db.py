@@ -1631,6 +1631,16 @@ CREATE TRIGGER map_brief_comparisons_withdrawn AFTER UPDATE ON map_pilots WHEN N
 BEGIN DELETE FROM map_brief_comparisons WHERE project = NEW.project; END;
 """
 
+#: First delivery and first CLI lookup per step, removed with its assignment. Owned by project_map/brief.py.
+_SCHEMA_V46 = """
+CREATE TABLE map_brief_exposures (
+    assignment INTEGER NOT NULL REFERENCES map_brief_assignments(seq) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('delivery', 'lookup')),
+    at INTEGER NOT NULL,
+    PRIMARY KEY (assignment, kind)
+) WITHOUT ROWID;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1677,6 +1687,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V43,
     _SCHEMA_V44,
     _SCHEMA_V45,
+    _SCHEMA_V46,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

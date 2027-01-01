@@ -195,6 +195,7 @@ RENDERED: dict[str, Callable[[Mapping[str, Any]], str]] = {
     "prompt.error-fix": lambda f: _of("tldrack.error_fix").build_prompt(Path(f["brief"])),
     "prompt.canvas-draw": lambda f: _of("agent_canvas.draw").draw_request(f["canvas"]),
     "cli.brief-lessons": lambda f: _of("tldrack.lead.brief").LESSONS_HEAD,
+    "cli.brief-map": lambda f: _of("tldrack.project_map.brief").HEAD,
     "cli.fix-brief": lambda f: _of("tldrack.fixes.brief").brief_text(f["fix"]),
     "cli.fix-brief-lesson": lambda f: _of("tldrack.fixes.brief").brief_text(f["fix_lesson"]),
     "cli.fix-brief-lesson-again": _fix_again,
