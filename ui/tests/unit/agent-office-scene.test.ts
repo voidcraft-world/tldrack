@@ -474,8 +474,8 @@ test('floating stats stay the same size on status changes and the tile room clea
         scene.update_board(layout, board_lines(layout, undefined));
         const initial = scene.stage_size(layout);
         const screen = objects(scene, object => object.name === 'board-screen')[0];
-        assert.equal(screen.scale.y, 6.4);
-        assert.ok(screen.scale.x >= 14.4);
+        assert.ok(Math.abs(screen.scale.y - 7.36) < 1e-9);
+        assert.ok(screen.scale.x >= 16.56);
         assert.ok(initial.depth > layout.depth);
         const waiting = floating_layout(build_office([rows[1]]));
         scene.update_board(waiting, board_lines(waiting, undefined));
@@ -511,7 +511,7 @@ test('weekly values are larger than the counts, wrap by row and repaint without 
         update();
         const screen = objects(scene, object => object.name === 'board-screen')[0];
         const size = screen.scale.clone();
-        assert.ok(size.y >= 6.4 && size.y <= 14);
+        assert.ok(Math.abs(size.y - 16.1) < 1e-9);
         const readings = drawn.filter(call => /^\d+%$/.test(call.text));
         assert.equal(readings.length, 16);
         assert.equal(new Set(readings.map(call => call.y)).size, 4);

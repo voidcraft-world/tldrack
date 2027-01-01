@@ -905,10 +905,11 @@ function build_room(room: OfficeRoom, chrome: LineBasicMaterial, icon?: HTMLImag
 /** The wall monitor's place and size, office units. Tall enough to read from the overlook
  *  camera, capped so a huge rack does not raise a billboard; `gap` clears the back row's
  *  desk readouts and an island's pool. */
-const BOARD = { min_height: 6.4, max_height: 14, min_width: 14.4, clearance: 1.1, gap: 2.6 } as const;
+const BOARD = { scale: 2.3, min_height: 3.2, max_height: 7, min_width: 7.2, clearance: 1.1, gap: 2.6 } as const;
 
-function board_height(layout: OfficeLayout): number {
-    return Math.min(BOARD.max_height, Math.max(BOARD.min_height, layout.depth * 0.9));
+function board_height(layout: OfficeLayout, aspect: number): number {
+    const height = Math.max(BOARD.min_height, layout.depth * 0.45, BOARD.min_width / aspect);
+    return BOARD.scale * Math.min(BOARD.max_height, height);
 }
 
 /** Clear ground between the wall monitor's right edge and the device bench, office units. */
@@ -970,7 +971,7 @@ class OfficeBoard {
             this.screen_material.needsUpdate = true;
             this.aspect = text.aspect;
         }
-        const height = Math.min(BOARD.max_height, Math.max(board_height(layout), BOARD.min_width / this.aspect));
+        const height = board_height(layout, this.aspect);
         const width = height * this.aspect;
         const centre_y = BOARD.clearance + height / 2;
         this.screen.scale.set(width, height, 1);
