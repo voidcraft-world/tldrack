@@ -1284,7 +1284,7 @@ test('the pilot entrance bypasses the index and opens only the assigned recap, w
     const flags = () => page.findAll('.cases option').map(option => option.text().startsWith('•'));
     expect(flags()).toEqual([false, false, true, true]);
     await cases.setValue('2');
-    expect(page.get('.warning').text()).toContain('Maybe already shown');
+    expect(page.findAll('.warning').at(-1)!.text()).toContain('Maybe already shown');
     expect(ops).not.toContain('runs');
 });
 
@@ -1327,7 +1327,7 @@ test.each(['index', 'full map'])('once the %s was open, every case without a sav
     await flushPromises();
     expect(flags(page)).toEqual(marked);
     await page.get('.cases').setValue('1');
-    expect(page.get('.warning').text()).toContain('Maybe');
+    expect(page.findAll('.warning').at(-1)!.text()).toContain('Maybe');
     page.unmount();
 
     for (const again of ['a reload', 'a second tab']) {

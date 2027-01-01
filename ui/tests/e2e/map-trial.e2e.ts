@@ -115,6 +115,14 @@ test('consent and withdrawal stay local to the project, on a keyboard and by tou
         await pilot.getByText('Open the evidence after deciding').tap();
         await pilot.getByText(/Check case ·/).waitFor();
         await pilot.getByText(/Check the folds/).waitFor();
+        // Two decisions of the fixture are fresh and one is replay, so no reading can match them.
+        for (const width of [1440, 390]) {
+            await page.setViewportSize({ width, height: 844 });
+            await pilot.getByText(/this batch cannot give a matched set/).waitFor();
+            await pilot.getByText('Matched sets of decisions · 0 replay · 0 fresh').waitFor();
+            await pilot.getByText('The views cannot be compared yet: 1 set mixes replay and fresh decisions.').waitFor();
+            assert.ok(await pilot.evaluate((el) => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth));
+        }
         await cases.selectOption({ index: 0 });
         assert.equal(await pilot.getByText(/Check case ·|Check the folds/).count(), 0);
     });
