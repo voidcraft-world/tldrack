@@ -1943,6 +1943,7 @@ const shown_rows = computed<RackRow[]>((before) => {
             ? {}
             : {
                   directories: directory_folds.value,
+                  asks: asks_through_fold.value,
                   services: !services_open.value,
                   completed: !complete_open.value,
                   paused: !paused_open.value,
@@ -3577,6 +3578,9 @@ onUnmounted(() => {
                             <span v-if="session_stats === 'on'" class="row__directory-count">{{ row.cohort_count }}</span>
                             <!-- Said with SESSION STATS off too: it is where a session went, not a statistic. -->
                             <span v-if="row.cohort_hidden" class="row__directory-hidden">{{ row.cohort_hidden }} hidden</span>
+                            <span v-if="row.cohort_asks" class="row__directory-asks fui-tag fui-tag--warn"
+                                >{{ row.cohort_asks }} {{ row.cohort_asks === 1 ? 'needs' : 'need' }} you</span
+                            >
                         </button>
                         <!-- The PAUSED band's head folds it; folded, it still counts what it holds. -->
                         <button
@@ -5354,6 +5358,9 @@ span.mark__open-work {
 }
 .row__directory-count + .row__directory-hidden {
     margin-left: 0;
+}
+.row__directory-asks {
+    flex: none;
 }
 .row__directory-arrow {
     width: 10px;

@@ -34,9 +34,11 @@ OPERATOR = {**PAGE, SECRET_HEADER: "s" * 43}
 BOATS, KITES = "boats-0a0a0a0a", "kites-0b0b0b0b"
 #: Words that only a source of the other project, or of a run, has.
 SECRET_WORDS = "walrus-ledger"
-EXCHANGE = json.loads(
-    (Path(__file__).resolve().parents[2] / "schemas/tests/fixtures/project-map.json").read_text(encoding="utf-8")
-)["exchange"]
+FIXTURES = Path(__file__).resolve().parents[2] / "schemas/tests/fixtures"
+EXCHANGE = json.loads((FIXTURES / "project-map.json").read_text(encoding="utf-8"))["exchange"]
+#: One request for each op of the goals (`test_map_goals.py`).
+_GOALS = json.loads((FIXTURES / "map-goals.json").read_text(encoding="utf-8"))["exchange"]
+GOAL_REQUESTS = list({step["request"]["op"]: step["request"] for step in _GOALS}.values())
 
 
 class World(RunWorld):
@@ -541,6 +543,7 @@ def test_while_it_is_off_nothing_is_opened_for_any_op(world, boats, monkeypatch)
         {"op": "project_direction", "project": boats},
         {"op": "feature_history", "project": boats, "feature": None},
         {"op": "commit_features", "press": "press-01", "project": boats, "if_version": 0, "features": [], "overrides": []},
+        *GOAL_REQUESTS,
         *(step["request"] for step in EXCHANGE if step["request"]["op"] in ("pin", "propose", "decide", "edit")),
     ]
     assert {asked["op"] for asked in every} == set(routes.OPS)
@@ -691,7 +694,7 @@ def test_every_part_of_the_map_has_its_line_and_two_of_them_cannot_have_one_op()
     waiting = {part for part, ops in routes.MODULES.items() if not ops}
     assert waiting == {
         "batch_history",
-        *("timeline", "goals", "proposals"),
+        *("timeline", "proposals"),
     }
     with pytest.raises(ValueError, match="two ops"):
         routes.registry({**routes.MODULES, "tree": {"select": routes.OPS["select"]}})

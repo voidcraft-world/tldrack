@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build_rack_rows, cohort_label_for, hold_row_order, rack_row_key, type RackSession } from '../../src/engine/terminal/multi-terminal-layout.ts';
 import { attention_rows, is_directory_heading } from '../../src/agent-rack/attention-rows.ts';
-import { row_asks, fold_rows } from '../../src/agent-rack/family-fold.ts';
+import { row_asks, fold_asks, fold_rows } from '../../src/agent-rack/family-fold.ts';
 import { search_rack_rows, starred_rack_rows } from '../../src/agent-rack/rack-search.ts';
 
 const asks = (row: Parameters<typeof row_asks>[0]) => row_asks(row, []);
@@ -76,11 +76,12 @@ test('a Laya warning rises above a quiet peer without adding a heading or moving
     const rows = grouped_rows(sessions);
     assert.deepEqual(rows.map((row) => row.cohort ?? row.session), ['directory:project', 'z', 'a']);
     assert.equal(rows[0].cohort_count, 2);
-    assert.deepEqual(grouped_rows(sessions, new Map([['directory:project', true]])).map((row) => row.cohort ?? row.session),
-        ['directory:project', 'z']);
+    const folded = grouped_rows(sessions, new Map([['directory:project', true]]));
+    assert.deepEqual(folded.map((row) => row.cohort ?? row.session), ['directory:project']);
+    assert.equal(folded[0].cohort_asks, 1);
 });
 
-test('a folded directory says how many sessions it holds back, and an open one says nothing', () => {
+test('a folded directory hides every session and says how many, and how many need you; an open one says neither', () => {
     const sessions: RackSession[] = [
         { session: 'asks', live: true, state: 'attention', repo: 'project' },
         { session: 'lead', live: true, state: 'background', repo: 'project', lineage: { id: id(1) } },
@@ -89,11 +90,36 @@ test('a folded directory says how many sessions it holds back, and an open one s
     ];
     const closed = new Map([['directory:project', true]]);
     const [heading, ...rest] = grouped_rows(sessions, closed);
-    // The one that asks is drawn, and the paused one is in its own band: neither is hidden here.
-    assert.equal(heading.cohort_hidden, 2);
-    assert.equal(rest[0].session, 'asks');
-    assert.ok(!('cohort_hidden' in grouped_rows(sessions)[0]));
-    assert.ok(!('cohort_hidden' in grouped_rows(sessions.slice(0, 1), closed)[0]), 'a fold that holds nothing back');
+    assert.equal(heading.cohort_hidden, 3);
+    assert.equal(heading.cohort_asks, 1);
+    // The paused one is in its own band, so it is not hidden here.
+    assert.deepEqual(rest.map((row) => row.cohort ?? row.session), ['Paused', 'set-aside']);
+    const open = grouped_rows(sessions)[0];
+    assert.ok(!('cohort_hidden' in open) && !('cohort_asks' in open));
+    assert.ok(!('cohort_asks' in grouped_rows(sessions.slice(1), closed)[0]), 'nothing it hides needs you');
+});
+
+test('a folded directory hides a live coordinator and its workers, and counts a worker’s question but not its ended turn', () => {
+    const family = (worker: Partial<RackSession>): RackSession[] => [
+        { session: 'quiet', live: true, state: 'free', repo: 'project' },
+        { session: 'lead', live: true, state: 'background', repo: 'project', lead: { run: 'R0101-abcd', open_decisions: 0 }, lineage: { id: id(1) } },
+        { session: 'worker', live: true, state: 'free', repo: 'project', lineage: { id: id(2), parent_id: id(1) }, ...worker },
+    ];
+    const names = (sessions: RackSession[], closed: boolean) => {
+        const rows = rows_for(sessions);
+        return attention_rows(rows, asks, new Map(sessions.map((s) => [s.session, 'project'])),
+            { directories: new Map([['directory:project', closed]]), asks: fold_asks(rows, []) });
+    };
+    const ended = family({ open_work: { p: 0.9 } });
+    const folded = names(ended, true);
+    assert.deepEqual(folded.map((row) => row.cohort ?? row.session), ['directory:project']);
+    assert.equal(folded[0].cohort_hidden, 3);
+    assert.ok(!('cohort_asks' in folded[0]));
+    assert.deepEqual(names(ended, false).map((row) => row.cohort ?? row.session), ['directory:project', 'lead', 'worker', 'quiet'],
+        'open, the family still leads its directory');
+    const asked = names(family({ state: 'attention' }), true);
+    assert.deepEqual(asked.map((row) => row.cohort ?? row.session), ['directory:project']);
+    assert.equal(asked[0].cohort_asks, 1);
 });
 
 test('active sessions group by canonical directory and keep a worker with its parent', () => {
@@ -130,7 +156,7 @@ test('search and stars retain the directory and family for hidden matches', () =
     assert.deepEqual(search_rack_rows(rows, 'no match'), []);
 });
 
-test('folds hide directory notes but retain counts, overflow and newly asking families during rename', () => {
+test('folds hide directory notes but retain counts, overflow and the count of a new ask during rename', () => {
     const sessions: RackSession[] = [
         { session: 'lead', live: true, state: 'busy', repo: 'alpha', lineage: { id: id(1) } },
         { session: 'worker', live: true, state: 'busy', repo: 'alpha', lineage: { id: id(2), parent_id: id(1) } },
@@ -147,8 +173,9 @@ test('folds hide directory notes but retain counts, overflow and newly asking fa
     sessions[1] = { ...sessions[1], state: 'attention' };
     const visible = grouped_rows(sessions, choices);
     const held = hold_row_order(original.map(rack_row_key), visible);
-    assert.deepEqual(held.filter((row) => row.kind === 'session').map((row) => row.session), ['lead', 'worker']);
+    assert.ok(!held.some((row) => row.kind === 'session'));
     assert.equal(held[0].cohort, 'directory:alpha');
+    assert.equal(held[0].cohort_asks, 1);
 });
 
 test('a paused, quiet family trails Completed in its own band, folded until opened', () => {

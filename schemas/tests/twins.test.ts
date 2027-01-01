@@ -26,6 +26,7 @@ import * as playbooks from '../src/playbooks.ts';
 import * as map_digest from '../src/map-digest.ts';
 import * as map_direction from '../src/map-direction.ts';
 import * as map_features from '../src/map-features.ts';
+import * as map_goals from '../src/map-goals.ts';
 import * as map_links from '../src/map-links.ts';
 import * as map_near from '../src/map-near.ts';
 import * as map_questions from '../src/map-questions.ts';
@@ -634,6 +635,43 @@ describe('the Python twins', () => {
       PreviewReply: map_features.map_preview_features_reply_schema,
       CommitReply: map_features.map_commit_features_reply_schema,
       Current: map_features.map_features_current_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+  });
+
+  it('the goals of a project: bridge/tldrack/project_map/goal_routes.py and goals.py bounds, patterns, words, ops and fields', () => {
+    const wire = python('bridge/tldrack/project_map/goal_routes.py');
+    const rules = python('bridge/tldrack/project_map/goals.py');
+    assert.equal(integer(rules, 'MAP_GOALS_MAX'), map_goals.MAP_GOALS_MAX);
+    for (const name of ['MAP_GOAL_CASES_MAX', 'MAP_GOAL_EXCLUSIONS_MAX', 'MAP_GOAL_LINKS_MAX', 'MAP_GOAL_PARTS_MAX'] as const) assert.equal(integer(wire, name), map_goals[name], name);
+    for (const name of ['MAP_GOAL_ID_RE', 'MAP_CASE_ID_RE', 'MAP_NEW_CASE_RE'] as const) assert.equal(pattern(wire, name), map_goals[name].source, name);
+    assert.deepEqual(tuple(rules, 'MAP_GOALS_OPEN'), [...map_goals.MAP_GOALS_OPEN]);
+    for (const name of ['MAP_GOAL_STATES', 'MAP_GOALS_REASONED', 'MAP_GOAL_ACTS'] as const) assert.deepEqual(tuple(wire, name), [...map_goals[name]], name);
+    assert.deepEqual(table(wire, 'MAP_GOAL_OPS'), map_goals.MAP_GOAL_OPS);
+    const in_rules = {
+      Case: map_goals.map_goal_case_schema,
+      Exclusion: map_goals.map_goal_exclusion_schema,
+      PlanLink: map_goals.map_goal_plan_schema,
+      Says: map_goals.map_goal_says_schema,
+      Part: map_goals.map_goal_part_schema,
+      Goal: map_goals.map_goal_schema,
+      Conflict: map_goals.map_goal_conflict_schema,
+    };
+    for (const [name, { shape }] of Object.entries(in_rules)) assert.deepEqual(fields(rules, name), Object.keys(shape), name);
+    const shapes = {
+      GoalsRequest: map_goals.map_goals_request_schema,
+      HistoryRequest: map_goals.map_goal_history_request_schema,
+      CreateRequest: map_goals.map_create_goal_request_schema,
+      ReviseRequest: map_goals.map_revise_goal_request_schema,
+      SplitRequest: map_goals.map_split_goal_request_schema,
+      OrderRequest: map_goals.map_order_goals_request_schema,
+      UndoRequest: map_goals.map_undo_goals_request_schema,
+      Order: map_goals.map_goal_order_schema,
+      Change: map_goals.map_goal_change_schema,
+      GoalsReply: map_goals.map_goals_reply_schema,
+      HistoryReply: map_goals.map_goal_history_reply_schema,
+      Receipt: map_goals.map_goal_receipt_schema,
+      Current: map_goals.map_goals_current_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
   });
