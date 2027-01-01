@@ -399,6 +399,7 @@ What one project's LEAD runs led to, who decided what, and what is open (wire: `
 - **Text of the map stays on this route**: never in a log, push, snapshot, event, hook reply or refusal.
 - **A card is what a turn says came of its own work** (`tldrack turn result`): whose it is and which turn is proved, never asked. Owned by `tldrack/project_map/card_routes.py` — see the note there.
 - **Opening a card settles it; its turn's words are the operator's alone**: owned by `tldrack/project_map/card_links.py`.
+- **Worth reading is neither done nor seen, and only a press takes a day's slot**: owned by `tldrack/project_map/digest.py`.
 
 Tests: `tests/test_map_*.py`, `tests/test_turn_result.py`.
 

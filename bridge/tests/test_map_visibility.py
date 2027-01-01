@@ -169,6 +169,9 @@ class Rack(Ideas):
             {"op": "history", **of, "record": ref},
             {"op": "card", **of, "card": ref},
             {"op": "tried", **of, "ref": ref, "known_at": None, "rev": 1},
+            *({"op": op, **of} for op in ("digest", "allocate_slots")),
+            {"op": "mark_seen", **of, "card": ref, "rev": 1},
+            {"op": "digest_limit", "limit": 0},
         ]
         headers = {} if session else PAGE
         said = []

@@ -19,6 +19,8 @@ Who owns what here:
 - `access.py`: who may ask, and what of a project one selection shows.
 - `return_point.py`: where the operator left a project, kept apart from what the project says. `return_routes.py`: its ops, and the
   Python twin of `schemas/src/map-return.ts`.
+- `digest.py`: which cards are worth reading and how many of them a day shows. `digest_routes.py`: its ops, and the Python twin of
+  `schemas/src/map-digest.ts`.
 - `ideas.py`: an idea that the operator or a session keeps, and each decision about it.
 - `ops.py`: what an op is. `enrollment.py`, `reads.py` and `idea_routes.py`: the ops there are.
 - `cards.py`: what a turn says came of its own work, and how that is kept. `card_routes.py`: who may say it, and how one is read. The

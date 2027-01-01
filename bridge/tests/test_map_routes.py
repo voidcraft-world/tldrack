@@ -511,6 +511,9 @@ def test_while_it_is_off_nothing_is_opened_for_any_op(world, boats, monkeypatch)
         {"op": "remember_focus", "project": boats, "if_rev": 0, "ref": world.run_ref(boats), "rev": 1, "known_at": None},
         {"op": "acknowledge_through", "project": boats, "if_rev": 0, "through": 1},
         *({"op": f"{name}_return", "project": boats, "point": "focus", "if_rev": 0} for name in ("undo", "clear", "forget")),
+        *({"op": name, "project": boats} for name in ("digest", "allocate_slots")),
+        {"op": "mark_seen", "project": boats, "card": "result-" + "0" * 12, "rev": 1},
+        {"op": "digest_limit", "limit": 3},
         *(step["request"] for step in EXCHANGE if step["request"]["op"] in ("pin", "propose", "decide", "edit")),
     ]
     assert {asked["op"] for asked in every} == set(routes.OPS)
@@ -660,7 +663,7 @@ def test_the_rack_asks_the_map_nothing(world, boats, monkeypatch):
 def test_every_part_of_the_map_has_its_line_and_two_of_them_cannot_have_one_op():
     waiting = {part for part, ops in routes.MODULES.items() if not ops}
     assert waiting == {
-        *("digest", "batch_history", "questions", "near", "trial", "features"),
+        *("batch_history", "questions", "near", "trial", "features"),
         *("history", "timeline", "goals", "proposals"),
     }
     with pytest.raises(ValueError, match="two ops"):

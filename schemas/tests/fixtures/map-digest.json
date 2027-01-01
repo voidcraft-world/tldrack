@@ -1,0 +1,755 @@
+{
+  "about": [
+    "The one exchange of what is worth reading today. schemas/tests/map-digest.test.ts and bridge/tests/test_map_digest.py both replay all of it. Every name, id and number is invented.",
+    "exchange: a request, its status and the reply. A 200 is read as the reply to its op, anything else as a refusal.",
+    "accepted and refused: the request or the reply of a step (`of`) with the value at `at` changed: set to `value`, or removed (`absent`). `refused_at` is the place that both sides name."
+  ],
+  "exchange": [
+    {
+      "note": "Before the operator opened it",
+      "request": {
+        "op": "digest",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 12,
+        "day": "2030-03-17",
+        "limit": 3,
+        "entries": []
+      }
+    },
+    {
+      "note": "The operator opens the digest",
+      "request": {
+        "op": "allocate_slots",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 12,
+        "day": "2030-03-17",
+        "limit": 3,
+        "entries": [
+          {
+            "card": {
+              "id": "result-0000000000c2",
+              "kind": "result",
+              "project": "prj-0a0a0a0a0a0a",
+              "rev": 9,
+              "title": "Which paper holds",
+              "observed_at": 1000,
+              "effective_at": 1000,
+              "actor": {
+                "kind": "session",
+                "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+                "name": "rs-dev-a"
+              },
+              "scope": null,
+              "reason": null,
+              "revisit": null,
+              "evidence": [
+                "src-78e70b8169a933f2",
+                "idea-000000000001"
+              ],
+              "proof": {
+                "kind": "claim",
+                "pr": null
+              },
+              "outcome": "Waxed paper held for an hour.",
+              "limits": "One basin.",
+              "card": {
+                "standing": "settled",
+                "how": "Ten boats, one basin.",
+                "next": null
+              }
+            },
+            "why": {
+              "kind": "criterion",
+              "text": "Wax ten, float ten for two hours.",
+              "ref": "idea-000000000001"
+            },
+            "shown_at": 1100,
+            "seen_at": null
+          },
+          {
+            "card": {
+              "id": "result-0000000000c1",
+              "kind": "result",
+              "project": "prj-0a0a0a0a0a0a",
+              "rev": 7,
+              "title": "Which hull floats longest",
+              "observed_at": 1000,
+              "effective_at": 1000,
+              "actor": {
+                "kind": "session",
+                "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+                "name": "rs-dev-a"
+              },
+              "scope": {
+                "paths": [
+                  "folds/hull.md"
+                ],
+                "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "conditions": "Still water"
+              },
+              "reason": null,
+              "revisit": null,
+              "evidence": [
+                "src-78e70b8169a933f2",
+                "src-c3a47639c24a36fc",
+                "result-000000000001"
+              ],
+              "proof": {
+                "kind": "claim",
+                "pr": "https://example.com/boats/pull/7"
+              },
+              "outcome": "The wide hull floated for nine minutes.",
+              "limits": "Only one kind of paper was tried.",
+              "card": {
+                "standing": "provisional",
+                "how": "Three boats of each fold, in one basin.",
+                "next": {
+                  "decision": "Which fold the shop sells",
+                  "changes": "Whether the wide hull is worth its paper",
+                  "unless": "The narrow hull floats as long"
+                }
+              }
+            },
+            "why": {
+              "kind": "trade_off",
+              "text": "Whether the wide hull is worth its paper",
+              "ref": null
+            },
+            "shown_at": 1100,
+            "seen_at": null
+          }
+        ]
+      }
+    },
+    {
+      "note": "The operator opens a card",
+      "request": {
+        "op": "mark_seen",
+        "project": "prj-0a0a0a0a0a0a",
+        "card": "result-0000000000c1",
+        "rev": 12
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "card": "result-0000000000c1",
+        "seen_at": 1160,
+        "replayed": false
+      }
+    },
+    {
+      "note": "And once more",
+      "request": {
+        "op": "mark_seen",
+        "project": "prj-0a0a0a0a0a0a",
+        "card": "result-0000000000c1",
+        "rev": 12
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "card": "result-0000000000c1",
+        "seen_at": 1160,
+        "replayed": true
+      }
+    },
+    {
+      "note": "A card that nothing makes worth reading",
+      "request": {
+        "op": "mark_seen",
+        "project": "prj-0a0a0a0a0a0a",
+        "card": "result-0000000000c3",
+        "rev": 12
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "card": "result-0000000000c3",
+        "seen_at": null,
+        "replayed": false
+      }
+    },
+    {
+      "note": "What was seen stays",
+      "request": {
+        "op": "digest",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 12,
+        "day": "2030-03-17",
+        "limit": 3,
+        "entries": [
+          {
+            "card": {
+              "id": "result-0000000000c2",
+              "kind": "result",
+              "project": "prj-0a0a0a0a0a0a",
+              "rev": 9,
+              "title": "Which paper holds",
+              "observed_at": 1000,
+              "effective_at": 1000,
+              "actor": {
+                "kind": "session",
+                "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+                "name": "rs-dev-a"
+              },
+              "scope": null,
+              "reason": null,
+              "revisit": null,
+              "evidence": [
+                "src-78e70b8169a933f2",
+                "idea-000000000001"
+              ],
+              "proof": {
+                "kind": "claim",
+                "pr": null
+              },
+              "outcome": "Waxed paper held for an hour.",
+              "limits": "One basin.",
+              "card": {
+                "standing": "settled",
+                "how": "Ten boats, one basin.",
+                "next": null
+              }
+            },
+            "why": {
+              "kind": "criterion",
+              "text": "Wax ten, float ten for two hours.",
+              "ref": "idea-000000000001"
+            },
+            "shown_at": 1100,
+            "seen_at": null
+          },
+          {
+            "card": {
+              "id": "result-0000000000c1",
+              "kind": "result",
+              "project": "prj-0a0a0a0a0a0a",
+              "rev": 7,
+              "title": "Which hull floats longest",
+              "observed_at": 1000,
+              "effective_at": 1000,
+              "actor": {
+                "kind": "session",
+                "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+                "name": "rs-dev-a"
+              },
+              "scope": {
+                "paths": [
+                  "folds/hull.md"
+                ],
+                "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "conditions": "Still water"
+              },
+              "reason": null,
+              "revisit": null,
+              "evidence": [
+                "src-78e70b8169a933f2",
+                "src-c3a47639c24a36fc",
+                "result-000000000001"
+              ],
+              "proof": {
+                "kind": "claim",
+                "pr": "https://example.com/boats/pull/7"
+              },
+              "outcome": "The wide hull floated for nine minutes.",
+              "limits": "Only one kind of paper was tried.",
+              "card": {
+                "standing": "provisional",
+                "how": "Three boats of each fold, in one basin.",
+                "next": {
+                  "decision": "Which fold the shop sells",
+                  "changes": "Whether the wide hull is worth its paper",
+                  "unless": "The narrow hull floats as long"
+                }
+              }
+            },
+            "why": {
+              "kind": "trade_off",
+              "text": "Whether the wide hull is worth its paper",
+              "ref": null
+            },
+            "shown_at": 1100,
+            "seen_at": 1160
+          }
+        ]
+      }
+    },
+    {
+      "note": "One a day",
+      "request": {
+        "op": "digest_limit",
+        "limit": 1
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "limit": 1
+      }
+    },
+    {
+      "note": "A lower limit holds at once",
+      "request": {
+        "op": "digest",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 12,
+        "day": "2030-03-17",
+        "limit": 1,
+        "entries": [
+          {
+            "card": {
+              "id": "result-0000000000c2",
+              "kind": "result",
+              "project": "prj-0a0a0a0a0a0a",
+              "rev": 9,
+              "title": "Which paper holds",
+              "observed_at": 1000,
+              "effective_at": 1000,
+              "actor": {
+                "kind": "session",
+                "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+                "name": "rs-dev-a"
+              },
+              "scope": null,
+              "reason": null,
+              "revisit": null,
+              "evidence": [
+                "src-78e70b8169a933f2",
+                "idea-000000000001"
+              ],
+              "proof": {
+                "kind": "claim",
+                "pr": null
+              },
+              "outcome": "Waxed paper held for an hour.",
+              "limits": "One basin.",
+              "card": {
+                "standing": "settled",
+                "how": "Ten boats, one basin.",
+                "next": null
+              }
+            },
+            "why": {
+              "kind": "criterion",
+              "text": "Wax ten, float ten for two hours.",
+              "ref": "idea-000000000001"
+            },
+            "shown_at": 1100,
+            "seen_at": null
+          }
+        ]
+      }
+    },
+    {
+      "note": "A session asks",
+      "request": {
+        "op": "digest",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 403,
+      "reply": {
+        "ok": false,
+        "code": "not_operator",
+        "error": "what is worth reading today is the operator's: no session's pane is told"
+      }
+    },
+    {
+      "note": "A card of no project here",
+      "request": {
+        "op": "mark_seen",
+        "project": "prj-0a0a0a0a0a0a",
+        "card": "result-0000000000ff",
+        "rev": 12
+      },
+      "status": 422,
+      "reply": {
+        "ok": false,
+        "code": "unknown_ref",
+        "error": "this project has no such source or record"
+      }
+    }
+  ],
+  "accepted": [
+    {
+      "why": "no card a day",
+      "step": "One a day",
+      "of": "request",
+      "at": [
+        "limit"
+      ],
+      "value": 0
+    },
+    {
+      "why": "the most that there may be",
+      "step": "One a day",
+      "of": "request",
+      "at": [
+        "limit"
+      ],
+      "value": 10
+    },
+    {
+      "why": "a reason that contradicts a decision",
+      "step": "The operator opens the digest",
+      "of": "reply",
+      "at": [
+        "entries",
+        0,
+        "why"
+      ],
+      "value": {
+        "kind": "assumption",
+        "text": "Wax is too dear",
+        "ref": "decision-000000000002"
+      }
+    },
+    {
+      "why": "an empty day",
+      "step": "The operator opens the digest",
+      "of": "reply",
+      "at": [
+        "entries"
+      ],
+      "value": []
+    }
+  ],
+  "refused": [
+    {
+      "why": "an op that is not one of these",
+      "step": "The operator opens the digest",
+      "of": "request",
+      "at": [
+        "op"
+      ],
+      "value": "cards",
+      "refused_at": "request.op"
+    },
+    {
+      "why": "a session is never in a request",
+      "step": "The operator opens the digest",
+      "of": "request",
+      "at": [
+        "session"
+      ],
+      "value": "rs-1",
+      "refused_at": "request"
+    },
+    {
+      "why": "a day is the bridge's to say",
+      "step": "The operator opens the digest",
+      "of": "request",
+      "at": [
+        "day"
+      ],
+      "value": "2030-03-17",
+      "refused_at": "request"
+    },
+    {
+      "why": "no project",
+      "step": "The operator opens the digest",
+      "of": "request",
+      "at": [
+        "project"
+      ],
+      "absent": true,
+      "refused_at": "request.project"
+    },
+    {
+      "why": "a project that is none",
+      "step": "The operator opens the digest",
+      "of": "request",
+      "at": [
+        "project"
+      ],
+      "value": "boats",
+      "refused_at": "request.project"
+    },
+    {
+      "why": "a card that is an idea",
+      "step": "The operator opens a card",
+      "of": "request",
+      "at": [
+        "card"
+      ],
+      "value": "idea-000000000001",
+      "refused_at": "request.card"
+    },
+    {
+      "why": "no view that it was opened from",
+      "step": "The operator opens a card",
+      "of": "request",
+      "at": [
+        "rev"
+      ],
+      "absent": true,
+      "refused_at": "request.rev"
+    },
+    {
+      "why": "a revision below the first",
+      "step": "The operator opens a card",
+      "of": "request",
+      "at": [
+        "rev"
+      ],
+      "value": 0,
+      "refused_at": "request.rev"
+    },
+    {
+      "why": "more than the most",
+      "step": "One a day",
+      "of": "request",
+      "at": [
+        "limit"
+      ],
+      "value": 11,
+      "refused_at": "request.limit"
+    },
+    {
+      "why": "fewer than none",
+      "step": "One a day",
+      "of": "request",
+      "at": [
+        "limit"
+      ],
+      "value": -1,
+      "refused_at": "request.limit"
+    },
+    {
+      "why": "half a card",
+      "step": "One a day",
+      "of": "request",
+      "at": [
+        "limit"
+      ],
+      "value": 1.5,
+      "refused_at": "request.limit"
+    },
+    {
+      "why": "a limit is of every project",
+      "step": "One a day",
+      "of": "request",
+      "at": [
+        "project"
+      ],
+      "value": "prj-0a0a0a0a0a0a",
+      "refused_at": "request"
+    },
+    {
+      "why": "how many are taken",
+      "step": "The operator opens the digest",
+      "of": "reply",
+      "at": [
+        "used"
+      ],
+      "value": 3,
+      "refused_at": "reply"
+    },
+    {
+      "why": "a day that is none",
+      "step": "The operator opens the digest",
+      "of": "reply",
+      "at": [
+        "day"
+      ],
+      "value": "today",
+      "refused_at": "reply.day"
+    },
+    {
+      "why": "more than the limit",
+      "step": "The operator opens the digest",
+      "of": "reply",
+      "at": [
+        "limit"
+      ],
+      "value": 1,
+      "refused_at": "reply.entries"
+    },
+    {
+      "why": "a card of another project",
+      "step": "The operator opens the digest",
+      "of": "reply",
+      "at": [
+        "entries",
+        0,
+        "card",
+        "project"
+      ],
+      "value": "prj-0b0b0b0b0b0b",
+      "refused_at": "reply.entries.0.card.project"
+    },
+    {
+      "why": "a card from after the view",
+      "step": "The operator opens the digest",
+      "of": "reply",
+      "at": [
+        "entries",
+        1,
+        "card",
+        "rev"
+      ],
+      "value": 13,
+      "refused_at": "reply.entries.1.card.rev"
+    },
+    {
+      "why": "a card twice",
+      "step": "The operator opens the digest",
+      "of": "reply",
+      "at": [
+        "entries",
+        1,
+        "card",
+        "id"
+      ],
+      "value": "result-0000000000c2",
+      "refused_at": "reply.entries"
+    },
+    {
+      "why": "a card whose words were removed",
+      "step": "The operator opens the digest",
+      "of": "reply",
+      "at": [
+        "entries",
+        0,
+        "card",
+        "card"
+      ],
+      "value": null,
+      "refused_at": "reply.entries.0.card.card"
+    },
+    {
+      "why": "a result that is no card",
+      "step": "The operator opens the digest",
+      "of": "reply",
+      "at": [
+        "entries",
+        0,
+        "card",
+        "card"
+      ],
+      "absent": true,
+      "refused_at": "reply.entries.0.card.card"
+    },
+    {
+      "why": "a reason of no kind",
+      "step": "The operator opens the digest",
+      "of": "reply",
+      "at": [
+        "entries",
+        0,
+        "why",
+        "kind"
+      ],
+      "value": "busy",
+      "refused_at": "reply.entries.0.why.kind"
+    },
+    {
+      "why": "no reason",
+      "step": "The operator opens the digest",
+      "of": "reply",
+      "at": [
+        "entries",
+        0,
+        "why",
+        "text"
+      ],
+      "value": "",
+      "refused_at": "reply.entries.0.why.text"
+    },
+    {
+      "why": "a criterion of nothing",
+      "step": "The operator opens the digest",
+      "of": "reply",
+      "at": [
+        "entries",
+        0,
+        "why",
+        "ref"
+      ],
+      "value": null,
+      "refused_at": "reply.entries.0.why.ref"
+    },
+    {
+      "why": "a trade-off that is about a record",
+      "step": "The operator opens the digest",
+      "of": "reply",
+      "at": [
+        "entries",
+        1,
+        "why",
+        "ref"
+      ],
+      "value": "idea-000000000001",
+      "refused_at": "reply.entries.1.why.ref"
+    },
+    {
+      "why": "a reason about a source",
+      "step": "The operator opens the digest",
+      "of": "reply",
+      "at": [
+        "entries",
+        0,
+        "why",
+        "ref"
+      ],
+      "value": "src-78e70b8169a933f2",
+      "refused_at": "reply.entries.0.why.ref"
+    },
+    {
+      "why": "seen before, and never",
+      "step": "A card that nothing makes worth reading",
+      "of": "reply",
+      "at": [
+        "replayed"
+      ],
+      "value": true,
+      "refused_at": "reply.seen_at"
+    },
+    {
+      "why": "a limit that is none",
+      "step": "One a day",
+      "of": "reply",
+      "at": [
+        "limit"
+      ],
+      "value": null,
+      "refused_at": "reply.limit"
+    },
+    {
+      "why": "a refusal that looks like an answer",
+      "step": "One a day",
+      "of": "reply",
+      "at": [
+        "ok"
+      ],
+      "value": false,
+      "refused_at": "reply.ok"
+    }
+  ]
+}

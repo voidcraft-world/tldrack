@@ -26,7 +26,7 @@ from types import MappingProxyType
 from typing import Any
 
 from tldrack.lead.runs import LeadError
-from tldrack.project_map import card_routes, enrollment, idea_routes, reads, return_routes, tree_routes, wire
+from tldrack.project_map import card_routes, digest_routes, enrollment, idea_routes, reads, return_routes, tree_routes, wire
 from tldrack.project_map.access import Caller, check_caller, open_project
 from tldrack.project_map.enrollment import enrolled
 from tldrack.project_map.ops import MapCall, MapRack, Op
@@ -51,8 +51,8 @@ MODULES: Mapping[str, Mapping[str, Op]] = MappingProxyType(
         "card": card_routes.OPS,
         # Pinning, proposing and deciding ideas.
         "idea": idea_routes.OPS,
-        # What changed, in short.
-        "digest": _NONE,
+        # What is worth reading today (digest.py).
+        "digest": digest_routes.OPS,
         # Where the operator left a project.
         "return_point": return_routes.OPS,
         # What was done in one batch, and before it.

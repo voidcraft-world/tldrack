@@ -1461,6 +1461,39 @@ WHEN NEW.rev < OLD.rev OR NEW.project <> OLD.project OR NEW.point <> OLD.point
 BEGIN SELECT RAISE(ABORT, 'the revision of a return point never goes back'); END;
 """
 
+#: What of a project was shown as worth reading, and how many things were on each day: owned by project_map/digest.py — see the note
+#: there. `map_digest_days` is the one table of these that every project shares, and it has a date and a number. A receipt has no word
+#: of what it is of. Its `slot` is the place among all that were shown on that day, whatever project they are of.
+_SCHEMA_V42 = """
+CREATE TABLE map_digest_limit (
+    one INTEGER PRIMARY KEY CHECK (one = 1),
+    slots INTEGER NOT NULL CHECK (slots >= 0)
+);
+CREATE TABLE map_digest_days (
+    day TEXT PRIMARY KEY,
+    used INTEGER NOT NULL CHECK (used > 0)
+) WITHOUT ROWID;
+CREATE TRIGGER map_digest_days_never_removed BEFORE DELETE ON map_digest_days
+BEGIN SELECT RAISE(ABORT, 'what a day used is never given back'); END;
+CREATE TRIGGER map_digest_days_never_go_back BEFORE UPDATE ON map_digest_days
+WHEN NEW.used < OLD.used OR NEW.day <> OLD.day
+BEGIN SELECT RAISE(ABORT, 'what a day used is never given back'); END;
+CREATE TABLE map_digest_receipts (
+    project TEXT NOT NULL REFERENCES map_projects(id),
+    outcome TEXT NOT NULL,
+    card TEXT NOT NULL,
+    day TEXT,
+    slot INTEGER CHECK (slot > 0),
+    at INTEGER,
+    seen_at INTEGER,
+    PRIMARY KEY (project, outcome),
+    CHECK ((day IS NULL) = (at IS NULL)),
+    CHECK (slot IS NULL OR day IS NOT NULL),
+    CHECK (day IS NOT NULL OR seen_at IS NOT NULL)
+) WITHOUT ROWID;
+CREATE UNIQUE INDEX map_digest_receipts_slot ON map_digest_receipts(day, slot) WHERE slot IS NOT NULL;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1503,6 +1536,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V39,
     _SCHEMA_V40,
     _SCHEMA_V41,
+    _SCHEMA_V42,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
