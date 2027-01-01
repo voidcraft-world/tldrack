@@ -132,6 +132,13 @@
       "reply": {"ok": false, "code": "closed", "error": "…"}
     },
     {
+      "note": "and again, which the page counts on one line",
+      "pane": "rs-dev-a",
+      "post": {"op": "send", "to": "rs-dev-f", "text": "Hello again.", "press": "tell-0012"},
+      "status": 409,
+      "reply": {"ok": false, "code": "closed", "error": "…"}
+    },
+    {
       "note": "not to itself",
       "pane": "rs-dev-a",
       "post": {"op": "send", "to": "rs-dev-a", "text": "Hello.", "press": "tell-0008"},
@@ -175,7 +182,7 @@
         "enabled": true,
         "tells": [
           {
-            "id": "M-5",
+            "id": "M-6",
             "at": 1900000000,
             "from": "rs-dev-a",
             "to": "rs-dev-a",
@@ -185,14 +192,15 @@
             "reason": "rs-dev-a is this session: a message goes to another one"
           },
           {
-            "id": "M-4",
+            "id": "M-5",
             "at": 1900000000,
             "from": "rs-dev-a",
             "to": "rs-dev-f",
-            "text": "Hello.",
+            "text": "Hello again.",
             "truncated": false,
             "state": "refused",
-            "reason": "rs-dev-f does not take messages from other sessions"
+            "reason": "rs-dev-f does not take messages from other sessions",
+            "times": 2
           },
           {
             "id": "M-3",
@@ -252,7 +260,7 @@
         "enabled": true,
         "tells": [
           {
-            "id": "M-5",
+            "id": "M-6",
             "at": 1900000000,
             "from": "rs-dev-a",
             "to": "rs-dev-a",
@@ -262,14 +270,15 @@
             "reason": "rs-dev-a is this session: a message goes to another one"
           },
           {
-            "id": "M-4",
+            "id": "M-5",
             "at": 1900000000,
             "from": "rs-dev-a",
             "to": "rs-dev-f",
-            "text": "Hello.",
+            "text": "Hello again.",
             "truncated": false,
             "state": "refused",
-            "reason": "rs-dev-f does not take messages from other sessions"
+            "reason": "rs-dev-f does not take messages from other sessions",
+            "times": 2
           },
           {
             "id": "M-3",

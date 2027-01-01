@@ -384,6 +384,9 @@ class Bridge:
     #: The name a phone push may print for a session, or None for its tmux name: owned by `main.py` `push_labels`.
     push_name: Callable[[str], str | None] = lambda session: None
     on_change: Callable[[], None] = lambda: None
+    #: `(old, new)`: a live session stays who it is under another lineage (`verb_adopt`). Called under `_typing`, so it starts no
+    #: flush. session_tell.py § WHEN A SESSION TAKES ANOTHER LINEAGE.
+    relineaged: Callable[[str, str], None] = lambda old, new: None
     #: `/lead/state` answers something new that no write of rack.sqlite says: owned by lead/shown.py — see the note there.
     on_shown: Callable[[], None] = lambda: None
     log: Callable[[str], None] = print
@@ -3226,7 +3229,11 @@ class LeadService:
             self._issue(run["lead_identity"], str(conversation), ADOPTED, take_over=True)
         except KeyWriteError as err:
             raise LeadError(f"{err}: the run was not adopted", 503) from err
-        if not self.bridge.restamp(session, {**own, "id": run["lead_identity"]}):
+        with self._typing:  # no flush meets the pane's new identity and a message that is still for the old one
+            stamped = self.bridge.restamp(session, {**own, "id": run["lead_identity"]})
+            if stamped:
+                self.bridge.relineaged(identity, run["lead_identity"])
+        if not stamped:
             try:
                 self._issue(identity, str(conversation), "adoption undone", take_over=True)
             except KeyWriteError:

@@ -4,20 +4,28 @@ the typist's keys go into a fake pane."""
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
+import sqlite3
 import subprocess
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from test_fixes_store import BOX, problems
 from test_memory_routes import EVIL, build_rack
 from test_typist_messages import Panes
 
 from tldrack import main as main_module
+from tldrack.closed_sessions import ClosedSessionStore
 from tldrack.decision_secret import SECRET_HEADER
 from tldrack.features import SESSION_TELL
+from tldrack.fixes.store import Asked
 from tldrack.pauses import SessionPauseStore
+from tldrack.playbooks.store import PlaybookStore
+from tldrack.playbooks.wire import PLAYBOOK_FORMAT, check_body
 from tldrack.session_records import SessionRecordStore
 from tldrack.session_tell import TELL_BODY_MAX_BYTES, TELL_TEXT_MAX
 from tldrack.snapshot import PaneSessionCache
@@ -38,13 +46,15 @@ class TellsRack:
         self.live: dict[str, dict] = {}
         self.panes = Panes()
         self.pauses = SessionPauseStore(tmp_path / "pauses.json")
+        self.records, self.closed = SessionRecordStore(tmp_path / "records.json"), ClosedSessionStore(tmp_path / "closed.json")
         self.rack, self.httpd = build_rack(
             tmp_path,
             monkeypatch,
             on=False,
             pane_sessions=PaneSessionCache(read=lambda: {row["pane_id"]: name for name, row in self.live.items()}),
             pauses=self.pauses,
-            records=SessionRecordStore(tmp_path / "records.json"),
+            records=self.records,
+            closed=self.closed,
         )
         for name in ("list_tmux_sessions", "read_tmux_sessions"):
             monkeypatch.setattr(main_module, name, lambda: copy.deepcopy(self.live))
@@ -169,7 +179,10 @@ def test_a_pane_does_not_read_the_log_not_even_one_that_is_gone(tells):
 
 
 def test_a_body_past_the_bound_is_not_read_and_the_longest_message_in_any_script_fits(tells):
-    assert tells.rack.call("POST", "/tells", raw="x" * (TELL_BODY_MAX_BYTES + 1), pane="%1")[0].status == 400
+    # The server answers without reading the body and closes, so the client may see that before it sees the answer.
+    with contextlib.suppress(ConnectionError):
+        assert tells.rack.call("POST", "/tells", raw="x" * (TELL_BODY_MAX_BYTES + 1), pane="%1")[0].status == 400
+    assert tells.log()["tells"] == []
     assert tells.send(A, B, "\U0001f9ed" * TELL_TEXT_MAX)[0] == 200
 
 
@@ -244,3 +257,172 @@ def test_a_paused_target_says_so(tells):
     assert tells.rack.call("POST", "/session-pause", {"session": C, "paused": True})[0].status == 200
     status, reply = tells.send(A, C, "hello")
     assert (status, reply["code"]) == (409, "paused")
+
+
+# ── Who a session is, by the bridge's own stores ─────────────────────────────────────────────────────────────────
+
+
+LEAD, CLOSED = "rs-dev-lead", "rs-dev-x"
+
+
+def lead_run(tells: TellsRack) -> str:
+    """A run that LEAD leads, with one step that is ready for a worker."""
+    runs = tells.rack.handler.lead.runs
+    tells.session(LEAD)
+    run = runs.start(
+        lead_identity=tells.live[LEAD]["lineage"]["id"],
+        lead_session=LEAD,
+        profile="a",
+        title="Recipes",
+        plan_path=None,
+        plan_text="# Recipes",
+        run_dir=lambda run: Path(tells.cwd) / run,
+    )["id"]
+    runs.add_step(run, step_id="S1", title="Index", brief="Write the index.")
+    return run
+
+
+def spawned(tells: TellsRack, run: str) -> None:
+    states = {"expect": ("pending",), "branch": CLOSED, "session": CLOSED, "profile": "a"}
+    tells.rack.handler.lead.runs.note_spawn(run, "S1", follow_up=False, **states)
+
+
+def worker_just_spawned(tells: TellsRack) -> dict:
+    """Between its spawn and the tick that proves it, when its stamp names its lead alone."""
+    spawned(tells, lead_run(tells))
+    return {"parent_id": tells.live[LEAD]["lineage"]["id"]}
+
+
+def worker_of_a_step(tells: TellsRack) -> dict:
+    run, lineage = lead_run(tells), str(uuid.uuid4())
+    spawned(tells, run)
+    tells.rack.handler.lead.runs.update_step(run, "S1", worker_lineage=lineage)
+    return {"id": lineage}
+
+
+def session_of_a_fix_job(tells: TellsRack) -> dict:
+    store = tells.rack.handler.fixes.store
+    store.start("press-000001", [Asked(one, 1, BOX) for one in problems(store.db.path)], [BOX])
+    store.claim()
+    (lineage,) = store.lineages()
+    return {"id": lineage}
+
+
+def session_of_a_playbook_step(tells: TellsRack) -> dict:
+    store: PlaybookStore = tells.rack.handler.playbooks.store
+    step = {"id": "compare", "kind": "agent", "title": "Compare", "directory": tells.cwd, "instruction": "Compare."}
+    body = check_body({"format": PLAYBOOK_FORMAT, "title": "Morning round", "steps": [step]})
+    playbook = store.save({"action": "save", "if_rev": 0, "body": body})["id"]
+    run = store.start_run({"action": "run", "id": playbook, "if_rev": 1}, [tells.cwd]).run["id"]
+    assert store.claim_ready(run) is not None
+    (lineage,) = store.lineages()
+    return {"id": lineage}
+
+
+def gone_fixer(tells: TellsRack) -> dict:
+    """What the bridge recorded of a fix job's session that is no longer in tmux."""
+    return {"cwd": tells.cwd, "profile": "a", "live": True, "lineage": {"id": str(uuid.uuid4()), "purpose": "fix"}}
+
+
+def child_of_one_that_is_gone(tells: TellsRack) -> dict:
+    row = {"session": "rs-dev-gone", **gone_fixer(tells)}
+    tells.records.observe_live([row], lambda _profile: "claude")
+    tells.records.note_agent_session("rs-dev-gone", str(uuid.uuid4()))  # without one, no close is kept of it
+    return {"parent_id": row["lineage"]["id"]}
+
+
+def child_of_one_that_was_closed(tells: TellsRack) -> dict:
+    row = {**gone_fixer(tells), "kind": "claude", "last_seen": 1.0}
+    tells.closed.add("rs-dev-gone", row, "operator")
+    return {"parent_id": row["lineage"]["id"]}
+
+
+@pytest.mark.parametrize(
+    "known",
+    [
+        worker_just_spawned,
+        worker_of_a_step,
+        session_of_a_fix_job,
+        session_of_a_playbook_step,
+        child_of_one_that_is_gone,
+        child_of_one_that_was_closed,
+    ],
+)
+def test_a_session_that_only_a_store_knows_is_closed(tells, known):
+    """Its stamp does not say what it is. So this holds each store to the service that asks it."""
+    tells.session(CLOSED, stamp=known(tells))
+    status, reply = tells.send(A, CLOSED, "hello")
+    assert (status, reply["code"]) == (409, "closed")
+    status, reply = tells.send(CLOSED, B, "hello")
+    assert (status, reply["code"]) == (403, "sender_closed")
+    assert tells.panes.keys == []
+
+
+def test_a_lead_is_open_until_its_run_is_held(tells):
+    run = lead_run(tells)
+    assert tells.send(A, LEAD, "hello")[1]["tell"]["state"] == "delivered"
+    tells.rack.handler.lead.runs.hold(run, by="operator", reason="wait for the release")
+    assert tells.send(A, LEAD, "hello again")[1]["code"] == "held"
+
+
+def test_the_leads_service_hands_an_adopted_lineage_on(tells):
+    """What an adoption does with it: `test_session_tell.py`. This is the wire between the two in main.py."""
+    tells.does(B, "busy")
+    tells.send(A, B, "hello")
+    before, now = tells.live[B]["lineage"]["id"], str(uuid.uuid4())
+    tells.live[B]["lineage"] = {"id": now}
+    tells.rack.handler.lead.bridge.relineaged(before, now)
+    tells.does(B, "free")
+    tells.flush()
+    assert [name for name, _text in tells.panes.keys] == [B]
+
+
+# ── The start of a bridge ────────────────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def boot(tells, monkeypatch):
+    """`start_status_server` with this rack's `tells` in it, up to the LEAD's start: what has happened by then."""
+
+    class Reached(Exception):
+        pass
+
+    def reached() -> None:
+        raise Reached
+
+    still = SimpleNamespace(start=lambda: None)
+    parts = {"reviews": None, "lessons": None, "arbiter": still, "public_status": still, "tells": tells.rack.handler.tells}
+    handler = SimpleNamespace(**parts, lead=SimpleNamespace(start=reached))
+    monkeypatch.setattr(main_module, "build_status_handler", lambda *_asked, **_parts: handler)
+    monkeypatch.setattr(main_module, "StatusServer", lambda *_asked: None)
+
+    def start() -> None:
+        with pytest.raises(Reached):
+            main_module.start_status_server(0, "test", {}, None)
+
+    return start
+
+
+def test_a_starting_bridge_takes_back_what_waits_when_the_switch_went_off_meanwhile(tells, boot):
+    tells.does(B, "busy")
+    assert tells.send(A, B, "hello")[1]["tell"]["state"] == "queued"
+    tells.rack.switches.save({"set": {SESSION_TELL: False}})  # the file, with no bridge to hear of it
+    boot()
+    assert tells.rack.handler.lead.typist.pending(B) == []
+    tells.does(B, "free")
+    tells.flush()
+    assert tells.panes.keys == []
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_a_bridge_starts_though_the_messages_cannot_be_read(tells, boot, monkeypatch, capsys, on):
+    tells.send(A, B, "one\ntwo")
+
+    def full(*_asked, **_more):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    tells.rack.switches.save({"set": {SESSION_TELL: on}})
+    for name in ("pending", "transaction"):
+        monkeypatch.setattr(tells.rack.handler.lead.typist, name, full)
+    boot()
+    assert "tell: what an earlier bridge left" in capsys.readouterr().out

@@ -125,6 +125,8 @@ export const session_tell_schema = z.object({
   truncated: z.boolean(),
   state: z.enum(TELL_STATES),
   reason: z.string().nullable(),
+  /** `refused`: how often the same was refused between these two, this time included. Absent for once. The row is the newest. */
+  times: z.number().int().min(2).optional(),
 });
 export type SessionTell = z.infer<typeof session_tell_schema>;
 

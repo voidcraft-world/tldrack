@@ -3606,6 +3606,7 @@ def build_status_handler(
                 hook_refusal=codex_hook_refusal,
                 kill=lambda session: kill_session_now(session, "the LEAD's verified close"),
                 restamp=restamp_lineage,
+                relineaged=lambda old, new: session_tells.relineaged(old, new) if session_tells is not None else None,
                 worktree=lambda: capability("worktree"),
                 closing=transcripts.closing_text,
                 notify=lambda title, body: notifier.send_event(title, body),

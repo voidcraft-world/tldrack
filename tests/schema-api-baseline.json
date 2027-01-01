@@ -38,7 +38,7 @@
   "schemas/src/reviews.ts": "fc3b25da783238c54c1765383d2b79e7eaf87a488a01769bedc68a6d34c37175",
   "schemas/src/script-runs.ts": "5e18f18d434233c1f659344fe2b28a3d1de5cdf600bb5f736b43b5a46a7d5a4e",
   "schemas/src/session-lineage.ts": "73bf13ebee284d7727d2a01759e1729339d172337529ae3a030e39ad37af4dbc",
-  "schemas/src/session-tells.ts": "eabb4a142d2f7b441b1b3dc6c6fc27d0efe6c9be05054d013e0f010555dc5734",
+  "schemas/src/session-tells.ts": "37244ce45ead7a898ac44786534586195e4966530fbe6898b2366d23af9fc397",
   "schemas/src/settings.ts": "17fc8713a4f60e5a8ddd826d4dd242b70f80fb0c89b4f82adced76baec7e632f",
   "schemas/src/shared-memory.ts": "c46cb0680e61c57cac0eec7a447570a1a2110ed1d9853afe851071b18d683306",
   "schemas/src/stats.ts": "4be15f2cebbc9b65ce1e4182990c8f6a3980cf56be016537ecffa9a76a0a3738",
