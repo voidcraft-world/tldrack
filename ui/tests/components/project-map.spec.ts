@@ -6,7 +6,7 @@ import { DECISION_SECRET_HEADER } from '@tldrack/schemas/decision-secret.ts';
 import { map_tried_reply_schema } from '@tldrack/schemas/map-tried.ts';
 import catch_up from '../../../schemas/tests/fixtures/map-catch-up.json';
 import questions from '../../../schemas/tests/fixtures/map-questions.json';
-import { map_questions_reply_schema } from '@tldrack/schemas/map-questions.ts';
+import { MAP_NEWER_MAX, map_questions_reply_schema } from '@tldrack/schemas/map-questions.ts';
 import points from '../../../schemas/tests/fixtures/map-return.json';
 import ProjectReturn from '../../src/project-map/ProjectReturn.vue';
 import tried_fixture from '../../../schemas/tests/fixtures/map-tried.json';
@@ -1024,26 +1024,41 @@ test('the recap opens on the first control of the question, so what is newer sta
     }
 });
 
-test('five newer results are named, the newest last, with how many more there are and where', async () => {
+test.each([4, 5, 6, 20, 21])('of %i newer results the first four and the newest are in sight, and a press opens the rest in place', async (count) => {
     const late = overnight.records!.find((item) => item.id === with_newer.newer!.results[0].ref)!;
-    const five = ['Brine', 'Linen', 'Pump', 'Stencil', 'Clock'].map((title, i) => ({ ...late, title, id: 'result-0000000000b' + i,
+    const came = Array.from({ length: count }, (_, i) => ({ ...late, title: 'Turn ' + (i + 1), id: 'result-0000000001' + String(i).padStart(2, '0'),
         outcome: i ? null : 'It sank.', limits: i === 1 ? 'Dry cargo.' : null }));
-    for (const [count, more, whose] of [[5, '', 'same session'], [8, '3 more came in between', 'same session or step']] as const) {
-        const newer = { count, results: five.map(({ id }) => ({ ref: id, by: 'session' as const })) };
-        const only = { ...with_newer, newer, order: { ...with_newer.order, ahead_by: null } };
-        const { page } = return_page(morning, changed, { ...overnight, rev: 53, records: [...overnight.records!, ...five], questions: [only] });
-        await flushPromises();
-        const block = page.get('.newer');
-        expect(block.text()).toContain(count + ' newer results · ' + whose + ', oldest first');
-        expect(block.findAll('button').map((row) => row.attributes('aria-label'))).toEqual(['Inspect · Brine · It sank.',
-            'Inspect · Linen · Dry cargo.', ...['Pump', 'Stencil', 'Clock'].map((title) => 'Inspect · ' + title + ' · No outcome recorded')]);
-        expect(block.find('p').exists()).toBe(more !== '');
-        if (!more) continue;
-        expect(block.get('p').text()).toContain(more);
-        expect(block.get('p').text()).toContain('TURN CARDS');
-        expect(block.html().indexOf(more)).toBeGreaterThan(block.html().indexOf('Stencil'));
-        expect(block.html().indexOf(more)).toBeLessThan(block.html().indexOf('Clock'));
-    }
+    const told = count > MAP_NEWER_MAX ? [...came.slice(0, MAP_NEWER_MAX - 1), came.at(-1)!] : came;
+    const newer = { count, results: told.map(({ id }) => ({ ref: id, by: 'session' as const })) };
+    const only = { ...with_newer, newer, order: { ...with_newer.order, ahead_by: null } };
+    const { page } = return_page(morning, changed, { ...overnight, rev: 53, records: [...overnight.records!, ...told], questions: [only] });
+    await flushPromises();
+    const block = page.get('.newer');
+    const rows = () => block.findAll('button:not([aria-expanded])').map((row) => row.get('b').text());
+    const titles = told.map(({ title }) => title);
+    const in_sight = count > 5 ? [...titles.slice(0, 4), titles.at(-1)] : titles;
+    expect(block.text()).toContain(count + ' newer results · ' + (count > MAP_NEWER_MAX ? 'same session or step' : 'same session') + ', oldest first');
+    expect(block.findAll('button').slice(0, 3).map((row) => row.attributes('aria-label'))).toEqual(
+        ['Inspect · Turn 1 · It sank.', 'Inspect · Turn 2 · Dry cargo.', 'Inspect · Turn 3 · No outcome recorded']);
+    expect(rows()).toEqual(in_sight);
+    const more = block.find('[aria-expanded]');
+    expect(more.exists()).toBe(count > 5);
+    if (count <= 5) return;
+    const button = more.element;
+    expect(more.attributes('aria-expanded')).toBe('false');
+    expect(more.text()).toBe('+ ' + (count - 5) + ' more before the newest');
+    expect(block.findAll('button').at(4)?.element).toBe(button);
+    expect(block.text()).not.toContain('not listed');
+    await more.trigger('click');
+    expect(rows()).toEqual(titles);
+    expect(block.get('[aria-expanded]').element).toBe(button);
+    expect(more.attributes('aria-expanded')).toBe('true');
+    expect(block.findAll('p').map((line) => line.text())).toEqual(
+        count > MAP_NEWER_MAX ? ['1 more not listed here. Look under TURN CARDS or INDEXED RUNS below.'] : []);
+    await block.findAll('button').at(5)!.trigger('click');
+    expect(page.emitted('select')?.[0]?.[0]).toBe(told[4].id);
+    await more.trigger('click');
+    expect(rows()).toEqual(in_sight);
 });
 
 test('an incomplete read reports its gaps and a wrong-project reply clears the batch', async () => {

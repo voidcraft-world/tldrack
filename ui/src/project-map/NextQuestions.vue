@@ -35,6 +35,8 @@ const ahead = {
     cost: 'Lower cost to check',
     newest: 'More recent evidence',
 };
+/** Newer results in sight before a press: the first ones and the newest. The rest open between them. */
+const NEWER_SHOWN = 5;
 const makers = { session: 'same session', step: 'same step' };
 const omitted = {
     routine: 'no decision would change',
@@ -63,18 +65,22 @@ function newer_results({ newer }: MapQuestion) {
         const item = items.value.get(id);
         return item && 'outcome' in item ? [{ id, title: item.title, outcome: item.outcome ?? item.limits ?? 'No outcome recorded' }] : [];
     });
-    const more = newer.count - newer.results.length;
+    const unlisted = newer.count - newer.results.length;
     // Whose the ones are that are not named is not said.
     const [by, ...others] = new Set(newer.results.map((result) => result.by));
     return {
         said: newer.count + (newer.count === 1 ? ' newer result' : ' newer results'),
-        whose: by && !more && !others.length ? makers[by] : 'same session or step',
+        whose: by && !unlisted && !others.length ? makers[by] : 'same session or step',
         rows,
-        more,
+        in_sight: rows.length > NEWER_SHOWN ? [...rows.slice(0, NEWER_SHOWN - 1), ...rows.slice(-1)] : rows,
+        more: Math.max(0, newer.count - NEWER_SHOWN),
+        unlisted,
     };
 }
 
 const expanded = ref(new Set<string>());
+/** The questions whose newer results are all in sight. */
+const listed = ref(new Set<string>());
 const dismissed = ref(new Set<string>());
 const choices = computed(() =>
     props.reply.questions
@@ -128,13 +134,21 @@ function suggestion(q: MapQuestion) {
             <div v-show="!position || expanded.has(key)">
                 <div v-if="newer" class="newer">
                     <b>{{ newer.said }}</b> · {{ newer.whose }}{{ newer.rows.length > 1 ? ', oldest first' : '' }}
-                    <template v-for="(row, place) in newer.rows" :key="row.id">
-                        <p v-if="newer.more && place === newer.rows.length - 1">
-                            {{ newer.more }} more came in between, under TURN CARDS or INDEXED RUNS below. The newest:
+                    <template v-for="(row, place) in listed.has(key) ? newer.rows : newer.in_sight" :key="row.id">
+                        <p v-if="newer.unlisted && listed.has(key) && place === newer.rows.length - 1">
+                            {{ newer.unlisted }} more not listed here. Look under TURN CARDS or INDEXED RUNS below.
                         </p>
                         <button :aria-label="`Inspect · ${row.title} · ${row.outcome}`" @click="$emit('open', row.id, $event)">
                             <b>{{ row.title }}</b>
                             <span>{{ row.outcome }}</span>
+                        </button>
+                        <!-- With the row before it, which stays: a press would lose the focus if this were drawn anew. -->
+                        <button
+                            v-if="newer.more && place === NEWER_SHOWN - 2"
+                            :aria-expanded="listed.has(key)"
+                            @click="listed.has(key) ? listed.delete(key) : listed.add(key)"
+                        >
+                            {{ listed.has(key) ? '−' : '+' }} {{ newer.more }} more before the newest
                         </button>
                     </template>
                 </div>
@@ -218,6 +232,7 @@ article + article {
     display: flex;
     align-items: center;
     gap: 8px;
+    margin: 4px 0;
     width: 100%;
     font-family: inherit;
 }
@@ -262,6 +277,17 @@ summary {
     padding: 12px 0;
 }
 @container (max-width: 669px) {
+    /* Two lines in the height that one line has, so that the check stays in sight below them. */
+    .questions .newer button {
+        padding-block: 2px;
+        line-height: 1.25;
+    }
+    .newer button span {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        white-space: normal;
+    }
     .outcomes {
         grid-template-columns: 1fr;
     }
