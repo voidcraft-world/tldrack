@@ -1,5 +1,5 @@
-import { mount } from '@vue/test-utils';
-import { expect, test } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import { expect, test, vi } from 'vitest';
 import LaunchDirectorySettings from '../../src/agent-rack/LaunchDirectorySettings.vue';
 
 const first = { label: 'Adapter', path: '/work/adapter' };
@@ -85,4 +85,41 @@ test('preview and layout choices stay local until a default is requested', async
     expect(card.emitted('save')).toBeUndefined();
     await card.get('[aria-label="Set default to Docs"]').trigger('click');
     expect(card.emitted('save')).toEqual([[JSON.stringify({ directories: state.directories, default_path: second.path })]]);
+});
+
+test('the image preview is a thumbnail, invalid replacements leave it intact and removal restores the label', async () => {
+    const card = editor();
+    await card.get('[aria-label="Edit Adapter"]').trigger('click');
+    const input = card.get<HTMLInputElement>('input[type=file]');
+    const pick = async (type: string) => {
+        Object.defineProperty(input.element, 'files', { configurable: true, value: [new File(['sample'], 'image', { type })] });
+        await input.trigger('change');
+        await flushPromises();
+    };
+    const icon = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFAAAABQAAAA';
+    const image = { width: 100, height: 50, close: vi.fn() };
+    const drawImage = vi.fn();
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(image));
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(icon);
+    try {
+        const open = vi.spyOn(input.element, 'click');
+        await card.get('form .dir-buttons button').trigger('click');
+        expect(open).toHaveBeenCalledOnce();
+        await pick('image/jpeg');
+        expect(drawImage).toHaveBeenCalledWith(image, 0, 20, 80, 40);
+        expect(image.close).toHaveBeenCalledOnce();
+        await pick('image/svg+xml');
+        expect(card.get('[role=alert]').text()).toContain('PNG');
+        expect(card.get('form img').attributes('src')).toBe(icon);
+        await card.get('form').trigger('submit');
+        expect(card.emitted('save')).toEqual([[JSON.stringify({ directories: [{ ...first, icon }, second], default_path: first.path })]]);
+        await card.get('form .dir-buttons button + button').trigger('click');
+        expect(card.find('form img').exists()).toBe(false);
+        await card.get('form').trigger('submit');
+        expect(card.emitted('save')?.at(-1)).toEqual([JSON.stringify({ directories: [first, second], default_path: first.path })]);
+    } finally {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    }
 });

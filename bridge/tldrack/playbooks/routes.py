@@ -168,7 +168,7 @@ class PlaybookRoutes:
     def _saved(self) -> list[dict[str, str]]:
         """The saved launch directories. A file that cannot be read has none to run in, and Settings says what is wrong."""
         try:
-            return list(self.directories()["directories"])
+            return [{"path": row["path"], "label": row["label"]} for row in self.directories()["directories"]]
         except ValueError:
             return []
 

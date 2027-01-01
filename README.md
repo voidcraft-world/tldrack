@@ -59,6 +59,8 @@ tldrack up                                    # builds the page the first time, 
 
 Open **Settings → SETUP** to install agent hooks and, optionally, Laya. Choose a project, then
 **CLAUDE** or **CODEX → HERE** to start a session. Add projects under **Settings → Directories**.
+Edit a directory there to choose an image in place of its name on the launch button, sidebar heading
+and 3D office sign. The bridge saves a thumbnail. **Remove image** restores the name.
 
 <details>
 <summary><b>Setup, updates and troubleshooting</b></summary>

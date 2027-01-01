@@ -1,4 +1,7 @@
+import base64
 import json
+import struct
+import zlib
 
 import pytest
 
@@ -8,6 +11,38 @@ from test_session_routes import _record_tmux, _with_body, spawner  # noqa: F401
 
 def configuration(*paths):
     return {"directories": [{"label": path.name, "path": str(path)} for path in paths], "default_path": str(paths[-1])}
+
+
+def thumbnail():
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    header = struct.pack(">IIBBBBB", 80, 80, 8, 2, 0, 0, 0)
+    pixels = (b"\0" + bytes(range(240))) * 80
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(pixels, 0)) + chunk(b"IEND", b"")
+    return "data:image/png;base64," + base64.b64encode(png).decode()
+
+
+def test_icon_survives_save_read_and_removal_without_changing_launch(spawner):
+    body = configuration(spawner.tmp)
+    body["directories"][0]["icon"] = thumbnail()
+    _with_body(spawner, body)._handle_save_launch_directories()
+    assert spawner.recorded.status == 200
+    spawner._handle_get_launch_directories()
+    assert spawner.recorded.body["directories"] == body["directories"]
+    _with_body(spawner, configuration(spawner.tmp))._handle_save_launch_directories()
+    assert "icon" not in spawner.recorded.body["directories"][0]
+
+
+def test_invalid_icon_preserves_the_saved_directory(tmp_path):
+    store = LaunchDirectories(str(tmp_path), tmp_path / "directories.json")
+    body = configuration(tmp_path)
+    saved = store.save(body)
+    for icon in (None, "https://example.org/icon", "data:image/png;base64,!", "data:image/png;base64,AAAA", thumbnail() * 2):
+        body["directories"][0]["icon"] = icon
+        with pytest.raises(ValueError, match="thumbnail"):
+            store.save(body)
+        assert store.view() == saved
 
 
 def test_initial_directory_then_saved_default_survives_restart(tmp_path):

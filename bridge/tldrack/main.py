@@ -292,7 +292,7 @@ from tldrack.permission_ledger import PermissionLedger, redact
 from tldrack.permission_ledger import resolve_path as resolve_permissions_path
 from tldrack.state_arbiter import StateArbiter, refine_turn_end, settled_state
 from tldrack.launch_pick import AGENT_KINDS, account_lines, pick_launch_profile, ranked_accounts
-from tldrack.launch_directories import LaunchDirectories
+from tldrack.launch_directories import DIRECTORIES_BODY_BYTES, LaunchDirectories
 from tldrack.low_disk import LowDiskWatch
 from tldrack.finding_routes import FindingRoutes
 from tldrack.fixes.landed import LandedFixes
@@ -4382,7 +4382,7 @@ def build_status_handler(
         def _handle_save_launch_directories(self) -> None:
             if not self._origin_allowed():
                 return
-            body = self._read_json_object()
+            body = self._read_json_object(DIRECTORIES_BODY_BYTES)
             if body is None:
                 return
             try:

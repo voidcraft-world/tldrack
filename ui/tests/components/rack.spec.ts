@@ -480,6 +480,25 @@ test('the launch tooltip distinguishes the plan, AUTO weight and five-hour exemp
     view.unmount();
 });
 
+test('a project image keeps the fold action, accessible name and text fallback', async () => {
+    const { view, names } = list();
+    const path = '/work/project';
+    const icon = 'data:image/png;base64,test';
+    const state = { directories: [{ label: 'Custom', path, icon }], default_path: path, bridge_path: path };
+    await update({ launch_directories: { state, saving: false, error: null, saved: false } });
+    const toggle = view.get('.row__directory-toggle');
+    expect(toggle.get('img').attributes('alt')).toBe('project');
+    expect(toggle.get('img').attributes('src')).toBe(icon);
+    expect(toggle.text()).not.toContain('project');
+    await toggle.trigger('click');
+    expect(names()).toEqual([]);
+    expect(toggle.attributes('title')).toBe('Expand project');
+    await toggle.get('img').trigger('error');
+    expect(toggle.text()).toContain('project');
+    await toggle.trigger('click');
+    expect(names()).toHaveLength(2);
+});
+
 test('launch requests name the chosen profile and directory, then a detached feed disables them', async () => {
     const { view } = list();
     const path = '/work/docs';
