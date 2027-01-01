@@ -72,6 +72,16 @@ function go_to_digest() {
     digest_button.value?.focus();
 }
 
+const MapSplit = defineAsyncComponent(() => import('./MapSplit.vue'));
+const split_button = ref<HTMLButtonElement>();
+const split_open = ref(false);
+const split_width = ref<number | null>();
+
+function close_split() {
+    split_open.value = false;
+    split_button.value?.focus({ preventScroll: true });
+}
+
 const ResultCard = defineAsyncComponent(() => import('./ResultCard.vue'));
 const SourceDrawer = defineAsyncComponent(() => import('./SourceDrawer.vue'));
 const ReadingDigest = defineAsyncComponent(() => import('./ReadingDigest.vue'));
@@ -446,6 +456,7 @@ async function refresh(): Promise<void> {
         clear('loading', requested);
         if (place?.project !== requested?.project) {
             place = undefined;
+            split_open.value = false;
             folded.value = false;
             digest_open.value = false;
             pilot_open.value = false;
@@ -636,6 +647,18 @@ onUnmounted(() => {
                 >
                 <button v-if="address.known_at !== null" @click="navigate({ ...address, known_at: null })">
                     As of {{ new Date(address.known_at * 1000).toLocaleString() }} · Show latest
+                </button>
+                <button
+                    v-if="address.project && $slots.split"
+                    ref="split_button"
+                    :aria-pressed="split_open"
+                    :aria-controls="split_open ? 'map-scene' : undefined"
+                    aria-label="3D view"
+                    :disabled="!split_open && !view.runs.length && !view.record"
+                    :title="view.runs.length || view.record ? 'Show or hide linked 3D column' : 'No mapped results'"
+                    @click="split_open = !split_open"
+                >
+                    {{ split_open ? '− 3D' : '+ 3D' }}
                 </button>
             </template>
             <button v-else-if="has_link" @click="navigate(PICK_PROJECT)">Choose a project</button>
@@ -957,9 +980,9 @@ onUnmounted(() => {
                         </aside>
                     </div>
                 </div>
-                <aside v-if="!status && $slots.split" class="map-scene" aria-label="Linked view">
-                    <slot name="split" :selection="address" :select="select_record" />
-                </aside>
+                <MapSplit v-if="split_open && $slots.split" v-model="split_width" :opener="split_button" @close="close_split">
+                    <slot v-if="!status" name="split" :selection="address" :select="select_record" />
+                </MapSplit>
             </div>
             <SourceDrawer
                 v-if="drawer && address.project"
