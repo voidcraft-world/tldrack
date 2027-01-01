@@ -17,8 +17,8 @@ import { idea_hash } from './address.ts';
 import { send_map, MapFailure } from './client.ts';
 import { idea_word } from './record-words.ts';
 
-const props = defineProps<{ idea: Idea; has_memory: boolean }>();
-const emit = defineEmits<{ refresh: []; failed: [error: unknown] }>();
+const props = defineProps<{ idea: Idea; has_memory: boolean; owner_page?: string }>();
+const emit = defineEmits<{ changed: []; refresh: []; failed: [error: unknown] }>();
 const controller = new AbortController();
 const { signal } = controller;
 const page = shallowRef<MapIdeaLinks>();
@@ -123,7 +123,10 @@ async function load(action?: Action, removal?: { idea: Idea; link: string }) {
         const reply = map_idea_links_schema.safeParse(await send_map(asked, true, signal));
         if (!reply.success || reply.data.project !== target.project || reply.data.idea !== target.idea) throw new MapFailure('fault');
         if (reply.data.questions[0].idea.rev !== props.idea.rev) throw new MapFailure('stale_rev');
-        if (!signal.aborted) page.value = reply.data;
+        if (!signal.aborted) {
+            page.value = reply.data;
+            if (action) emit('changed');
+        }
     } catch (error) {
         if (signal.aborted) return;
         page.value = undefined;
@@ -181,7 +184,7 @@ onUnmounted(() => controller.abort());
                             {{ row.idea.actor.kind === 'session' ? row.idea.actor.name : row.idea.actor.kind }}</b
                         >
                         <p v-if="row.idea.id === idea.id">{{ row.idea.title }}</p>
-                        <a v-else :href="idea_hash(idea.project, row.idea.id)">{{ row.idea.title }} →</a>
+                        <a v-else :href="(owner_page ?? '') + idea_hash(idea.project, row.idea.id)">{{ row.idea.title }} →</a>
                         <p v-if="row.idea.reason">{{ row.idea.reason }}</p>
                         <p v-if="row.idea.revisit">Revisit when · {{ row.idea.revisit }}</p>
                     </template>
@@ -204,7 +207,7 @@ onUnmounted(() => controller.abort());
                         <template v-if="has_memory && bug">
                             <p>{{ bug.title }}</p>
                             <p v-if="bug.reason">{{ bug.reason }}</p>
-                            <a :href="'#finding=' + bug.id">Finding history · {{ bug.id }} →</a>
+                            <a :href="(owner_page ?? '') + '#finding=' + bug.id">Finding history · {{ bug.id }} →</a>
                         </template>
                     </div>
                 </div>

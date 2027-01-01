@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { computed, defineAsyncComponent, inject, nextTick, provide, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import type { MapDigestReply } from '@tldrack/schemas/map-digest.ts';
 import type { MapEnrolled, MapEnrolledReply, MapRequestInput, MapRecord, SourceRef } from '@tldrack/schemas/project-map.ts';
 import { is_local_access_blocked, LOCAL_ACCESS_DENIED_HINT, LOCAL_ACCESS_LOCKED_HINT } from '../engine/terminal/local-network-gate.ts';
 import { FINDINGS_PAGE } from '../config/pages.ts';
+import { SPACE_LINK } from './space-link.ts';
 import { track_visits } from './pilot-visit.ts';
 import { provide_idea_drafts } from './idea-drafts.ts';
 import { idea_hash, map_hash, parse_map_address, PICK_PROJECT, type MapAddress } from './address.ts';
@@ -20,6 +21,7 @@ import {
     type MapView,
     type RunRow,
     map_navigation,
+    SHOW_GOAL,
 } from './selection.ts';
 import type { TracePosition } from './tree-layout.ts';
 import { record_words } from './record-words.ts';
@@ -87,7 +89,7 @@ const SourceDrawer = defineAsyncComponent(() => import('./SourceDrawer.vue'));
 const ReadingDigest = defineAsyncComponent(() => import('./ReadingDigest.vue'));
 const CardList = defineAsyncComponent(() => import('./CardList.vue'));
 const LinkInspector = defineAsyncComponent(() => import('./LinkInspector.vue'));
-const GoalMatrix = defineAsyncComponent(() => import('./GoalMatrix.vue'));
+const RoadmapPanel = defineAsyncComponent(() => import('./RoadmapPanel.vue'));
 const FeatureTimeline = defineAsyncComponent(() => import('./FeatureTimeline.vue'));
 const timeline_filter = ref('');
 const timeline_button = ref<HTMLButtonElement>();
@@ -122,7 +124,43 @@ const view = shallowRef<MapView | null>(null);
 const others = computed(() => view.value?.records?.filter((item) => item.id !== view.value?.record?.id) ?? []);
 const address = computed<MapAddress>(() => view.value?.selection ?? PICK_PROJECT);
 const navigation = map_navigation(() => address.value);
-const { cell, timeline, inspecting } = navigation;
+const { cell, timeline, inspecting, goal } = navigation;
+let goal_opener: HTMLElement | undefined;
+function compare_goals(event: MouseEvent) {
+    goal_opener = event.currentTarget as HTMLElement;
+    if (goal.value === undefined) navigation.show_goal();
+    else main.value?.querySelector<HTMLElement>('.roadmap button')?.focus();
+}
+provide(SHOW_GOAL, compare_goals);
+
+const direction = inject(SPACE_LINK, null);
+const roadmap = computed(() => {
+    const { project, known_at } = address.value;
+    if (!project || status.value || goal.value === undefined) return undefined;
+    const point = timeline.value;
+    const scope = point ? undefined : cell.value;
+    const feature = point ? point.feature : scope?.id;
+    const current = direction?.grid.value?.page;
+    const grid = !point && known_at === null && current?.project.id === project ? current : undefined;
+    if (scope && grid?.days !== scope.days) return undefined;
+    const cutoff = scope?.column === 'prior' && grid ? grid.windows.prior.through : (point?.cutoff ?? null);
+    const at = known_at === null ? cutoff : Math.min(known_at, cutoff ?? known_at);
+    return {
+        key: [project, feature, at, cell.value?.days, cell.value?.column].join('/'),
+        project,
+        feature,
+        cell: scope,
+        grid,
+        known_at: at,
+        selected: goal.value,
+        idea: !point && view.value?.record?.kind === 'idea' ? view.value.record : undefined,
+        onChoose: navigation.show_goal,
+        onClose: back,
+        onSelect: (id: string) => (at === known_at ? select_record(id) : void open_record(id, at)),
+        onInspect: inspect,
+        onFailed: fail,
+    };
+});
 watch(
     () => address.value.project,
     (project, _, cleanup) => {
@@ -294,7 +332,12 @@ function popped(): void {
     if (view.value && map_hash(address.value) === location.hash) {
         const was_open = timeline.value;
         const links = inspecting.value;
+        const comparing = goal.value !== undefined;
         restore_panels();
+        if (comparing && goal.value === undefined) {
+            const opener = goal_opener;
+            void nextTick(() => (opener?.isConnected ? opener : main.value?.querySelector<HTMLButtonElement>('[data-roadmap]'))?.focus());
+        }
         if (was_open && !timeline.value) restore_timeline_focus();
         if (links && !inspecting.value) void nextTick(() => links_button.value?.focus());
     }
@@ -345,7 +388,8 @@ function more_runs(): void {
 }
 
 function back(): void {
-    if (assigned.value || trace.value || timeline.value || inspecting.value || cell.value || can_go_back.value) history.back();
+    if (goal.value !== undefined || assigned.value || trace.value || timeline.value || inspecting.value || cell.value || can_go_back.value)
+        history.back();
 }
 
 function reset_details(reloading?: MapAddress | null): void {
@@ -381,6 +425,7 @@ function clear(reason: keyof typeof messages, reloading?: MapAddress | null): vo
     inspection.value = undefined;
     case_button = undefined;
     if (reason !== 'loading') keep_shown_project(null);
+    goal_opener = undefined;
     timeline_opener = undefined;
     if (address.value.pilot) recap_opener = undefined;
     reset_details(reloading);
@@ -627,7 +672,9 @@ onUnmounted(() => {
         <header>
             <h1>PROJECT MAP</h1>
             <button v-if="assigned" @click="back">← Back to {{ inspection ? 'recap' : 'case' }}</button>
-            <button v-else-if="can_go_back || trace || inspecting || cell" @click="back">← Back{{ trace ? ' to result' : '' }}</button>
+            <button v-else-if="can_go_back || trace || inspecting || cell || goal !== undefined" @click="back">
+                ← Back{{ trace ? ' to result' : '' }}
+            </button>
             <template v-if="address.pilot">
                 <span>Local pilot</span>
                 <button v-if="!assigned" @click="navigate(PICK_PROJECT)">Choose a project</button>
@@ -786,7 +833,14 @@ onUnmounted(() => {
                         @inspect="navigation.select_decision"
                         @close="back"
                         @failed="fail"
-                    />
+                    >
+                        <template #roadmap="{ name_of_feature }">
+                            <button data-roadmap :aria-expanded="!!roadmap" @click="roadmap ? back() : compare_goals($event)">
+                                Compare goals at this date
+                            </button>
+                            <RoadmapPanel v-if="roadmap" v-bind="roadmap" :feature_name="name_of_feature" />
+                        </template>
+                    </FeatureTimeline>
                     <section aria-label="Indexed runs">
                         <button
                             ref="fold"
@@ -876,14 +930,12 @@ onUnmounted(() => {
                             />
                         </div>
                     </section>
-                    <GoalMatrix
-                        :key="address.project"
-                        :project="address.project"
-                        :known_at="address.known_at"
-                        @select="select_record"
-                        @inspect="inspect"
-                        @failed="fail"
-                    />
+                    <template v-if="!timeline && !status">
+                        <button data-roadmap :aria-expanded="!!roadmap" @click="roadmap ? back() : compare_goals($event)">
+                            {{ roadmap ? '▾' : '▸' }} GOAL CASES · compare intent and evidence
+                        </button>
+                        <RoadmapPanel v-if="roadmap" v-bind="roadmap" />
+                    </template>
                     <DecisionTree
                         v-if="trace && view.record && view.page"
                         ref="tree"
