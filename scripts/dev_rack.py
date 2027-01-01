@@ -723,9 +723,9 @@ def again(rack: Rack, *, timeout: float = 90.0, say: Callable[[str], None] = pri
     bridge is not its own, and an isolated one: where that started is not in the record."""
     if rack.isolated:
         raise RackError("an isolated rack is not started again")
-    require_own(rack)
     env = rack.env()
     with start_lock(rack.port, rack.status_port, Path(rack.root), say=say):
+        require_own(rack)  # inside the lock: the ports can change hands while this waits for it
         _bridge_kill(rack, env, say)
         held = _wait_ports_free(rack)
         if held:

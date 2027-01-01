@@ -459,6 +459,24 @@ def test_only_a_bridge_that_is_its_own_is_stopped_and_started_again(root, port_p
         stand_in.wait()
 
 
+def test_ports_that_change_hands_while_again_waits_for_the_lock_are_left_alone(root, port_pair, monkeypatch):
+    dev_rack.sealed_env(root, *port_pair, base={})
+    foreign: list[str] = []
+    killed: list[str] = []
+    real_lock = dev_rack.start_lock
+
+    def lock_after_a_wait(*args, **kwargs):
+        foreign.append("another rack took them")
+        return real_lock(*args, **kwargs)
+
+    monkeypatch.setattr(dev_rack, "not_own", lambda _rack: foreign)
+    monkeypatch.setattr(dev_rack, "start_lock", lock_after_a_wait)
+    monkeypatch.setattr(dev_rack, "_bridge_kill", lambda *_: killed.append("kill"))
+    with pytest.raises(dev_rack.RackError, match="another rack took them"):
+        dev_rack.again(dev_rack.Rack(str(root.resolve()), *port_pair), say=lambda _: None)
+    assert killed == [] and lock_is_free(*port_pair)
+
+
 def test_a_free_port_is_not_this_racks_own(root):
     dev_rack.sealed_env(root, base={})
     rack = dev_rack.Rack(str(root.resolve()), free_port(), free_port(), ["tldrack"], None)
