@@ -870,7 +870,7 @@ function pick_pan(alt: boolean, hover = false): SurfacePan | null {
     }
     if (alt || session) return null;
     const root = solid_root();
-    const half = mode.value === 'office' && scenery ? scenery_half : half_span();
+    const half = mode.value === 'office' ? scenery_half : half_span();
     return root ? surface_pan(root, raycaster, !!screen, half, preview) : null;
 }
 
@@ -1086,9 +1086,9 @@ watch(() => [rack.value?.resources, stale.value], update_resources);
 function resize_stage(next: OfficeLayout): void {
     if (!office) return;
     const { width, depth, height } = office.stage_size(next);
-    scenery_half = scenery?.resize(width, depth, height) ?? 0;
+    scenery_half = scenery?.resize(width, depth, height) ?? Math.max(width, depth) / 2;
     // Reframe on new hardware, never on a metric tick or after a manual camera move.
-    const size = floating.value ? [next.geometry_key, width, depth, height].join('|') : next.width + 'x' + next.depth;
+    const size = [floating.value ? next.geometry_key : next.width + 'x' + next.depth, width, depth, height].join('|');
     if (mode.value === 'office' && !user_moved && size !== framed_size) {
         framed_size = size;
         fit();

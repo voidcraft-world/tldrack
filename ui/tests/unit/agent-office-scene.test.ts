@@ -5,6 +5,7 @@ const { AgentOfficeScene, FLOOR_STACK, OFFICE_MOTION, office_hop } = await impor
 const { FUI_MOTION_FLAGS } = await import('../../src/config/fui-motion-flags.ts');
 const { TERMINAL_STATUS_FLAGS } = await import('../../src/config/terminal-status-flags.ts');
 const { OFFICE_ISLAND_FLOAT, OFFICE_ISLAND_LIFT } = await import('../../src/engine/terminal/office-island.ts');
+const { board_lines } = await import('../../src/engine/terminal/office-board.ts');
 const { build_office } = await import('../../src/engine/terminal/agent-office-logic.ts');
 const { Box2, Vector2, Vector3, PerspectiveCamera, Raycaster, ShaderLib } = await import('three');
 const rows = [{ session: 'agent-a', live: true, state: 'busy' as const, repo: 'app' }, { session: 'agent-b', live: true, state: 'attention' as const, repo: 'app' }];
@@ -21,21 +22,25 @@ function objects(scene: InstanceType<typeof AgentOfficeScene>, predicate: (objec
     scene.group.traverse((object) => { if (predicate(object as Probe)) found.push(object as Probe); });
     return found;
 }
+interface ScreenText { text: string; font: string; x: number; y: number }
 /** A scene over a canvas that measures text and paints nothing, torn down after `run`.
  *  The root element is there for the motion flags, which publish themselves to it on a write. */
-function with_scene(run: (scene: InstanceType<typeof AgentOfficeScene>) => void, floating = false): void {
+function with_scene(run: (scene: InstanceType<typeof AgentOfficeScene>) => void, floating = false, drawn?: ScreenText[]): void {
     const previous = globalThis.document;
     globalThis.document = { documentElement: { style: { setProperty() {} }, classList: { toggle() {} } },
         createElement: () => {
             const paint = {
-                scaleBy: 1, text: '', x: 0, y: 0,
+                scaleBy: 1, text: '', font: '', x: 0, y: 0,
                 measureText: (text: string) => ({
                     width: text.length * 24, actualBoundingBoxLeft: 2, actualBoundingBoxRight: text.length * 64 - 2,
                     actualBoundingBoxAscent: 100, actualBoundingBoxDescent: 24,
                 }),
                 fillRect() {}, strokeText() {},
                 scale(k: number) { this.scaleBy = k; },
-                fillText(text: string, x: number, y: number) { Object.assign(this, { text, x, y }); },
+                fillText(text: string, x: number, y: number) {
+                    Object.assign(this, { text, x, y });
+                    drawn?.push({ text, font: this.font, x, y });
+                },
             };
             return { width: 0, height: 0, getContext: () => paint };
         } } as unknown as Document;
@@ -462,13 +467,15 @@ test('a frame of the office holds each room’s corners, the totals line and the
     });
 });
 
-test('floating stats stay the same size on status changes and the tile room clears every stepped laptop', async () => {
-    const { board_lines } = await import('../../src/engine/terminal/office-board.ts');
+test('floating stats stay the same size on status changes and the tile room clears every stepped laptop', () => {
     with_scene(scene => {
         const layout = floating_layout(build_office([rows[0]]));
         scene.update(layout);
         scene.update_board(layout, board_lines(layout, undefined));
         const initial = scene.stage_size(layout);
+        const screen = objects(scene, object => object.name === 'board-screen')[0];
+        assert.equal(screen.scale.y, 6.4);
+        assert.ok(screen.scale.x >= 14.4);
         assert.ok(initial.depth > layout.depth);
         const waiting = floating_layout(build_office([rows[1]]));
         scene.update_board(waiting, board_lines(waiting, undefined));
@@ -491,6 +498,36 @@ test('floating stats stay the same size on status changes and the tile room clea
         scene.update_board(layout, []);
         assert.deepEqual(scene.stage_size(layout), { width: layout.width, depth: layout.depth, height: 0 });
     }, true);
+});
+
+test('weekly values are larger than the counts, wrap by row and repaint without moving the TV', () => {
+    const drawn: ScreenText[] = [];
+    with_scene(scene => {
+        const layout = floating_layout(build_office(rows));
+        const accounts = Array.from({ length: 16 }, (_, i) => ({ label: 'P' + (i + 1), week: i + 1, five_hour: 25, out: null }));
+        const update = () => scene.update_board(layout, board_lines(layout, { accounts, machines: [] }));
+        scene.update(layout);
+        drawn.length = 0;
+        update();
+        const screen = objects(scene, object => object.name === 'board-screen')[0];
+        const size = screen.scale.clone();
+        assert.ok(size.y >= 6.4 && size.y <= 14);
+        const readings = drawn.filter(call => /^\d+%$/.test(call.text));
+        assert.equal(readings.length, 16);
+        assert.equal(new Set(readings.map(call => call.y)).size, 4);
+        assert.equal(new Set(readings.map(call => call.x)).size, 4);
+        const px = (call: ScreenText) => Number(/(\d+)px/.exec(call.font)![1]);
+        const count = drawn.find(call => call.text === '1')!;
+        assert.ok(readings.every(call => px(call) > px(count)));
+        const first = screen.material.map;
+        update();
+        assert.equal(screen.material.map, first);
+        accounts[0].week = 100;
+        update();
+        assert.notEqual(screen.material.map, first);
+        assert.ok(drawn.some(call => call.text === '100%'));
+        assert.deepEqual(screen.scale, size);
+    }, true, drawn);
 });
 
 test('the device bench stands right of the wall monitor, a step in front, and the frame holds its lids', () => {
