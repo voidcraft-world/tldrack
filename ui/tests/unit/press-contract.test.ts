@@ -13,7 +13,7 @@ import { z } from 'zod';
 
 import { press_cloud } from '../../src/agent-rack/devices-client.ts';
 import { decision_notice, launch_failure_text, post_decision, post_lead_launch } from '../../src/agent-rack/lead-client.ts';
-import { plan_press_failure, post_plan_complete, post_plan_forget } from '../../src/agent-rack/plan-client.ts';
+import { plan_press_failure, post_plan_ask, post_plan_complete, post_plan_forget } from '../../src/agent-rack/plan-client.ts';
 import { press_fate } from '../../src/agent-rack/press-fate.ts';
 import { create_review_owner } from '../../src/agent-rack/review-client.ts';
 import { create_section_reads, read_failure } from '../../src/agent-rack/section-reads.ts';
@@ -116,6 +116,10 @@ const PLAIN: Record<string, Record<string, Press>> = {
             const press = { key: 'a'.repeat(16), completed: true };
             return plan_press_failure(press, await post_plan_complete(base, press, impl));
         },
+        ask: async (base, impl) => {
+            const result = await post_plan_ask(base, { kind: 'new', about: 'a faster load', new_session: {} }, impl);
+            return result.ok ? null : result.error;
+        },
         forget: async (base, impl) => plan_press_failure('forget', await post_plan_forget(base, 'a'.repeat(16), impl)),
     },
 };
@@ -147,7 +151,8 @@ const WORDED_BY_THE_PAGE = new Set(['project-map/client.ts', 'settings/bridge-ca
 
 test('every client that sends a press with the operator’s secret is held to the contract', () => {
     const sources = readdirSync(new URL('src', UI), { recursive: true, encoding: 'utf8' }).filter((path) => /\.(ts|vue)$/.test(path));
-    const clients = sources.filter((path) => path !== 'agent-rack/decision-secret.ts' && read_text(`src/${path}`).includes('with_decision_secret('));
+    const sends = /\b(with_decision_secret|post_with_secret|decision_secret_headers)\(/;
+    const clients = sources.filter((path) => path !== 'agent-rack/decision-secret.ts' && sends.test(read_text(`src/${path}`)));
     assert.deepEqual(clients.sort(), Object.keys(PRESSES).sort());
     for (const [client, held] of Object.entries(PRESSES)) {
         if ('test' in held) assert.ok(read_text(String(held.test)).includes(String(held.of)), `${client}: ${held.of}`);
