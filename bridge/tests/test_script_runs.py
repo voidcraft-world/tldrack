@@ -41,9 +41,6 @@ class On:
     def session_on(self, session: str) -> bool:
         return session not in self.off
 
-    def arm(self, session: str) -> str | None:
-        return None if not self.rack_on() else "on" if self.session_on(session) else "off"
-
 
 def ended(run_id: str, outcome: str = "ok", **over) -> dict:
     return {
@@ -74,7 +71,7 @@ def test_the_runner_is_off_unless_an_access_says_on():
     assert runs.recent() == (200, {"ok": True, "runs": [], "max": 50}), "the refused start recorded nothing"
 
 
-def test_a_session_outside_the_trial_and_a_caller_with_no_pane_are_refused():
+def test_a_session_that_does_not_lead_and_a_caller_with_no_pane_are_refused():
     runs = ScriptRuns(On(off=("rs-dev-b",)))
     status, body = runs.start(OTHER_PANE, START)
     assert status == 403 and body["code"] == SESSION_OFF and "rs-dev-b" in body["error"]

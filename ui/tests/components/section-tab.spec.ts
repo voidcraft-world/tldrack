@@ -66,7 +66,6 @@ beforeEach(() => {
         '/findings/counts': () => ({ open: 0, deferred: 0, resolved: 0, dismissed: 0 }),
         '/script-runs': () => RING,
         '/script-runs/trace': () => TRACE,
-        '/ledger/trial-arms': () => status(503, { error: 'no ledger yet' }),
     };
     vi.mocked(local_fetch).mockImplementation(async (input, init) => {
         const url = new URL(String(input));
@@ -87,7 +86,7 @@ beforeAll(async () => {
     await import('../../src/findings-page/SectionTab.vue');
     await import('../../src/findings-page/LessonsTab.vue');
     await import('../../src/findings-page/IdeasTab.vue');
-    await Promise.all(Object.values(import.meta.glob('../../src/agent-rack/{ReviewPanel,SharedMemoryBar,TrialArmsBar,ScriptRunsBar,ScriptRunTimeline}.vue')).map((load) => load()));
+    await Promise.all(Object.values(import.meta.glob('../../src/agent-rack/{ReviewPanel,SharedMemoryBar,ScriptRunsBar,ScriptRunTimeline}.vue')).map((load) => load()));
 }, 60_000);
 
 /** The section's own chunk is a dynamic import, so it is there a moment after the tab. */
@@ -118,7 +117,6 @@ const SECTIONS: [PageTabId, string, string[]][] = [
     ['lessons', '.card', ['/fixes', '/fixes/counts', '/lessons', '/lessons/counts', '/snapshot']],
     ['reviews', '[data-review]', ['/reviews', '/reviews/capability', '/snapshot']],
     ['memory', '[data-key]', ['/findings/counts', '/memory']],
-    ['trial', '.trial__note--bad', ['/ledger/trial-arms']],
     ['script-runs', '.run', ['/script-runs', '/snapshot']],
 ];
 test.each(SECTIONS)('%s opens by itself, asks its own routes alone, and stops when another tab is shown', async (id, selector, own) => {
@@ -127,7 +125,7 @@ test.each(SECTIONS)('%s opens by itself, asks its own routes alone, and stops wh
     expect(paths()).toEqual(own);
     expect(posts()).toEqual([]);
     expect(page.find(`[role=tabpanel] button[title^=Hide]`).exists()).toBe(false); // nothing folds it
-    await tab(id === 'trial' ? 'LESSONS' : 'TRIAL').trigger('click');
+    await tab(id === 'memory' ? 'FINDINGS' : 'MEMORY').trigger('click');
     await flushPromises();
     const left = asked.length;
     await wait(60_000);
@@ -227,7 +225,7 @@ test('a run’s session is shown on the rack, and a key that it touched opens in
     expect(scrolled).toHaveBeenCalled();
     expect(tab('MEMORY').attributes('aria-selected')).toBe('true');
     // Asked for once: the tab opened by hand afterwards is on its own listing again.
-    await tab('TRIAL').trigger('click');
+    await tab('SCRIPT RUNS').trigger('click');
     await tab('MEMORY').trigger('click');
     await drawn(`[data-key="${NOTE}"]`);
     await flushPromises();
@@ -244,25 +242,17 @@ test('a note is kept as a finding from MEMORY, at the rev on screen', async () =
 });
 
 test('a section whose switch went off is said to be off, and is not asked in a loop meanwhile', async () => {
-    routes['/ledger/trial-arms'] = () => {
+    await open('script-runs', '.run');
+    let refused = 0;
+    routes['/script-runs'] = () => {
         on = [];
+        refused += 1;
         return status(403);
     };
-    mount_at('trial');
-    await vi.waitFor(() => expect(page.get('main [role=status]').text()).toContain('TRIAL is off. Switch on Script runner in'));
+    await wait(6_000); // the next read of the list
+    expect(page.get('main [role=status]').text()).toContain('SCRIPT RUNS is off. Switch on Script runner in');
     await wait(60_000);
-    expect(asked.filter(({ path }) => path === '/ledger/trial-arms')).toHaveLength(1);
-});
-
-test('a route that refuses while the switch is on leaves a button, not a loop', async () => {
-    routes['/ledger/trial-arms'] = () => status(403);
-    await open('trial', '.trial__head');
-    await wait(60_000);
-    const reads = () => asked.filter(({ path }) => path === '/ledger/trial-arms').length;
-    expect(reads()).toBe(1);
-    await page.get('button.trial__head').trigger('click');
-    await flushPromises();
-    expect(reads()).toBe(2);
+    expect(refused).toBe(1);
 });
 
 test('a bridge without the route is said so after a moment, not at once', async () => {

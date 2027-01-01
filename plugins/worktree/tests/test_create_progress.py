@@ -675,9 +675,9 @@ class TestPermissionMode:
         assert profiles.spawned[-1][0] == "claude-a"
         assert plugin._creates.get("feature") is None  # finished cleanly
 
-    def test_a_worker_is_never_opted_into_the_script_runner_trial(self, profiled, monkeypatch):
-        # The trial's opt-in is given at a launch, never by a parent (bridge/tldrack/rack_script/trial.py): a LEAD's
-        # worker starts here, so a `runner_trial` a request carried never reaches the host's spawn.
+    def test_a_script_runner_choice_in_a_request_never_reaches_the_spawn(self, profiled, monkeypatch):
+        # A LEAD's worker starts here, and only a LEAD may use the runner (bridge/tldrack/rack_script/access.py): a
+        # `runner_trial` that an older page or parent sends is dropped.
         plugin, profiles = profiled
         status, body = plugin._handle_create({}, {"branch": "feature", "runner_trial": True})
         assert status == 202 and "runner_trial" not in body

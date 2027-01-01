@@ -1,12 +1,13 @@
 """The script runner: an agent hands the rack one Node script and gets one bounded answer back.
 
 EXPERIMENTAL, AND OFF. A rack call's output lands in the agent's context whole; a script that makes
-the calls itself and returns only what matters keeps that output out. Whether that pays is a trial
-(the plan's phase 4), so nothing here is on for any install until the operator switches it on for
+the calls itself and returns only what matters keeps that output out. Whether that pays is not settled,
+so nothing here is on for any install until the operator switches it on for
 their own rack, and no code path defaults it on.
 
 THE PARTS, each owning its own why:
 
+- `access.py`: who may use it, a LEAD while the rack's switch is on, and what it is told.
 - `cli.py`: `tldrack run FILE` or a script on stdin. It runs Node in the agent's own shell, with
   that shell's privileges, keeps the logs and the result on this machine, and prints one envelope.
 - `runner.mjs`: what Node runs. It loads the script (a body or a module) and writes its result or its error.

@@ -1,5 +1,5 @@
 """What a session hears about findings on its prompts: once per conversation, only while Shared memory is on, in every
-role and from both clients, whatever the script runner's opt-in.
+role and from both clients, whether or not it may use the script runner.
 
 The rack is `test_memory_routes.py`'s. Claude's relay is its `http` hook, posted here as Claude posts it; Codex's is the
 installed shell command itself (`profiles.codex_reply_command`), whose stdout is what Codex reads. Whether an agent then
@@ -21,8 +21,7 @@ from tldrack.features import SCRIPT_RUNNER, SHARED_MEMORY
 from tldrack.memory_cli import FINDING_CUE, memory
 from tldrack.once_per_conversation import OncePerConversation
 from tldrack.profiles import codex_reply_command
-from tldrack.rack_script import trial
-from tldrack.rack_script.trial import RUNNER_PROMPT
+from tldrack.rack_script.access import RUNNER_PROMPT
 from test_memory_routes import LINEAGES, PANE_OF, PANES, build_rack, live_rows, setv
 
 CONVERSATION = "11111111-1111-4111-8111-111111111111"
@@ -35,7 +34,6 @@ SESSIONS = ("rs-dev-a", "rs-dev-b", "rs-dev-c", "rs-dev-d")
 def rack(tmp_path, monkeypatch):
     built, httpd = build_rack(tmp_path, monkeypatch)
     monkeypatch.setattr(built.handler.lead, "role_of", ROLES.get)
-    monkeypatch.setattr(trial, "read_stamps", lambda session: ({"id": LINEAGES[session]}, LINEAGES[session], "a"))
     yield built
     httpd.shutdown()
     httpd.server_close()
@@ -76,15 +74,16 @@ def rows(rack) -> int:
 @pytest.mark.parametrize("session", SESSIONS)
 @pytest.mark.parametrize("client", CLIENTS)
 def test_every_role_on_both_clients_hears_it_with_memory_on_whatever_the_runner_is(rack, client, session, runner):
+    told = runner and ROLES.get(session, ("plain",))[0] == "lead"
     switch(rack, SCRIPT_RUNNER, runner)
     switch(rack, SHARED_MEMORY, False)
     off = hears(rack, session, client=client)
     # The command, not the word alone: a LEAD hears its skill's path, and a checkout's directory can hold the word.
-    assert "memory finding" not in off and (RUNNER_PROMPT in off) is runner
+    assert "memory finding" not in off and (RUNNER_PROMPT in off) is told
     # Off, it did not count as said: switched on in the middle of a conversation, the next prompt says it.
     switch(rack, SHARED_MEMORY, True)
     on = hears(rack, session, client=client)
-    assert on.count(FINDING_CUE) == 1 and (RUNNER_PROMPT in on) is runner
+    assert on.count(FINDING_CUE) == 1 and (RUNNER_PROMPT in on) is told
 
 
 def test_it_is_said_once_per_conversation(rack):

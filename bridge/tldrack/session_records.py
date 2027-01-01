@@ -79,7 +79,6 @@ from tldrack.profiles import (
     PROFILE_KINDS,
     clean_launch_model,
     clean_permission_mode,
-    clean_runner_trial,
 )
 from tldrack.session_lineage import clean_lineage
 from tldrack.session_state_file import SessionStateFile
@@ -102,7 +101,6 @@ RECORD_FIELDS = (
     "live_permission_mode",
     "launch_model",
     "subagent_model",
-    "runner_trial",
 )
 #: Optional fields written only when set (`optional_fields` cleans them), shared
 #: with the closed list.
@@ -112,11 +110,7 @@ RECORD_FIELDS = (
 #:   here, and `restore.restore_mode` then refuses to replay `auto` over it.
 #: - `launch_model`, `subagent_model`: the models the spawn stamped (`profiles.py`
 #:   § LAUNCH MODELS), replayed by a restore.
-#: - `runner_trial`: the script runner trial's opt-in, as the id of the lineage it was
-#:   granted to (`rack_script/trial.py`). A restore replays it only while it names the
-#:   record's own lineage; a record from before the field has none, and comes back out
-#:   of the trial.
-SPARSE_FIELDS = ("lineage", "launch_permission_mode", "live_permission_mode", "launch_model", "subagent_model", "runner_trial")
+SPARSE_FIELDS = ("lineage", "launch_permission_mode", "live_permission_mode", "launch_model", "subagent_model")
 #: A hook-reported mode is Claude's own token (`default`, `plan`, `auto`, …): kept
 #: by shape, since only its equality with the launch mode is ever read.
 LIVE_MODE_RE = re.compile(r"[A-Za-z]{1,32}")
@@ -168,7 +162,6 @@ def optional_fields(raw: Mapping) -> dict:
         "live_permission_mode": clean_live_mode(raw.get("live_permission_mode")),
         "launch_model": clean_launch_model(raw.get("launch_model")),
         "subagent_model": clean_launch_model(raw.get("subagent_model")),
-        "runner_trial": clean_runner_trial(raw.get("runner_trial")),
     }
     return {field: value for field, value in cleaned.items() if value}
 
@@ -335,9 +328,6 @@ class SessionRecordStore(SessionStateFile[dict]):
                     "subagent_model": clean_launch_model(row.get("subagent_model")),
                     **({"lineage": clean_lineage(row["lineage"])} if clean_lineage(row.get("lineage")) else {}),
                 }
-                # Not kept forward either, and bound to the lineage the row wears NOW: the snapshot
-                # marks `runner_trial` only where the stamp names that lineage (rack_script/trial.py).
-                updated["runner_trial"] = (updated.get("lineage") or {}).get("id") if row.get("runner_trial") is True else None
                 updated["kind"] = kind_of(updated["profile"]) if updated["profile"] else record.get("kind")
                 if any(updated.get(f) != record.get(f) for f in RECORD_FIELDS if f != "last_seen"):
                     changed = True

@@ -130,8 +130,8 @@ describe('the page loads', () => {
         for (const key of ['lead_lessons', 'adversarial_review', 'script_runner']) await set_feature(key, true);
         await come_back(findings);
         await section('LESSONS');
-        assert.deepEqual(await names(), ['FINDINGS', 'LESSONS', 'REVIEWS', 'MEMORY', 'TRIAL', 'SCRIPT RUNS']);
-        // Each is the rack's own section, open without a press. TRIAL is not here: a new rack has no ledger, and says so with a 503.
+        assert.deepEqual(await names(), ['FINDINGS', 'LESSONS', 'REVIEWS', 'MEMORY', 'SCRIPT RUNS']);
+        // Each is the rack's own section, open without a press.
         const asked: string[] = [];
         findings.on('request', (request) => asked.push(new URL(request.url()).pathname));
         for (const [tab, words] of [

@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { PLAN_ASK_ABOUT_MAX } from '@tldrack/schemas/plan.ts';
 
 import { read_feature_switch } from '../../src/agent-rack/feature-switch.ts';
-import { SCRIPT_RUNNER_FEATURE } from '../../src/agent-rack/launch-fork.ts';
+import { SCRIPT_RUNNER_FEATURE } from '../../src/agent-rack/script-runs-client.ts';
 import { parse_lead_launch_request, post_lead_launch } from '../../src/agent-rack/lead-client.ts';
 import { post_plan_ask, post_plan_forget, type SyncedPlan } from '../../src/agent-rack/plan-client.ts';
 import { parse_plan_list, type PlanListRow } from '../../src/agent-rack/plan-reads.ts';
@@ -22,7 +22,6 @@ import {
     lead_plan_request,
     matching_directories,
     matching_plans,
-    offers_lead_runner,
     place_of,
     plan_directories,
     plan_tiles,
@@ -304,20 +303,6 @@ describe('the PLANS page\'s verbs', () => {
         assert.equal(parse_lead_launch_request(JSON.stringify({ profile: 'auto', plan: '/work/app/docs/plan.html' })), null);
     });
 
-    test('COORDINATOR+RUNNER sends the same plan with the opt-in, and a plain press never carries it', async () => {
-        assert.deepEqual(lead_plan_request(A, false), { profile: 'auto', plan: A });
-        assert.deepEqual(lead_plan_request(A, true), { profile: 'auto', plan: A, runner_trial: true });
-        // What the page sends is what every hop's schema reads back: the plan and the opt-in ride one request.
-        assert.deepEqual(parse_lead_launch_request(JSON.stringify(lead_plan_request(A, true))), lead_plan_request(A, true));
-        const sent: Sent[] = [];
-        const result = await post_lead_launch(base_url, lead_plan_request(A, true), fake_fetch(201, { ok: true, session: 'lead-x', profile: 'claude', run: null, runner_trial: true }, sent));
-        assert.equal(result.ok, true);
-        assert.deepEqual(sent, [{ url: 'http://127.0.0.1:7791/lead/launch', body: { profile: 'auto', plan: A, runner_trial: true } }]);
-        // Switched off between the poll and the press: the bridge's own words reach the notice.
-        const off = 'the script runner is off for this rack: switch it on in Settings first';
-        assert.deepEqual(await post_lead_launch(base_url, lead_plan_request(A, true), fake_fetch(400, { ok: false, error: off }, [])), { ok: false, error: off });
-    });
-
     test('RUN AS offers AUTO and the two strongest families, each with workers the bridge accepts', () => {
         const families = ['haiku', 'sonnet', 'opus', 'fable'];
         const lead = (worker_model: string | null) => ({ runs: [], models: { model: 'fable', worker_model, families } });
@@ -337,10 +322,10 @@ describe('the PLANS page\'s verbs', () => {
         // A bridge that keeps no pair has nothing to choose from.
         assert.deepEqual(run_as_options({ runs: [] }, rows).map((row) => row.id), ['auto']);
         // The pair survives every hop's schema, and AUTO sends none.
-        const request = lead_plan_request(A, false, options[2]);
+        const request = lead_plan_request(A, options[2]);
         assert.deepEqual(request, { profile: 'auto', plan: A, model: 'opus', worker_model: 'opus' });
         assert.deepEqual(parse_lead_launch_request(JSON.stringify(request)), request);
-        assert.deepEqual(lead_plan_request(A, false, options[0]), { profile: 'auto', plan: A });
+        assert.deepEqual(lead_plan_request(A, options[0]), { profile: 'auto', plan: A });
     });
 
     test('RUN AS names each Codex account that can launch, and sends its profile with no Claude model', () => {
@@ -350,18 +335,9 @@ describe('the PLANS page\'s verbs', () => {
         const options = run_as_options(lead, [], profiles);
         assert.deepEqual(options.map((row) => row.id), ['auto', 'fable', 'opus', 'profile:cx']);
         assert.deepEqual([options[3].label, options[3].workers], ['CX', 'Claude workers Opus']);
-        // The bridge refuses a Claude model on a Codex coordinator, so neither key is sent, in the trial or out of it.
-        assert.deepEqual(lead_plan_request(A, false, options[3]), { profile: 'cx', plan: A });
-        assert.deepEqual(lead_plan_request(A, true, options[3]), { profile: 'cx', plan: A, runner_trial: true });
+        // The bridge refuses a Claude model on a Codex coordinator, so neither key is sent.
+        assert.deepEqual(lead_plan_request(A, options[3]), { profile: 'cx', plan: A });
         assert.deepEqual(run_as_options({ runs: [] }, [], profiles).map((row) => row.id), ['auto', 'profile:cx']);
-    });
-
-    test('COORDINATOR+RUNNER is drawn only while the runner is on and the bridge launches a COORDINATOR', () => {
-        const lead = { runs: [] };
-        assert.equal(offers_lead_runner(lead, true), true);
-        assert.equal(offers_lead_runner(lead, false), false);
-        assert.equal(offers_lead_runner(null, true), false);
-        assert.equal(offers_lead_runner(undefined, true), false);
     });
 
     test('the runner\'s switch is one row of /features, and no answer is not an off', async () => {

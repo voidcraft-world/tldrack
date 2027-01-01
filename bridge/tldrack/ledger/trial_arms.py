@@ -1,9 +1,9 @@
 """The runner trial's comparison: the two arms side by side, on the baseline's own counting rules.
 
 ── WHAT IS COMPARED ────────────────────────────────────────────────────────────
-The script runner is on trial (plan step 2.3's go): an opted-in Claude or Codex session may run scripts, and
-every other eligible session on the same rack is the other arm (`rack_script/trial.py` § Which arm). The
-operator chooses to keep, open up or remove the runner from four numbers per arm, each per
+The script runner was on trial until 2026-12-31 (plan step 2.3's go): an opted-in Claude or Codex session could run
+scripts, and every other eligible session on the same rack was the other arm. No new conversation joins either arm
+(`rack_script/trial_arms.py`); this reads the ones that did. Four numbers per arm, each per
 conversation and in total, with how much of each was actually measured:
 
 - **rack calls**, and how many of them were matched to their output (coverage);
@@ -77,9 +77,8 @@ from tldrack.ledger.rack_calls import (
     window_rows,
 )
 from tldrack.ledger.side_ledgers import SESSION_COSTS_SOURCE
-from tldrack.rack_script.trial import ARM_OFF, ARM_ON, ARMS
 from tldrack.rack_script.trial_arms import SIDE_LEDGER_SOURCE as TRIAL_ARMS_SOURCE
-from tldrack.rack_script.trial_arms import parse_line
+from tldrack.rack_script.trial_arms import ARM_OFF, ARM_ON, ARMS, parse_line
 
 #: The samples a report may be asked for, by name (module docstring § Named samples).
 SAMPLES = {

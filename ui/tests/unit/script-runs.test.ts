@@ -51,7 +51,6 @@ import {
     touched,
 } from '../../src/agent-rack/script-run-timeline.ts';
 import type { FetchImpl } from '../../src/agent-rack/worktree-client.ts';
-import { build_rack_payload } from '../../src/engine/terminal/rack-view.ts';
 
 const BRIDGE = 'http://rack.test:7682';
 const base_url = (path: string): string => `${BRIDGE}${path}`;
@@ -790,12 +789,6 @@ describe('the owner on a clock', () => {
 // ── the payload and the page ────────────────────────────────────────────────
 
 describe('the payload and the page', () => {
-    test('the payload carries the runner flag only when on', () => {
-        const base = { rows: [], focused: null, reachable: true, max_sessions: 10, attached: true };
-        assert.equal('script_runner' in build_rack_payload({ ...base, script_runner: false }), false);
-        assert.equal(build_rack_payload({ ...base, script_runner: true }).script_runner, true);
-    });
-
     test('unsafe markup in a script, a key or a session name is carried as text and drawn as text', async () => {
         const evil = '<img src=x onerror=alert(1)>';
         const { bridge, browser } = browser_rig();

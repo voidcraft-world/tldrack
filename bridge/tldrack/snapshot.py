@@ -39,11 +39,9 @@ from tldrack.profiles import (
     PERMISSION_MODE_OPTION,
     PROFILE_ID_RE,
     PROFILE_OPTION,
-    RUNNER_TRIAL_OPTION,
     SUBAGENT_MODEL_OPTION,
     clean_launch_model,
     clean_permission_mode,
-    clean_runner_trial,
 )
 from tldrack.session_lineage import LINEAGE_OPTION, parse_lineage
 from tldrack.short_commands import read_tmux, run_short
@@ -74,9 +72,6 @@ TMUX_PANE_FORMAT = TMUX_FIELD_SEP.join(
     (
         TMUX_CLIENTS_FIELD,
         TMUX_JOB_FIELD,
-        # The script runner trial's opt-in (`rack_script/trial.py`): the lineage id it was granted
-        # to, "" when none. Leading, like the rest.
-        "#{" + RUNNER_TRIAL_OPTION + "}",
         TMUX_MODELS_FIELD,
         # The launch permission mode `profiles.spawn_argv` stamped ("" when none),
         # so a restore brings the session back in it. Leading, like the rest.
@@ -156,9 +151,6 @@ def parse_tmux_panes(output: str) -> dict[str, dict]:
     may contain separators, so stop splitting at the last field. Older formats
     omit one or more leading fields, down to the original seven.
 
-    `runner_trial: True` marks a session whose opt-in is bound to its OWN lineage
-    (`rack_script/trial.py`); a stamp naming any other lineage reads as none.
-
     `cwd` is the active pane's working directory, which is how a session maps to a
     project/worktree — nothing else in the payload identifies one. A dead pane
     adds `exited: True` and `exit_code` (int or None); a running one carries
@@ -167,12 +159,9 @@ def parse_tmux_panes(output: str) -> dict[str, dict]:
     result: dict[str, dict] = {}
     active_locked: set[str] = set()  # sessions whose active pane we already captured
     for line in output.splitlines():
-        fields = line.split(TMUX_FIELD_SEP, 14)
-        client_names = fields.pop(0) if len(fields) == 15 else None
-        command = fields.pop(0) if len(fields) == 14 else ""
-        runner_trial = None
-        if len(fields) == 13:
-            runner_trial = clean_runner_trial(fields.pop(0))
+        fields = line.split(TMUX_FIELD_SEP, 13)
+        client_names = fields.pop(0) if len(fields) == 14 else None
+        command = fields.pop(0) if len(fields) == 13 else ""
         launch_model, subagent_model = None, None
         if len(fields) == 12:
             launch_model, subagent_model = parse_launch_models(fields.pop(0))
@@ -216,8 +205,6 @@ def parse_tmux_panes(output: str) -> dict[str, dict]:
             result[session_name]["job_command"] = True
         if lineage is not None:
             result[session_name]["lineage"] = lineage
-            if runner_trial is not None and runner_trial == lineage["id"]:
-                result[session_name]["runner_trial"] = True
         if launch_mode is not None:
             result[session_name]["launch_permission_mode"] = launch_mode
         if launch_model is not None:
@@ -660,10 +647,6 @@ def merge_snapshot(
                 row[field] = pane[field]
         if pane is not None and pane.get("created_at") is not None:
             row["created_at"] = pane["created_at"]
-        # The script runner trial's opt-in, bound to this row's lineage (`rack_script/trial.py`). Served
-        # only while the rack's switch is on: main.py takes it off the wire otherwise.
-        if pane is not None and pane.get("runner_trial"):
-            row["runner_trial"] = True
         # A live session whose pane has ENDED: a plugin job held on screen by
         # `remain-on-exit`, so its log and exit status stay readable. Nothing runs
         # in it; the rack reads it as finished and safe to close.
