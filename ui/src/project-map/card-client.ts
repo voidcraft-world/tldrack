@@ -8,7 +8,9 @@ import {
     type MapCardEnd,
     type MapCardWait,
 } from '@tldrack/schemas/map-cards.ts';
+import { map_digest_any_request_schema, map_digest_reply_schemas, type MapDigestRequest } from '@tldrack/schemas/map-digest.ts';
 import { MAP_LINE_MAX, MAP_TEXT_MAX, type Result } from '@tldrack/schemas/project-map.ts';
+import { is_local_access_blocked } from '../engine/terminal/local-network-gate.ts';
 import { MapFailure, send_map } from './client.ts';
 import type { Draft } from './idea-drafts.ts';
 
@@ -22,6 +24,31 @@ export async function card_call<O extends Op>(op: O, asked: Asked<O>, signal: Ab
     const reply = map_card_replies[op].safeParse(await send_map(request, MAP_CARD_OPS[op] === 'operator', signal));
     if (!reply.success || reply.data.project.id !== asked.project) throw new MapFailure('fault');
     return reply.data as Reply<O>;
+}
+
+type DigestReply<R extends MapDigestRequest> = z.output<(typeof map_digest_reply_schemas)[R['op']]>;
+
+export async function digest_call<R extends MapDigestRequest>(request: R, signal: AbortSignal): Promise<DigestReply<R>> {
+    if (!map_digest_any_request_schema.safeParse(request).success) throw new MapFailure('invalid');
+    const reply = map_digest_reply_schemas[request.op].safeParse(await send_map(request, true, signal));
+    if (!reply.success) throw new MapFailure('fault');
+    const value = reply.data;
+    if ('project' in value && (!('project' in request) || value.project.id !== request.project)) throw new MapFailure('fault');
+    if ('card' in value && (request.op !== 'mark_seen' || value.card !== request.card)) throw new MapFailure('fault');
+    if (request.op === 'digest_limit' && (!('limit' in value) || value.limit !== request.limit)) throw new MapFailure('fault');
+    return value as DigestReply<R>;
+}
+
+/** A lost receipt leaves the opened result readable. A loss of access still clears it. */
+export async function mark_seen(project: string, card: string, rev: number, signal: AbortSignal): Promise<boolean> {
+    try {
+        const saved = await digest_call({ op: 'mark_seen', project, card, rev }, signal);
+        return saved.seen_at !== null;
+    } catch (error) {
+        if (is_local_access_blocked(error)) throw error;
+        if (error instanceof MapFailure && !['full', 'fault', 'stale_rev', 'ahead'].includes(error.code)) throw error;
+        return false;
+    }
 }
 
 export const SETTLED: Record<MapCardEnd, string> = {

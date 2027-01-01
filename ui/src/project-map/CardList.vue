@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** The cards that turns of a project left, ordinary sessions included: nothing else on the page leads to those. */
+/** The cards that turns of a project left, including cards outside the daily digest. */
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import type { MapCardRow } from '@tldrack/schemas/map-cards.ts';
 import { MAP_LINE_MAX } from '@tldrack/schemas/project-map.ts';
@@ -9,11 +9,12 @@ import { MapFailure } from './client.ts';
 import type { CardFilter } from './selection.ts';
 
 const props = defineProps<{ project: string; selected: string | null }>();
-const emit = defineEmits<{ select: [id: string]; failed: [error: unknown] }>();
+const emit = defineEmits<{ select: [id: string, rev: number]; failed: [error: unknown] }>();
 const filter = defineModel<CardFilter>({ required: true });
 const rows = shallowRef<MapCardRow[]>([]);
 const next = shallowRef<{ rev: number; before: number }>();
 const state = ref<'reading' | 'ready' | 'failed'>('reading');
+let rev = 0;
 let asked = { ...filter.value };
 let pending: AbortController | undefined;
 
@@ -41,6 +42,8 @@ async function read(more = false): Promise<void> {
             signal
         );
         if (signal.aborted) return;
+        if (more && rev !== reply.rev) throw new MapFailure('fault');
+        rev = reply.rev;
         rows.value = [...rows.value, ...reply.cards];
         next.value = reply.next_before === null ? undefined : { rev: reply.rev, before: reply.next_before };
         state.value = 'ready';
@@ -67,7 +70,13 @@ onUnmounted(() => pending?.abort());
         <button type="submit">Filter cards</button>
     </form>
     <div class="cards">
-        <button v-for="card in rows" :key="card.id" class="map-run" :aria-current="card.id === selected" @click="emit('select', card.id)">
+        <button
+            v-for="card in rows"
+            :key="card.id"
+            class="map-run"
+            :aria-current="card.id === selected"
+            @click="emit('select', card.id, rev)"
+        >
             <span>{{ new Date((card.effective_at ?? card.observed_at) * 1000).toLocaleDateString() }}</span>
             <strong>{{ card.title }} · {{ card.standing ?? 'words removed' }}</strong>
         </button>
