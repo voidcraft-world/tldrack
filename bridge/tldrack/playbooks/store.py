@@ -69,7 +69,7 @@ import time
 import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass
-from typing import Any, NamedTuple, NotRequired, TypedDict, cast
+from typing import Any, NamedTuple, TypedDict, cast
 
 from tldrack.findings import compact_json, utf8_bytes
 from tldrack.playbooks.learned import apply_learned, learned, met
@@ -147,6 +147,7 @@ from tldrack.playbooks.wire import (
     unready,
 )
 from tldrack.rack_db import RackDb
+from tldrack.wire_checks import NotRequired
 
 #: The most a step's result can take: a line of characters of four bytes each.
 RESULT_ROOM_BYTES = 4 * PLAYBOOK_LINE_MAX

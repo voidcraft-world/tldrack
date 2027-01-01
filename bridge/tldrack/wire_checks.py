@@ -8,10 +8,16 @@ the characters a text may have, stays with that wire.
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Iterable
 from typing import Any
 
 from tldrack.findings import utf8_bytes
+
+if sys.version_info >= (3, 11):
+    from typing import NotRequired as NotRequired
+else:
+    from typing_extensions import NotRequired as NotRequired
 
 #: What the wires call blank.
 _BLANK = " \t\r\n"

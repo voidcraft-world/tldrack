@@ -301,6 +301,7 @@ source = { editable = "." }
 default-groups = "all"
 dependencies = [
     { name = "click" },
+    { name = "typing-extensions", marker = "python_full_version < '3.11'" },
     { name = "voidcraft-world-bridge" },
 ]
 
@@ -314,6 +315,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "click", specifier = ">=8.1.7,<9" },
+    { name = "typing-extensions", marker = "python_full_version < '3.11'", specifier = ">=4.4" },
     { name = "voidcraft-world-bridge", specifier = ">=0.1.4,<0.2" },
 ]
 
