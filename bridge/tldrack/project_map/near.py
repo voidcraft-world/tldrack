@@ -7,6 +7,9 @@ A step in progress is an assignment, with no claim about what its worker has ope
 Only the current project index, its run identities and saved report proofs are needed. Project the evidence
 before limiting the search, then use the same projection for questions. Never open a conversation, follow an
 operator's focus, or give the question ranker a way back into unfiltered history.
+
+Reading and projecting the project is most of the cost, and is the same for every path. So `load_near` does it once and
+`match_near` asks it about one path, which reads nothing. Several paths of one question share a load.
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ import hashlib
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, NamedTuple, TypedDict
@@ -74,19 +78,23 @@ def _terms(words: str) -> set[str]:
     }
 
 
-def _shared_terms(path: str, items: Mapping[str, Row]) -> Iterable[tuple[str, set[str]]]:
-    """Count each path word once per visible candidate, even when a stronger match will win."""
-    terms = _terms(str(Path(path).with_suffix("")))
-    shared: dict[str, set[str]] = {}
-    counts: Counter[str] = Counter()
+def _candidate_terms(items: Mapping[str, Row]) -> dict[str, set[str]]:
+    """The words of each item that a path can match."""
+    found: dict[str, set[str]] = {}
     for ref, item in items.items():
         if "kind" not in item and "assignment" not in item:
             continue
         paths = (item.get("scope") or {}).get("paths", [])
         detail = item.get("detail") or item.get("outcome") or item.get("answer") or ""
-        words = " ".join((item["title"], *paths, detail[:512]))
-        shared[ref] = terms & _terms(words)
-        counts.update(shared[ref])
+        found[ref] = _terms(" ".join((item["title"], *paths, detail[:512])))
+    return found
+
+
+def _shared_terms(path: str, candidates: Mapping[str, set[str]]) -> Iterable[tuple[str, set[str]]]:
+    """Count each path word once per visible candidate, even when a stronger match will win."""
+    terms = _terms(str(Path(path).with_suffix("")))
+    shared = {ref: terms & words for ref, words in candidates.items()}
+    counts = Counter(word for common in shared.values() for word in common)
     limit = max(TERM_MIN_ALLOWANCE, len(shared) * TERM_MAX_SHARE)
     rare = {word for word, count in counts.items() if count <= limit}
     for ref, common in shared.items():
@@ -202,9 +210,10 @@ def _source(item: Row, items: Mapping[str, Row]) -> str | None:
     return None
 
 
-def _matches(path: str, items: Mapping[str, Row], edges: Mapping[str, Row]) -> tuple[dict[str, Match], set[str]]:
+def _matches(path: str, loaded: Loaded) -> tuple[dict[str, Match], set[str]]:
+    items, edges = loaded.items, loaded.edges
     matches: dict[str, Match] = {}
-    for ref, common in _shared_terms(path, items):
+    for ref, common in _shared_terms(path, loaded.terms):
         if match := path_match(path, common, items[ref]):
             matches[ref] = match
     # One hop from a scoped record. A shared run alone would bring in unrelated work.
@@ -247,8 +256,25 @@ def _boundary(question: Row) -> str:
     return _clip(question["question"], 76) + " → " + " / ".join(options)
 
 
+@dataclass(frozen=True)
+class Loaded:
+    """What a worker may see of a project at revision `rev`, ready to be asked about any path. `of_runs`: every source that its
+    runs can have now."""
+
+    rev: int
+    items: Mapping[str, Row]
+    edges: Mapping[str, Row]
+    terms: Mapping[str, set[str]]
+    of_runs: set[str]
+
+
 def near_path(call: MapCall, path: str) -> list[NearRow]:
     """Read a validated, checkout-relative path for this open project."""
+    return match_near(load_near(call), path)
+
+
+def load_near(call: MapCall) -> Loaded:
+    """Read this open project once, for any number of paths."""
     project = call.project.id
     view = call.rack.store.read_as_of(project)
     of_runs, steps = call.rack.index.sources_of(project), _steps(call)
@@ -256,7 +282,13 @@ def near_path(call: MapCall, path: str) -> list[NearRow]:
     kept = audience_projection(_window(call, visible, steps), WORKER)
     items = {entry.id: entry.item for entry in kept if "from_id" not in entry.item}
     edges = {entry.id: entry.item for entry in kept if "from_id" in entry.item}
-    matches, contrary = _matches(path, items, edges)
+    return Loaded(view.rev, items, edges, _candidate_terms(items), of_runs)
+
+
+def match_near(loaded: Loaded, path: str) -> list[NearRow]:
+    """What a loaded project says near one path. It changes nothing of `loaded`."""
+    items = loaded.items
+    matches, contrary = _matches(path, loaded)
     ranked = sorted(matches, key=lambda ref: (-matches[ref].rank, -matches[ref].depth, -items[ref].get("rev", 0), ref))
     rows: list[NearRow] = []
 
@@ -273,8 +305,8 @@ def near_path(call: MapCall, path: str) -> list[NearRow]:
         if summary:
             add(summary[0], ref, summary[1])
     if ranked:
-        projected = questions.Projected(items, edges, matches)
-        found = questions.next_questions(projected, of_runs, None)
+        projected = questions.Projected(items, loaded.edges, matches)
+        found = questions.next_questions(projected, loaded.of_runs, None)
         for question in found.shown:
             add("question", question["id"], _boundary(question))
             check = question["check"]

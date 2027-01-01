@@ -19,6 +19,7 @@ from tldrack.main import main
 from tldrack.project_map import cli, near, near_routes, wire
 from tldrack.project_map.access import Caller
 from tldrack.project_map.ops import MapCall
+from tldrack.project_map.store import MapStore
 
 EXCHANGE = json.loads((Path(__file__).resolve().parents[2] / "schemas/tests/fixtures/map-near.json").read_text())
 REQUEST = EXCHANGE["request"]
@@ -292,6 +293,25 @@ def test_a_report_id_without_a_saved_report_is_no_source(world, boats):
     ref = world.read_report(boats, "S1")
     world.write(boats, "Unproven", scope=COLD, evidence=[ref])
     assert [row["kind"] for row in lookup(world)["rows"]] == ["active"]
+
+
+def test_paths_that_share_a_load_hear_what_each_hears_alone_and_the_project_is_read_once(world, boats, monkeypatch):
+    world.step("S1", "Fold the hull", session="one")
+    world.read(boats)
+    old = world.write(boats, "Wax holds", None, scope=COLD)
+    world.contradicts(boats, "Wax cracks", old, reason="Below freezing?")
+    world.keep(boats, "Try glue?", test="Glue one hull", evidence=[old])
+    world.write(boats, "Dry", None, scope={**COLD, "paths": ["src/deep/float.py"]})
+    call = MapCall(world.map, Caller("session"), world.map.store.opened(boats))
+    paths = ["src/fold.py", "src/deep/sail.py", "docs/wax.md", "unknown.py", "src/fold.py"]
+    alone = [near.near_path(call, path) for path in paths]
+    assert alone[0] and alone[1] and alone[2] and not alone[3]
+    reads, original = [], MapStore.read_as_of
+    monkeypatch.setattr(MapStore, "read_as_of", lambda *args, **more: reads.append(1) or original(*args, **more))
+    loaded = near.load_near(call)
+    assert json.dumps([near.match_near(loaded, path) for path in paths]) == json.dumps(alone)
+    assert [near.match_near(loaded, path) for path in reversed(paths)] == alone[::-1], "no path leaves a mark for the next"
+    assert reads == [1]
 
 
 def test_a_cycle_of_records_is_no_source_by_itself():

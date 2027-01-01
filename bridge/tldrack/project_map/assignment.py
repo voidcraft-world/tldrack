@@ -15,9 +15,10 @@ nobody opened. `failed`: the map could not be asked, was too slow, or moved on b
 NOTHING IS STORED for a report step, a run with no repository or with one that no project has, a project that is off, and while the
 map or the comparison is off. A respawn and a follow-up are not asked about (`lead/runs.py` `FirstSpawn`), so the first answer stays.
 
-THE MAP IS ASKED BEFORE THE CLAIM. A lookup takes a fraction of a second, and seconds on a cold disk, and the claim holds the write lock
-of the whole rack. So `prepare` has a thread look, before that lock is taken, and the spawn waits WAIT_SECONDS for it at the most. Under
-the lock `chosen` only checks that the answer is still of this brief, of this revision of the project and not older than FRESH_SECONDS.
+THE MAP IS ASKED BEFORE THE CLAIM. A read takes a fraction of a second, and seconds on a cold disk, and the claim holds the write lock
+of the whole rack. So `prepare` has a thread look, before that lock is taken, and the spawn waits WAIT_SECONDS for it at the most. The
+project is read once for all files of a step (`near.py` `load_near`), or the steps with many files would be those that fail. Under the
+lock `chosen` only checks that the answer is still of this brief, of this revision of the project and not older than FRESH_SECONDS.
 One that is not is a fault like any other: nothing is looked up there, and nothing old is used.
 
 A FAULT HERE COSTS THE SIDE, NEVER THE WORKER. Owned by `lead/runs.py` `FirstSpawn` — see the note there.
@@ -63,7 +64,7 @@ EVIDENCE_MAX = 8
 #: Answers held for claims that are still to come.
 PREPARED_MAX = 32
 
-#: The lookup is the bridge's own. It passes no check of who asks, and `near_path` shows what a worker may see whoever that is.
+#: The lookup is the bridge's own. It passes no check of who asks, and `near.py` shows what a worker may see whoever that is.
 _BRIDGE = Caller(not_operator="the bridge asks for a brief")
 
 
@@ -199,9 +200,9 @@ class MapAssignment:
         try:
             began, store = self._elapsed(), self._rack.store
             call = MapCall(self._rack, _BRIDGE, store.opened(project))
-            # Before the first lookup: whatever moves the project from here on makes the answer stale.
-            rev = store.read_as_of(project).rev
-            found = _Prepared(project, step["brief"], rev, began, _evidence(call, step))
+            # Whatever moves the project after this revision makes the answer stale.
+            loaded = near.load_near(call)
+            found = _Prepared(project, step["brief"], loaded.rev, began, _evidence(loaded, step))
             call.check_on()
         except Exception as fault:  # noqa: BLE001 — a thread has nobody to raise to, and the claim counts the step
             self._log(f"  map: a brief could not be compared: {type(fault).__name__}")
@@ -244,13 +245,12 @@ class MapAssignment:
         )
 
 
-def _evidence(call: MapCall, step: Mapping[str, Any]) -> list[Evidence]:
+def _evidence(loaded: near.Loaded, step: Mapping[str, Any]) -> list[Evidence]:
     """What the map says near the files that a step names, what is exactly of one of them first."""
     exact: dict[tuple[str, str], Evidence] = {}
     hints: dict[tuple[str, str], Evidence] = {}
     for path in _paths(step):
-        call.check_on()
-        for row in near.near_path(call, path):
+        for row in near.match_near(loaded, path):
             if row["kind"] != "active":
                 kept = exact if row["why"].endswith("exact path") else hints
                 kept.setdefault(

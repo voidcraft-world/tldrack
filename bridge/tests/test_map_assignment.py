@@ -182,7 +182,7 @@ def test_a_step_with_nothing_on_its_files_is_counted_and_takes_no_place_in_a_pai
 
 @pytest.mark.parametrize("why", ["a report", "no repository", "another repository", "map off", "project off", "stopped"])
 def test_nothing_is_stored_and_the_map_is_not_asked(field, monkeypatch, why):
-    monkeypatch.setattr(near, "near_path", lambda *_args: pytest.fail("the map was asked"))
+    monkeypatch.setattr(near, "load_near", lambda *_args: pytest.fail("the map was asked"))
     if why in ("no repository", "another repository"):
         field.sql("UPDATE lead_runs SET repo = ?", None if why == "no repository" else KITES)
     if why == "map off":
@@ -270,7 +270,7 @@ def test_a_later_spawn_on_a_new_bridge_keeps_the_first_answer(field, monkeypatch
     ]
     compare_briefs(field.map.store, field.project)
     field.write(field.project, "Rain", None, scope={**COLD, "paths": ["docs/rain.md"]})
-    monkeypatch.setattr(near, "near_path", lambda *_args: pytest.fail("a later spawn asks nothing"))
+    monkeypatch.setattr(near, "load_near", lambda *_args: pytest.fail("a later spawn asks nothing"))
     field.draw = lambda: 0.9
     assert field.spawn("S1", state="spawning", follow_up=follow_up)["attempts"] == 2
     assert field.given() == before and sum(field.counts().values()) == (before is not None)
@@ -327,21 +327,31 @@ def test_one_step_claimed_twice_at_once_has_one_side_and_one_worker(field):
 
 
 def test_the_map_is_asked_while_nobody_holds_the_write_lock_and_never_after(field, monkeypatch):
-    asked, original, claim = [], near.near_path, LeadRuns._claim_spawn
+    asked, original, claim = [], near.load_near, LeadRuns._claim_spawn
 
-    def looks(call, path):
+    def looks(call):
         with RackDb(field.db.path).write():  # waits, and then fails, while a claim is open
-            asked.append(path)
-        return original(call, path)
+            asked.append(call.project.id)
+        return original(call)
 
     def claims(*args, **more):
-        monkeypatch.setattr(near, "near_path", lambda *_args: pytest.fail("the map was asked inside the claim"))
+        monkeypatch.setattr(near, "load_near", lambda *_args: pytest.fail("the map was asked inside the claim"))
         return claim(*args, **more)
 
-    monkeypatch.setattr(near, "near_path", looks)
+    monkeypatch.setattr(near, "load_near", looks)
     monkeypatch.setattr(LeadRuns, "_claim_spawn", claims)
     field.spawn(field.pending("S1"))
-    assert asked == ["src/fold.py"] and field.side() == "brief"
+    assert asked == [field.project] and field.side() == "brief"
+
+
+def test_the_project_is_read_once_however_many_files_a_step_names(field, monkeypatch):
+    reads, matched, load, match = [], [], near.load_near, near.match_near
+    monkeypatch.setattr(near, "load_near", lambda call: reads.append(call.project.id) or load(call))
+    monkeypatch.setattr(near, "match_near", lambda loaded, path: matched.append(path) or match(loaded, path))
+    files = ["docs/rain.md", *(f"docs/rain{number}.md" for number in range(assignment.PATHS_MAX)), "src/fold.py"]
+    field.spawn(field.pending("S1", "Files:\n  src/fold.py\n" + "".join(f"  {path}\n" for path in files) + "\nChange: Fold it."))
+    assert reads == [field.project] and matched == ["src/fold.py", *files[: assignment.PATHS_MAX - 1]]
+    assert field.side() == "brief"
 
 
 def moves(field, monkeypatch):
@@ -358,13 +368,13 @@ def raises(field, monkeypatch):
     def fails(*_args):
         raise OSError("walrus-ledger")
 
-    monkeypatch.setattr(near, "near_path", fails)
+    monkeypatch.setattr(near, "load_near", fails)
     return {"logged": "OSError"}
 
 
 def crawls(field, monkeypatch):
-    release = threading.Event()
-    monkeypatch.setattr(near, "near_path", lambda *_args: release.wait(PATIENCE) and [])
+    release, load = threading.Event(), near.load_near
+    monkeypatch.setattr(near, "load_near", lambda call: release.wait(PATIENCE) and load(call))
     return {"hook": {"wait": 0.05}, "release": release}
 
 
