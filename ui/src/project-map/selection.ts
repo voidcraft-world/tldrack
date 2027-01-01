@@ -8,6 +8,7 @@ import {
     type MapSelectReply,
     type ProjectRef,
 } from '@tldrack/schemas/project-map.ts';
+import type { TimelineRequest } from '@tldrack/schemas/map-timeline.ts';
 import { PICK_PROJECT, type MapAddress } from './address.ts';
 import { map_call, MapFailure } from './client.ts';
 
@@ -23,6 +24,10 @@ export interface MapView {
     record: MapRecord | null;
     page?: MapSelectReply;
     records?: MapRecord[];
+}
+
+export function timeline_selection(project: string, known_at: number | null): TimelineRequest {
+    return { op: 'timeline_at', project, known_at, feature: null, cutoff: null, ref: null, file: null };
 }
 
 export function same_selection(a: MapAddress, b: MapAddress): boolean {
