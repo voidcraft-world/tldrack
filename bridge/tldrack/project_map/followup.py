@@ -19,7 +19,12 @@ WHAT PROVES THAT WORK CAME OF IT, by where the text went:
 
 THE ANSWER IS WHAT THE OPERATOR READ AGAINST THE CASE, later than the approval and of later work. A note, an accepted draft, a run that is over, a
 ticked step and a merge are none of it, however exact the link to them is: `state` says `untested` when a merge is all that came. What is for the
-case or against it is `coverage.py`'s alone. Two sessions with the same result are two (`sessions`), and one session that says it twice is one.
+case or against it is `coverage.py`'s alone. A result that the operator read against ANOTHER case waits for nobody and answers nothing here:
+`others` says which case and how it was read, and the case of this check keeps its own state. One that was read there as `elsewhere` was taken back,
+so it waits as before. Two sessions with the same result are two (`sessions`), and one session that says it twice is one.
+
+A CHECK CAME BACK (`CheckedBack`) when its trail has a result that a link proves or that answers it. The recap and the goal say so beside the
+question, by the same trail and no rule of their own. Whoever only asks which results a link proves calls `exact_results`. A delivery, a link that nobody confirmed and a result that cannot be read now bring nothing back.
 
 AN ANSWER SETTLES NOTHING. `record` is the saved idea or result as it is, and only the operator's own press on it changes that (`ideas.py`).
 """
@@ -37,6 +42,8 @@ from tldrack.project_map import coverage, handoff, hints, links, proposals, ques
 from tldrack.project_map.goals import Case, Goal
 from tldrack.project_map.history_sources import HistoryRecord
 from tldrack.project_map.ops import MapCall
+from tldrack.project_map.questions import MAP_CAME_BACK_MAX, MAP_CASE_READS_MAX, CameBack, CameResult, CaseRead, Found
+from tldrack.project_map.run_index import IndexedRun
 from tldrack.project_map.run_sources import record_id, run_records, shown_line
 from tldrack.project_map.store import MapRefused, MapView
 
@@ -51,11 +58,11 @@ MAP_TRAIL_LEFT_MAX = 100
 MAP_TRAIL_STANDINGS = ("exact", "suggested", "confirmed", "rejected")
 #: Where the approved text is in PLAYBOOKS. `superseded`: the playbook moved on without it.
 MAP_BOOK_STATES = ("draft", "saved", "superseded", "archived")
-#: What a result is to the question. `delivery`: it says that something is there, and nobody measured anything. `apart`: it was read since, and is of
-#: work that is not known to be later.
-MAP_TRAIL_ROLES = ("answer", "unread", "delivery", "elsewhere", "apart", "lost")
+#: What a result is to the question. `other_case`: it was read, and only against another case or under another goal. `delivery`: it says that
+#: something is there, and nobody measured anything. `apart`: it was read since, and is of work that is not known to be later.
+MAP_TRAIL_ROLES = ("answer", "unread", "other_case", "delivery", "elsewhere", "apart", "lost")
 #: What came of the question, the first that holds. `lapsed`: every answer is stale or cannot be read now.
-MAP_TRAIL_STATES = ("contested", "answered", "lapsed", "unread", "untested", "under_way", "no_result", "not_run")
+MAP_TRAIL_STATES = ("contested", "answered", "lapsed", "unread", "other_case", "untested", "under_way", "no_result", "not_run")
 #: What is still open. `link`: nobody said whether that work came of this.
 MAP_TRAIL_LEFT = ("link", "unread", "contrary", "stale", "lost", "delivery")
 #: The states of a LEAD run's step in which nobody started on it, and in which it is over. Then those of a playbook run's step that somebody started.
@@ -156,7 +163,8 @@ class CameBy(TypedDict):
 
 
 class Came(TypedDict):
-    """One result. `title` null: it cannot be read now. `by` null: no id says that it came of this."""
+    """One result. `title` null: it cannot be read now. `by` null: no id says that it came of this. `others`: what the operator read it as for or
+    against any other case, the last reading first."""
 
     ref: str
     role: str
@@ -171,6 +179,7 @@ class Came(TypedDict):
     source: str | None
     link: str | None
     reading: coverage.Reading | None
+    others: list[CaseRead]
     by: CameBy | None
 
 
@@ -197,10 +206,13 @@ class Left(TypedDict):
 
 
 class NextAsk(TypedDict):
+    """`came_back`: a check that was approved for that question came back."""
+
     question: proposals.QuestionRef
     text: str
     check: str | None
     stop: str | None
+    came_back: bool
 
 
 class NextCheck(TypedDict):
@@ -223,8 +235,8 @@ class TrailGoal(TypedDict):
 
 
 class Trail(TypedDict):
-    """`case` null: the goal has it no more. `books` null: PLAYBOOKS is off. `nearby`: later results near the case that nobody read, and that no id
-    ties to this. `stop`: every case in scope has support. `gap`: not all of the project's work could be read."""
+    """`case` null: the goal has it no more. `books` null: PLAYBOOKS is off. `nearby`: later results near the case that nobody read against it, and that no
+    id ties to this. `stop`: every case in scope has support. `gap`: not all of the project's work could be read."""
 
     question: str
     approval: proposals.Proposal
@@ -295,8 +307,14 @@ def trace_followup(call: MapCall, named: TrailName | None = None) -> tuple[MapVi
 # ── Where the text went ───────────────────────────────────────────────────────────────────────────────────────────
 
 
-def _read_runs(call: MapCall, step: str, since: int) -> None:
-    """Read again each run that was open since and has a step that delivers the plan step `step`, or may."""
+def _plan_step_of(project: str, kept: proposals.Proposal) -> str | None:
+    """The source id of the plan step that a text was approved for."""
+    target = kept["target"]
+    return wire.source_id(project, {"kind": "plan_step", "plan": target["plan"], "step": target["step"]}) if target else None
+
+
+def _runs_of(call: MapCall, step: str, since: int) -> Iterator[IndexedRun]:
+    """Each run that was open since and has a step that delivers the plan step `step`, or may."""
     for run in call.rack.index.runs_of(call.project.id):
         if run.ended_at is not None and run.ended_at < since:
             continue
@@ -305,7 +323,7 @@ def _read_runs(call: MapCall, step: str, since: int) -> None:
             call.rack.runs, call.rack.plans, project=call.project.id, repo=run.repo, run_id=run.id, clock=call.rack.store.clock
         )
         if read is not None and any(edge["to_id"] == step for edge in links.exact_links(read).edges):
-            question_routes.read_again(call, run)
+            yield run
 
 
 @dataclass(frozen=True)
@@ -407,25 +425,17 @@ def _book_run(run: Row, step: str) -> BookRun:
 # ── What came of it ───────────────────────────────────────────────────────────────────────────────────────────────
 
 
-class _Trace:
-    """One approved version, followed to what there is now."""
+class _Sent:
+    """One approved version, the work that came of it and what that found, as `board` has it. The runs behind it were read before."""
 
-    def __init__(self, call: MapCall, kept: proposals.Proposal, others: Sequence[proposals.Proposal]) -> None:
+    def __init__(
+        self, call: MapCall, kept: proposals.Proposal, others: Sequence[proposals.Proposal], board: coverage.Board
+    ) -> None:
         self.call, self.project = call, call.project.id
-        ((self.kept, self.basis),) = proposals.rechecked(call, [kept])
+        self.kept, self.others, self.board = kept, others, board
         self.question = question_id(self.project, kept["question"])
         self.since = kept["at"]
-        self.others = others
-        target = kept["target"]
-        locator = {"kind": "plan_step", "plan": target["plan"], "step": target["step"]} if target is not None else None
-        self.plan_step = wire.source_id(self.project, locator) if locator is not None else None
-        if self.plan_step is not None:
-            _read_runs(call, self.plan_step, self.since)
-        held = call.rack.store.read_as_of(self.project).own("goals")
-        known = kept["goal"] in coverage.roadmap_of(held).goals
-        self.look = question_routes.look(call, kept["goal"]) if known else None
-        evidence = self.look.evidence if self.look is not None else None
-        self.board = evidence.board if evidence is not None else coverage.board_of(call)
+        self.plan_step = _plan_step_of(self.project, kept)
 
     # ── The case ──
 
@@ -443,15 +453,26 @@ class _Trace:
             return None, []
         return coverage.case_state(self.board, self.goal, self.case)
 
-    def _case_then(self) -> CaseThen | None:
-        row, _found = self.beside
-        if row is None:
-            return None
-        before = coverage.board_of(self.call, self.since)
-        goal = before.roadmap.goals.get(self.kept["goal"])
-        case = _case_in(goal, self.kept["case"])
-        was = coverage.case_state(before, goal, case)[0]["state"] if goal is not None and case is not None else None
-        return {"id": row["id"], "title": row["title"], "conditions": row["conditions"], "was": was, "now": row["state"]}
+    @cached_property
+    def _homes(self) -> Mapping[str, tuple[str, Case]]:
+        """The goal that has each case now: a case keeps its id and its readings when it moves to another. Of two with one case, the goal that
+        was approved for comes first, and one that was split comes last."""
+        goals = self.board.roadmap.goals.values()
+        ranked = sorted(goals, key=lambda goal: (goal["id"] == self.kept["goal"], goal["state"] != "split"))
+        return {case["id"]: (goal["id"], case) for goal in ranked for case in goal["cases"]}
+
+    def _is_asked(self, read: CaseRead) -> bool:
+        return (read["goal"], read["case"]) == (self.kept["goal"], self.kept["case"])
+
+    def _reads_of(self, ref: str) -> list[CaseRead]:
+        """What the operator made of a record: for or against any case, or anything at all of the one that is asked, the last reading first."""
+        found: list[CaseRead] = []
+        for named, held in self.board.readings.items():
+            if ref in held and named in self._homes:
+                goal, case = self._homes[named]
+                found.append({"goal": goal, "case": named, "reading": self.board._reading(case, self.board.item(ref), held[ref])})
+        found.sort(key=lambda each: -each["reading"]["rev"])
+        return [each for each in found if each["reading"]["verdict"] in _TELLING or self._is_asked(each)]
 
     # ── Where it went ──
 
@@ -545,6 +566,10 @@ class _Trace:
                 found[ref] = sessions[cast(str, lineage)]
         return found
 
+    def _is_earlier(self, at: int | None) -> bool:
+        """Whether it is known to be of work from before the approval, which did not come of it however it was read since."""
+        return at is not None and at < self.since
+
     @cached_property
     def results(self) -> list[Came]:
         """What came since, the answers first and the newest of each first. What the question rested on already is in `before`."""
@@ -555,16 +580,19 @@ class _Trace:
         for ref in {*self.came_by, *since} - known:
             item, by = self.board.item(ref), self.came_by.get(ref)
             reading = readings.get(ref) if ref in since else None
-            earlier = item.effective_at is not None and item.effective_at < self.since
+            earlier = self._is_earlier(item.effective_at)
             if reading is None and earlier:
                 continue
             later = not earlier and (item.effective_at is not None or (by is not None and by["standing"] in _SURE))
-            found.append(self._came(item.shown(), _role(item, reading, later), reading, by))
+            others = [each for each in self._reads_of(ref) if not self._is_asked(each)][:MAP_CASE_READS_MAX]
+            found.append(self._came(item.shown(), _role(item, reading, later, bool(others)), reading, others, by))
         found.sort(key=lambda each: (MAP_TRAIL_ROLES.index(each["role"]), -(each["at"] or 0), each["ref"]))
         return found
 
     @staticmethod
-    def _came(item: coverage.Item, role: str, reading: coverage.Reading | None, by: CameBy | None) -> Came:
+    def _came(
+        item: coverage.Item, role: str, reading: coverage.Reading | None, others: list[CaseRead], by: CameBy | None
+    ) -> Came:
         return {
             "ref": item.ref,
             "role": role,
@@ -579,8 +607,119 @@ class _Trace:
             "source": item.source,
             "link": item.link,
             "reading": reading,
+            "others": others,
             "by": by,
         }
+
+    def tied(self, standings: Collection[str]) -> dict[str, int | None]:
+        """Each result that came of this by a link of one of `standings`, with when it came."""
+        return {
+            each["ref"]: each["at"]
+            for each in self.results
+            if each["by"] is not None
+            and each["by"]["standing"] in standings
+            and each["role"] != "apart"
+            and not self._is_earlier(each["at"])
+        }
+
+    def came_back(self) -> Iterator[tuple[int, CameResult]]:
+        """The results by which this check came back (module note), each with when it came."""
+        sure = self.tied(_SURE)
+        for each in self.results:
+            tied = each["ref"] in sure
+            if each["role"] == "answer" or (tied and each["role"] in ("unread", "other_case", "elsewhere")):
+                yield each["at"] or 0, {"ref": each["ref"], "readings": self._reads_of(each["ref"])[:MAP_CASE_READS_MAX]}
+
+
+def exact_results(
+    call: MapCall, view: MapView, approvals: Sequence[proposals.Proposal] | None = None
+) -> Mapping[str, tuple[str, ...]]:
+    """By the id of a proposal, the results that its trail proves by a stored id or the text itself, in the order in which they came, and those with
+    no known time last. A suggested link is not among them and neither is one that the operator confirmed. A merge that measured nothing is, since
+    a link proves it too. The project is read once for all of them, a run as the map last read it, and nothing is kept. `approvals`: those of
+    `approvals_of(view)` to answer for, or else all. The versions of one proposal are one."""
+    kept = approvals_of(view)
+    asked = kept if approvals is None else approvals
+    now = [cast(proposals.Proposal, {**each, "there": proposals._there(call, each)}) for each in asked]
+    if _store_of(call) is None:
+        now = [each for each in now if each["there"]]  # nothing else proves a link
+    if not now:
+        return {}
+    board = coverage.board_of(call)
+    came: dict[str, dict[str, int | None]] = {}
+    for each in now:
+        call.check_on()
+        came.setdefault(each["proposal"], {}).update(_Sent(call, each, kept, board).tied(("exact",)))
+
+    def in_order(refs: Mapping[str, int | None]) -> tuple[str, ...]:
+        return tuple(sorted(refs, key=lambda ref: (refs[ref] is None, refs[ref] or 0, ref)))
+
+    return {proposal: in_order(refs) for proposal, refs in came.items() if refs}
+
+
+class CheckedBack:
+    """What came of the checks that the operator approved for the questions of one look (`question_routes.look`). With none approved, nothing is
+    opened for it."""
+
+    def __init__(self, call: MapCall) -> None:
+        self.call = call
+        self._followed: set[tuple[str, int]] = set()
+
+    @staticmethod
+    def _approved(view: MapView, found: Found) -> tuple[list[proposals.Proposal], list[list[proposals.Proposal]]]:
+        """Every approval of the project, and those for each question that is shown."""
+        kept = approvals_of(view)
+        return kept, [[each for each in kept if tuple(each["question"].values()) in names] for names in found.asked_as]
+
+    def runs(self, view: MapView, found: Found) -> Iterator[IndexedRun]:
+        """The runs that these texts may have gone to, each text once."""
+        for each in (each for some in self._approved(view, found)[1] for each in some):
+            step = _plan_step_of(self.call.project.id, each)
+            if step is not None and (step, each["at"]) not in self._followed:
+                self._followed.add((step, each["at"]))
+                yield from _runs_of(self.call, step, each["at"])
+
+    def add_to(self, view: MapView, found: Found, board: coverage.Board | None) -> None:
+        """Say `came_back` of each question that is shown and has it. What the reader of `found` may not see is not named."""
+        kept, approved = self._approved(view, found)
+        if not any(approved):
+            return
+        board = board or coverage.board_of(self.call)
+        for place, some in enumerate(approved):
+            came: dict[str, tuple[int, CameResult]] = {}
+            for each in some:
+                self.call.check_on()
+                sent = _Sent(self.call, {**each, "there": proposals._there(self.call, each)}, kept, board)
+                came |= {result["ref"]: (at, result) for at, result in sent.came_back() if result["ref"] in found.items}
+            if came:
+                newest = sorted(came.values(), key=lambda pair: (-pair[0], pair[1]["ref"]))
+                back: CameBack = {"count": len(came), "results": [result for _at, result in newest[:MAP_CAME_BACK_MAX]]}
+                found.shown[place] = {**found.shown[place], "came_back": back}
+
+
+class _Trace(_Sent):
+    """One approved version, followed to what there is now and to what is next."""
+
+    def __init__(self, call: MapCall, kept: proposals.Proposal, others: Sequence[proposals.Proposal]) -> None:
+        ((now, _basis),) = proposals.rechecked(call, [kept])
+        step = _plan_step_of(call.project.id, kept)
+        for run in _runs_of(call, step, kept["at"]) if step is not None else ():
+            question_routes.read_again(call, run)
+        held = call.rack.store.read_as_of(call.project.id).own("goals")
+        known = kept["goal"] in coverage.roadmap_of(held).goals
+        self.look = question_routes.look(call, kept["goal"]) if known else None
+        evidence = self.look.evidence if self.look is not None else None
+        super().__init__(call, now, others, evidence.board if evidence is not None else coverage.board_of(call))
+
+    def _case_then(self) -> CaseThen | None:
+        row, _found = self.beside
+        if row is None:
+            return None
+        before = coverage.board_of(self.call, self.since)
+        goal = before.roadmap.goals.get(self.kept["goal"])
+        case = _case_in(goal, self.kept["case"])
+        was = coverage.case_state(before, goal, case)[0]["state"] if goal is not None and case is not None else None
+        return {"id": row["id"], "title": row["title"], "conditions": row["conditions"], "was": was, "now": row["state"]}
 
     def _answer(self) -> Answer:
         fresh = [
@@ -603,6 +742,8 @@ class _Trace:
             return "lapsed"
         if "unread" in roles:
             return "unread"
+        if any(each["others"] for each in self.results if each["role"] in ("other_case", "elsewhere")):
+            return "other_case"
         if roles & {"delivery", "elsewhere"}:
             return "untested"
         started = [
@@ -624,7 +765,8 @@ class _Trace:
         if row is not None and row["conflicting"]:
             found += [("contrary", each.item.ref) for each in beside if each.group == "contradicts"]
         for each in self.results:
-            if each["role"] == "answer" and cast(coverage.Reading, each["reading"])["stale"]:
+            reads = [each["reading"]] if each["role"] == "answer" else [other["reading"] for other in each["others"]]
+            if each["role"] in ("answer", "other_case") and any(cast(coverage.Reading, read)["stale"] for read in reads):
                 found.append(("stale", each["ref"]))
             elif each["role"] in ("lost", "delivery"):
                 found.append((each["role"], each["ref"]))
@@ -645,7 +787,8 @@ class _Trace:
         if said is not None:
             name = dict(zip(("id", "kind", "ref"), proposals._name(said), strict=True))
             question = cast(proposals.QuestionRef, name)
-            asks = {"question": question, "text": said["question"], "check": said["check"]["text"], "stop": said["stop"]}
+            words = {"text": said["question"], "check": said["check"]["text"], "stop": said["stop"]}
+            asks = cast(NextAsk, {"question": question, **words, "came_back": "came_back" in said})
         found: NextCheck = {
             "case": case["id"],
             "title": case["title"],
@@ -713,12 +856,12 @@ def _case_in(goal: Goal | None, case: str | None) -> Case | None:
     return next((each for each in goal["cases"] if each["id"] == case), None) if goal is not None else None
 
 
-def _role(item: coverage.Item, reading: coverage.Reading | None, later: bool) -> str:
+def _role(item: coverage.Item, reading: coverage.Reading | None, later: bool, other: bool) -> str:
     """One of MAP_TRAIL_ROLES. What the operator made of it comes before what kind of record it is."""
     if item.lost:
         return "lost"
     if reading is None:
-        return "unread" if item.measures else "delivery"
+        return "other_case" if other else "unread" if item.measures else "delivery"
     if reading["verdict"] not in _TELLING:
         return "elsewhere"
     return "answer" if later else "apart"

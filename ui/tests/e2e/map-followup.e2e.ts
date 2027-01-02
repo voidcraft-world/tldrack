@@ -1,7 +1,8 @@
 /**
  * A check that the operator approved goes to a plan step, a LEAD run delivers that step with two workers, and the morning view has what they found
  * beside the question. Nothing of it answers until the operator reads it against the case, both answers stay when they disagree, and the idea is
- * as open as it was. The run, its workers, the note and the readings are the rack's own.
+ * as open as it was. A reading against another case is said as that, and the recap says that the check came back. The run, its workers, the note and
+ * the readings are the rack's own.
  *
  * Planted break: have `_role` in `bridge/tldrack/project_map/followup.py` take an unread report for a delivery, and no result waits to be read.
  */
@@ -82,6 +83,23 @@ test('what two workers found comes back to the question, and only the operator m
     await page.keyboard.press('Escape');
 
     const { trail } = await ask_map(page, { op: 'trace_followup', project });
+    const choice = recap.locator('article', { hasText: 'its check came back' });
+    await choice.getByText('Read it against a case before you run the check again.').waitFor();
+    const other = { title: 'Ring alone', owner: null, intent: 'One second or less', revisit: null, features: [], decisions: [], plans: [], exclusions: [],
+        cases: [{ id: 'new-1', title: 'Ring once', conditions: 'Phone, one queued' }] };
+    const alone = (await ask_map(page, { op: 'create_goal', project, press: 'another-goal', state: 'active', reason: null, says: other })).goals
+        .find((each: any) => each.title === 'Ring alone');
+    await ask_map(page, { op: 'read_case', project, press: 'came-alone', goal: alone.id, goal_rev: alone.rev, case: alone.cases[0].id, if_read: 0, verdict: 'supports',
+        ref: trail.results.find((each: any) => each.title.includes('Ring on a phone')).ref, reason: 'One ring was timed', conditions: 'Phone, one queued' });
+    await refresh.tap();
+    await came.locator('article.other_case').getByText('Supports “Ring once · Phone, one queued” of another goal · One ring was timed').waitFor();
+    await came.getByText('A result waits for you').waitFor();
+    assert.equal(await came.getByText(/The answer/).count(), 0, 'a reading of another case is no answer');
+    await choice.getByText('You read it, so there is nothing to run again.').waitFor();
+    assert.equal(await choice.getByText('Check once, then stop.').count(), 0, 'a check that is done is not recommended');
+    await choice.getByRole('button', { name: 'Settle' }).waitFor();
+    await fits_a_phone(page, choice);
+    if (process.env.SHOTS) await recap.screenshot({ path: join(process.env.SHOTS, 'came-back-390.png') });
     for (const [title, verdict] of [['Ring on a phone', 'supports'], ['Ring on a train', 'contradicts']] as const) {
         const { ref } = trail.results.find((each: any) => each.title.includes(title));
         const reading = { ref, if_read: 0, verdict, reason: title + ' was timed once', conditions: 'Phone, three queued' };
@@ -123,7 +141,7 @@ test('what two workers found comes back to the question, and only the operator m
         await page.goto(url + reading);
         await page.reload();
         await page.locator('main').getByRole('region').first().waitFor();
-        assert.equal(await page.getByText('What came of a check you approved').count(), 0, 'a measured reading has nothing new');
+        assert.equal(await page.getByText(/What came of a check you approved|came back/).count(), 0, 'a measured reading has nothing new');
     }
     assert.deepEqual(watch(page).problems(), []);
     await page.close();

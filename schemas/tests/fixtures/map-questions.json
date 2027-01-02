@@ -999,6 +999,180 @@
      "unavailable": 0
     }
    }
+  },
+  {
+   "note": "An approved check came back",
+   "request": {
+    "op": "next_questions",
+    "project": "prj-0a0a0a0a0a0a"
+   },
+   "status": 200,
+   "reply": {
+    "project": {
+     "id": "prj-0a0a0a0a0a0a",
+     "label": "Paper boats"
+    },
+    "rev": 17,
+    "read_at": 8640600,
+    "questions": [
+     {
+      "id": "idea-00000000000e",
+      "kind": "idea",
+      "question": "Would a push notice confirm it sooner?",
+      "at_stake": {
+       "text": "Would a push notice confirm it sooner?",
+       "ref": "idea-00000000000e"
+      },
+      "why_now": {
+       "text": null,
+       "ref": null,
+       "since": 8640300
+      },
+      "check": {
+       "kind": "test",
+       "text": "Push ten endings to a phone",
+       "ref": "idea-00000000000e"
+      },
+      "outcomes": [
+       {
+        "leads_to": "settle",
+        "text": null
+       },
+       {
+        "leads_to": "decline",
+        "text": null
+       }
+      ],
+      "stop": null,
+      "evidence": [
+       "idea-00000000000e",
+       "result-1b572b1c9f69"
+      ],
+      "also": [],
+      "order": {
+       "consequence": "undecided",
+       "cost": "stated",
+       "near": "unknown",
+       "ahead_by": null
+      },
+      "came_back": {
+       "count": 1,
+       "results": [
+        {
+         "ref": "result-5745668fb0c5",
+         "readings": [
+          {
+           "goal": "goal-00000000000a",
+           "case": "case-00000000000d",
+           "reading": {
+            "rev": 17,
+            "at": 8640540,
+            "verdict": "supports",
+            "reason": "One queued was timed.",
+            "conditions": "One queued",
+            "case": {
+             "title": "Confirm the ending",
+             "conditions": "Queued input"
+            },
+            "stale": []
+           }
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ],
+    "answered": [],
+    "left_out": [],
+    "unread": 0,
+    "gap": false,
+    "sources": [],
+    "records": [
+     {
+      "title": "Would a push notice confirm it sooner?",
+      "effective_at": null,
+      "scope": null,
+      "reason": null,
+      "revisit": null,
+      "evidence": [
+       "result-1b572b1c9f69"
+      ],
+      "kind": "idea",
+      "actor": {
+       "kind": "operator"
+      },
+      "state": "open",
+      "detail": null,
+      "test": "Push ten endings to a phone",
+      "owner": null,
+      "origin": null,
+      "id": "idea-00000000000e",
+      "project": "prj-0a0a0a0a0a0a",
+      "observed_at": 8640300,
+      "rev": 10
+     },
+     {
+      "title": "Late on the phone",
+      "effective_at": 6091200,
+      "scope": {
+       "paths": [],
+       "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "conditions": "busy, 3D off"
+      },
+      "reason": null,
+      "revisit": null,
+      "evidence": [
+       "src-f27e96e57f1d4775"
+      ],
+      "kind": "result",
+      "actor": {
+       "kind": "session",
+       "lineage": "01234567-89ab-4cde-8f01-23456789abcd",
+       "name": "boats-1"
+      },
+      "proof": {
+       "kind": "report",
+       "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000002",
+       "commit": null
+      },
+      "outcome": "One took 6 seconds.",
+      "limits": null,
+      "id": "result-1b572b1c9f69",
+      "project": "prj-0a0a0a0a0a0a",
+      "observed_at": 8640120,
+      "rev": 7
+     },
+     {
+      "title": "Ten pushes with one queued",
+      "effective_at": 8640480,
+      "scope": null,
+      "reason": null,
+      "revisit": null,
+      "evidence": [
+       "src-7eb63c966f5adfed",
+       "src-e230910bfc4631ba"
+      ],
+      "kind": "result",
+      "actor": {
+       "kind": "session",
+       "lineage": "11111111-89ab-4cde-8f01-23456789abcd",
+       "name": "boats-2"
+      },
+      "proof": {
+       "kind": "report",
+       "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000005",
+       "commit": null
+      },
+      "outcome": "All ten within a second.",
+      "limits": null,
+      "id": "result-5745668fb0c5",
+      "project": "prj-0a0a0a0a0a0a",
+      "observed_at": 8640480,
+      "rev": 16
+     }
+    ]
+   }
   }
  ],
  "refused": [
@@ -1565,6 +1739,187 @@
    ],
    "absent": true,
    "refused_at": "reply.revisits"
+  },
+  {
+   "why": "a check that came back with nothing",
+   "step": "An approved check came back",
+   "of": "reply",
+   "at": [
+    "questions",
+    0,
+    "came_back"
+   ],
+   "value": {
+    "count": 0,
+    "results": []
+   },
+   "refused_at": "reply.questions.0.came_back.count"
+  },
+  {
+   "why": "results of a check that are not all named",
+   "step": "An approved check came back",
+   "of": "reply",
+   "at": [
+    "questions",
+    0,
+    "came_back",
+    "count"
+   ],
+   "value": 2,
+   "refused_at": "reply.questions.0.came_back.count"
+  },
+  {
+   "why": "a result of a check twice",
+   "step": "An approved check came back",
+   "of": "reply",
+   "at": [
+    "questions",
+    0,
+    "came_back"
+   ],
+   "value": {
+    "count": 2,
+    "results": [
+     {
+      "ref": "result-5745668fb0c5",
+      "readings": [
+       {
+        "goal": "goal-00000000000a",
+        "case": "case-00000000000d",
+        "reading": {
+         "rev": 17,
+         "at": 8640540,
+         "verdict": "supports",
+         "reason": "One queued was timed.",
+         "conditions": "One queued",
+         "case": {
+          "title": "Confirm the ending",
+          "conditions": "Queued input"
+         },
+         "stale": []
+        }
+       }
+      ]
+     },
+     {
+      "ref": "result-5745668fb0c5",
+      "readings": [
+       {
+        "goal": "goal-00000000000a",
+        "case": "case-00000000000d",
+        "reading": {
+         "rev": 17,
+         "at": 8640540,
+         "verdict": "supports",
+         "reason": "One queued was timed.",
+         "conditions": "One queued",
+         "case": {
+          "title": "Confirm the ending",
+          "conditions": "Queued input"
+         },
+         "stale": []
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "refused_at": "reply.questions.0.came_back.results"
+  },
+  {
+   "why": "an idea that came of a check",
+   "step": "An approved check came back",
+   "of": "reply",
+   "at": [
+    "questions",
+    0,
+    "came_back",
+    "results",
+    0,
+    "ref"
+   ],
+   "value": "idea-00000000000f",
+   "refused_at": "reply.questions.0.came_back.results.0.ref"
+  },
+  {
+   "why": "a result of a check that is not in the reply",
+   "step": "An approved check came back",
+   "of": "reply",
+   "at": [
+    "questions",
+    0,
+    "came_back",
+    "results",
+    0,
+    "ref"
+   ],
+   "value": "result-00000000000f",
+   "refused_at": "reply.questions.0"
+  },
+  {
+   "why": "one case read twice",
+   "step": "An approved check came back",
+   "of": "reply",
+   "at": [
+    "questions",
+    0,
+    "came_back",
+    "results",
+    0,
+    "readings"
+   ],
+   "value": [
+    {
+     "goal": "goal-00000000000a",
+     "case": "case-00000000000d",
+     "reading": {
+      "rev": 17,
+      "at": 8640540,
+      "verdict": "supports",
+      "reason": "One queued was timed.",
+      "conditions": "One queued",
+      "case": {
+       "title": "Confirm the ending",
+       "conditions": "Queued input"
+      },
+      "stale": []
+     }
+    },
+    {
+     "goal": "goal-00000000000a",
+     "case": "case-00000000000d",
+     "reading": {
+      "rev": 17,
+      "at": 8640540,
+      "verdict": "supports",
+      "reason": "One queued was timed.",
+      "conditions": "One queued",
+      "case": {
+       "title": "Confirm the ending",
+       "conditions": "Queued input"
+      },
+      "stale": []
+     }
+    }
+   ],
+   "refused_at": "reply.questions.0.came_back.results.0.readings"
+  },
+  {
+   "why": "a reading that says who made it",
+   "step": "An approved check came back",
+   "of": "reply",
+   "at": [
+    "questions",
+    0,
+    "came_back",
+    "results",
+    0,
+    "readings",
+    0,
+    "session"
+   ],
+   "value": "rs-1",
+   "refused_at": "reply.questions.0.came_back.results.0.readings.0"
   }
  ]
 }

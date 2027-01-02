@@ -10,7 +10,7 @@ it or moves that point, and the reply says how near a question is and not what t
 WHAT IS SHOWN WAS JUST READ. The runs that the chosen questions and their newer results rest on are opened as `select` opens one, and
 then all is ranked again, until every run behind the choice was read. So an answer that came in meanwhile, or a proof that went, changes
 the choice and not only what the page finds when it opens one. A run that none of these rests on is as the store has it: `changes_since`
-reads them all.
+reads them all. The runs that a shown question's approved text went to are read too, so what the reply says came back of it did (`followup.py`).
 
 AN INVITATION TO RECONSIDER A CLOSED BRANCH comes only to a caller that asks for it with `revisits`, which a page does on the press that opens or
 refreshes the recap. It is a cue, so each one that is shown takes a slot of the day, and that is all that is kept here (`revisit.py`
@@ -29,6 +29,8 @@ from tldrack.project_map.access import visible_records
 from tldrack.project_map.goals import Goal
 from tldrack.project_map.ops import MapCall, Op
 from tldrack.project_map.questions import (
+    MAP_CAME_BACK_MAX,
+    MAP_CASE_READS_MAX,
     MAP_CHECK_KINDS,
     MAP_GOAL_CHECKS,
     MAP_LEADS_TO,
@@ -38,12 +40,16 @@ from tldrack.project_map.questions import (
     MAP_QUESTION_KINDS,
     MAP_QUESTION_ORDER,
     MAP_QUESTIONS_MAX,
+    CameBack,
+    CameResult,
+    CaseRead,
     Citation,
     Comparison,
     Focus,
     Found,
     GoalCheck,
     Invited,
+    came_back_of,
     named_by,
     newer_of,
     next_questions,
@@ -109,7 +115,7 @@ class Newer(TypedDict):
 
 
 class Question(TypedDict):
-    """`newer` is there only when a result came after the question."""
+    """`newer` is there only when a result came after the question, and `came_back` only when one came of a check that was approved for it."""
 
     id: str
     kind: str
@@ -123,6 +129,7 @@ class Question(TypedDict):
     also: list[str]
     order: Order
     newer: Newer
+    came_back: CameBack
 
 
 class LeftOut(TypedDict):
@@ -291,7 +298,7 @@ def _held(project: str, reply: Mapping[str, Any]) -> set[str]:
 
 
 def _question(at: str, value: object) -> Question:
-    said = wire._fields(at, value, Question, optional=("newer",))
+    said = wire._fields(at, value, Question, optional=("newer", "came_back"))
     wire._match(f"{at}.id", said["id"], wire.MAP_RECORD_ID_RE)
     wire._one_of(f"{at}.kind", said["kind"], MAP_QUESTION_KINDS)
     wire._words(f"{at}.question", said["question"])
@@ -344,7 +351,35 @@ def _question(at: str, value: object) -> Question:
             raise wire.MapInvalid(f"{at}.newer.count", "is of all of them, and only past the bound are some not named")
         if set(newer_of(said)) & set(rests_on(said)):
             raise wire.MapInvalid(f"{at}.newer.results", "are results that the question does not rest on")
+    if "came_back" in said:
+        _came_back(f"{at}.came_back", said["came_back"])
+        wire._distinct(f"{at}.came_back.results", came_back_of(said))
     return cast(Question, said)
+
+
+def _came_back(at: str, value: object) -> None:
+    back = wire._fields(at, value, CameBack)
+    wire._rev(f"{at}.count", back["count"])
+    results = wire._items(f"{at}.results", back["results"], most=MAP_CAME_BACK_MAX)
+    for place, item in results:
+        result = wire._fields(place, item, CameResult)
+        wire._record_id(f"{place}.ref", result["ref"], "result")
+        check_case_reads(f"{place}.readings", result["readings"])
+    if min(back["count"], MAP_CAME_BACK_MAX) != len(results):
+        raise wire.MapInvalid(f"{at}.count", "is of all of them, and only past the bound are some not named")
+
+
+def check_case_reads(at: str, value: object) -> list[CaseRead]:
+    """Readings of one record, each against another case."""
+    reads = []
+    for place, item in wire._items(at, value, most=MAP_CASE_READS_MAX):
+        said = wire._fields(place, item, CaseRead)
+        goal_routes._goal_id(f"{place}.goal", said["goal"])
+        case_routes._case_id(f"{place}.case", said["case"])
+        case_routes._reading(f"{place}.reading", said["reading"])
+        reads.append(cast(CaseRead, said))
+    wire._distinct(at, [each["case"] for each in reads])
+    return reads
 
 
 def _ahead_by(first: Question, after: Question) -> str | None:
@@ -431,9 +466,12 @@ def look(
     opened: set[str] | None = None,
 ) -> Look:
     """Read and rank until every run behind the choice was read (module note). `may` is asked which closed branches may come, and without it
-    none does. `opened` has the runs that a request read already. It takes no slot of a day."""
+    none does. `opened` has the runs that a request read already. It takes no slot of a day. At an earlier moment nothing says what came back."""
+    from tldrack.project_map.followup import CheckedBack  # it rests on this module
+
     store, index, project = call.rack.store, call.rack.index, call.project.id
     opened = set() if opened is None else opened
+    back = CheckedBack(call)
     while True:
         call.check_on()
         evidence = revisit.Against(coverage.board_of(call, known_at)) if goal is not None else None
@@ -448,8 +486,13 @@ def look(
         of_runs = index.sources_of(project)
         focus = _focus(call, view) if view.known_at is None else None
         found = next_questions(view, of_runs, focus, invited(candidates, shown), goal=of)
-        behind = [run for run in _runs_behind(call, found, runs) if run.source not in opened] if view.known_at is None else []
+        behind: list[IndexedRun] = []
+        if view.known_at is None:
+            reached = {run.source: run for run in (*_runs_behind(call, found, runs), *back.runs(view, found))}
+            behind = [run for source, run in reached.items() if source not in opened]
         if not behind:
+            if view.known_at is None:
+                back.add_to(view, found, evidence.board if evidence else None)
             return Look(view, found, of_runs, runs, evidence, of[1] if of else None, candidates, shown)
         for run in behind:
             opened.add(run.source)
