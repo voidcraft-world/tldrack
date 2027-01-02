@@ -43,12 +43,8 @@ export function erase_page(reset: (project: string) => void) {
 // Format only rendered words, including the scene's accessible labels. Keep the exact bridge
 // value in the model: editing an unrelated field must not save a display label over a marker.
 // Both forms of it: owned by schemas/src/map-erase.ts, see the note there. Marks can be left around one.
-const marker = /\[erased ([\d-]+) [\d:]+ UTC #\d{1,9}(\.\d{1,9})?]|␡/g;
+export const marker = /\[erased ([\d-]+) [\d:]+ UTC #\d{1,9}(\.\d{1,9})?]|␡/g;
 export const shown = (text: string) => text.replace(marker, (_, day) => 'Erased' + (day ? ' · ' + day : ''));
-export const is_marker = (text: string) => {
-    const left = text.replace(marker, '');
-    return !(left === text ? text.trim() : /[\p{L}\p{N}]/u.test(left));
-};
 
 export function show_markers(root: HTMLElement) {
     const attributes = ['title', 'aria-label'];

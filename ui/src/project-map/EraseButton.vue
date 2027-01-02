@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
 import type { Target } from './erase-client.ts';
-import { FIELD_NAMES } from './erase-fields.ts';
-import { ERASE, is_marker, type Choice } from './erase-page.ts';
+import { FIELD_NAMES, is_marker } from './erase-fields.ts';
+import { ERASE, type Choice } from './erase-page.ts';
 
 type Fields = Partial<Record<Target['field'], string | null>>;
 interface Item extends Fields {

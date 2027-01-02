@@ -5,8 +5,8 @@ import { new_press } from '../utils/new-press.ts';
 import { is_map_lost } from './case-client.ts';
 import { MapFailure } from './client.ts';
 import { erase_text, older_texts, preview_erase, type ErasePress } from './erase-client.ts';
-import { FIELD_NAMES } from './erase-fields.ts';
-import { is_marker, shown, type Choice, type Subject } from './erase-page.ts';
+import { FIELD_NAMES, is_marker } from './erase-fields.ts';
+import { shown, type Choice, type Subject } from './erase-page.ts';
 
 const props = defineProps<{ subject: Subject }>();
 const emit = defineEmits<{
@@ -43,7 +43,7 @@ const left = {
     sessions: 'Sessions and their instructions',
     git: 'Git and its host',
     backups: 'Backups',
-    parts: 'Isolated quotes and very short copies',
+    parts: 'Other wordings, isolated quotes and very short copies',
     guesses: 'Someone with the map file can still test a guess',
 };
 const later = (all: boolean) =>
@@ -271,7 +271,7 @@ onBeforeUnmount(() => {
             </details>
             <p v-if="preview.more">{{ preview.more }} more {{ preview.more === 1 ? 'place is' : 'places are' }} not shown.</p>
             <details>
-                <summary>What stays · plans, reports & more</summary>
+                <summary>What stays · other wordings, plans…</summary>
                 <div v-for="row in preview.left" :key="row.place">
                     {{ left[row.place] }}{{ row.has === null ? '' : row.has ? ' · contains these words' : ' · no match' }}
                 </div>

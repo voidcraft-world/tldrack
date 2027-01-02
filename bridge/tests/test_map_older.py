@@ -112,6 +112,26 @@ def test_each_text_is_there_once_and_the_newest_first(desk):
     assert desk.listed(item["id"]) == [(None, "detail", "Four"), (None, "detail", "Two\n  words")], "another field has it now"
 
 
+def test_other_capitals_and_other_marks_at_the_ends_make_no_older_text(desk):
+    item = desk.thinks(1, title="A pin", detail="“Ask Zoë Quill!”")
+    for text in ("ask ZOE\u0308 quill", "Sell the shed.", "SELL the shed", "Sell, the shed", "**Sell the shed**"):
+        item = desk.edits(item, detail=text)
+    found = desk.listed(item["id"])
+    assert found == [(None, "detail", "Sell, the shed"), (None, "detail", "ask ZOE\u0308 quill")], "a mark inside is another text"
+    desk.erase(desk.older(item["id"])["texts"][1])
+    assert desk.listed(item["id"]) == found[:1] and "quill" not in json.dumps(desk.events()).lower(), "one erase took both"
+
+
+def test_marks_alone_are_a_text_and_a_marker_with_marks_is_none(desk):
+    item = desk.thinks(1, title="A pin", detail="?!")
+    for text in ("?", SOLD, f"“{SOLD}”.", "Somebody"):
+        item = desk.edits(item, detail=text)
+    marks = [(None, "detail", "?"), (None, "detail", "?!")]
+    assert desk.listed(item["id"]) == [(None, "detail", f"“{SOLD}”."), *marks]
+    desk.erase(desk.older(item["id"])["texts"][0])
+    assert desk.listed(item["id"]) == marks
+
+
 def test_a_thing_with_nothing_left_to_say_still_has_what_it_said(desk):
     item = desk.thinks(1, title="Would wax help?", detail=SOLD, reason="Nobody asked for it")
     item = desk.edits(item, title="Would tape help?", detail=None)

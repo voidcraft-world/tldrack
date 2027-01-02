@@ -53,6 +53,8 @@ test('an erase needs a fresh second press, including on return to a card in a se
     assert.ok(await modal.getByRole('combobox').evaluate(node => node === document.activeElement));
     await modal.getByRole('combobox').selectOption(await older.getAttribute('value'));
     await modal.locator('blockquote', { hasText: before }).waitFor();
+    const stays = modal.locator('summary', { hasText: 'What stays · other wordings' });
+    assert.ok(await stays.evaluate(node => node.clientHeight < 2 * 24 + 22), 'it stays on one line');
     await fits_a_phone(page, modal);
     await confirm.press('Enter');
     await modal.waitFor({ state: 'hidden' });

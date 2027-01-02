@@ -4,7 +4,7 @@ Somebody writes private words, edits them away and wants them gone later. The pa
 takes the address of any version. This read gives those addresses. THE WIRE is `schemas/src/map-older.ts`, and this is its Python twin.
 
 WHAT IS OLDER. A text that some version has and the newest does not, in any field of the thing. It is there once, at the newest version that has it,
-for an erase of it takes every version. Two texts of the same words and marks are one text (`erased.py`). What is erased is left out, and so is a
+for an erase of it takes every version. Two that differ only in capitals or the marks at their ends are one text (`erased.py`). What is erased is left out, and so is a
 quote whose report is gone: a preview cannot read that either.
 
 THE NEWEST VERSION of a record, a source, a link and a goal is the last that was said of it. Of a case it is the last reading of each record
@@ -26,7 +26,7 @@ from typing import Any, NamedTuple, TypedDict, cast
 from tldrack.project_map import erase_routes, proposals, wire
 from tldrack.project_map.coverage import KIND as READINGS
 from tldrack.project_map.erase import text_in
-from tldrack.project_map.erased import _tokens, is_erased
+from tldrack.project_map.erased import core_of, is_erased
 from tldrack.project_map.features import versions_of
 from tldrack.project_map.goals import roadmap_of
 from tldrack.project_map.ops import MapCall, Op, for_no_session
@@ -79,25 +79,21 @@ def older_texts(call: MapCall, refs: Iterable[str]) -> list[OlderText]:
     for version in _versions(call, call.rack.store.read_as_of(call.project.id), frozenset(refs)):
         of.setdefault(version.ref, []).append(version)
     for versions in of.values():
-        seen = {_words(each["text"]) for version in versions if version.now for each in _texts(version)}
+        seen = {tuple(core_of(each["text"])) for version in versions if version.now for each in _texts(version)}
         for version in versions:
             for each in _texts(version):
-                words = _words(each["text"])
+                words = tuple(core_of(each["text"]))
                 if words not in seen:
                     seen.add(words)
                     found.append(each)
     return sorted(found, key=lambda each: -each["at"])
 
 
-def _words(text: str) -> tuple[str, ...]:
-    return tuple(_tokens(text))
-
-
 def _texts(version: Version) -> Iterator[OlderText]:
     for part, said in version.said:
         for field in erase_routes.MAP_ERASE_FIELDS:
             text = text_in(said, field)
-            if text is not None and _tokens(text) and not is_erased(text):
+            if text is not None and core_of(text) and not is_erased(text):
                 yield {"ref": version.ref, "part": part, "rev": version.rev, "at": version.at, "field": field, "text": text}
 
 
