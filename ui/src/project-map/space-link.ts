@@ -10,6 +10,9 @@ export function space_link() {
             page?: MapDirectionReply;
             switches: readonly string[] | null;
             refresh: () => void;
+            open_branches?: ReadonlySet<string>;
+            toggle_branch?: (id: string) => void;
+            edit_features?: () => void;
             history?: MapFeatureHistoryReply;
             loaded: MapFeatureHistoryReply[];
         }>(),

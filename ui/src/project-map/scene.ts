@@ -4,6 +4,7 @@ import {
     BoxGeometry,
     BufferGeometry,
     Color,
+    CircleGeometry,
     DirectionalLight,
     HemisphereLight,
     InstancedMesh,
@@ -11,6 +12,7 @@ import {
     LineSegments,
     Matrix4,
     MeshLambertMaterial,
+    MeshBasicMaterial,
     Raycaster,
     Scene,
     Vector2,
@@ -23,8 +25,9 @@ import { OfficeFrames } from '../agent-office/office-frames.ts';
 import { office_pixel_ratio } from '../agent-office/office-render-quality.ts';
 import { STILL } from '../engine/terminal/scene-motion.ts';
 import { PITCH, scene_camera, scene_labels, stack_pitch, stack_top } from './scene-camera.ts';
-import type { SpaceMark, SpacePlot } from './space-layout.ts';
+import { parent_line, ROOT_SPACING, scene_places, type SpaceMark, type SpacePlot } from './space-layout.ts';
 
+export const TREE_STACK_SIDE = 0.67;
 export const INK = {
     change: '#4289dc',
     decision: '#ad77de',
@@ -42,7 +45,18 @@ export type SceneState = 'ready' | 'lost' | 'unavailable';
 
 function evidence(plot: SpacePlot) {
     const world = new Scene();
-    const pitch = stack_pitch(plot.places);
+    const places = scene_places(plot.places);
+    const nested = places.some((place) => place.branch);
+    // A flat plot can fill the lanes reserved for children at the same bearing.
+    if (!nested) {
+        for (const place of places) {
+            place.x /= ROOT_SPACING;
+            place.z /= ROOT_SPACING;
+        }
+    }
+    const by_id = new Map(places.map((place) => [place.id, place]));
+    const pitch = stack_pitch(places);
+    const stack_side = nested ? TREE_STACK_SIDE : 0.53;
     const count = plot.places.reduce(
         (n, place) => n + 1 + place.marks.length + place.marks.filter((mark) => mark.kind === 'refuted').length,
         0
@@ -52,31 +66,30 @@ function evidence(plot: SpacePlot) {
     const color = new Color();
     const targets: SceneSelection[] = [];
     function layer(x: number, y: number, z: number, side: number, height: number, ink: string, angle = 0) {
-        if (angle) matrix.makeRotationY(angle).scale(new Vector3(side, height, 0.13));
+        if (angle) matrix.makeRotationY(angle).scale(new Vector3(side, height, side * 0.18));
         else matrix.makeScale(side, height, side);
         blocks.setMatrixAt(targets.length, matrix.setPosition(x, y, z));
         blocks.setColorAt(targets.length, color.set(ink));
     }
-    const heights = new Map(plot.places.map((place) => [place.id, place.marks.length]));
     function thickness(mark: SpaceMark) {
-        return heights.get(mark.feature) === mark.y ? PITCH : pitch;
+        return by_id.get(mark.feature)?.marks.length === mark.y ? PITCH : pitch;
     }
     function center(mark: SpaceMark) {
         return (mark.y - 1) * pitch + thickness(mark) / 2;
     }
-    for (const { id, x, z, marks } of plot.places) {
-        layer(x, -0.04, z, 0.78, 0.08, '#788699');
+    for (const { id, x, z, marks, size } of places) {
+        layer(x, -0.04, z, 0.78 * size, 0.08, '#788699');
         targets.push({ feature: id });
         for (const mark of marks) {
             const target = { feature: id, entry: mark.entry };
             const height = thickness(mark) * 0.9;
             if (mark.kind === 'refuted') {
                 for (const angle of [-Math.PI / 4, Math.PI / 4]) {
-                    layer(x, center(mark), z, 0.74, height, INK.refuted, angle);
+                    layer(x, center(mark), z, 0.74 * size, height, INK.refuted, angle);
                     targets.push(target);
                 }
             } else {
-                layer(x, center(mark), z, 0.53, height, INK[mark.kind]);
+                layer(x, center(mark), z, stack_side * size, height, INK[mark.kind]);
                 targets.push(target);
             }
         }
@@ -91,21 +104,60 @@ function evidence(plot: SpacePlot) {
         let previous: Vector3 | undefined;
         for (const { mark } of stops) {
             if (!runs.has(mark)) runs.set(mark, run);
-            const point = new Vector3(mark.x, center(mark), mark.z);
+            const { x, z } = by_id.get(mark.feature) ?? mark;
+            const point = new Vector3(x, center(mark), z);
             if (previous) segments.push(previous, point);
             previous = point;
         }
         ranges.set(run, { start, count: segments.length - start });
     }
     const paths = new LineSegments(new BufferGeometry().setFromPoints(segments), new LineBasicMaterial({ color: '#cf8728' }));
+    const links: Vector3[] = [];
+    for (const child of places) {
+        const parent = child.parent && by_id.get(child.parent);
+        if (!parent) continue;
+        const points = parent_line(parent, child, places).map(({ x, z }) => new Vector3(x, -0.04, z));
+        for (let i = 1; i < points.length; i++) links.push(points[i - 1], points[i]);
+    }
+    const family = new LineSegments(
+        new BufferGeometry().setFromPoints(links),
+        new LineBasicMaterial({ color: '#8296ac', transparent: true, opacity: 0.8 })
+    );
+    // Subtle pools under each open branch keep a family legible even at a
+    // bearing where a stack hides most of its line.
+    const groups = places.filter((place) => place.branch && !place.closed);
+    const pools = groups.length
+        ? new InstancedMesh(
+              new CircleGeometry(1, 40),
+              new MeshBasicMaterial({ color: '#8296ac', transparent: true, opacity: 0.17, depthWrite: false }),
+              groups.length
+          )
+        : undefined;
+    for (const [index, group] of groups.entries()) {
+        const radius = Math.min(
+            1.92,
+            ...places
+                .filter((other) => other !== group && other.parent !== group.id && other.id !== group.parent)
+                .map((other) => Math.hypot(other.x - group.x, other.z - group.z) - 0.5 * other.size)
+        );
+        pools?.setMatrixAt(
+            index,
+            matrix
+                .makeRotationX(-Math.PI / 2)
+                .scale(new Vector3(radius, radius, 1))
+                .setPosition(group.x, -0.081, group.z)
+        );
+    }
+    if (pools) world.add(pools);
     const outline = new Box3Helper(new Box3(), 0xe05883);
     if (outline.material instanceof LineBasicMaterial) outline.material.depthTest = false;
     outline.renderOrder = 1;
     const sun = new DirectionalLight(0xffffff, 2);
     sun.position.set(4, 8, 3);
     world.add(new HemisphereLight(0xffffff, 0xbac9e2, 1.6), sun, blocks, paths, outline);
+    if (links.length) world.add(family);
     function highlight(selection?: SceneSelection, run?: string) {
-        const place = plot.places.find((row) => row.id === selection?.feature);
+        const place = selection && by_id.get(selection.feature);
         const mark = place?.marks.find((row) => row.entry === selection?.entry);
         const range = ranges.get(run ?? (mark && runs.get(mark)) ?? '');
         paths.visible = !!range;
@@ -114,7 +166,7 @@ function evidence(plot: SpacePlot) {
         if (!place || !outline.visible) return;
         const bottom = mark ? center(mark) - thickness(mark) / 2 : -0.08;
         const top = mark ? center(mark) + thickness(mark) / 2 : stack_top(place, pitch);
-        const radius = mark ? 0.29 : 0.41;
+        const radius = (mark ? stack_side / 2 + 0.02 : 0.41) * place.size;
         outline.box.min.set(place.x - radius, bottom, place.z - radius);
         outline.box.max.set(place.x + radius, top, place.z + radius);
     }
@@ -124,10 +176,15 @@ function evidence(plot: SpacePlot) {
         blocks.material.dispose();
         paths.geometry.dispose();
         paths.material.dispose();
+        family.geometry.dispose();
+        family.material.dispose();
+        pools?.geometry.dispose();
+        pools?.material.dispose();
+        pools?.dispose();
         outline.dispose();
         world.clear();
     }
-    return { world, pitch, highlight, dispose, blocks, targets };
+    return { world, places, pitch, highlight, dispose, blocks, targets };
 }
 
 type Renderer = Pick<WebGLRenderer, 'clear' | 'getContext' | 'setDrawingBufferSize' | 'render' | 'dispose' | 'forceContextLoss'>;
@@ -202,11 +259,11 @@ export function create_scene(
             renderer.setDrawingBufferSize(width, height, ratio);
             resize = false;
         }
-        camera = scene_camera(plot.places, stage.pitch, width / height, bearing, focus, zoom);
+        camera = scene_camera(stage.places, stage.pitch, width / height, bearing, focus, zoom);
         if (!camera) return;
         stage.highlight(selection, run);
         renderer.render(stage.world, camera);
-        labels = scene_labels(camera, plot.places, stage.pitch, width, height, selection?.feature);
+        labels = scene_labels(camera, stage.places, stage.pitch, width, height, selection?.feature);
         host.labels(labels);
         host.state('ready');
     }

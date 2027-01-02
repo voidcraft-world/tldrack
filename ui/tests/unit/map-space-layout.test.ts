@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Vector3 } from 'three';
+import { TREE_STACK_SIDE } from '../../src/project-map/scene.ts';
+import * as fc from 'fast-check';
+import { gate_params } from '../property.ts';
+import { scene_camera, scene_labels, stack_pitch, stack_top } from '../../src/project-map/scene-camera.ts';
 import { map_direction_reply_schema, map_feature_history_reply_schema, type MapEntry } from '@tldrack/schemas/map-direction.ts';
 import fixture from '../../../schemas/tests/fixtures/map-direction.json' with { type: 'json' };
-import { place_features, plotted_history } from '../../src/project-map/space-layout.ts';
+import { parent_line, place_features, plotted_history, scene_places } from '../../src/project-map/space-layout.ts';
 import { space_legend } from '../../src/project-map/space-legend.ts';
 
 const direction = map_direction_reply_schema.parse(fixture.exchange[1].reply);
@@ -206,4 +211,124 @@ test('an empty preview distinguishes older work outside the windows from unknown
     const loaded = space_legend(plotted_history(read, { through, history: [older] }));
     assert.ok(loaded.rows[0].entries.length);
     assert.doesNotMatch(loaded.rows[0].unknown?.gaps.join(' ') ?? '', /older work/i);
+});
+
+test('slot addresses survive new and moved branches, with a clear route to each parent', async () => {
+    const trees = fc.array(fc.nat(), { minLength: 3, maxLength: 100 });
+    await fc.assert(fc.property(trees, (choices) => {
+        const features = choices.map((choice, i) => ({
+            ...flag, id: String(i), slot: i * 3 + 1,
+            parent: i < 2 ? null : String(choice % i),
+        }));
+        const before = place_features(features);
+        assert.deepEqual(place_features(features.slice(0, -1).reverse()), before.slice(0, -1));
+        const changed = features.map((row, i) => i === 2 ? { ...row, parent: row.parent === '0' ? '1' : '0' } : row);
+        const moved = place_features(changed);
+        const render = (rows: typeof features) => scene_places(plotted_history({ ...direction, features: rows, entries: [] }).places);
+        const places = render(features);
+        const centers = (rows: typeof places) => rows.map(({slot,x,z}) => [slot,x,z]).sort((a,b) => a[0] - b[0]);
+        assert.deepEqual(centers(render(features.slice(0, -1))), centers(places).slice(0, -1));
+        assert.deepEqual(centers(render(features.slice(0, 2))), centers(places).slice(0, 2));
+        const branch = new Set(['2']);
+        for (const [i, row] of features.entries()) {
+            if (row.parent && branch.has(row.parent)) branch.add(row.id);
+            if (branch.has(row.id)) assert.notDeepEqual(moved[i], before[i]);
+            else assert.deepEqual(moved[i], before[i]);
+        }
+        const outside = (rows: typeof places) => centers(rows.filter(p => !branch.has(p.id)));
+        assert.deepEqual(outside(render(changed)), outside(places));
+        for (const child of places) {
+            assert.ok(child.size > 0);
+            for (const other of places) {
+                if (child !== other) assert.ok(Math.max(Math.abs(child.x - other.x), Math.abs(child.z - other.z)) > 0.41 * (child.size + other.size));
+            }
+            const parent = places.find(p => p.id === child.parent);
+            if (!parent) continue;
+            const line = parent_line(parent, child, places);
+            assert.equal(line[0], parent);
+            assert.equal(line.at(-1), child);
+            for (const base of places) {
+                if (base === child || base === parent) continue;
+                for (let i = 1; i < line.length; i++) {
+                    // A segment entering the base crosses one of its diagonals or ends inside.
+                    const a = line[i - 1], b = line[i];
+                    const x: number = a.x - base.x, z: number = a.z - base.z;
+                    const dx = b.x - a.x, dz = b.z - a.z;
+                    for (const t of [0, 1, (z - x) / (dx - dz), -(z + x) / (dx + dz)]) {
+                        if (t >= 0 && t <= 1) assert.ok(Math.max(Math.abs(x + t * dx), Math.abs(z + t * dz)) > 0.41 * base.size);
+                    }
+                }
+            }
+        }
+    }), gate_params());
+});
+
+test('a folded branch counts siblings once, keeps the source feature and never previews future totals', () => {
+    const tree = map_direction_reply_schema.parse(fixture.exchange[9].reply);
+    const [boat] = tree.features;
+    const full = plotted_history(tree);
+    assert.deepEqual(full.places.map(p => p.depth), [0, 1, 1, 2, 3]);
+    assert.equal(full.places[0].marks.length, 0);
+    const open_branches = new Set<string>();
+    const closed = plotted_history(tree, { open_branches });
+    assert.equal(closed.places.length, 1);
+    const [root] = closed.places;
+    assert.equal(root.whole, boat.own_and_below);
+    assert.deepEqual(root.marks.map(m => m.entry), tree.entries.slice(0, 6).map(e => e.id));
+    assert.equal(root.marks.at(-1)?.source_feature, sail.id);
+    assert.deepEqual(root.marks.at(-1)?.sources, tree.entries[5].records);
+    assert.deepEqual(closed.paths, []);
+    const preview = plotted_history(tree, { open_branches, through: tree.entries[1].at! });
+    assert.equal(preview.places[0].whole, undefined);
+    assert.equal(preview.places[0].marks.length, 2);
+    open_branches.add(boat.id);
+    const partial = plotted_history(tree, { open_branches });
+    assert.deepEqual(partial.places.map(p => p.id), [boat.id, hull.id, sail.id]);
+    assert.deepEqual(partial.paths, full.paths);
+});
+
+test('a hundred nested features keep a bounded key for the picked stack', () => {
+    const features = Array.from({length: 100}, (_, i) => ({
+        ...flag, id: String(i), slot: i + 1, parent: i === 0 ? null : String(Math.floor((i - 1) / 4)),
+    }));
+    const places = scene_places(plotted_history({ ...direction, features, entries: [] }).places);
+    assert.equal(places.length, 100);
+    const pitch = stack_pitch(places);
+    const camera = scene_camera(places, pitch, 288 / 300, Math.PI / 8, null)!;
+    const boxes = scene_labels(camera, places, pitch, 288, 300, '99');
+    assert.equal(boxes[0].session, '99');
+    for (const [i, box] of boxes.entries()) {
+        assert.ok(box.left >= 0 && box.top >= 0 && box.left + box.width <= 288 && box.top + box.height <= 300);
+        for (const other of boxes.slice(0, i)) {
+            assert.ok(Math.abs(box.top - other.top) >= box.height || box.left >= other.left + other.width || other.left >= box.left + box.width);
+        }
+    }
+});
+
+test('a grandchild never reduces the whole project to pinpoints in the default desktop column', () => {
+    const parents = [0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 4, 4, 4, 7, 7, 7, 9, 9, 9];
+    const features = parents.map((parent, i) => ({
+        ...flag, id: String(i + 1), slot: i + 1, parent: parent ? String(parent) : null,
+    }));
+    const entries = direction.entries.slice(0, 6).map(entry => ({
+        ...entry, features: features.map(({ id }) => ({ feature: id, by: 'path' as const })),
+    }));
+    for (const open_branches of [undefined, new Set(['2', '9'])]) {
+        const places = scene_places(plotted_history({ ...direction, features, entries }, { open_branches }).places);
+        const pitch = stack_pitch(places);
+        const camera = scene_camera(places, pitch, 288 / 261, Math.PI / 8, null)!;
+        const labels = scene_labels(camera, places, pitch, 288, 261);
+        assert.equal(labels.length, 8);
+        for (const place of places) {
+            const center = new Vector3(place.x, stack_top(place, pitch), place.z).project(camera);
+            const x = (1 + center.x) * 144, y = (1 - center.y) * 130.5;
+            for (const box of labels) {
+                assert.ok(x < box.left || x > box.left + box.width || y < box.top || y > box.top + box.height);
+            }
+            const side = TREE_STACK_SIDE * place.size;
+            const xs = [-1, 1].flatMap(dx => [-1, 1].map(dz =>
+                new Vector3(place.x + dx * side / 2, stack_top(place, pitch), place.z + dz * side / 2).project(camera).x * 144));
+            assert.ok(Math.max(...xs) - Math.min(...xs) >= 14, place.id);
+        }
+    }
 });

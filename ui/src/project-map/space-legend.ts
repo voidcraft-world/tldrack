@@ -15,7 +15,14 @@ export const SPACE_KEY = {
 export function space_legend({ places, paths, coverage, partial }: SpacePlot) {
     const names = new Map(places.map((place) => [place.id, place.name]));
     const seen = new Map<string, SpaceMark['kind']>();
-    const rows = places.map(({ id, name, marks, gaps, undated }) => {
+    const rows = places.map((place) => {
+        const { id, name, marks, gaps, undated, whole } = place;
+        const total =
+            whole &&
+            [whole.prior, whole.current].reduce(
+                (sum, cell) => sum + cell.changes + cell.decisions + cell.experiments + cell.verifications,
+                0
+            );
         const entries = marks.map(({ entry, at, kind, title, state, sources }) => {
             seen.set(entry, kind);
             const key = SPACE_KEY[kind];
@@ -23,12 +30,12 @@ export function space_legend({ places, paths, coverage, partial }: SpacePlot) {
             return { entry, at, kind, ...key, caption, title, state, sources };
         });
         const undated_label = (gaps.includes(HISTORY_GAP) ? 'at least ' : '') + undated + ' with no known date';
-        return { id, name, entries, undated, undated_label, unknown: gaps.length ? { ...SPACE_KEY.unknown, gaps } : null };
+        return { id, name, place, total, entries, undated, undated_label, unknown: gaps.length ? { ...SPACE_KEY.unknown, gaps } : null };
     });
     const counts = { change: 0, decision: 0, experiment: 0, verification: 0, refuted: 0, issue: 0 };
     for (const kind of seen.values()) counts[kind]++;
     return {
-        note: 'Each stack starts with the oldest dated evidence. Distance and empty space have no meaning.',
+        note: 'Each stack starts with the oldest dated evidence. Spacing does not measure effort.',
         rows,
         counts,
         paths: paths.map(({ run, stops }) => ({
