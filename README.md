@@ -335,6 +335,7 @@ Everything below is off until you turn it on. **Settings → FEATURES** has the 
 | | Adds | Turn on |
 |---|---|---|
 | [Playbooks](#playbooks) | run a saved procedure across projects | Settings → Features → Playbooks |
+| [Project map](docs/PROJECT_MAP.md) | trace a finished result to its sources and compare what to check next | Settings → Features → Project map, then enroll a repository |
 | **Ollama** | a local model suggests the next step for a finished session | Settings → FEATURES → Next step |
 | **Agents open their pull requests** | an agent whose turn ends with work and no pull request is asked once to open it, or to say why not | Settings → FEATURES |
 | **ntfy** | a push to your phone when an agent has waited on you a while | `tldrack notify --init` once, then its switch in Settings |

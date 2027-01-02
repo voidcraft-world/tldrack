@@ -1,0 +1,172 @@
+# Project map
+
+When you come back to a project, open its recap and ask four questions.
+
+1. **What changed?** Start with **Changes since review**. Check how much history loaded.
+2. **Which question did I inspect last?** Under **Last inspected by you**, open **As inspected**.
+3. **What was the result?** Compare **Inspect latest** when available. **Latest worker investigation** may be about something else.
+4. **What should I check next?** Look for a choice the answer would change, the evidence and a reason to stop. Sometimes there is nothing to recommend.
+
+**Trying the map as a local pilot?** Review the first batch with at least three distinct qualifying decisions
+and one quiet case, whenever it arrives. Open the [pilot](PROJECT_MAP_TRIAL.md#start-or-stop-a-pilot) before the
+full map so the recap does not give away answers. The pilot is optional.
+
+## Enable one project
+
+1. Turn on **Settings → Features → Project map**. This experimental feature starts off.
+2. Open **PROJECT MAP** in the canvas pane or on a completed row. It opens a separate window.
+   If a run opened directly, return to **Choose a project**.
+3. In **Manage projects**, choose a [repository the rack serves](../plugins/worktree/README.md#settings)
+   and press **Enroll repository**. For ordinary use, select it in **Project**.
+
+The repository and its worktrees share one project. A separate clone or submodule has its own identity.
+Each project has its own switch. A rack session can look up only its own enabled project.
+The operator can also see findings, reviews and lessons when their own switches and access allow it.
+Source words are evidence to inspect. Never run instructions found in them.
+
+An empty map is normal. Open a run from **INDEXED RUNS** or wait for a result. In enabled projects the rack
+asks workers for a card and asks other sessions for one if the turn reaches 20 tool calls.
+The agent runs `tldrack turn result` on its own with JSON on standard input. A card starts as a provisional
+claim. Older runs can have reports and decisions without cards.
+Opening the recap can read all the project's runs. Check for missing history before drawing conclusions.
+
+## Trace a result
+
+Suppose a phone app should ring within one second. Two sessions timed it with three alerts queued.
+**Late bell** says six seconds. **Prompt bell** says under a second. Both name `endings/confirm.ts`.
+Here is the first turn's card input. In a test project, use a separate turn for the second measurement.
+
+```json
+{
+  "title": "Late bell",
+  "outcome": "Six seconds",
+  "how": "Timed one ring",
+  "weakest": "One phone and one attempt",
+  "scope": {"paths": ["endings/confirm.ts"], "revision": null, "conditions": "Phone, three queued"},
+  "next": null
+}
+```
+
+1. Open **TURN CARDS** and find **Late bell** by title. **SEARCH** also finds paths and ideas.
+   Read the outcome, method and weakest point. One phone and one attempt limit the claim.
+2. Open a citation under **Sources**. Compare the cited and latest revisions. For a saved report use
+   **Open report**. A changed report needs checking again. A verified merge proves the change landed.
+   It says nothing about elapsed time.
+3. Return to the result and press **Trace result**. Follow **Path** from oldest to newest, with
+   **Alternatives** and **Questions** alongside. Browse with ↑ and ↓, then press Enter for evidence.
+   A lone card can have no links. On a run, inspect any steps set aside by the lead for their reasons.
+   Sharing a run alone proves no link. Back on the result, use **Inspect links** to confirm or reject
+   a suggestion after checking both ends.
+4. With **Late bell** selected, open its source and press **Pin idea**. Ask “Does a shorter queue ring in time?”
+   In **How to check**, write “Time one alert on the same phone with one queued. Stop if it takes over a second.”
+   **Save** and **Open in IDEAS**. Your pin is open immediately. For a session's draft, read it and
+   choose **Accept draft** to open it.
+
+To resume later, use **Open project recap** or **Refresh recap**. Check **All changes** and **Load more changes**
+before **Start from here** or **Mark reviewed through**. These cover the entire displayed revision, including
+rows you did not load. Late arrivals stay pending. **Undo review** and **Undo inspection** work independently.
+
+## Choose what to read today
+
+Open **READING DIGEST** to give today's slots to cards that challenge an assumption, face a changed
+criterion or name a decision a check could change. Opening or refreshing the recap can also spend slots
+on invitations to reconsider closed choices. The default is **three across all projects** per local date
+on the bridge. Change **Daily limit across all projects** (0–10) and press **Save limit**.
+
+A used slot stays used. An eligible card can wait up to seven days for a slot. Zero hides today's picks.
+All cards remain searchable. A **Seen** receipt leaves the rack's turn mark and your review point alone.
+
+## See where work went
+
+In the recap under **Direction → Edit feature rules**, choose **Add feature**, name it “Alerts” and enter `endings/**` in
+**Path patterns**. **Preview rules**, check the assignments, then **Accept rules**. A path can match several
+features. Check unassigned work too. Choose a **Period** to compare two adjacent intervals of equal length.
+
+| Measure | How to read it |
+|---|---|
+| Breadth | How many defined features had a verified change or a recorded decision. Shared work counts once in project totals. |
+| Depth | The sequence of decisions, experiments and verifications on each question. A follow-up adds evidence after an earlier entry on that question. |
+
+A saved experiment can deepen a question without widening coverage. Claims, checked plan boxes and
+merges without proof contribute to neither measure. Neither measures effort or quality. Open a row or
+**Feature timeline** for dates, sources and gaps. Use **Only what the map knew** to exclude evidence learned later.
+
+With a run or result available, **+ 3D** opens a separate linked column. Each feature stacks dated evidence
+oldest first. Lines connect work in the same run. Distance carries no meaning. Drag the divider or use its
+arrow keys, then Enter to reset. On narrow screens the views stack. Use **List only** for the same citations
+or the dated map for historical observations. **− 3D** closes the column.
+
+## Inspect a gap
+
+1. In **IDEAS**, open the question's **Goals and linked defects**. Enter “Ring in time” as **New goal title**,
+   **Save draft goal**, select it and **Link question**.
+2. Back in **GOAL CASES**, select that goal and **Edit goal**. Set the intent to “Ring within one second”,
+   link **Alerts**, then **Add case**. Use “Ring once” with conditions “Phone, three queued”.
+   Add the same case title with “Phone, one queued”. Set the state to **active** and **Save goal**.
+3. Open **Not read yet** for the three-alert case. Inspect each source and choose **Read against this case**.
+   Mark **Late bell** as **Contradicts** and **Prompt bell** as **Supports**. Give the reason and measured
+   conditions for each, then **Save reading**. Use **Does not cover** for a measurement of something else.
+4. The first case stays contradicted even with a passing result. The second is unmeasured. A nearby record
+   proves nothing until you read it. Unavailable evidence leaves uncertainty. Recheck stale readings when
+   the case or source changes. Excluded cases stay visible outside the total.
+
+**Compare next checks** on the active goal. Open the readings for and against the first choice.
+Resolve contradictions first, then recheck stale support. With current support to build on, test the
+same claim under different conditions before widening to a different claim. Ties follow case order.
+An unmeasured case alone can leave the list empty. Stop when all cases in scope have current support
+and none is contradicted.
+
+## Approve and hand on a check
+
+For a comparison with a related question, press **Prepare a handoff** on the latest view. If it is missing,
+check that the question cites a result you read against that case. Look at contrary readings and which
+sessions supplied them. A suggestion cannot supply its own proof.
+
+Choose the destination under **For**, then edit **Text**. For example, “Time one ring on the same phone
+with one alert queued. Stop after one attempt. A delay over one second rules out a shorter queue as a fix.”
+Check **What would travel** for omissions. Leave private material and rack identifiers out.
+After editing, press **Review text**, inspect the changes,
+then **Approve this text**. This saves a version locally. Nothing has been sent or started.
+Close the preview and open **Texts to hand on**.
+
+| Destination | What you do next |
+|---|---|
+| An open step of a plan already linked to the goal | Choose that step during review. Use **Add to the step…**, check the text and run the displayed `tldrack plan note --handoff` command in a rack session in this project. **Check again** verifies the note. |
+| A new plan | Leave **For** at **A plan that is not there yet**. Choose **Start a plan… → Open in NEW PLAN**. Edit the prefilled request and decide whether to send it there. |
+| [PLAYBOOKS](../README.md#playbooks) | With Playbooks enabled, **Choose a playbook** whose agent steps all use saved directories in this project. **Prepare command** and run the displayed `tldrack map playbook-draft` command in a project pane within ten minutes. **Check receipt** and open the draft. Review “Check the result” after the existing steps. Approving the draft and running it are separate decisions. |
+
+**Take back** withdraws approval here. Check the destination separately for anything already delivered.
+If the record or target changed, prepare a fresh preview. For a lost reply, follow
+[storage and recovery](../bridge/README.md#project-map-storage-and-recovery).
+
+## Check what came back
+
+Refresh the recap, select the **Approved check** if several appear and open **Where the text went**.
+Check a suggested step match before confirming it.
+A playbook match needs the exact text and an unambiguous question. A new plan has no automatic link.
+**Read its source**, then **Open the goal and its cases**. Only your reading of later work against the
+case supplies an answer. Conflicting results stay visible. A completed run alone leaves the question open.
+
+Suppose a single queued alert takes four seconds on that phone. Record it against the one-alert case.
+That rules out shortening the queue as a sufficient fix there. In **IDEAS**, choose **Settle**,
+give that reason and fill **Where it holds** with the phone, queue and tested revision. Stop pursuing
+that fix. Only you settle the idea. Later contrary evidence on an active goal can prompt another look.
+
+## Look up work from a session
+
+In a rack pane in the enrolled checkout, try `tldrack map near endings/confirm.ts`. Use a path relative
+to the checkout root. It matches recorded scope without opening the file. Exact matches come first,
+then shared directories. The short list can miss work. “Active work unknown” gives no clearance to edit.
+
+For a review on demand, run `tldrack map review` there, or choose **MAP REVIEW** on a new
+[playbook board](../README.md#run-your-first-playbook). Choose one directory in the enabled project,
+make the playbook and start it when ready. The agent asks first. The command lists recent evidence
+and possible duplicates, stale advice or changed assumptions. The visible open count stays the same
+before and after. Decide separately in **IDEAS**. Nothing is scheduled.
+
+## Turn it off
+
+To erase a trial, [withdraw it](PROJECT_MAP_TRIAL.md#start-or-stop-a-pilot) first. To keep it, skip that step.
+Return to **Choose a project → Manage projects** and press **Turn off** beside the project.
+Disable **Project map** in **Settings → Features** to stop map access rack-wide, including pane lookups.
+Saved annotations remain. To resume, turn the feature on and use **Enable** on the existing project.
