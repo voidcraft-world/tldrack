@@ -1454,7 +1454,7 @@ class LeadRuns:
         with self.db.write() as conn:
             conn.executemany("UPDATE lead_events SET wake_id = ? WHERE id = ? AND woken_at IS NULL", [(wake_id, i) for i in ids])
 
-    def take_undelivered(self, run_id: str) -> list[dict]:
+    def take_undelivered(self, run_id: str, *, before: Callable[[list[dict]], None] | None = None) -> list[dict]:
         """Every event `lead status` has not shown yet, marked shown. Each is printed once."""
         now = self._clock()
         with self.db.write() as conn:
@@ -1464,6 +1464,8 @@ class LeadRuns:
                     "SELECT * FROM lead_events WHERE run_id = ? AND delivered_at IS NULL ORDER BY id", (run_id,)
                 )
             ]
+            if before is not None:
+                before(rows)  # pure look at this exact batch, before status consumes it (lead/shadow.py)
             conn.execute("UPDATE lead_events SET delivered_at = ? WHERE run_id = ? AND delivered_at IS NULL", (now, run_id))
         return rows
 

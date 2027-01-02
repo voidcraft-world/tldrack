@@ -380,6 +380,8 @@ def advance_batch(run: str, limit: int, *, waiter: str | None = None) -> tuple[i
         preview = post("advance")
         if preview["run"] != run:
             raise click.ClickException("the lead's run changed: read lead status")
+        if preview.get("shadow"):
+            raise click.ClickException("stop shadow mode before advancing automatically")
         return preview
 
     for count in range(limit):
@@ -428,6 +430,37 @@ def advance(run: str | None, limit: int, as_json: bool) -> None:
         raise click.UsageError("--json is for preview only")
     done, why = advance_batch(run, limit)
     click.echo(f"{done} action(s): {why}. Read lead status.")
+
+
+@lead.command()
+@click.argument("action", type=click.Choice(["start", "stop", "report"]), default="report")
+@click.argument("run", required=False)
+@click.option("--json", "as_json", is_flag=True, help="Local aggregate counters as JSON.")
+def shadow(action: str, run: str | None, as_json: bool) -> None:
+    """Compare the first routine choice on a merge wake with the lead's actual next action.
+    Start or stop with the exact RUN id. Observation never acts and ends on a bridge restart.
+    With no arguments, report counts across all opted-in runs on this rack."""
+    if (action == "report") != (run is None):
+        raise click.UsageError("use shadow start RUN, shadow stop RUN or shadow report")
+    report = post("shadow", {"action": action, **({"run": run} if run else {})})
+    if as_json:
+        show(report, as_json=True)
+        return
+    mode = "on" if report["active"] else "off"
+    click.echo(f"Shadow {mode} for this run. Local totals across runs:")
+    click.echo(f"{report['merge_wakes']} merge wakes = {report['eligible']} eligible + {report['stopped']} stopped")
+    click.echo(
+        f"{report['eligible']} eligible = {report['matched']} matched + {report['diverged']} diverged + "
+        f"{report['no_action']} no action + {report['pending']} pending"
+    )
+    for reason, count in sorted(report["stop_reasons"].items()):
+        click.echo(f"  {reason}: {count}")
+    click.echo(
+        f"Matched turns: {report['matched_status_bytes']} status text bytes, "
+        f"{report['matched_elapsed_ms']} ms to completed actions (observed, not savings)"
+    )
+    if report["recording_errors"]:
+        click.echo(f"Incomplete counts: {report['recording_errors']} recording errors since restart", err=True)
 
 
 @lead.command()

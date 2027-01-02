@@ -138,6 +138,7 @@ from tldrack.lead.names import lead_name
 from tldrack.lead.final_review import end_words
 from tldrack.lead.review_choice import ChoiceRefused, choice_issue, choice_words, clean_choice, end_wait_words
 from tldrack.lead.reviews import LeadReviews
+from tldrack.lead.shadow import LeadShadow
 from tldrack.lead.step_review import Delivered, Landed, mark_replaced, review_line
 from tldrack.lead.state_reuse import Once
 from tldrack.lead.runs import (
@@ -245,6 +246,7 @@ LEAD_VERBS = (
     "models",
     "status",
     "advance",
+    "shadow",
     "whoami",
     "wait",
     "bind",
@@ -461,6 +463,7 @@ class LeadService:
         self.run_root = run_root
         self._routing = routing_table
         self._clock = clock
+        self.shadow = LeadShadow(runs, monotonic)
         # None (a test-built service): no pair, so a launch names no model, as before lead/models.py.
         self.models = models
         self._roles: dict[str, tuple] = {}
@@ -922,10 +925,10 @@ class LeadService:
                 raise LeadError(f"'{verb}' is {whose} verb: a lead's key never reaches it", 403)
             who = Caller(caller, key, pane[1] if pane else None, pane[0] if pane else None, payload.get("binds") is True)
             status, body = handler(payload, who)
-            if verb == "advance" and "apply" not in payload:
-                return status, body  # no handoff or change notification for a preview
+            if verb == "shadow" or (verb == "advance" and "apply" not in payload):
+                return status, body  # measurement and previews never acknowledge a wake
             if verb in KEYED_VERBS and verb != "wait" and status < 400:
-                self._lead_acted(who)
+                self._lead_acted(who, verb, payload)
         except InboxError as err:
             code = getattr(err, "code", None)
             return err.status, {"ok": False, "error": str(err), **({"code": code} if isinstance(code, str) else {})}
@@ -1117,7 +1120,7 @@ class LeadService:
             run = self.runs.run(run["id"])
         view = self._view(run, live)
         wake = self._wake_of(run, live)  # before the read below marks the events shown
-        events = self.runs.take_undelivered(run["id"])
+        events, shadow_choice = self.shadow.take_for_status(run, view)
         wait = self.wait_view(run["id"])
         text = brief.status_text(
             run,
@@ -1144,6 +1147,8 @@ class LeadService:
             stalled=self._stalled_view(run["id"]),
             hold=run.get("hold"),
         )
+        if shadow_choice and not shadow_choice.status_bytes:
+            shadow_choice.status_bytes = len(text.encode())
         return 200, {
             "ok": True,
             "run": run["id"],
@@ -1164,6 +1169,22 @@ class LeadService:
             "wake": wake,
         }
 
+    def verb_shadow(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        """A keyed lead opts in its current run only. The local report never identifies a run."""
+        run = self.runs.run_for_lead(self._key_identity(caller, self._live()))
+        run_id = run["id"] if run else None
+        action = payload.get("action", "report")
+        if action not in ("start", "stop", "report"):
+            raise LeadError("shadow accepts start, stop or report")
+        if action != "report":
+            if run_id is None or run_id != payload.get("run"):
+                raise LeadError("shadow needs the id of the run this lead leads", 409)
+            if action == "start":
+                self.shadow.start(run_id)
+            else:
+                self.shadow.stop(run_id)
+        return 200, self.shadow.report(run_id)
+
     def verb_advance(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         """Preview, or attempt just the first action with the same authority as an ordinary CLI call.
         The CLI refreshes and reconciles its own plan between calls. Refuse a stale choice, never
@@ -1173,6 +1194,10 @@ class LeadService:
         if run is None:
             raise LeadError("this lead leads no open run", 409)
         preview = advance.preview(run, self._view(run, live), self.runs.unwoken(run["id"]))
+        if self.shadow.active(run["id"]):
+            if "apply" in payload:
+                raise LeadError("stop shadow mode before advancing automatically", 409)
+            preview["shadow"] = True
         if "apply" not in payload:
             return 200, preview
         if payload["apply"] != run["id"] or not preview["actions"] or payload.get("action") != preview["actions"][0]:
@@ -1395,6 +1420,8 @@ class LeadService:
         run_id = run["id"]
         if "advance_run" in payload and payload["advance_run"] != run_id:
             raise LeadError("wait was armed for a different run", 409)
+        if "advance_run" in payload and self.shadow.active(run_id):
+            raise LeadError("stop shadow mode before waiting with --advance", 409)
         if "ack" in payload:
             acked = self.runs.wait_ack(run_id, _cursor_arg(payload["ack"], "ack"))
             if acked is None:
@@ -1414,6 +1441,8 @@ class LeadService:
         first = payload.get("first") is True
         if not self._arm(run_id, waiter, first):
             return 200, {"ok": True, "run": run_id, "superseded": True, "text": brief.wait_superseded(run_id)}
+        if first:
+            self.shadow.rearm(run_id)
         if (first or payload.get("advanced") is True) and self._run_acted(run_id):  # a new arm or a verified batch (§ 6)
             self.bridge.on_change()
         cursor = max(after or 0, self.runs.wait_cursor(run_id))
@@ -1432,6 +1461,9 @@ class LeadService:
                 cursor = int(event["id"])  # another wait of this lead just handed it over: the next news is ours
                 continue
             if event is not None:
+                if event["kind"] == "merged" and self.shadow.active(run_id):
+                    current = self.runs.run(run_id)
+                    self.shadow.handoff(current, functools.partial(self._view, current, self._live()))
                 return 200, {
                     "ok": True,
                     "run": run_id,
@@ -1563,12 +1595,13 @@ class LeadService:
         """Whether a background wait is armed for the run, and its checkpoint: what `lead status` prints."""
         return {"armed": self._wait_armed(run_id), "cursor": self.runs.wait_cursor(run_id)}
 
-    def _lead_acted(self, caller: Caller) -> None:
+    def _lead_acted(self, caller: Caller, verb: str, payload: Mapping) -> None:
         """A LEAD verb went through: its lead is awake (§ THE BACKGROUND WAIT, 6). By its key, or by the pane the
         operator's REKEY granted (`_granted`), which acts with no key until it binds one."""
         identity = self.keys.identity_for(caller.key) if caller.key is not None else self._granted(caller, self._live())
         run = self.runs.run_for_lead(identity) if identity is not None else None
         if run is not None:
+            self.shadow.accepted(run["id"], verb, payload)
             self._harness_acted(run["id"])
             self._run_acted(run["id"])
 
@@ -3256,6 +3289,7 @@ class LeadService:
             reviewed = end_words(self.reviews.view(run))
         name = (lead.get("auto_name") or lead["session"]) if lead else None
         ended = self.runs.end(run["id"], payload.get("report"), lead_name=name)
+        self.shadow.stop(run["id"])
         # Nothing still waiting for this run's workers will be wanted: each says so on its receipt (§ A TELL WHILE
         # ITS WORKER SPAWNS). A line typed into a live box stays, as `drop` leaves one: the worker can see it.
         with self._typing:

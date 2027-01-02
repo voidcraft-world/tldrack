@@ -1840,6 +1840,14 @@ CREATE INDEX session_tells_target ON session_tells(target_lineage, at);
 CREATE INDEX session_tells_at ON session_tells(at);
 """
 
+#: Aggregate counts only. A run's opt-in and pending comparison live in memory (lead/shadow.py).
+_SCHEMA_V53 = """
+CREATE TABLE lead_shadow_counts (
+    metric TEXT PRIMARY KEY,
+    value INTEGER NOT NULL
+);
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1893,6 +1901,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V50,
     _SCHEMA_V51,
     _SCHEMA_V52,
+    _SCHEMA_V53,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
