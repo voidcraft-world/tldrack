@@ -2,7 +2,7 @@ import erase_fixture from '../../../schemas/tests/fixtures/map-erase.json';
 import { map_preview_erase_reply_schema, type MapEraseRequest } from '@tldrack/schemas/map-erase.ts';
 import EraseText from '../../src/project-map/EraseText.vue';
 import EraseButton from '../../src/project-map/EraseButton.vue';
-import { ERASE, type Choice } from '../../src/project-map/erase-page.ts';
+import { ERASE, type Choice, type Subject } from '../../src/project-map/erase-page.ts';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi, type Mock } from 'vitest';
 import { MAP_PAGE_MAX, map_projects_reply_schema, map_select_reply_schema, type MapRecord, type SourceRef } from '@tldrack/schemas/project-map.ts';
@@ -1661,7 +1661,7 @@ const exchange = erase_fixture.exchange;
 const first_preview = map_preview_erase_reply_schema.parse(exchange[0].reply);
 
 async function erase_dialog(...answers: (number | Response | Error)[]) {
-    HTMLDialogElement.prototype.showModal = vi.fn();
+    HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) { this.open = true; });
     HTMLDialogElement.prototype.close = vi.fn();
     const requests: MapEraseRequest[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
@@ -1676,7 +1676,8 @@ async function erase_dialog(...answers: (number | Response | Error)[]) {
     const choices = [{ label: 'Reason', words: first_preview.text, target: {
         project: first_preview.project.id, ref: first_preview.things[0].ref, part: null, rev: null, field: 'reason' as const,
     } }];
-    const dialog = mount(EraseText, { props: { choices }, attachTo: document.body });
+    const subject = { project: first_preview.project.id, refs: [first_preview.things[0].ref], choices };
+    const dialog = mount(EraseText, { props: { subject }, attachTo: document.body });
     await flushPromises();
     async function click(selector: string) {
         await dialog.get(selector).trigger('click');
@@ -1711,9 +1712,9 @@ test('a changed preview is read again and a lost receipt repeats the same wordle
     expect(dialog.text()).toContain('Hidden later only');
     await click('.confirm');
     expect(dialog.emitted('uncertain')).toEqual([[first_preview.project.id]]);
-    await dialog.setProps({ choices: [] });
+    await dialog.setProps({ subject: { refs: [], choices: [] } });
     expect(dialog.text()).not.toContain(first_preview.text);
-    await click('dialog > button');
+    await click('dialog > button:not(.older)');
     expect(requests[3]).toMatchObject({ op: 'erase_text', others: [map_preview_erase_reply_schema.parse(exchange[2].reply).things[1].ref] });
     expect(requests[4]).toEqual(requests[3]);
     expect(JSON.stringify(requests)).not.toContain(first_preview.text);
@@ -1724,10 +1725,10 @@ test('a changed preview is read again and a lost receipt repeats the same wordle
 test('an offline preview, a different project and a text erased in another tab offer no press', async () => {
     const { dialog, click } = await erase_dialog(new Error('away'), Response.json({ ...first_preview, project: { id: 'prj-bbbbbbbbbbbb', label: hostile } }), 0, 6, 5);
     expect(dialog.text()).toContain('Reconnect');
-    await click('dialog > button');
+    await click('dialog > button:not(.older)');
     expect(dialog.find('.confirm').exists()).toBe(false);
     expect(dialog.text()).not.toContain(hostile);
-    await click('dialog > button');
+    await click('dialog > button:not(.older)');
     await click('.confirm');
     expect(dialog.emitted('erased')).toEqual([[first_preview.project.id, 'Already erased in another tab.']]);
     expect(dialog.find('.confirm').exists()).toBe(false);
@@ -1745,7 +1746,7 @@ test('the chooser names each stored field, part and revision without offering a 
     });
     async function targets() {
         await view.get('button').trigger('click');
-        return open.mock.lastCall![0].map(({ target }: Choice) => [target.ref, target.rev, target.part, target.field]);
+        return open.mock.lastCall![0].choices.map(({ target }: Choice) => [target.ref, target.rev, target.part, target.field]);
     }
     const goal = 'goal-000000000001';
     expect(await targets()).toEqual([
@@ -1757,8 +1758,80 @@ test('the chooser names each stored field, part and revision without offering a 
     expect(await targets()).toEqual([[proposal, 19, null, 'text'], [proposal, 19, 'outcome-0', 'text'], [proposal, 19, 'outcome-1', 'text']]);
     await view.setProps({ item: { id: report.id, rev: 21, card: { how: 'Timer', next: { decision: 'Try again?' } }, scope: { conditions: 'Rain' } } });
     expect(await targets()).toEqual([[report.id, 21, null, 'how'], [report.id, 21, null, 'conditions'], [report.id, 21, null, 'decision']]);
-    await view.setProps({ item: { id: report.id, title: '[erased 2027-01-02 14:05 UTC #1]' } });
-    expect(view.find('button').exists()).toBe(false);
+    view.unmount();
+});
+
+const SOLD = 'Marta Quill sold the harbour shed';
+const ERASED = '[erased 2027-01-02 14:05 UTC #1]';
+const older_row = { ref: first_preview.things[0].ref, part: null, rev: 4, at: 1798898700, field: 'detail', text: SOLD };
+const older_reply = (...texts: object[]) => Response.json({ project: first_preview.project, read_at: 1798898800, texts, more: 0 });
+
+test('older texts are read on a press, chosen from the list and previewed before any erase', async () => {
+    const mine = first_preview.text;
+    const reply = older_reply(older_row, { ...older_row, text: mine }, { ...older_row, text: ERASED }, { ...older_row, ref: 'case-000000000001', field: 'reason', text: 'She signed' });
+    const { dialog, requests, click } = await erase_dialog(0, reply, Response.json({ ...first_preview, text: SOLD }), new Error('lost'));
+    expect(dialog.find('select').exists()).toBe(false);
+    expect(requests).toHaveLength(1);
+    await click('.older');
+    expect(requests[1]).toEqual({ op: 'older_texts', project: first_preview.project.id, refs: [older_row.ref] });
+    const options = dialog.findAll('optgroup option');
+    expect(options.map((option) => option.text())).toEqual([
+        expect.stringMatching(/^Details · .+ · Marta Quill sold the harbour shed$/), expect.stringMatching(/^Reading · Reason · .+ · She signed$/),
+    ]);
+    const select = dialog.get('select');
+    expect(document.activeElement).toBe(select.element);
+    expect(select.element.value).toBe('0');
+    expect(dialog.find('.older').exists()).toBe(false);
+    expect(requests).toHaveLength(2);
+    await select.setValue(1);
+    await flushPromises();
+    expect(requests[2]).toMatchObject({ op: 'preview_erase', ref: older_row.ref, rev: 4, field: 'detail' });
+    expect(dialog.get('blockquote').text()).toBe(SOLD);
+    await click('.confirm');
+    expect(requests[3]).toMatchObject({ op: 'erase_text', rev: 4, field: 'detail' });
+    await dialog.setProps({ subject: { refs: [], choices: [] } });
+    expect(dialog.html()).not.toContain(SOLD);
+    expect(dialog.find('.older').exists()).toBe(false);
+    expect(JSON.stringify(requests)).not.toContain('Marta');
+    dialog.unmount();
+});
+
+test('a thing with no words now asks for its older ones, and says when there are none or the list is cut', async () => {
+    const { dialog, requests, click } = await erase_dialog(0, new Error('away'), older_reply(), Response.json({ project: first_preview.project, read_at: 1, texts: [older_row], more: 7 }));
+    await click('.older');
+    expect(dialog.text()).toContain('Could not read older versions.');
+    await click('.older');
+    expect(dialog.text()).toContain('No older text.');
+    expect(document.activeElement?.textContent).toBe('No older text.');
+    dialog.unmount();
+    const bare = mount(EraseText, {
+        props: { subject: { project: first_preview.project.id, refs: [older_row.ref], choices: [] } }, attachTo: document.body,
+    });
+    await flushPromises();
+    expect(requests).toHaveLength(3);
+    expect(bare.find('select').exists() || bare.find('.confirm').exists()).toBe(false);
+    await bare.get('.older').trigger('click');
+    await flushPromises();
+    expect(bare.text()).toContain('The newest 1 are listed.');
+    expect(bare.get('select').element.value).toBe('-1');
+    expect(requests).toHaveLength(4);
+    bare.unmount();
+});
+
+test('the button stays for a thing whose words are all erased, unless it cannot have had others', async () => {
+    const open = vi.fn<(subject: Subject) => void>();
+    const view = mount(EraseButton, { global: { provide: { [ERASE]: open } }, props: { project, item: { id: report.id, title: ERASED } } });
+    const offered = async (props: object) => {
+        await view.setProps({ item: { id: report.id, title: ERASED }, related: undefined, version: undefined, ...props });
+        return view.find('button').exists();
+    };
+    expect(await offered({})).toBe(true);
+    await view.get('button').trigger('click');
+    expect(open.mock.lastCall![0]).toEqual({ project, refs: [report.id], choices: [] });
+    expect(await offered({ version: 1 })).toBe(false);
+    expect(await offered({ version: 2 })).toBe(true);
+    expect(await offered({ item: { id: 'case-000000000001' }, related: [] })).toBe(false);
+    expect(await offered({ item: { id: 'case-000000000001' }, related: [{ id: 'case-000000000001', rev: 3, reason: ERASED }] })).toBe(true);
     view.unmount();
 });
 

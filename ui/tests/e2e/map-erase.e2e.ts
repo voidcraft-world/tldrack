@@ -14,11 +14,13 @@ test('an erase needs a fresh second press, including on return to a card in a se
     await enroll_project(page);
     const project = (await ask_map(page, { op: 'projects' })).projects[0].id;
     const title = 'Should a delayed bell ring twice?';
-    const pin = (press: string) => ask_map(page, {
-        op: 'pin', project, press, title, detail: 'Compare the queues', test: null, owner: null,
+    const pin = (press: string, detail = 'Compare the queues') => ask_map(page, {
+        op: 'pin', project, press, title, detail, test: null, owner: null,
         origin: null, scope: null, revisit: null, evidence: [],
     });
-    const { idea } = await pin('bell-first');
+    const before = 'Ask the ringer at the old pier';
+    const { idea } = await pin('bell-first', before);
+    await ask_map(page, { op: 'edit', project, press: 'bell-edit', idea: idea.id, if_rev: idea.rev, changes: { detail: 'Compare the queues' } });
     const name = 'Arrival chimes';
     await ask_map(page, { op: 'commit_features', project, press: 'bell-rules', if_version: 0, overrides: [],
         features: [{ id: 'new-1', name, globs: ['ring/**'] }] });
@@ -44,6 +46,20 @@ test('an erase needs a fresh second press, including on return to a card in a se
     await modal.getByText('Text to erase').waitFor();
     await modal.getByRole('combobox').press('ArrowDown');
     await modal.getByText('Compare the queues', { exact: true }).first().waitFor();
+    assert.equal(await modal.getByText(before).count(), 0);
+    await modal.getByRole('button', { name: 'Older versions' }).press('Enter');
+    const older = modal.locator('optgroup option', { hasText: before });
+    await older.waitFor({ state: 'attached' });
+    assert.ok(await modal.getByRole('combobox').evaluate(node => node === document.activeElement));
+    await modal.getByRole('combobox').selectOption(await older.getAttribute('value'));
+    await modal.locator('blockquote', { hasText: before }).waitFor();
+    await fits_a_phone(page, modal);
+    await confirm.press('Enter');
+    await modal.waitFor({ state: 'hidden' });
+    await button.press('Enter');
+    await modal.getByRole('button', { name: 'Older versions' }).press('Enter');
+    await modal.getByText('No older text.').waitFor();
+    assert.ok(!(await page.content()).includes(before));
     await page.keyboard.press('Escape');
     await button.press('Enter');
     await confirm.waitFor();

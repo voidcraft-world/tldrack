@@ -1,30 +1,9 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
 import type { Target } from './erase-client.ts';
+import { FIELD_NAMES } from './erase-fields.ts';
 import { ERASE, is_marker, type Choice } from './erase-page.ts';
 
-const names: Record<Target['field'], string> = {
-    title: 'Title',
-    name: 'Name',
-    text: 'Text',
-    detail: 'Details',
-    answer: 'Answer',
-    outcome: 'Outcome',
-    reason: 'Reason',
-    how: 'How',
-    limits: 'Weakest point',
-    test: 'How to check',
-    owner: 'Owner',
-    conditions: 'Conditions',
-    revisit: 'Revisit when',
-    decision: 'Next decision',
-    changes: 'What would change',
-    unless: 'Stop if',
-    intent: 'Intent',
-    question: 'Question',
-    check: 'Check',
-    stop: 'Stop',
-};
 type Fields = Partial<Record<Target['field'], string | null>>;
 interface Item extends Fields {
     id: string;
@@ -44,12 +23,12 @@ const choices = computed(() => {
     for (const item of [props.item, ...(props.related ?? [])]) {
         const rev = item.rev ?? props.version ?? null;
         const add = (fields: Fields, prefix = '', part: string | null = null) => {
-            for (const field of Object.keys(names) as Target['field'][]) {
+            for (const field of Object.keys(FIELD_NAMES) as Target['field'][]) {
                 const words = fields[field];
                 if (typeof words !== 'string' || is_marker(words)) continue;
                 rows.push({
                     target: { project: props.project, ref: item.id, rev, field, part },
-                    label: prefix + names[field],
+                    label: prefix + FIELD_NAMES[field],
                     words,
                 });
             }
@@ -64,10 +43,18 @@ const choices = computed(() => {
     }
     return rows;
 });
+// A thing with no words now can have older ones. The dialog asks for those, so here only what rules them out counts: a first
+// version, or a case that nobody has read.
+const subject = computed(() => {
+    const { project, item, related, version } = props;
+    const refs = [...new Set([item, ...(related ?? [])].map(({ id }) => id))];
+    const older = version === undefined ? item.rev !== undefined || !related || related.length > 0 : version > 1;
+    return choices.value.length || older ? { project, refs, choices: choices.value } : undefined;
+});
 </script>
 
 <template>
-    <button v-if="open && choices.length" class="erase" type="button" aria-haspopup="dialog" @click="open(choices)">Erase text…</button>
+    <button v-if="open && subject" class="erase" type="button" aria-haspopup="dialog" @click="open(subject)">Erase text…</button>
 </template>
 
 <style scoped>

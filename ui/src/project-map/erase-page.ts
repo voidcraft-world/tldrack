@@ -6,31 +6,38 @@ export interface Choice {
     label: string;
     words: string;
 }
-export const ERASE: InjectionKey<(choices: Choice[]) => void> = Symbol('erase');
+/** What the dialog is about. `refs`: whose older texts it may ask for, the thing itself first. Without a `project` all that is left is a
+ *  press that got no reply, and no word of it. */
+export interface Subject {
+    project?: string;
+    refs: string[];
+    choices: Choice[];
+}
+export const ERASE: InjectionKey<(subject: Subject) => void> = Symbol('erase');
 
 export function erase_page(reset: (project: string) => void) {
-    const choices = shallowRef<Choice[]>();
+    const subject = shallowRef<Subject>();
     const notice = shallowRef('');
     const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tldrack:map-erase') : null;
     if (channel)
         channel.onmessage = ({ data }) => {
             if (typeof data === 'string') {
-                if (choices.value?.[0]?.target.project === data) choices.value = undefined;
+                if (subject.value?.project === data) subject.value = undefined;
                 reset(data);
             }
         };
     onUnmounted(() => channel?.close());
-    provide(ERASE, (fields) => {
+    provide(ERASE, (chosen) => {
         notice.value = '';
-        choices.value = fields;
+        subject.value = chosen;
     });
     function erased(project: string, message?: string) {
-        choices.value = message === undefined ? [] : undefined;
+        subject.value = message === undefined ? { refs: [], choices: [] } : undefined;
         notice.value = message ?? '';
         channel?.postMessage(project);
         reset(project);
     }
-    return { choices, notice, erased };
+    return { subject, notice, erased };
 }
 
 // Format only rendered words, including the scene's accessible labels. Keep the exact bridge
