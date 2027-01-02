@@ -252,3 +252,17 @@ test('a new run clears the last step error even if the operator never left the b
     expect(page.find('[role=alert]').exists()).toBe(false);
     expect(page.get<HTMLInputElement>('.details input').element.value).toBe('');
 });
+
+test('live task completion is distinct from delivery and recorded sub-steps', async () => {
+    const { page, run, bridge, read } = await running();
+    bridge.move(run, 'fern', { state: 'running', observed_tasks: { done: 2, total: 2 } });
+    await read();
+    expect(page.get('.step.live').text()).toContain('2/2 tasks');
+    expect(page.get('.details').text()).toContain('Live task list · 2 of 2 complete');
+    expect(page.get('.details').text()).not.toContain('Sub-steps');
+    expect(page.get('.details').text()).toContain('running');
+    bridge.move(run, 'fern', { state: 'done', observed_tasks: undefined });
+    await read();
+    expect(page.text()).not.toContain('2/2 tasks');
+    page.unmount();
+});

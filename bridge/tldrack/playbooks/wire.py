@@ -256,6 +256,7 @@ class Delivery(TypedDict):
 
 
 class RunStep(TypedDict):
+    observed_tasks: NotRequired[dict[str, int]]
     step: str
     delivery: NotRequired[Delivery]
     state: str

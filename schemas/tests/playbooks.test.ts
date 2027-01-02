@@ -374,8 +374,12 @@ describe('a step’s states', () => {
     const { run: over } = reply_to<playbooks.PlaybookRunReply>('The run is over, with what it offers');
     const { run: turn } = reply_to<playbooks.PlaybookRunReply>('It needs you');
     const with_step = (from: playbooks.PlaybookRun | null, at: number, change: object) => ({ ...from, steps: from!.steps.map((step, n) => (n === at ? { ...step, ...change } : step)) });
+    const observed = with_step(run, 0, { observed_tasks: { done: 1, total: 1 } });
+    assert.deepEqual(playbooks.playbook_run_schema.parse(observed), observed);
     assert.deepEqual(playbooks.playbook_run_schema.parse({ ...run, colour: 1 }), run, 'what a newer bridge adds is dropped');
     const bad: Array<[string, unknown]> = [
+      ['more tasks done than exist', with_step(run, 0, { observed_tasks: { done: 2, total: 1 } })],
+      ['tasks on a settled step', with_step(over, 0, { observed_tasks: { done: 1, total: 1 } })],
       ['an open run with an end', { ...run, ended_at: 1 }],
       ['an open run that is done', { ...run, state: 'done', ended_at: 1, rev: 2 }],
       ['a run that is over at rev 1', { ...over, rev: 1 }],

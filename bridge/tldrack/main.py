@@ -3465,6 +3465,7 @@ def build_status_handler(
                         kept=bool(pane.get("attached") or row.get("asking") or (open_work_keeps and row.get("open_work")))
                         or name in wanted
                         or stamp["id"] in parents,
+                        tasks=(tasks["done"], tasks["total"]) if (tasks := row.get("tasks")) else None,
                     )
             return live
 

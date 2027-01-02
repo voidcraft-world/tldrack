@@ -45,6 +45,7 @@ class LiveSession(NamedTuple):
     ended: bool = False
     began: float = 0.0
     kept: bool = False
+    tasks: tuple[int, int] | None = None
 
 
 Sessions = Callable[[], Mapping[str, LiveSession] | None]

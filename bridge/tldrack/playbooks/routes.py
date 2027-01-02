@@ -285,10 +285,15 @@ class PlaybookRoutes:
     def _step(self, run: StoredRun, step: StoredStep, live: Live) -> RunStep:
         needs, line = self._needs(run, step, live)
         session = None
+        there = None
         if step["lineage"] is not None:
             there = (live() or {}).get(step["lineage"])
             session = StepSession(lineage=step["lineage"], name=there.name if there is not None else None)
         stored = {name: value for name, value in step.items() if name != "lineage"}
+        # Observed counts stay on this read. A client can complete its list without delivering the step.
+        if run["ended_at"] is None and step["state"] == "running" and there and not there.ended and there.tasks:
+            done, total = there.tasks
+            stored["observed_tasks"] = {"done": done, "total": total}
         return cast(RunStep, {**stored, "needs": needs, "line": line, "session": session})
 
     def _row(self, run: StoredRun, live: Live) -> RunRow:
