@@ -38,6 +38,7 @@ describe('the cases of a goal that still have no proof', () => {
         });
 
         await map.getByLabel('Project', { exact: true }).selectOption({ index: 1 });
+        await map.getByText('Search, tools & 3D').tap();
         await map.getByRole('button', { name: /GOAL CASES/ }).tap();
         const table = map.getByRole('grid', { name: 'Cases by evidence' });
         const row = (conditions: string) => table.getByRole('row').filter({ hasText: conditions });

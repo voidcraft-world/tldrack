@@ -42,6 +42,7 @@ test('compare the next checks, inspect a reading and stop once both cases hold',
     const quiet = await result('Quiet run', 'Prompt', 'Quiet rack');
     await read(0, quiet, 'The receipt appeared immediately.');
     await page.getByLabel('Project', { exact: true }).selectOption(project);
+    await page.getByText('Search, tools & 3D').tap();
     await page.getByRole('button', { name: /GOAL CASES/ }).tap();
     const panel = page.getByRole('region', { name: 'Roadmap' });
     const pick = panel.getByRole('combobox', { name: 'Compare goal', exact: true });
