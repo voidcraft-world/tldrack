@@ -20,7 +20,7 @@ before(async () => {
 });
 after(() => stop_rack());
 
-async function open_map() {
+async function open_map(read: typeof direction | null = direction) {
     const page = await open_page(MAP_PAGE, 'phone');
     page.setDefaultTimeout(UI_TIMEOUT_MS);
     const picker = page.getByLabel('Project', { exact: true });
@@ -56,7 +56,7 @@ async function open_map() {
                     ],
                 },
             });
-        if (body.op === 'project_direction') return route.fulfill({ json: { ...direction, project } });
+        if (body.op === 'project_direction' && read) return route.fulfill({ json: { ...read, project } });
         if (body.op === 'timeline_at') {
             const events = direction.entries
                 .filter((entry) => entry.features.some((f) => f.feature === body.feature) && entry.at! <= (body.cutoff ?? Infinity))
@@ -402,6 +402,48 @@ test('tree focus and a plotted source meet at the same citation', async () => {
         .first()
         .press('Enter');
     await tree.locator('.linked .event', { hasText: 'Batch the folds' }).waitFor();
+    await page.close();
+});
+
+test('a branch folds to one stack and a shared layer still opens its own evidence', async () => {
+    const { page, pane, open, grid } = await open_map(map_direction_reply_schema.parse(fixture.exchange[9].reply));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+    await open.tap();
+    const rows = pane.getByRole('listitem').and(pane.locator('.feature'));
+    await pane.locator('.stage span').first().waitFor();
+    assert.deepEqual(await rows.evaluateAll(els => els.map(el => el.getAttribute('aria-level'))), ['1', '2', '2', '3', '4']);
+    await pane.getByRole('button', { name: 'Collapse Boat' }).press('Enter');
+    await pane.getByText(/Including children · 6 across both periods/).waitFor();
+    await pane.getByText('6 plotted').waitFor();
+    assert.equal(await rows.count(), 1);
+    const label = pane.locator('.stage span', {hasText: 'Boat'});
+    const box = (await label.boundingBox())!;
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await pane.locator('.selected-place', {hasText:'Boat'}).waitFor();
+    await rows.locator('summary').press('Enter');
+    await rows.getByRole('button', { name: /Cut a sail/ }).press('Enter');
+    await grid.locator('.chosen', { hasText: 'Sail' }).waitFor();
+    await page.emulateMedia({ colorScheme: 'light' });
+    const expand = pane.getByRole('button', { name: 'Expand Boat' });
+    if (await expand.isVisible()) {
+        await pane.locator('.selected-place', { hasText: 'Boat › Sail' }).waitFor();
+        await expand.tap();
+    }
+    await pane.locator('.feature .pick[aria-pressed=true]', { hasText: 'Sail' }).waitFor();
+    assert.ok(await pane.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await page.close();
+});
+
+test('an empty scene opens the feature editor without accepting a change', async () => {
+    const { page, pane, open } = await open_map(null);
+    await open.tap();
+    await pane.getByRole('button', { name: 'Create feature tree' }).tap();
+    const dialog = page.getByRole('dialog', { name: /Feature rules/ });
+    await dialog.getByRole('button', { name: 'Add feature' }).waitFor();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(await pane.locator('canvas').count(), 0);
     await page.close();
 });
 

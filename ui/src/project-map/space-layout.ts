@@ -1,25 +1,63 @@
 import type { MapCited, MapDirectionFeature, MapDirectionReply, MapEntry, MapFeatureHistoryReply } from '@tldrack/schemas/map-direction.ts';
 import { map_locator_schema } from '@tldrack/schemas/project-map.ts';
 
-type NamedFeature = Pick<MapDirectionFeature, 'id' | 'slot' | 'name'>;
+type NamedFeature = Pick<MapDirectionFeature, 'id' | 'slot' | 'name' | 'parent'>;
+type Point = { x: number; z: number };
 
 const COLUMNS = 8;
 
-// The bridge assigns slots in acceptance order. Keep holes and a fixed pitch even when only one feature is visible.
+// In each unit square reserve the middle ninth for its owner and the other eight
+// for longer slot addresses. Reading the low digits first spreads consecutive slots around
+// the parent. The centre can follow the parent a little inside its reserved ninth.
+function beside(parent: Point, slot: number) {
+    let x = 0,
+        z = 0,
+        side = 1;
+    while (slot) {
+        side /= 3;
+        const digit = (slot - 1) % 8;
+        const cell = digit < 4 ? digit : digit + 1;
+        x += ((cell % 3) - 1) * side;
+        z += (Math.floor(cell / 3) - 1) * side;
+        slot = Math.floor((slot - 1) / 8);
+    }
+    function nearest(offset: number, origin: number) {
+        const center = Math.round(origin - offset) + offset;
+        return center + ((origin - center) * side) / 4;
+    }
+    return { x: nearest(x, parent.x), z: nearest(z, parent.z) };
+}
+
+function feature_tree<T extends NamedFeature>(features: readonly T[]) {
+    const tree: { row: T; place: Point & Omit<NamedFeature, 'parent'>; depth: number; branch: boolean }[] = [];
+    const children = new Map<string | null, T[]>();
+    for (const row of [...features].sort((a, b) => a.slot - b.slot)) {
+        const siblings = children.get(row.parent) ?? [];
+        siblings.push(row);
+        children.set(row.parent, siblings);
+    }
+    function visit(parent: string | null, origin: Point | null, depth: number) {
+        for (const row of children.get(parent) ?? []) {
+            const { id, name, slot } = row;
+            const point = origin ? beside(origin, slot) : { x: (slot - 1) % COLUMNS, z: Math.floor((slot - 1) / COLUMNS) };
+            const branch = children.has(id);
+            tree.push({ row, place: { id, name, slot, ...point }, depth, branch });
+            if (branch) visit(id, point, depth + 1);
+        }
+    }
+    visit(null, null, 0);
+    return tree;
+}
+
 export function place_features(features: readonly NamedFeature[]) {
-    return features
-        .map(({ id, name, slot }) => ({
-            id,
-            name,
-            slot,
-            x: (slot - 1) % COLUMNS,
-            z: Math.floor((slot - 1) / COLUMNS),
-        }))
+    return feature_tree(features)
+        .map(({ place }) => place)
         .sort((a, b) => a.slot - b.slot);
 }
 
 export interface SpaceMark {
     feature: string;
+    source_feature: string;
     x: number;
     y: number;
     z: number;
@@ -37,6 +75,7 @@ interface RunStop {
 }
 
 interface HistoryOptions {
+    open_branches?: ReadonlySet<string>;
     /** Already loaded pages, including exceptions that project_direction leaves out. */
     history?: readonly MapFeatureHistoryReply[];
     /** Preview an earlier date within this read. */
@@ -115,24 +154,56 @@ function history_gaps(feature: MapDirectionFeature, remaining = feature.exceptio
 
 /** One project, one version. The stack is ordinal, oldest first, with direction.py's entry id tie break.
  * An entry may have several places but only one mark per place, however many pages mention it. */
-export function plotted_history(direction: MapDirectionReply, { history = [], through = direction.cutoff }: HistoryOptions = {}) {
+export function plotted_history(
+    direction: MapDirectionReply,
+    { history = [], through = direction.cutoff, open_branches }: HistoryOptions = {}
+) {
     const cutoff = Math.min(through, direction.cutoff);
     const { entries, remaining, coverage, partial } = loaded_history(direction, history);
-    const gaps = new Map(direction.features.map((row) => [row.id, history_gaps(row, remaining.get(row.id))]));
-    const places = place_features(direction.features).map((place) => ({
-        ...place,
-        marks: [] as SpaceMark[],
-        undated: 0,
-        gaps: gaps.get(place.id) ?? [],
-    }));
-    const by_id = new Map(places.map((place) => [place.id, place]));
+    const owners = new Map<string, string>();
+    const earliest = new Map<string, number>();
+    const tree = feature_tree(direction.features);
+    function stack({ row, place, depth, branch }: (typeof tree)[number]) {
+        const closed = branch && !!open_branches && !open_branches.has(row.id);
+        return {
+            ...place,
+            parent: row.parent,
+            depth,
+            branch,
+            closed,
+            whole: closed && cutoff === direction.cutoff ? row.own_and_below : undefined,
+            marks: [] as SpaceMark[],
+            undated: 0,
+            gaps: [] as string[],
+        };
+    }
+    type Stack = ReturnType<typeof stack>;
+    const by_id = new Map<string, Stack>();
+    const places: Stack[] = [];
+    for (const node of tree) {
+        const { row } = node;
+        const parent = row.parent && by_id.get(row.parent);
+        const place = parent && parent.closed ? parent : stack(node);
+        if (place !== parent) places.push(place);
+        by_id.set(row.id, place);
+        owners.set(row.id, place.id);
+        for (const gap of history_gaps(row, remaining.get(row.id))) if (!place.gaps.includes(gap)) place.gaps.push(gap);
+        if (row.first_at !== null) earliest.set(place.id, Math.min(earliest.get(place.id) ?? Infinity, row.first_at));
+    }
+    // A citation shared by siblings belongs to the folded stack only once. Pick a
+    // feature that actually cites it, preferring the parent's own entry when present.
+    function stops_for(entry: MapEntry) {
+        const stops = new Map<Stack, string>();
+        for (const { feature } of entry.features) {
+            const place = by_id.get(feature);
+            if (place && (place.id === feature || !stops.has(place))) stops.set(place, feature);
+        }
+        return [...stops].sort(([a], [b]) => a.slot - b.slot);
+    }
     for (const entry of entries.values()) {
         // An undated mark cannot be placed on either side of a preview cutoff.
         if (entry.at !== null || !entry.records.length || !marker_kind(entry, entry.records)) continue;
-        for (const { feature } of entry.features) {
-            const place = by_id.get(feature);
-            if (place) place.undated++;
-        }
+        for (const [place] of stops_for(entry)) place.undated++;
     }
     const runs = new Map<string, RunStop[]>();
     const ordered = [...entries.values()]
@@ -143,10 +214,10 @@ export function plotted_history(direction: MapDirectionReply, { history = [], th
         const kind = marker_kind(entry, sources);
         if (!kind || !sources.length) continue;
         const citations = cited_runs(sources);
-        const here = entry.features.flatMap(({ feature }) => by_id.get(feature) ?? []).sort((a, b) => a.slot - b.slot);
-        for (const { id, x, z, marks } of here) {
+        for (const [{ id, x, z, marks }, source_feature] of stops_for(entry)) {
             const mark = {
                 feature: id,
+                source_feature,
                 x,
                 y: marks.length + 1,
                 z,
@@ -166,18 +237,67 @@ export function plotted_history(direction: MapDirectionReply, { history = [], th
         }
     }
     if (cutoff < direction.cutoff) {
-        for (const { id, first_at } of direction.features) {
-            const place = by_id.get(id);
-            if (!place || place.marks.length) continue;
+        for (const place of places) {
+            if (place.marks.length) continue;
             place.gaps.push(
-                first_at !== null && first_at <= cutoff ? 'Older work is known but not loaded' : 'No known dated work by this date'
+                (earliest.get(place.id) ?? Infinity) <= cutoff ? 'Older work is known but not loaded' : 'No known dated work by this date'
             );
         }
     }
     const paths = [...runs]
         .filter(([, stops]) => stops.some(({ mark }) => mark.feature !== stops[0].mark.feature))
         .map(([run, stops]) => ({ run, stops }));
-    return { project: direction.project.id, cutoff, places, paths, coverage, partial };
+    return { project: direction.project.id, cutoff, places, owners, paths, coverage, partial };
 }
 
 export type SpacePlot = ReturnType<typeof plotted_history>;
+
+// Draw in stack widths. Only the scale changes as the gaps fill in, never a slot address.
+export function scene_places(places: SpacePlot['places']) {
+    let gap = 1;
+    for (const [index, place] of places.entries()) {
+        for (let i = 0; i < index; i++) {
+            const other = places[i];
+            gap = Math.min(gap, Math.max(Math.abs(place.x - other.x), Math.abs(place.z - other.z)));
+        }
+    }
+    return places.map((place) => ({ ...place, x: place.x / gap, z: place.z / gap }));
+}
+
+// Clip a ground line to each unrelated base plus a margin. The inflated squares
+// are disjoint, so walking their rims in crossing order never hits another base.
+export function parent_line(start: Point, end: Point, places: readonly Point[]) {
+    const dx = end.x - start.x,
+        dz = end.z - start.z;
+    const radius = 0.45;
+    function interval(origin: number, delta: number, center: number) {
+        const d = center - origin;
+        if (!delta) return Math.abs(d) <= radius ? [-Infinity, Infinity] : [Infinity, -Infinity];
+        return [d / delta - radius / Math.abs(delta), d / delta + radius / Math.abs(delta)];
+    }
+    const point = (t: number) => ({ x: start.x + t * dx, z: start.z + t * dz });
+    const hits = places.flatMap((base) => {
+        if (base === start || base === end) return [];
+        const [left, right] = interval(start.x, dx, base.x);
+        const [near, far] = interval(start.z, dz, base.z);
+        const enter = Math.max(left, near),
+            exit = Math.min(right, far);
+        if (enter >= exit || exit <= 0 || enter >= 1) return [];
+        const a = point(enter),
+            b = point(exit);
+        const vertical_in = left >= near,
+            vertical_out = right <= far;
+        let corners: Point[];
+        if (vertical_in !== vertical_out) corners = [vertical_in ? { x: a.x, z: b.z } : { x: b.x, z: a.z }];
+        else {
+            const axis = vertical_in ? 'z' : 'x';
+            const edge = base[axis] + (a[axis] + b[axis] >= 2 * base[axis] ? radius : -radius);
+            corners = [
+                { ...a, [axis]: edge },
+                { ...b, [axis]: edge },
+            ];
+        }
+        return [{ enter, points: [a, ...corners, b] }];
+    });
+    return [start, ...hits.sort((a, b) => a.enter - b.enter).flatMap((hit) => hit.points), end];
+}

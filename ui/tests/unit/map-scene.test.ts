@@ -421,3 +421,34 @@ test('a refuted layer has two crossed bars instead of the solid held block', (t)
     assert.ok(a.elements[2] * b.elements[2] < 0);
     d.close();
 });
+
+test('parent links stay at ground level when a run is picked and retire on folding', (t) => {
+    const tree = map_direction_reply_schema.parse(fixture.exchange[9].reply);
+    const open = plotted_history(tree);
+    const d = display(t);
+    d.resize(390, 320);
+    d.show(true);
+    update_scene(d.scene, open);
+    d.pass();
+    const lines = () => d.world().children.filter((child): child is LineSegments =>
+        child instanceof LineSegments && !(child instanceof Box3Helper));
+    const family = lines().find(line => line.visible)!;
+    const route = lines().find(line => !line.visible)!;
+    const points = family.geometry.attributes.position;
+    assert.ok(points.count >= 2 * (tree.features.length - 1));
+    for (let i = 0; i < points.count; i++) assert.ok(points.getY(i) < 0);
+    const label = d.labels()[0];
+    assert.deepEqual(d.scene.pick(label.left + 1, label.top + 1), { feature: label.session });
+    update_scene(d.scene, open, undefined, open.paths[0].run);
+    d.pass(36000);
+    assert.ok(family.visible && route.visible);
+    assert.notEqual(family.material, route.material);
+    assert.equal(d.cameras.length, 2);
+    const folded = plotted_history(tree, { open_branches: new Set() });
+    update_scene(d.scene, folded);
+    d.pass(36000);
+    assert.equal(d.cameras.length, 3);
+    assert.ok(!lines().some(line => line.visible));
+    assert.equal(space_legend(folded).rows[0].total, 6);
+    d.close();
+});
