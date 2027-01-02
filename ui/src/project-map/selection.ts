@@ -29,7 +29,7 @@ export interface MapView {
 }
 
 export type TimelinePoint = Pick<TimelineRequest, 'feature' | 'cutoff' | 'ref' | 'file'> & { known_only: boolean; citation?: string };
-export const SHOW_GOAL: InjectionKey<(event: MouseEvent) => void> = Symbol('show-goal');
+export const SHOW_GOAL: InjectionKey<(event: MouseEvent, goal?: string) => void> = Symbol('show-goal');
 
 interface Panels {
     goal?: string | null;

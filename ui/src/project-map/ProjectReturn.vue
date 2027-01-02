@@ -6,6 +6,7 @@ import {
     type MapChange,
     type MapChangesReply,
 } from '@tldrack/schemas/map-catch-up.ts';
+import type { MapTrailName } from '@tldrack/schemas/map-followup.ts';
 import { map_questions_request_schema, map_questions_reply_schema, type MapQuestionsReply } from '@tldrack/schemas/map-questions.ts';
 import {
     map_return_any_request_schema,
@@ -24,6 +25,7 @@ import type { MapCell } from './address.ts';
 import { same_selection } from './selection.ts';
 
 const DirectionGrid = defineAsyncComponent(() => import('./DirectionGrid.vue'));
+const FollowupResult = defineAsyncComponent(() => import('./FollowupResult.vue'));
 const { project, reading, cell = undefined } = defineProps<{ project: string; reading?: boolean; cell?: MapCell }>();
 const emit = defineEmits<{
     select: [id: string, event: MouseEvent, rev?: number, known_at?: number];
@@ -226,7 +228,8 @@ function choose(change: MapChange) {
     selected.value = change;
     void nextTick(() => detail.value?.focus());
 }
-// A hidden recap stays mounted behind the selected result. Only load direction for a visible recap.
+const followed = ref<MapTrailName>();
+// A hidden recap stays mounted behind the selected result. Only load direction and what was followed for a visible recap.
 const visible = ref(false);
 onMounted(() => {
     void refresh();
@@ -369,6 +372,14 @@ onUnmounted(() => controller.abort());
                 </button>
             </template>
         </div>
+        <!-- It is drawn anew with the questions, so it never says less than they do. A measured reading has none of it. -->
+        <FollowupResult
+            v-if="!reading && visible && questions"
+            v-model:follow="followed"
+            :project="project"
+            @open="open"
+            @failed="emit('failed', $event)"
+        />
         <DirectionGrid
             v-if="!reading && visible"
             :project="project"

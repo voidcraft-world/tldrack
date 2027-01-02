@@ -126,9 +126,9 @@ const address = computed<MapAddress>(() => view.value?.selection ?? PICK_PROJECT
 const navigation = map_navigation(() => address.value);
 const { cell, timeline, inspecting, goal } = navigation;
 let goal_opener: HTMLElement | undefined;
-function compare_goals(event: MouseEvent) {
+function compare_goals(event: MouseEvent, id?: string) {
     goal_opener = event.currentTarget as HTMLElement;
-    if (goal.value === undefined) navigation.show_goal();
+    if (goal.value === undefined || (id && goal.value !== id)) navigation.show_goal(id);
     else main.value?.querySelector<HTMLElement>('.roadmap button')?.focus();
 }
 provide(SHOW_GOAL, compare_goals);

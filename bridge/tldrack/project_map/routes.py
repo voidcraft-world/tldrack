@@ -35,6 +35,7 @@ from tldrack.project_map import (
     direction_routes,
     enrollment,
     feature_routes,
+    followup_routes,
     goal_routes,
     handoff,
     hint_routes,
@@ -113,6 +114,9 @@ MODULES: Mapping[str, Mapping[str, Op]] = MappingProxyType(
         "notes": handoff.OPS,
         # One approved check offered to PLAYBOOKS.
         "playbook_handoff": playbook_handoff.OPS,
+        # What came of an approved text, back beside its question (followup.py). Its question is one of `questions`, and its module rests on
+        # `proposals.py`, which rests on that part: so the op has a line of its own.
+        "followups": followup_routes.OPS,
     }
 )
 

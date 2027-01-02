@@ -32,6 +32,7 @@ import * as map_goals from '../src/map-goals.ts';
 import * as idea_links from '../src/map-idea-links.ts';
 import * as map_links from '../src/map-links.ts';
 import * as map_near from '../src/map-near.ts';
+import * as map_followup from '../src/map-followup.ts';
 import * as map_handoff from '../src/map-handoff.ts';
 import * as handoff from '../src/map-playbook.ts';
 import * as map_proposals from '../src/map-proposals.ts';
@@ -889,6 +890,39 @@ describe('the Python twins', () => {
       TakeReply: map_handoff.map_take_note_reply_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+  });
+
+  it('what came of an approved text: bridge/tldrack/project_map/followup.py and followup_routes.py words, sizes, ops and fields', () => {
+    const wire = python('bridge/tldrack/project_map/followup_routes.py');
+    const model = python('bridge/tldrack/project_map/followup.py');
+    assert.deepEqual(table(wire, 'MAP_FOLLOWUP_OPS'), map_followup.MAP_FOLLOWUP_OPS);
+    assert.equal(pattern(wire, 'MAP_QUESTION_ID_RE'), map_followup.MAP_QUESTION_ID_RE.source);
+    for (const name of ['MAP_TRAIL_STANDINGS', 'MAP_BOOK_STATES', 'MAP_TRAIL_ROLES', 'MAP_TRAIL_STATES', 'MAP_TRAIL_LEFT'] as const)
+      assert.deepEqual(tuple(model, name), [...map_followup[name]], name);
+    for (const name of ['MAP_FOLLOWED_MAX', 'MAP_TRAIL_WORK_MAX', 'MAP_TRAIL_BOOKS_MAX', 'MAP_TRAIL_RUNS_MAX', 'MAP_TRAIL_RESULTS_MAX', 'MAP_TRAIL_LEFT_MAX'] as const)
+      assert.equal(integer(model, name), map_followup[name], name);
+    const asked = { FollowupRequest: map_followup.map_followup_request_schema, FollowupReply: map_followup.map_followup_reply_schema };
+    for (const [name, { shape }] of Object.entries(asked)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+    const shapes = {
+      TrailName: map_followup.map_trail_name_schema,
+      TrailGoal: map_followup.map_trail_goal_schema,
+      AskedRecord: map_followup.map_asked_record_schema,
+      Before: map_followup.map_before_schema,
+      LinkToSay: map_followup.map_link_to_say_schema,
+      Work: map_followup.map_work_schema,
+      BookRun: map_followup.map_book_run_schema,
+      Book: map_followup.map_book_schema,
+      CameBy: map_followup.map_came_schema.shape.by.unwrap(),
+      Came: map_followup.map_came_schema,
+      Answer: map_followup.map_trail_answer_schema,
+      CaseThen: map_followup.map_case_then_schema,
+      Left: map_followup.map_left_schema,
+      NextAsk: map_followup.map_next_ask_schema,
+      NextCheck: map_followup.map_next_check_schema,
+      Trail: map_followup.map_trail_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(model, name), Object.keys(shape), name);
+    assert.deepEqual(['question', 'proposal', 'version', ...fields(model, 'Followed').filter((name) => !['question', 'proposal', 'version'].includes(name))], Object.keys(map_followup.map_followed_schema.shape));
   });
 
   it('where the operator left a project: bridge/tldrack/project_map/return_routes.py words, ops and fields', () => {

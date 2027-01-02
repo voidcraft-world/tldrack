@@ -405,6 +405,7 @@ What one project's LEAD runs led to, who decided what, and what is open (wire: `
 - **Only the operator settles an idea (`ideas.py`), moves a feature (`features.py`) or reads or changes a goal (`goals.py`).**
 - **Only the operator sees, approves or declines a follow-up's text, and approving starts nothing**: owned by `proposals.py`.
 - **An approved text reaches its plan step only by `tldrack plan note --handoff`, once**: owned by `handoff.py`.
+- **Only a result the operator read answers an approved text's question; a note, draft, run or merge never does**: owned by `followup.py`.
 - **Text of the map stays on this route**: never in a log, push, snapshot, event, hook reply or refusal.
 - **A card is what a turn says came of its own work** (`tldrack turn result`): whose it is and which turn is proved, never asked. Owned by `tldrack/project_map/card_routes.py` — see the note there.
 - **Opening a card settles it; its turn's words are the operator's alone**: owned by `card_links.py`.

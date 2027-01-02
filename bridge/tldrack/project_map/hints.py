@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from typing import TypedDict
 
 from tldrack.findings import compact_json
@@ -224,12 +224,10 @@ def _latest(conn: sqlite3.Connection, project: str, keys: list[str]) -> dict[str
     return {row["link"]: row for row in rows}
 
 
-def suggest_links(call: MapCall, record: str, dismissed: bool = False) -> tuple[int, list[Link]]:
-    loaded = _load(call)
-    links = list(_links(loaded, record))
+def _corrected(call: MapCall, links: list[Link]) -> list[Link]:
+    """The links with what the operator made of each."""
     with call.rack.store.db.read() as conn:
         latest = _latest(conn, call.project.id, [row["link"] for row in links])
-    shown = []
     for row in links:
         event = latest.get(row["link"])
         if event:
@@ -237,8 +235,26 @@ def suggest_links(call: MapCall, record: str, dismissed: bool = False) -> tuple[
             row["standing"] = {"confirm": "confirmed", "reject": "rejected", "hide": "hidden", "undo": "suggested"}[
                 event["action"]
             ]
-        if dismissed == (row["standing"] in ("hidden", "rejected")):
-            shown.append(row)
+    return links
+
+
+def deliveries(call: MapCall, records: Iterable[str], target: str) -> dict[str, tuple[str, Link]]:
+    """What is suggested, and what the operator made of it, of each run step that may deliver the plan step `target`. By that run step, with
+    a record of it that `correct_link` can be asked about."""
+    loaded = _load(call)
+    found: dict[str, tuple[str, Link]] = {}
+    for record in records:
+        for row in _links(loaded, record) if record in loaded.terms else ():
+            if row["to_id"] == target and row["standing"] == "suggested" and row["from_id"].startswith("src-"):
+                found.setdefault(row["from_id"], (record, row))
+    _corrected(call, [row for _record, row in found.values()])
+    return found
+
+
+def suggest_links(call: MapCall, record: str, dismissed: bool = False) -> tuple[int, list[Link]]:
+    loaded = _load(call)
+    links = _corrected(call, list(_links(loaded, record)))
+    shown = [row for row in links if dismissed == (row["standing"] in ("hidden", "rejected"))]
     call.check_on()
     shown.sort(key=lambda row: (row["standing"] == "suggested", -row["event"], row["basis"] == "shared_terms"))
     return loaded.rev, shown
