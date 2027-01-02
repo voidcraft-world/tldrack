@@ -1,8 +1,8 @@
 import erase_fixture from '../../../schemas/tests/fixtures/map-erase.json';
-import { map_preview_erase_reply_schema, type MapEraseRequest } from '@tldrack/schemas/map-erase.ts';
+import { MAP_ERASED_SHORT, map_preview_erase_reply_schema, type MapEraseRequest } from '@tldrack/schemas/map-erase.ts';
 import EraseText from '../../src/project-map/EraseText.vue';
 import EraseButton from '../../src/project-map/EraseButton.vue';
-import { ERASE, type Choice } from '../../src/project-map/erase-page.ts';
+import { ERASE, is_marker, shown, type Choice } from '../../src/project-map/erase-page.ts';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi, type Mock } from 'vitest';
 import { MAP_PAGE_MAX, map_projects_reply_schema, map_select_reply_schema, type MapRecord, type SourceRef } from '@tldrack/schemas/project-map.ts';
@@ -1762,8 +1762,24 @@ test('the chooser names each stored field, part and revision without offering a 
     view.unmount();
 });
 
+test('both forms of a marker are shown as erased, and marks around one are no words', () => {
+    const full = '[erased 2027-01-02 14:05 UTC #1.17]';
+    expect(shown(`(${full}), then ${MAP_ERASED_SHORT}!`)).toBe('(Erased · 2027-01-02), then Erased!');
+    for (const text of [full, MAP_ERASED_SHORT, `“${full}”.`, `${MAP_ERASED_SHORT}…`, ' ']) expect(is_marker(text)).toBe(true);
+    for (const text of [`${full} boats`, `${MAP_ERASED_SHORT} x`, '?!', 'erased']) expect(is_marker(text)).toBe(false);
+});
+
+test('leaving out what only begins like the text still hides it in all later answers', async () => {
+    const [own, other] = first_preview.things;
+    const preview = { ...first_preview, everywhere: true, things: [own, { ...other, whole: false }] };
+    const { dialog } = await erase_dialog(Response.json(preview));
+    await dialog.get('input').setValue(false);
+    expect(dialog.text()).toContain('Hidden in all later answers');
+    dialog.unmount();
+});
+
 test('a refused name stays in the feature editor with the reason, without accepting arbitrary bridge text', async () => {
-    const reason = 'a text in this was erased on 2027-01-02 14:05 UTC, so the map does not take it: say it without that';
+    const reason = 'a text in this was erased on 2027-01-02 14:05 UTC (#3), so the map does not take it: say it without that';
     const refusal = (error: string) => Response.json({ ok: false, code: 'invalid', error }, { status: 400 });
     const { view, press } = await edit_features(tree_list(), refusal(reason), refusal(hostile));
     const field = view.get<HTMLInputElement>('.feature-name');

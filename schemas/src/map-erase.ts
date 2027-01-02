@@ -10,13 +10,15 @@
  * - **`key` is of that preview.** When anything in it changed since, the erase is `stale_rev` and nothing is erased: the page asks for the
  *   preview again and never presses by itself. `current.places` says how many places there are now, and 0 that somebody erased it already.
  * - **A text is named by where it stands**, never by its words, so the request that erases it has none. Only the preview has the text.
- * - **A marker with the time takes its place**, `[erased 2027-01-02 14:05 UTC #3]`. A page draws it like any text. It is no state: what was
- *   answered, declined or settled still is.
+ * - **A marker with the time takes its place**, `[erased 2027-01-02 14:05 UTC #3]`, or `MAP_ERASED_SHORT` where a field has no room for it. A page draws it
+ *   like any text. It is no state: what was answered, declined or settled still is.
  * - **`everywhere` is what happens later.** True: the map takes these words nowhere any more and answers with them nowhere. What somebody writes with
- *   them in it is refused as `invalid`, with the time of the erase. False: the text is short, or something was left out, so that is only so for what it was
+ *   them in it is refused as `invalid`, with the time and the number of the erase. False: the text is short, or something with the `whole` text was left out, so that is only so for what it was
  *   erased from and what is read live from the same source. The preview says it for when everything listed goes. The receipt says how it came out.
+ *   Leaving out a thing that is not `whole`, which only begins like the text, changes nothing but that its beginning is not looked for later.
  * - **A cut copy counts as a copy**: a title that was made of the first line of a detail, or a line that ends in an ellipsis. It is in `places` like any other, with a
- *   marker that says how many words and marks it had, `#3.17`.
+ *   marker that says how many words and marks it had, `#3.17`. Other marks at the ends, such as
+ *   a full stop, make no other text. A first line or sentence with fewer than 6 words is only looked for in the erase, and may be written again.
  * - **For a short text a page chooses no other thing by itself.** The first preview says `everywhere` false while nothing is left out, and then each of the other `things` starts
  *   unchosen: the same few words are in records that have nothing to do with this one. The page sends the chosen ones in `others`, never null.
  * - **`left` is what an erase does not reach**, each with an owner of its own. `has` null: nobody can say from here whether it has the words.
@@ -65,7 +67,7 @@ export const MAP_ERASE_FIELDS = [
 /**
  * What an erase does not reach: the project's own name, the paths and the path patterns of files, what the rack keeps of its runs, steps and decisions, the saved
  * reports, the plans, the playbooks, the sessions with all that they were told, git with its host, and the copies of the disk. `parts`: a part of the text
- * that stands alone, or a copy that was cut in its first few words. Any longer cut copy is erased with the text. `guesses`: whoever has the
+ * that stands alone, one with other capitals, or a copy that was cut in its first few words. Any longer cut copy is erased with the text. `guesses`: whoever has the
  * file of the map can test whether a guess is the text, and cannot read it there.
  */
 export const MAP_ERASE_LEFT = ['label', 'paths', 'runs', 'reports', 'plans', 'playbooks', 'sessions', 'git', 'backups', 'parts', 'guesses'] as const;
@@ -110,8 +112,8 @@ export const map_erase_place_schema = z.strictObject({
   features: z.boolean(),
 });
 export type MapErasePlace = z.infer<typeof map_erase_place_schema>;
-/** One thing that has the words, as it is called now, or null when it has no name. `places`: how many fields have them, in all its versions. */
-export const map_erase_thing_schema = z.strictObject({ ref: ref_schema, title: line_schema.nullable(), own: z.boolean(), places: rev_schema });
+/** One thing that has the words, as it is called now, or null when it has no name. `whole`: it has the whole text, and not only how it begins. `places`: how many fields have them, in all its versions. */
+export const map_erase_thing_schema = z.strictObject({ ref: ref_schema, title: line_schema.nullable(), own: z.boolean(), whole: z.boolean(), places: rev_schema });
 export type MapEraseThing = z.infer<typeof map_erase_thing_schema>;
 export const map_erase_left_schema = z.strictObject({ place: z.enum(MAP_ERASE_LEFT), has: z.boolean().nullable() });
 
@@ -137,6 +139,8 @@ export const map_preview_erase_reply_schema = z.strictObject({
 });
 export type MapPreviewEraseReply = z.infer<typeof map_preview_erase_reply_schema>;
 
+/** What stands where the words were when the field has no room for the marker: one character, which is never longer than what it is put for. */
+export const MAP_ERASED_SHORT = '␡';
 /** What stands where the words were. */
 export const MAP_ERASED_RE = /^\[erased \d{4}-\d\d-\d\d \d\d:\d\d UTC #\d+(?:\.\d+)?\]$/;
 /** 200 for `erase_text`. `places`: how many fields had the words. */

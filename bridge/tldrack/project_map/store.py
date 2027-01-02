@@ -594,7 +594,7 @@ class MapStore:
                     erasure.digest,
                     erasure.tokens,
                     erasure.opens,
-                    compact_json(asdict(erasure.begins)),
+                    compact_json(asdict(erasure.later().begins)),
                     erasure.everywhere,
                     places,
                 ),
@@ -743,7 +743,8 @@ class _AsIf(MapStore):
         self._pending = Cover((erasure,))
 
     def cover_of(self, project: str) -> Cover:
-        return Cover((*super().cover_of(project).erasures, *self._pending.erasures))
+        """What is read live is covered with what will be known later, which can be less than what the rows lose now."""
+        return Cover((*super().cover_of(project).erasures, *(each.later() for each in self._pending.erasures)))
 
     def append_events(self, project: str, events: Sequence[MapEvent]) -> list[Kept]:
         return []  # it would keep the marker of an erase that is not done
@@ -1165,7 +1166,8 @@ def cover_in(conn: sqlite3.Connection, project: str) -> Cover:
 
 def _begins_of(kept: Mapping[str, Any]) -> Begins:
     starts, heads = (tuple((tokens, digest) for tokens, digest in kept[name]) for name in ("starts", "heads"))
-    return Begins(starts, heads, tuple(kept["stem"]) if kept["stem"] is not None else None)
+    stem, core = (tuple(row) if (row := kept.get(name)) is not None else None for name in ("stem", "core"))
+    return Begins(starts, heads, stem, core)
 
 
 class _Covers:
@@ -1195,11 +1197,12 @@ class _Covers:
 
 
 def refuse_erased(cover: Cover, said: object, ref: str) -> None:
-    """Refuse what somebody writes with an erased text in it, with the time of that erase and no word (module note). `ref`: what it is of."""
+    """Refuse what somebody writes with an erased text in it, with the time and the number of that erase and no word (module note). `ref`: what it is of."""
     for each in cover.erasures:
         if Cover((each,)).item(said, (ref,)) != said:
             raise MapRefused(
-                "invalid", f"a text in this was erased on {each.when}, so the map does not take it: say it without that"
+                "invalid",
+                f"a text in this was erased on {each.when} (#{each.number}), so the map does not take it: say it without that",
             )
 
 
@@ -1259,7 +1262,8 @@ class _Erasing:
 #: Whether a text may have the erased one: a word of each form of it, or the first ones and an ellipsis.
 _HAS = (
     "(EXISTS (SELECT 1 FROM json_each(:words) w WHERE instr({text}, w.value))"
-    " OR (instr({text}, :opening) AND (instr({text}, :dots) OR instr({text}, '...'))))"
+    " OR (EXISTS (SELECT 1 FROM json_each(:opening) w WHERE instr({text}, w.value))"
+    " AND (instr({text}, :dots) OR instr({text}, '...'))))"
 )
 
 
@@ -1267,8 +1271,10 @@ def _having(conn: sqlite3.Connection, project: str, erasure: Erasure) -> Iterato
     """The rows that have the text or a cut copy of it where `erasure` reaches, with a word of each to find them by. A quote that is only hidden now
     has it too."""
     cover = Cover((erasure,))
-    words = compact_json(sorted(compact_json(hint)[1:-1] for hint in erasure.hints))
-    like = {"project": project, "words": words, "opening": compact_json(erasure.opening)[1:-1], "dots": compact_json("…")[1:-1]}
+    words, opening = (
+        compact_json(sorted(compact_json(hint)[1:-1] for hint in hints)) for hints in (erasure.hints, erasure.opening)
+    )
+    like = {"project": project, "words": words, "opening": opening, "dots": compact_json("…")[1:-1]}
     rows = conn.execute(
         "SELECT e.rev, e.observed_at AS at, e.subject, e.kind, e.producer, e.body, q.quotes FROM map_events e"
         " LEFT JOIN map_quotes q ON q.project = e.project AND q.rev = e.rev WHERE e.project = :project"

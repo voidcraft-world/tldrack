@@ -148,6 +148,7 @@ def check_preview_reply(value: object) -> PreviewReply:
         _match(f"{at}.ref", thing["ref"], MAP_ERASE_REF_RE)
         wire._maybe(f"{at}.title", thing["title"], lambda where, title: wire._line(where, title, wire.MAP_LINE_MAX))
         _CHECKS.boolean(f"{at}.own", thing["own"])
+        _CHECKS.boolean(f"{at}.whole", thing["whole"])
         _whole(f"{at}.places", thing["places"], 1, wire.MAP_REV_MAX)
     _CHECKS.distinct("reply.things", [row["ref"] for row in reply["things"]])
     wire._count("reply.unlisted", reply["unlisted"])

@@ -21,6 +21,7 @@ from tldrack.findings import compact_json
 from tldrack.lead.close import merge_proof
 from tldrack.project_map import near, wire
 from tldrack.project_map.access import NO_REF
+from tldrack.project_map.erased import is_erased
 from tldrack.project_map.ops import MapCall
 from tldrack.project_map.run_sources import shown_line
 from tldrack.project_map.store import MAP_EVENTS_MAX, MapRefused, switched_on_in, writing
@@ -74,7 +75,8 @@ def _load(call: MapCall) -> near.Loaded:
                 steps = mirror["plan"]["steps"] if mirror else []
                 plans[key] = {step["id"]: shown_line(step["title"], f"Plan step {step['id']}") for step in steps}
             title = plans[key].get(loc["step"])
-            return title is not None and cover.text(title, (item["id"],)) == item["title"]
+            # A plain first sentence is erased from the title and not from what the plan says later (erased.py).
+            return title is not None and (is_erased(item["title"]) or cover.text(title, (item["id"],)) == item["title"])
         if loc.get("kind") != "merge":
             return True
         run = loc["run"]
