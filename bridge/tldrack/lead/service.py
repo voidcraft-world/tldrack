@@ -1981,9 +1981,9 @@ class LeadService:
         # Only a plan this spawn's CLI just pushed, and never a follow-up (lead/plan_link.py § A STEP STARTS ON WHAT
         # THE PLAN SAYS NOW).
         found = self.bridge.plan_for_path(run.get("plan_path")) if payload.get("plan_current") is True and not follow_up else None
+        unsaid = plan_link.unexplained(step, steps, found["plan"]) if found else []
         if "advancing" in payload and payload.get("plan_current") and not found:
             raise LeadError("the plan is no longer available", 409)
-        unsaid = plan_link.unexplained(step, steps, found["plan"]) if found else []
         if found and unsaid:
             why = plan_link.unexplained_refusal(step, found["plan"], unsaid)
             raise LeadError(f"{step['step_id']} is not spawned: {why}", 409)
