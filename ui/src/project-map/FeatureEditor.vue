@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import {
+    MAP_DRAFT_MAX,
     MAP_FEATURES_MAX,
     MAP_FEATURE_OVERRIDES_MAX,
     type MapFeatureOverride,
@@ -341,7 +342,11 @@ onBeforeUnmount(() => {
                 <button :disabled="features.length >= MAP_FEATURES_MAX" @click="add()">Add feature</button>
                 <button :disabled="!history.length" @click="undo">Undo</button>
                 <p v-if="starter && features.length && suggestions.length" role="status">
-                    {{ suggestions.length }} omitted · Add from Suggestions below.
+                    {{ base.draft.length === MAP_DRAFT_MAX ? 'At least ' : '' }}{{ suggestions.length }} omitted · Add from Suggestions
+                    below.
+                </p>
+                <p v-else-if="starter && features.length && base.draft.length === MAP_DRAFT_MAX" role="status">
+                    More folders may remain · Check unassigned paths in Preview rules.
                 </p>
                 <div class="outline">
                     <button
