@@ -8,7 +8,7 @@ from dataclasses import replace
 import json
 
 import pytest
-from test_map_direction import NOW, Book, counts, day, feature, override, rules_for
+from test_map_direction import NOW, Book, by_name, counts, day, feature, override, rules_for, tree_of, worked_out
 from test_map_followup import approved as approved, traced
 from test_map_merge_scope import Repo
 from test_map_proposals import OURS, rack as rack
@@ -80,6 +80,19 @@ def test_a_goal_lends_its_features_to_that_result_alone():
     assert found.breadth()["current"] == 0 and found.tally(found.counted("current"))["experiments"] == 2, (
         "shared work counts once"
     )
+
+
+def test_a_proven_result_in_two_features_of_a_branch_is_there_once():
+    book = Book(PROJECT)
+    first = book.report("S1", at=day(87))
+    idea(book, "idea-000000000001", first, at=day(88))
+    book.report("S2", at=day(90))
+    found = mapped(book, ("S2", ["idea-000000000001"], ["hull", "sail"]))
+    rows = by_name(worked_out(replace(found, rules=tree_of(found.rules, hull="dock", sail="dock"))))
+    for name, own in (("hull", 1), ("sail", 1), ("dock", 0), ("mast", 0)):
+        assert counts(rows[name]["current"]) == (0, 0, own, 0, own)
+    assert counts(rows["dock"]["own_and_below"]["current"]) == (0, 0, 1, 0, 1)
+    assert counts(rows["mast"]["own_and_below"]["current"]) == (0,) * 5
 
 
 def test_an_override_and_a_merge_stay_as_they_are():

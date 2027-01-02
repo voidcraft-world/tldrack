@@ -9,6 +9,13 @@
  * - **Both windows have the same length and the same version of the features.** `after` is not in a window and `through` is.
  * - **An entry is one piece of work and is in `totals` once**, in however many features it is. So the cells of the features can come to
  *   more than the totals.
+ * - **A feature has two figures, and every cell says in `work` which one it is.** `own` is the work of the feature itself: `current`, `prior`,
+ *   `exceptions` and `partial` of its row. `own_and_below` is that and the work of every feature below it, with each entry once. So it is not
+ *   the sum of the rows below, which can have an entry in common, and it is never more than `totals`. It names no entries:
+ *   `map_branch_entries` has them. With no parents, both are the same.
+ * - **Breadth and `touch` are of own work alone**: a feature is not touched by what was done below it.
+ * - **`partial` of a figure** says that a record of it was lost, cut or unreadable, and below a feature it shows in its branch. That of the
+ *   reply is of whole sources, and holds for every figure.
  * - **`further` is how many decisions and checks came after something else on their question.** An entry's `place` is its number there.
  * - **`touch` is about changes and decisions**: `new` has none before this window, `returning` has some but none in the window before, and
  *   `continuing` has. `unknown`: one that nobody dated may be the first.
@@ -29,7 +36,7 @@
 import { z } from 'zod';
 
 import { finding_link_schema } from './findings.ts';
-import { MAP_FEATURES_MAX, map_feature_id_schema } from './map-features.ts';
+import { type MapBranch, MAP_FEATURES_MAX, map_branches_of, map_feature_id_schema, map_tree_fault } from './map-features.ts';
 import {
   MAP_PAGE_DEFAULT,
   MAP_PAGE_MAX,
@@ -55,6 +62,8 @@ export const MAP_DIRECTION_EXCEPTIONS = ['undated', 'unproven', 'unsettled', 'st
 export type MapDirectionException = (typeof MAP_DIRECTION_EXCEPTIONS)[number];
 export const MAP_WINDOWS = ['current', 'prior'] as const;
 export type MapWindow = (typeof MAP_WINDOWS)[number];
+/** Which of the two figures of a feature a number is: its own work, or that with everything below it. What is in no feature has only its own. */
+export const MAP_WORK = ['own', 'own_and_below'] as const;
 /** What put an entry in a feature: the operator's word on a record of it, its paths, what else is on its question, or what a plan names. */
 export const MAP_PLACED_BY = ['override', 'path', 'linked', 'planned'] as const;
 /** Why it is in none: no path is known, no feature has its paths, or the operator said so. */
@@ -238,11 +247,16 @@ function both_wrong({ read_at, cutoff, days, windows, coverage, entries, questio
 const counts_fields = { changes: count_schema, decisions: count_schema, experiments: count_schema, verifications: count_schema, further: count_schema };
 export const map_direction_counts_schema = z.strictObject(counts_fields);
 export type MapDirectionCounts = z.infer<typeof map_direction_counts_schema>;
-/** One feature in one window. `entries` are ids of those beside it, the oldest first. */
-export const map_cell_schema = z.strictObject({ ...counts_fields, unproven_merges: count_schema.nullable(), entries: z.array(entry_id_schema).max(MAP_REPLY_MAX) });
+const [OWN, OWN_AND_BELOW] = MAP_WORK;
+const merges_schema = count_schema.nullable();
+/** The own work of one feature in one window. `entries` are ids of those beside it, the oldest first. */
+export const map_cell_schema = z.strictObject({ work: z.literal(OWN), ...counts_fields, unproven_merges: merges_schema, entries: z.array(entry_id_schema).max(MAP_REPLY_MAX) });
+/** The work of a feature and of everything below it in one window. */
+export const map_branch_cell_schema = z.strictObject({ work: z.literal(OWN_AND_BELOW), ...counts_fields, unproven_merges: merges_schema });
 /** `exceptions` is how many entries of the feature do not count, whenever they were. `feature_history` has them. */
-const cells_fields = { current: map_cell_schema, prior: map_cell_schema, exceptions: count_schema };
+const cells_fields = { current: map_cell_schema, prior: map_cell_schema, exceptions: count_schema, partial: z.boolean() };
 export const map_cells_schema = z.strictObject(cells_fields);
+export const map_branch_cells_schema = z.strictObject({ ...cells_fields, current: map_branch_cell_schema, prior: map_branch_cell_schema });
 export const map_unproven_only_schema = z.strictObject({ current: count_schema.nullable(), prior: count_schema.nullable() });
 export const map_breadth_schema = z.strictObject({ current: count_schema, prior: count_schema, of: count_schema, unproven_only: map_unproven_only_schema });
 
@@ -251,11 +265,13 @@ export const map_named_feature_schema = z.strictObject(feature_fields);
 /** `mapped`: something can belong to it, so it is in `of`. `first_at` and `last_at` are of what counts, in and before the windows. */
 export const map_direction_feature_schema = z.strictObject({
   ...feature_fields,
+  parent: map_feature_id_schema.nullable(),
   mapped: z.boolean(),
   touch: z.enum(MAP_TOUCHES).nullable(),
   first_at: count_schema.nullable(),
   last_at: count_schema.nullable(),
   ...cells_fields,
+  own_and_below: map_branch_cells_schema,
 });
 export type MapDirectionFeature = z.infer<typeof map_direction_feature_schema>;
 
@@ -292,6 +308,16 @@ const further = ({ kind, questions }: MapEntry) => MAP_DEPTH_KINDS.some((each) =
 export function map_direction_counts(entries: readonly MapEntry[]): MapDirectionCounts {
   const of = (kind: MapEntryKind) => entries.filter((entry) => entry.kind === kind).length;
   return { changes: of('change'), decisions: of('decision'), experiments: of('experiment'), verifications: of('verification'), further: entries.filter(further).length };
+}
+
+/** The entries of each branch, in their order. An entry of two features of a branch is there once. */
+export function map_branch_entries<Entry extends Pick<MapEntry, 'features'>>(features: readonly MapBranch[], entries: readonly Entry[]): Map<string, Entry[]> {
+  const above = map_branches_of(features);
+  const held = new Map<string, Entry[]>(features.map(({ id }) => [id, []]));
+  for (const entry of entries) {
+    for (const branch of new Set(entry.features.flatMap(({ feature }) => above.get(feature) ?? []))) held.get(branch)!.push(entry);
+  }
+  return held;
 }
 
 const COUNTS = Object.keys(counts_fields) as Array<keyof MapDirectionCounts>;
@@ -352,6 +378,8 @@ function direction_wrong(reply: MapDirectionReply): Wrong {
   }
   if (breadth.of !== features.filter(({ mapped }) => mapped).length) return wrong(['breadth', 'of'], 'counts the features that something can belong to');
   if (!once(reply.exceptions.map(({ reason }) => reason))) return wrong(['exceptions'], 'a reason is there once');
+  const branch = branches_wrong(reply);
+  if (branch) return branch;
   for (const [place, group] of reply.groups.entries()) {
     const row = group.features.findIndex(({ feature }) => !known.has(feature));
     if (row >= 0) return wrong(['groups', place, 'features', row, 'feature'], 'is in the list');
@@ -366,8 +394,44 @@ function cells_wrong(cells: z.infer<typeof map_cells_schema>, held: readonly Map
     if (cells[window].entries.join() !== within.map(({ id }) => id).join()) return wrong([window, 'entries'], 'are the entries of this window that belong here, in their order');
     if (!same_counts(cells[window], map_direction_counts(within))) return wrong([window], 'counts its entries');
   }
+  return merges_wrong(cells);
+}
+
+function merges_wrong(cells: Merges): Wrong {
   const merges = MAP_WINDOWS.reduce((sum, window) => sum + (cells[window].unproven_merges ?? 0), 0);
   return merges > cells.exceptions ? wrong(['exceptions'], 'has the merges that nothing proves') : null;
+}
+type Merges = { exceptions: number } & Record<MapWindow, { unproven_merges: number | null }>;
+
+/** What counts is counted again. What does not is held to what it can be: `_check_branches` of the Python twin says how. */
+function branches_wrong({ features, entries, exceptions }: MapDirectionReply): Wrong {
+  const fault = map_tree_fault(features);
+  if (fault) return wrong(['features', fault.at, 'parent'], fault.message);
+  const held = map_branch_entries(features, entries);
+  const excepted = exceptions.reduce((sum, row) => sum + row.entries, 0);
+  for (const [place, feature] of features.entries()) {
+    const whole = feature.own_and_below;
+    const parts = [feature, ...features.filter(({ parent }) => parent === feature.id).map(({ own_and_below }) => own_and_below)];
+    const found = branch_wrong(whole, parts, held.get(feature.id)!) ?? (whole.exceptions > excepted ? wrong(['exceptions'], 'are of the project') : null);
+    if (found) return { ...found, path: ['features', place, 'own_and_below', ...found.path] };
+  }
+  return null;
+}
+
+function branch_wrong(whole: MapDirectionFeature['own_and_below'], parts: ReadonlyArray<Merges & { partial: boolean }>, held: readonly MapEntry[]): Wrong {
+  for (const window of MAP_WINDOWS) {
+    if (!same_counts(whole[window], map_direction_counts(held.filter((entry) => entry.window === window)))) return wrong([window], 'counts each entry of the branch once');
+    if (!is_union(whole[window].unproven_merges, parts.map((part) => part[window].unproven_merges))) return wrong([window, 'unproven_merges'], 'are those of its parts, each once');
+  }
+  if (!is_union(whole.exceptions, parts.map(({ exceptions }) => exceptions))) return wrong(['exceptions'], 'are those of its parts, each once');
+  return merges_wrong(whole) ?? (whole.partial === parts.some(({ partial }) => partial) ? null : wrong(['partial'], 'is what any part of it is'));
+}
+
+/** Whether sets of these sizes can come to one of this size. What is unknown of one is unknown of all. */
+function is_union(number: number | null, parts: ReadonlyArray<number | null>): boolean {
+  const known = parts.filter((part) => part !== null);
+  if (number === null || known.length < parts.length) return number === null && known.length < parts.length;
+  return number >= Math.max(...known) && number <= known.reduce((sum, part) => sum + part, 0);
 }
 
 function touch_wrong({ touch, current, prior, first_at, last_at }: MapDirectionFeature): Wrong {

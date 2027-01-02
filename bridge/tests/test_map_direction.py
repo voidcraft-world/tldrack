@@ -10,7 +10,7 @@ from pathlib import Path
 import subprocess
 
 import pytest
-from test_map_features import PAGE, Shop
+from test_map_features import PAGE, Shop, new, under
 from test_map_ideas import WHY
 from test_map_merge_scope import Repo, merged_step
 from test_map_routes import BOATS, OPERATOR
@@ -149,6 +149,12 @@ def feature(name):
 
 def override(features, *, path=None, record=None):
     return {"path": path, "record": record, "features": [feature(name) for name in features]}
+
+
+def tree_of(rules, **parents):
+    """The same features, each under the one that is named."""
+    above = {feature(name): feature(parent) for name, parent in parents.items()}
+    return replace(rules, features=tuple(under(each, above.get(each["id"])) for each in rules.features))
 
 
 def worked_out(mapped):
@@ -486,6 +492,91 @@ def test_the_operators_word_on_one_record_takes_the_place_of_its_paths(book):
     assert mapped.places[change.id].features == {feature("hull"): "path", feature("flag"): "override"}, "S2 is still where it was"
 
 
+# ── What is below a feature ───────────────────────────────────────────────────────────────────────────────────────
+
+
+def figures(row):
+    """The five counts and the merges of both windows, this one first, then what does not count."""
+    return [(*counts(row[window]), row[window]["unproven_merges"]) for window in ("current", "prior")] + [row["exceptions"]]
+
+
+def test_both_figures_of_a_mixed_tree_are_what_a_hand_counts(book):
+    """The dock holds the hull and the shop, and the hull holds the sail and the mast. The flag is beside them."""
+    book.merge("S1", "hull/a", "sail/a", "mast/a", at=day(90), pr=1)  # one change, three times below the dock
+    book.merge("S2", "sail/b", "flag/b", at=day(91))  # in two branches
+    book.merge("S3", "mast/c", at=day(80))
+    book.merge("S4", "dock/a", "sail/c", at=day(81))  # at the top and two below it
+    book.report("S5", at=day(92))
+    book.decision("fold", "S1", "S5", at=day(93))  # with the test, where the change on their question is
+    book.review(1, "S3", "held", at=day(94))
+    book.merge("S6", "sail/d", "mast/d", at=None)  # one with no time
+    book.pull(7, "sail/e", "mast/e", at=day(95))  # one that nothing proves
+    book.pull(8, "hull/e", at=day(82))
+    book.pull(9, "flag/e", at=day(83))
+    book.merge("S7", "elsewhere/a", at=day(96))
+    reply = worked_out(book.mapped(tree_of(rules_for(), hull="dock", shop="dock", sail="hull", mast="hull")))
+    rows = by_name(reply)
+    # Changes, decisions, experiments, verifications, further, merges that nothing proves. Then the window before, then what does not count.
+    own = {
+        "dock": [(0, 0, 0, 0, 0, 0), (1, 0, 0, 0, 0, 0), 0],
+        "hull": [(1, 1, 1, 0, 2, 0), (0, 0, 0, 0, 0, 1), 1],
+        "sail": [(2, 1, 1, 0, 2, 1), (1, 0, 0, 0, 0, 0), 2],
+        "mast": [(1, 1, 1, 1, 3, 1), (1, 0, 0, 0, 0, 0), 2],
+        "shop": [(0, 0, 0, 0, 0, 0), (0, 0, 0, 0, 0, 0), 0],
+        "flag": [(1, 0, 0, 0, 0, 0), (0, 0, 0, 0, 0, 1), 1],
+    }
+    whole = [(2, 1, 1, 1, 3, 1), (2, 0, 0, 0, 0, 1), 3]
+    below = {**{name: own[name] for name in ("sail", "mast", "shop", "flag")}, "hull": whole, "dock": whole}
+    assert {name: figures(row) for name, row in rows.items()} == own
+    assert {name: figures(row["own_and_below"]) for name, row in rows.items()} == below
+    assert counts(reply["totals"]["current"]) == (3, 1, 1, 1, 3), "with the one that is in no feature"
+    assert {row[window]["work"] for row in rows.values() for window in ("current", "prior")} == {"own"}
+    assert {row["own_and_below"][window]["work"] for row in rows.values() for window in ("current", "prior")} == {"own_and_below"}
+    # The dock is not touched now by what was done below it, and no border moved.
+    assert rows["dock"]["touch"] is None and breadth(reply) == {"current": 4, "prior": 3, "of": 6}
+
+
+def test_a_flat_list_says_what_it_said_and_both_figures_are_one(book):
+    book.merge("S1", "hull/a", "sail/a", at=day(90))
+    book.report("S2", at=day(80))
+    book.pull(3, "sail/b", at=day(80))
+    flat, tree = (worked_out(book.mapped(rules)) for rules in (rules_for(), tree_of(rules_for(), hull="dock", sail="dock")))
+    for row in flat["features"]:
+        assert row["parent"] is None and figures(row["own_and_below"]) == figures(row)
+    for row, other in zip(flat["features"], tree["features"], strict=True):
+        new = ("parent", "own_and_below")
+        assert {name: said for name, said in row.items() if name not in new} == {
+            name: said for name, said in other.items() if name not in new
+        }
+    assert {name: said for name, said in flat.items() if name != "features"} == {
+        name: said for name, said in tree.items() if name != "features"
+    }
+
+
+def test_at_an_earlier_cutoff_a_branch_has_nothing_of_what_came_later(book):
+    book.merge("S1", "hull/a", "sail/a", at=day(80))
+    book.merge("S2", "sail/b", at=day(90))
+    rules = tree_of(rules_for(), hull="dock", sail="dock")
+    dock = by_name(worked_out(book.mapped(rules, cutoff=day(85))))["dock"]["own_and_below"]
+    assert figures(dock) == [(1, 0, 0, 0, 0, 0), (0, 0, 0, 0, 0, 0), 0]
+    assert figures(by_name(worked_out(book.mapped(rules)))["dock"]["own_and_below"])[0] == (1, 0, 0, 0, 0, 0)
+
+
+def test_what_is_unknown_or_cut_below_a_feature_shows_in_its_branch_and_in_no_other(book):
+    rules = tree_of(rules_for(), hull="dock", sail="hull", flag="shop")
+    book.merge("S1", "sail/a", at=day(90))
+    book.rows[-1] = replace(book.rows[-1], coverage=wire.Coverage(state="partial", reason="limit"))
+    book.plan("1.1", "flag/a")
+    book.rows[-1] = replace(book.rows[-1], coverage=wire.Coverage(state="unavailable", reason="unreadable"))
+    rows = by_name(worked_out(book.mapped(rules)))
+    assert {name for name, row in rows.items() if row["partial"]} == {"sail"}
+    assert {name for name, row in rows.items() if row["own_and_below"]["partial"]} == {"sail", "hull", "dock"}, (
+        "a plan counts nothing"
+    )
+    book.coverage["pr"] = wire.Coverage(state="unavailable", reason="off")
+    assert {merges(row["own_and_below"]) for row in worked_out(book.mapped(rules))["features"]} == {(None, None)}
+
+
 # ── When ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -656,6 +747,15 @@ class Yard(Shop):
         self.book.pull(5, "hull/c.md", at=day(92))
         self.book.coverage["lesson"] = wire.Coverage(state="unavailable", reason="off")
 
+    def grow(self):
+        """The boat is over the hull and the sail, and the flags are two below the sail. One pull request of them was cut short."""
+        hull, sail, flag, flags = (feature(name) for name in NAMES[:4])
+        held = {each["id"]: {name: each[name] for name in ("id", "name", "globs")} for each in self.list()["features"]}
+        above = {hull: "new-1", sail: "new-1", flag: sail, flags: flag}
+        self.commit([new(1, "Boat"), *(under(held[each], parent) for each, parent in above.items())])
+        self.book.pull(6, "flags/blue.md", "sail/c.md", at=day(93))
+        self.book.rows[-1] = replace(self.book.rows[-1], coverage=wire.Coverage(state="partial", reason="limit"))
+
 
 @pytest.fixture
 def yard(tmp_path, monkeypatch):
@@ -687,6 +787,12 @@ def exchange_of(yard):
     first = said[4]["reply"]
     more = {**said[4]["request"], "cutoff": first["cutoff"], "version": first["version"], "after": first["next_after"]}
     said.insert(5, {"note": "The rest of it", "request": more, "status": 200, "reply": yard.ask(more)})
+    yard.grow()
+    for note, request in (
+        ("Once they are a tree", {"op": "project_direction", **of}),
+        ("The list from before the tree", {"op": "project_direction", **of, "version": 2}),
+    ):
+        said.append({"note": note, "request": request, "status": 200, "reply": yard.ask(request)})
     return said
 
 
@@ -752,6 +858,21 @@ def test_the_reading_of_the_exchange_by_hand():
     ]
     assert reply["remapping"]["version"] == 1 and len(reply["remapping"]["moved"]) == 6
     assert said["Before there was a feature"]["breadth"]["of"] == 0
+    tree, flat = said["Once they are a tree"], said["The list from before the tree"]
+    boat, hull, sail, flag, flags = tree["features"]
+    assert figures(boat) == [(0, 0, 0, 0, 0, 0), (0, 0, 0, 0, 0, 0), 0] and boat["touch"] is None and not boat["mapped"]
+    # In the window before, the test came first on its question and a change is no depth, so nothing there is further.
+    assert figures(hull) == [(0, 1, 1, 0, 2, 1), (1, 0, 1, 0, 0, 0), 2]
+    assert figures(sail) == [(1, 1, 1, 1, 3, 1), (1, 0, 1, 0, 0, 0), 2]
+    assert figures(flags) == [(0, 0, 0, 0, 0, 2), (0, 0, 0, 0, 0, 0), 2]
+    # Pull request 6 is in the sail and in the flags, and the plan's step is in the sail.
+    assert figures(sail["own_and_below"]) == [(1, 1, 1, 1, 3, 2), (1, 0, 1, 0, 0, 0), 3]
+    assert figures(boat["own_and_below"]) == [(1, 1, 1, 1, 3, 3), (1, 0, 1, 0, 0, 0), 5]
+    assert [row["own_and_below"]["partial"] for row in tree["features"]] == [True, False, True, True, True]
+    assert [row["partial"] for row in tree["features"]] == [False, False, True, False, True]
+    assert tree["breadth"] == flat["breadth"] and tree["totals"] == flat["totals"] and tree["remapping"]["version"] == 1
+    assert [figures(row) for row in flat["features"]] == [figures(row) for row in (hull, sail, flag, flags)]
+    assert all(row["parent"] is None and figures(row["own_and_below"]) == figures(row) for row in flat["features"])
 
 
 # ── Pages and refusals ────────────────────────────────────────────────────────────────────────────────────────────
@@ -877,7 +998,13 @@ def test_every_reading_of_the_features_takes_a_tree_and_counts_each_by_itself(ra
     ]
     ask(rack, "commit_features", press="press-0002", if_version=1, features=tree, overrides=[])
     assert [each["parent"] for each in ask(rack, "features")["features"]] == [hull, None]
-    assert readings() == flat, "what is below a feature is not counted in it yet"
+    grown = readings()
+    below, above = grown["project_direction"]["features"]
+    assert below["own_and_below"] == flat["project_direction"]["features"][0]["own_and_below"]
+    assert above["own_and_below"] == below["own_and_below"] and not above["current"]["entries"]
+    # What is below a feature is in no other reading of it, and in none of its own numbers.
+    below["parent"], above["own_and_below"] = None, flat["project_direction"]["features"][1]["own_and_below"]
+    assert grown == flat
 
 
 def test_an_idea_is_a_decision_each_time_it_is_settled_and_a_question_while_it_is_open(rack):
