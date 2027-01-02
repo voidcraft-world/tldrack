@@ -1,9 +1,11 @@
 """The evidence of a feature at one instant. Filter before joining deliveries or placing questions.
 
-A cutoff is inclusive, in event time. An undated fact belongs only in the separate unknown group at
-latest. known_at additionally requires a stored observation. A fresh owner read always has veto power,
-even over a report that the store once had. The browser can ask for an opaque file id, never a path,
-revision, git expression or URL. Only the changed files of a verified merge can supply bytes.
+A cutoff is inclusive, in event time. An idea is shown as it stood then, since the map has every version of
+it with its time: one that was settled later is open at that stop. An undated fact belongs only in the
+separate unknown group at latest. known_at additionally requires a stored observation. A fresh owner
+read always has veto power, even over a report that the store once had. The browser can ask for an
+opaque file id, never a path, revision, git expression or URL. Only the changed files of a verified
+merge can supply bytes.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from typing import Any, TypedDict, cast
 
 from tldrack.project_map import direction_routes as history, merge_scope, wire
 from tldrack.project_map.access import NO_REF
-from tldrack.project_map.direction import Evidence, body_of, evidence_of, map_record, places_of
+from tldrack.project_map.direction import Evidence, body_of, map_record, places_of
 from tldrack.project_map.features import MAP_FEATURES_MAX, rules_of, slots_of, version_at
 from tldrack.project_map.history_sources import HistoryRecord
 from tldrack.project_map.ops import MapCall, Op, for_no_session
@@ -309,7 +311,7 @@ def timeline_at(call: MapCall, asked: TimelineRequest) -> TimelineReply:
     features = [history.OldFeature(id=f["id"], name=f["name"], slot=slots[f["id"]]) for f in rules.features]
     if feature is not None and not any(f["id"] == feature for f in features):
         raise MapRefused("unknown_ref", NO_REF)
-    current = evidence_of(call, view)
+    current = history.evidence_with_checks(call, view, cutoff)
     gaps = {
         f"{kind} · {area['reason']}"
         for kind, area in current.coverage.items()

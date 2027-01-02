@@ -89,7 +89,7 @@ features. Check unassigned work too. Choose a **Period** to compare two adjacent
 | Measure | How to read it |
 |---|---|
 | Breadth | How many defined features had a verified change or a recorded decision. Shared work counts once in project totals. |
-| Depth | The sequence of decisions, experiments and verifications on each question. A follow-up adds evidence after an earlier entry on that question. |
+| Depth | The sequence of decisions, experiments and verifications on each question. A follow-up adds evidence after something already known of that question, so the result of an approved check is one. |
 
 A saved experiment can deepen a question without widening coverage. Claims, checked plan boxes and
 merges without proof contribute to neither measure. Neither measures effort or quality.

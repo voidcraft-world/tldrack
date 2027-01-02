@@ -128,3 +128,25 @@ def test_file_preview_is_pinned_and_skips_links_and_binary_data(rack):
     (event,) = cut(rack, feature=feature)["events"]
     seen = {f["path"]: cut(rack, feature=feature, ref=event["record"], file=f["id"])["excerpt"] for f in event["files"]}
     assert seen == {"canvas/link": None, "canvas/data": None, "canvas/paint": {"text": "canvas/paint: Change 1.", "cut": False}}
+
+
+def test_an_idea_that_was_settled_later_stands_as_it_did_at_the_cutoff(rack):
+    (feature,) = accept(rack, Canvas=["canvas/**"])
+    of = {"paths": ["canvas/paint.py"], "revision": None, "conditions": None}
+    idea = rack.pin(rack.project, scope=of)["idea"]
+    opened = int(rack.clock.now)
+    rack.clock.now += 60
+    parked = rack.decide(idea, "park", press="press-0201", reason="Not now")
+    rack.clock.now += 60
+    back = rack.decide(parked, "reopen", press="press-0202")
+    again = int(rack.clock.now)
+    rack.clock.now += 60
+    rack.decide(back, "decline", press="press-0203", reason="It costs too much")
+
+    def states(**more):
+        return [(event["source"]["state"], event["detail"]) for event in cut(rack, feature=feature, **more)["events"]]
+
+    assert states() == [("declined", "It costs too much"), ("parked", "Not now")]
+    assert states(cutoff=again + 59) == [("open", None), ("parked", "Not now")]
+    assert states(cutoff=opened + 59) == [("open", None)] == states(cutoff=opened + 59, known_at=opened + 59)
+    assert states(cutoff=opened - 1) == [], "it was not there yet"

@@ -39,6 +39,13 @@ further evidence. Titles are never compared.
 What the operator said of a suggested match (`hints.py`) is not read: it says that two records are related, not that one is evidence on
 the other.
 
+THE RESULT OF A CHECK THAT THE OPERATOR APPROVED is on the question that it was approved for too (`Approved`), when a stored id proves that it
+came of the approved text. Which one does: owned by `followup.py`, see the note there. Only a saved report is one: a merge says that
+something is there, and not what was measured. It always is FURTHER evidence: no check can be approved before the operator read something against
+its case. That may be a card, which is no entry here, so this result is never in the first place. Where nothing says in which feature the
+question is, the operator did: in those of the goal that the check was approved for. That holds for this result alone. It adds no change and no
+decision, so it is never breadth.
+
 Everything below `evidence_of` is a pure function of what was read.
 """
 
@@ -46,7 +53,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import Any, NamedTuple
 
@@ -113,14 +120,23 @@ _CHECKED = ("refuted", "held")
 _TELLING = ("run", "merge", "report", "decision", "pr", "review", "fix", "ledger", "idea")
 
 
+class Approved(NamedTuple):
+    """What an approved check was for: the record that asks and what that cites, the surest first, and the features of its goal."""
+
+    asks: tuple[str, ...]
+    features: tuple[str, ...]
+
+
 @dataclass(frozen=True)
 class Evidence:
-    """All that was read of one project. An idea is here once for each decision about it, and once more while it is open."""
+    """All that was read of one project. An idea is here once for each decision about it, and once more while it is open. `approved`: by the
+    map's record of a result, each approved check that it is proven to have come of."""
 
     project: str
     read_at: int
     rows: Sequence[HistoryRecord]
     coverage: Mapping[str, wire.Coverage]
+    approved: Mapping[str, Sequence[Approved]] = field(default_factory=dict)
 
     @property
     def merges_read(self) -> bool:
@@ -140,7 +156,8 @@ class Evidence:
 
 @dataclass(frozen=True)
 class Entry:
-    """One piece of work (module note). `exception`: why it does not count, or None. `questions` are ids of what it is evidence on."""
+    """One piece of work (module note). `exception`: why it does not count, or None. `questions` are ids of what it is evidence on. `goals`:
+    the features of the goal that it was approved for, by the question that was approved."""
 
     id: str
     kind: str
@@ -150,6 +167,7 @@ class Entry:
     exception: str | None
     rows: tuple[HistoryRecord, ...]
     questions: tuple[str, ...] = ()
+    goals: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     @property
     def order(self) -> tuple[bool, int, str]:
@@ -206,11 +224,11 @@ class Windows:
 # ── What was read ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 
-def evidence_of(call: MapCall, view: MapView) -> Evidence:
-    """Everything that the operator may see of the project now. It starts nothing and keeps nothing."""
+def evidence_of(call: MapCall, view: MapView, until: int | None = None) -> Evidence:
+    """Everything that the operator may see of the project now. It starts nothing and keeps nothing. `until`: each idea as it stood then."""
     history = history_records(call, call.rack.owners() if call.rack.owners is not None else HistoryOwners())
     repository = call.project.repository
-    ideas = _ideas(view, history.records, repository.key if repository is not None else "")
+    ideas = _ideas(view, history.records, repository.key if repository is not None else "", until)
     idea = area_of(row.coverage for row in ideas) if ideas else NONE_RECORDED
     return Evidence(history.project, history.read_at, (*history.records, *ideas), {**history.coverage, "idea": idea})
 
@@ -224,14 +242,14 @@ def map_record(project: str, row: HistoryRecord) -> str | None:
     return str(row.locator["idea"]) if row.kind == "idea" else None
 
 
-def _ideas(view: MapView, rows: Iterable[HistoryRecord], repo: str) -> list[HistoryRecord]:
+def _ideas(view: MapView, rows: Iterable[HistoryRecord], repo: str, until: int | None) -> list[HistoryRecord]:
     """A row for each decision about an idea, and for the newest version of one that is open. What an idea was decided by is a press on
-    the map, so the time that the map took it is when it happened."""
+    the map, so the time that the map took it is when it happened. A version after `until` is as if nobody had said it."""
     project = view.project["id"]
     known = {ref: row.id for row in rows for ref in (row.id, map_record(project, row)) if ref is not None}
     versions: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for _rev, kind, item in view.observations():
-        if kind == "idea":
+        if kind == "idea" and (until is None or _said_at(item) <= until):
             versions[item["id"]].append(item)
     cited: dict[str, set[str]] = defaultdict(set)
     for item in view.current() if versions else ():
@@ -252,7 +270,7 @@ def _ideas(view: MapView, rows: Iterable[HistoryRecord], repo: str) -> list[Hist
                         locator={"idea": idea, "rev": item["rev"]},
                         title=shown_line(item["title"], "An idea"),
                         state=item["state"],
-                        effective_at=item["observed_at"] if item["effective_at"] is None else item["effective_at"],
+                        effective_at=_said_at(item),
                         observed_at=item["observed_at"],
                         coverage=COVERED,
                         about=about,
@@ -262,6 +280,10 @@ def _ideas(view: MapView, rows: Iterable[HistoryRecord], repo: str) -> list[Hist
                 )
             before = item["state"]
     return found
+
+
+def _said_at(idea: Mapping[str, Any]) -> int:
+    return int(idea["observed_at"] if idea["effective_at"] is None else idea["effective_at"])
 
 
 # ── Entries ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -280,13 +302,13 @@ class Body:
 
     @cached_property
     def places(self) -> Mapping[tuple[str, str], int]:
-        """Of an entry and a question of it. What is undated has no place."""
+        """Of an entry and a question of it. What is undated has no place, and the result of an approved check is never first."""
         held: Counter[str] = Counter()
         found = {}
         for entry in self.entries:
             if entry.exception is None:
                 for question in entry.questions:
-                    held[question] += 1
+                    held[question] = max(held[question], question in entry.goals) + 1
                     found[entry.id, question] = held[question]
         return found
 
@@ -298,8 +320,8 @@ class Body:
 def body_of(evidence: Evidence, cutoff: int) -> Body:
     made = _Gatherer(evidence).entries()
     kept = [entry for entry in made if entry.at is None or entry.at <= cutoff]
-    entries = _asked(kept)
     names = {_question(row): Question(row.kind, row.title) for row in evidence.rows}
+    entries = _approved(evidence, _asked(kept), names)
     questions = {ref: names[ref] for entry in entries for ref in entry.questions}
     return Body(
         evidence.project,
@@ -448,6 +470,29 @@ def _asked(entries: Sequence[Entry]) -> list[Entry]:
     return found
 
 
+def _approved(evidence: Evidence, entries: list[Entry], names: Mapping[str, Question]) -> list[Entry]:
+    """The entries, where the result of an approved check is on the question that it was approved for too (module note)."""
+    if not evidence.approved:
+        return entries
+    asking: dict[str, tuple[str, ...]] = {}
+    for entry in entries:
+        for row in entry.rows:
+            on = (_question(row),) if row.kind in ("decision", "idea") else entry.questions
+            asking.update(dict.fromkeys((ref for ref in (row.id, map_record(evidence.project, row)) if ref is not None), on))
+    found = []
+    for entry in entries:
+        goals: dict[str, tuple[str, ...]] = {}
+        for row in entry.rows:
+            ref = map_record(evidence.project, row) if row.kind == "report" and row.work is not None else None
+            for check in evidence.approved.get(ref, ()) if ref is not None else ():
+                # An idea that was settled after the cutoff has no entry, and is what this was for all the same.
+                known = (asking.get(each, (each,) if each in names else ()) for each in check.asks)
+                for question in next(filter(None, known), ()):
+                    goals[question] = tuple(dict.fromkeys((*goals.get(question, ()), *check.features)))
+        found.append(replace(entry, questions=tuple(dict.fromkeys((*goals, *entry.questions))), goals=goals) if goals else entry)
+    return found
+
+
 def _question(row: HistoryRecord) -> str:
     return str(row.locator["idea"]) if row.kind == "idea" else row.id
 
@@ -497,6 +542,7 @@ def places_of(body: Body, rules: FeatureRules) -> dict[str, Place]:
     for entry in body.entries:
         if found[entry.id].unplaced == "unknown" and entry.kind != "change" and entry.exception != "planned":
             linked = {feature for question in entry.questions for feature in near.get(question, ())}
+            linked |= {each for question, of in entry.goals.items() if question not in near for each in of if each in order}
             if linked:
                 found[entry.id] = Place(dict.fromkeys(linked, "linked"), None)
     return {
