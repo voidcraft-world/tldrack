@@ -1797,8 +1797,8 @@ test('older texts are read on a press, chosen from the list and previewed before
     dialog.unmount();
 });
 
-test('a thing with no words now asks for its older ones, and says when there are none or the list is cut', async () => {
-    const { dialog, requests, click } = await erase_dialog(0, new Error('away'), older_reply(), Response.json({ project: first_preview.project, read_at: 1, texts: [older_row], more: 7 }));
+test('a thing with no words now asks for its older ones, keeps the focus on the list, and says when there are none or it is cut', async () => {
+    const { dialog, requests, click } = await erase_dialog(0, new Error('away'), older_reply(), Response.json({ project: first_preview.project, read_at: 1, texts: [older_row], more: 7 }), 0);
     await click('.older');
     expect(dialog.text()).toContain('Could not read older versions.');
     await click('.older');
@@ -1816,6 +1816,12 @@ test('a thing with no words now asks for its older ones, and says when there are
     expect(bare.text()).toContain('The newest 1 are listed.');
     expect(bare.get('select').element.value).toBe('-1');
     expect(requests).toHaveLength(4);
+    // The only text there is to choose: the list stays once it is chosen, and so does the focus.
+    await bare.get('select').setValue(0);
+    await flushPromises();
+    expect(requests[4]).toMatchObject({ op: 'preview_erase', ref: older_row.ref, rev: 4 });
+    expect(bare.find('.confirm').exists()).toBe(true);
+    expect(document.activeElement).toBe(bare.find('select').element);
     bare.unmount();
 });
 

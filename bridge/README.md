@@ -645,48 +645,28 @@ Editing a report keeps its quotes. Text already copied to a plan note or playboo
 Editing leaves earlier versions in the history, and sessions in the project can read an idea's history.
 Quotes from a step removed from its plan, a forgotten plan or an expired transcript also remain.
 
-Only the operator can **erase** a title, a reason, an answer or what somebody wrote in a pin, draft, card,
-goal, case, feature or approved text. The bridge answers `preview_erase` and `erase_text` on `/map`; no page
-has a button for them yet. **There is no undo.**
+To remove anything else, **erase** it. How to, what the marker means and what stays:
+[Erase text](../docs/PROJECT_MAP.md#erase-text). This is what the erase does to the database:
 
-- **The preview comes first.** It lists every version and every other thing in the project with the same words.
-  The chosen thing goes with its copies. You can leave out any other thing, and it keeps every byte. If
-  the list changes before the erase, nothing is erased and you preview again.
-- **A marker with the time takes the place of the words**, such as `[erased 2027-01-02 14:05 UTC #3]`.
-  Where a field has no room for it, a single `␡` stands there, so no other word of the field is lost. Dates,
-  order, links, decisions, corrections, dismissals and approvals stay. A suggested link that rested only on
-  the erased words is no longer found, and a hand-on command copied before the erase no longer works.
-- **Copies that were cut go too**, such as a title made from a detail's first line, or a line that ends in an
-  ellipsis. Their marker also says how many words and marks they had, like `#3.17`. Other capitals, and other
-  marks at the start or end, such as a full stop or quotes, make no other text. A copy cut within its first six
-  words, or a part quoted on its own, can stay. A line that only begins the same and ends in an
-  ellipsis is listed as another thing, so check the list.
-- **The map does not take the words back.** Reading the source again gives the marker. A new pin, edit, draft or
-  card with the words in it is refused, with the time and number of the erase. If the text is short (under three
-  words and 12 characters, without the marks at its ends) or you left out something that has all of it, this holds
-  only for the things it was erased from. Leaving out something that only begins the same keeps just that
-  beginning allowed. A first line or sentence with fewer than six words, such as "All tests pass.", is erased where
-  it is listed and may be written again. The rack's own title of a run or step that says only that can show again.
-- **The file is rewritten** so the old bytes are gone. Saving anything in the rack waits meanwhile: about a third of
-  a second for one full project, a little over a second when the whole map is full. The press itself can take
+- **Every version and every copy is changed in one transaction.** A bridge that stops in between leaves all of it or
+  none. If the map changed since the preview, nothing is erased and you preview again. A full map can erase. A
+  project can have 500 erases, and one preview lists 200 other things. The rest keep their words, and it says how many.
+- **The file is rewritten** so the old bytes are gone. Saving anything in the rack waits meanwhile: about half a second
+  for one full project, and about a second and a half when the whole map is full. The press itself can take
   several seconds on a very large project with approved texts, and the rack keeps working.
 - **The reply says whether the file is clean.** Rewriting needs free disk space of about the file's size. With too
   little, or while another program reads the file, `file` is `owed` and not `clean`: no answer has the words,
   but the file still may. The same press, the next erase or the next start finishes it.
+- **A suggested link that rested only on the erased words is no longer found**, and a hand-on command copied before the
+  erase no longer works.
+- **Digests stay.** To recognize an erased text, the map keeps salted digests of it, of it without the marks at its
+  ends, and of how it begins: its first 6, 12, 24 and so on words and marks, its first line and sentence when they have at
+  least six words, and 12 bits for its first two words. Each event also keeps plain digests of what was said and asked
+  when it was written. Somebody who has the file can test a guess against all of these but cannot read the words, and a
+  refused write tells its writer that the words match an erased text.
 
-An erase changes the map only. The same words stay in:
-
-- the rack's own list of runs, steps and decisions, saved reports, plans and playbooks
-- sessions, their transcripts and everything already handed to one or open on a page
-- git and the repository's host
-- file paths, path patterns and the project's name
-- backups and other copies of the disk
-
-To recognize an erased text, the map keeps salted digests of it and of how it begins: its first 6, 12, 24 and so on
-words and marks, its first line and sentence when they have at least six words, the text without the marks at its
-ends, and 12 bits for its first two words. Each event also keeps plain
-digests of what was said and asked when it was written. Somebody who has the file can test a guess against all of
-these but cannot read the words, and a refused write tells its writer that the words match an erased text.
+A short text has under three words and 12 characters, without the marks at its ends. The rack's own title of a run or
+step that says only a short first sentence can show again.
 
 ### Individual path overrides
 

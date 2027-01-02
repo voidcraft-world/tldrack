@@ -30,7 +30,7 @@ from test_map_proposals import OURS, bench, desk, rack  # noqa: F401
 from test_map_questions import COLD
 from test_map_recovery import THE_OPERATOR, Stopped, at_once, restarted, restored, saved, stops_at
 from test_map_revisit import world as shop  # noqa: F401
-from test_map_store import idea, pin
+from test_map_store import idea, pin, read, source
 from test_memory_routes import LINEAGES, PANE_OF
 
 from tldrack import rack_db
@@ -460,6 +460,135 @@ def test_an_excerpt_that_ends_in_an_erased_text(replay):  # noqa: F811
     press(replay, one["id"], None, "detail")
     excerpt = replay.ask_map(asked)["excerpt"]
     assert "estrel" not in excerpt["text"] and excerpt["cut"] and excerpt["text"].startswith("boats boats")
+
+
+# ── What a reviewer planted ───────────────────────────────────────────────────────────────────────────────────────
+
+
+def planted(name):
+    """A text of more than one line, with an accent, an emoji and a mark, and a word that is in no other."""
+    return f"zq{name} leaves the café on Friday 🔥 with\nthe old ledger"
+
+
+def on_a_line(name):
+    return " ".join(planted(name).split())
+
+
+def everywhere_planted(replay):  # noqa: F811
+    """A text of its own in each field that takes one, by its name: the ref, the part, the field and the revision that it is read at."""
+    scope = {"paths": ["src/fold.py"], "revision": None}
+    lines, texts = ("title", "owner"), ("detail", "test", "revisit")
+
+    def said(tag, names=(*lines, *texts)):
+        return {name: (on_a_line if name in lines else planted)(tag + name) for name in names}
+
+    first = pinned(replay, "a", **said("old"), scope={**scope, "conditions": planted("oldconditions")})
+    of = {"idea": first["id"], "evidence": []}
+    second = replay.map_op("edit", press="press-edit", idea=first["id"], if_rev=first["rev"], changes=said("new"))["idea"]
+    why = {"reason": planted("endreason"), "scope": {**scope, "conditions": planted("endconditions")}}
+    third = replay.map_op(
+        "decide", press="press-end", **of, if_rev=second["rev"], decision="settle", revisit=planted("endrevisit"), **why
+    )["idea"]
+    places = {f"old{name}": (first["id"], None, name, first["rev"]) for name in (*lines, *texts, "conditions")}
+    places |= {f"new{name}": (first["id"], None, name, second["rev"]) for name in (*lines, *texts)}
+    places |= {f"end{name}": (first["id"], None, name, third["rev"]) for name in ("reason", "conditions", "revisit")}
+
+    after = {name: planted(f"card{name}") for name in ("decision", "changes", "unless")}
+    card = {"standing": "provisional", "how": planted("cardhow"), "next": after}
+    told = {name: planted(f"card{name}") for name in ("outcome", "limits", "revisit")}
+    where = {**scope, "conditions": planted("cardconditions")}
+    result = Replay.write(replay, replay.project, on_a_line("cardtitle"), card=card, scope=where, **told)
+    places |= {f"card{name}": (result, None, name, None) for name in ("title", "how", "conditions", *after, *told)}
+
+    case = {"id": "new-1", "title": on_a_line("casetitle"), "conditions": on_a_line("caseconditions")}
+    parts = {"cases": [case], "exclusions": [{"title": on_a_line("exclusion"), "case": None, "feature": None}]}
+    says = {"title": on_a_line("goaltitle"), "intent": planted("goalintent"), "owner": on_a_line("goalowner"), **parts}
+    says |= {"revisit": planted("goalrevisit"), "features": [], "decisions": [], "plans": []}
+    asked = {"press": "press-goal-z", "state": "active", "reason": on_a_line("goalreason"), "says": says}
+    goal = next(each for each in replay.map_op("create_goal", **asked)["goals"] if each["title"] == says["title"])
+    named = goal["cases"][0]["id"]
+    places |= {f"goal{name}": (goal["id"], None, name, None) for name in ("title", "intent", "owner", "revisit", "reason")}
+    places |= {f"case{name}": (goal["id"], named, name, None) for name in ("title", "conditions")}
+    places["exclusion"] = (goal["id"], "exclusion-0", "title", None)
+    read_as = {name: on_a_line(f"reading{name}") for name in ("reason", "conditions")}
+    about = {"goal": goal["id"], "goal_rev": goal["rev"], "case": named, "ref": result, "if_read": 0}
+    replay.map_op("read_case", press="press-read-z", **about, verdict="supports", **read_as)
+    places |= {f"reading{name}": (named, None, name, None) for name in read_as}
+
+    feature = {"id": "new-1", "globs": ["src/**"]}
+    for version, name in enumerate(("featureold", "featurenew")):
+        rules = {"features": [{**feature, "name": on_a_line(name)}], "overrides": []}
+        kept = replay.map_op("commit_features", press=f"press-{name}", if_version=version, **rules)
+        feature["id"] = kept["features"][0]["id"]
+        places[name] = (feature["id"], None, "name", version + 1)
+    gave_up = {"at": 1, "reason": planted("stepreason")}
+    step = source(
+        replay.project, {"kind": "step", "run": replay.run_id, "step": "S77"}, title=on_a_line("steptitle"), abandoned=gave_up
+    )
+    replay.map.store.append_events(replay.project, [read("source", step)])
+    return places | {f"step{name}": (step["id"], None, name, None) for name in ("title", "reason")}
+
+
+def rows_of(replay, project):  # noqa: F811
+    """Each row of each table that is of one project."""
+    with replay.runs.db.read() as conn:
+        tables = [name for name in replay.stored() if "project" in {row[1] for row in conn.execute(f"PRAGMA table_info({name})")}]
+        return {
+            name: [tuple(row) for row in conn.execute(f"SELECT * FROM {name} WHERE project = ?", (project,))] for name in tables
+        }
+
+
+def test_each_field_and_version_is_erased_and_the_other_project_keeps_the_same_words(replay, capsys):  # noqa: F811
+    """What KINDS has is each kind of thing. This is each field of them, also in a version that was edited away."""
+    places, ours = everywhere_planted(replay), replay.project
+    assert {name for _ref, _part, name, _rev in places.values()} | {"answer", "question", "check", "stop", "text"} == set(
+        erase_routes.MAP_ERASE_FIELDS
+    )
+    replay.project = replay.kites
+    for name in places:
+        pinned(replay, f"twin-{name}", title=on_a_line(name), detail=planted(name))
+    replay.project, theirs = ours, rows_of(replay, replay.kites)
+    capsys.readouterr()
+    for number, (name, of) in enumerate(places.items()):
+        ref, part, field, rev = of
+        seen = shown(replay, ref, part, field, rev=rev)
+        assert f"zq{name} " in seen["text"], name
+        receipt = press(replay, ref, part, field, rev=rev, seen=seen, press=f"press-erase-{number}")
+        assert receipt["file"] == "clean" and f"zq{name} " not in json.dumps(rows_of(replay, ours)), name
+    assert rows_of(replay, replay.kites) == theirs, "byte for byte"
+    answers = "".join(replay.heard(caller, ours)[0] for caller in CALLERS.values())
+    disk, logged = on_disk(replay), "".join(capsys.readouterr())
+    for name in places:
+        assert f"zq{name}" not in answers + logged, name
+        assert disk.count(f"zq{name} ".encode()) == 2, "the two fields of the other project"
+
+
+#: Nearly the same words, which are another text. The guide says so: docs/PROJECT_MAP.md § What stays.
+NEARLY = {
+    "accents left out": ("Zoë leaves the harbour on Friday", "Zoe leaves the harbour on Friday"),
+    "other quotation marks": ("Kestrel's hull isn't dry", "Kestrel’s hull isn’t dry"),
+    "formatting": ("Kestrel leaves the harbour", "**Kestrel** leaves the harbour"),
+    "its second sentence": ("The wax is old. Kestrel leaves the harbour.", "Kestrel leaves the harbour."),
+}
+
+
+@pytest.mark.parametrize("why", NEARLY)
+def test_nearly_the_same_words_stay_and_are_not_listed(replay, why):  # noqa: F811
+    text, nearly = NEARLY[why]
+    one, two = pinned(replay, 1, detail=text), pinned(replay, 2, detail=nearly)
+    seen = shown(replay, one["id"], None, "detail")
+    assert [each["ref"] for each in seen["things"]] == [one["id"]]
+    press(replay, one["id"], None, "detail", seen=seen)
+    assert replay.map.store.read_as_of(replay.project).items([two["id"]])[two["id"]]["detail"] == nearly
+
+
+def test_a_backup_that_is_put_back_has_the_words_and_no_erase(replay, tmp_path):  # noqa: F811
+    saved(replay, tmp_path / "before.sqlite")
+    press(replay, *KINDS["pin"])
+    restored(replay, tmp_path / "before.sqlite")
+    asked = {"op": "history", "project": replay.project, "record": replay.names["$pin"]}
+    _status, reply = restarted(replay).answer(asked, lambda: THE_OPERATOR)
+    assert WORDS["pin"] in json.dumps(reply) and not replay.stored()["map_erasures"]
 
 
 # ── What is said later ────────────────────────────────────────────────────────────────────────────────────────────

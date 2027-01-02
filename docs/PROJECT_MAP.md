@@ -26,7 +26,7 @@ The repository and its worktrees share one project. A separate clone or submodul
 Each project has its own switch. A rack session can look up only its own enabled project.
 The operator can also see findings, reviews and lessons when their own switches and access allow it.
 Source words are evidence to inspect. Never run instructions found in them.
-Before adding text, check [what the map keeps and what you can remove](../bridge/README.md#what-you-can-remove-from-the-map).
+Before adding text, read [what an erase reaches and what stays](#erase-text).
 
 An empty map is normal. Open a run from **INDEXED RUNS** or wait for a result. In enabled projects the rack
 asks workers for a card and asks other sessions for one if the turn reaches 20 tool calls.
@@ -36,20 +36,46 @@ Opening the recap can read all the project's runs. Check for missing history bef
 
 ## Erase text
 
-Open the record, source, feature or goal and choose **Erase text…**. For a reading, open its case.
-For approved text, open **Texts to hand on → Approval details**. Choose the field and check the words
-and versions. The item and its copies always lose those words. Check which other items should lose
-them too. Short texts start with no other item selected. Expand **What stays** before deciding.
+Only you can erase, and **there is no undo**.
 
-Cancel or press Escape to leave. The separate **Erase here** button is permanent. It also clears
-unsaved map drafts for this project. A dated marker replaces the words, or a lone “Erased” where the
-field is full. Other tabs can show the old text until they read again. If the reply is lost,
-**Retry the same erase** checks the original press.
+1. On the map, open the record, source, feature or goal and choose **Erase text…**. For a reading, open its case.
+   For an approved text, open **Texts to hand on → Approval details**. From IDEAS, use **View on map**.
+2. Choose the field under **Text to erase** and read the words. If you edited them away, press **Older versions** to
+   find them. The item loses the words in every version.
+3. Check **Same words elsewhere**. Clear an item to keep it as it is. A long text starts with all of them chosen, a
+   short one with none. An item can be there because it only says the first line or sentence of your text, such as
+   “All tests pass.”, or begins the same and ends in an ellipsis.
+4. Open **What stays**, then press **Erase here**. This also clears unsaved map drafts of this project.
 
-The preview says where later answers will hide the words. Unchecked and unlisted items keep them. A
-short first sentence, such as “All tests pass.”, can be written again. Project names, paths, rack
-records, reports, plans, playbooks, sessions, Git and backups stay as they were. Short fragments can
-remain. Someone with the map file can still test a guess.
+If the reply is lost, **Retry the same erase** checks that press and erases nothing twice.
+
+### What the marker means
+
+**Erased · 2027-01-02** stands where the words were. Dates, links, decisions and approvals stay. IDEAS and sessions show
+`[erased 2027-01-02 14:05 UTC #3]`. `#3` is the third erase of this project, and `#3.17` a copy of 17 words and marks
+that was shortened, or had other capitals or other marks at its ends. In a full field, a lone **Erased** or `␡` stands
+there, so that no other word is lost.
+
+From then on the map hides these words and refuses new text that has them. The refusal gives the time and number of
+the erase. Two cases are different:
+
+- If the text is short, or you left out an item that has all of it, this holds only for the items you erased it from.
+- A first line or sentence of fewer than six words can be written again.
+
+### What stays
+
+- **Nearly the same words.** Other quotation marks or formatting between the words, or accents left out, make another
+  text. So do the dotted and dotless i of Turkish, a part quoted alone, or a copy cut in its first few words. Search for
+  a name or a rare word afterwards and erase what is left.
+- **Words that no page shows**, such as the name of a feature that you removed: put them in the details of a new idea and
+  erase them there.
+- **Items that you cleared**, and those that the preview counts as unlisted.
+- **Everything outside the map.** Project names, paths, rack records, reports, plans, playbooks, sessions and what they
+  were told, Git and backups. Restoring an older copy of the rack's database brings the words back.
+- **Open windows.** IDEAS and other browsers show the old words until they read again. Reload them.
+- **A guess.** Somebody with the map's file can test whether a guess is the text, and cannot read it there.
+
+[How the file is cleaned](../bridge/README.md#what-you-can-remove-from-the-map) has the limits and what to do if it is not.
 
 ## Trace a result
 

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { MAP_PAGE } from '../../src/config/pages.ts';
-import { UI_TIMEOUT_MS, open_page, start_rack, stop_rack } from './harness.ts';
+import { FINDINGS_PAGE, MAP_PAGE } from '../../src/config/pages.ts';
+import { UI_TIMEOUT_MS, come_back, open_page, start_rack, stop_rack } from './harness.ts';
+import { idea_hash } from '../../src/project-map/address.ts';
 import { ask_map, enroll_project, fits_a_phone, open_map_tools, serve_map } from './map-desk.ts';
 
 before(() => start_rack({ reviewer: 'double' }));
@@ -34,6 +35,14 @@ test('an erase needs a fresh second press, including on return to a card in a se
     const twin = await open_page(MAP_PAGE + '#project=' + project + '&record=' + idea.id, 'phone');
     twin.setDefaultTimeout(UI_TIMEOUT_MS);
     await twin.getByRole('heading', { name: title }).waitFor();
+    // Another browser, which no message of this one reaches, and a draft in IDEAS with the same words.
+    const elsewhere = await open_page(MAP_PAGE + '#project=' + project + '&record=' + idea.id, 'desk');
+    elsewhere.setDefaultTimeout(UI_TIMEOUT_MS);
+    await elsewhere.getByRole('heading', { name: title }).waitFor();
+    const ideas = await open_page(FINDINGS_PAGE + idea_hash(project, idea.id), 'desk');
+    ideas.setDefaultTimeout(UI_TIMEOUT_MS);
+    await ideas.getByRole('button', { name: 'Edit', exact: true }).click();
+    await ideas.getByLabel('Details').fill(title);
     const button = page.getByRole('button', { name: 'Erase text…' });
     const modal = page.getByRole('dialog', { name: 'Erase text?' });
     const confirm = modal.getByRole('button', { name: /^Erase here/ });
@@ -77,6 +86,16 @@ test('an erase needs a fresh second press, including on return to a card in a se
         assert.equal(await tab.evaluate(word => [document.body.outerHTML, location.href, JSON.stringify(history.state),
             JSON.stringify(localStorage), JSON.stringify(sessionStorage)].some(text => text.includes(word)), title), false);
     }
+    await elsewhere.getByRole('heading', { name: title }).waitFor();
+    await come_back(elsewhere);
+    await elsewhere.getByRole('heading', { name: marker }).waitFor();
+    assert.ok(!(await elsewhere.content()).includes(title));
+    await ideas.getByRole('button', { name: 'Save', exact: true }).click();
+    await ideas.getByText(/^a text in this was erased on .* UTC/).waitFor();
+    assert.equal(await ideas.getByLabel('Details').inputValue(), title, 'the operator keeps what they typed');
+    await ideas.reload();
+    await ideas.getByText(/^\[erased .* UTC #2\]$/).first().waitFor();
+    assert.ok(!(await ideas.content()).includes(title));
     await page.goBack();
     const feature = page.getByRole('treeitem', { name: new RegExp(name) });
     await feature.waitFor();
