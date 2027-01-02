@@ -575,7 +575,7 @@ The map cannot restore them. Restoring the database affects the rest of the rack
 | Last inspection and review points, daily limit and receipts, any [pilot data](../docs/PROJECT_MAP_TRIAL.md#what-is-collected) still held | A recap from visible records and a trail from an approval, its destination and later results |
 
 On reopening an older database the bridge applies migrations. It rebuilds an outdated event index from the
-project history on access. Neither operation recreates purged words, withdrawn pilot data or missing annotations.
+project history on access. Neither operation restores permanently removed quotes, withdrawn pilot data or missing annotations.
 An unsaved edit or preview can disappear when you leave the page.
 
 The [event store](tldrack/project_map/store.py) allows up to 50,000 events and 64 MiB per project,
@@ -598,6 +598,23 @@ After an interruption, reconnect and check the destination first.
   **Reconnect to selected repository** on the existing project. If its identity is uncertain, leave it off.
 
 For an approval that no longer holds, [review the check again](../docs/PROJECT_MAP.md#approve-and-hand-on-a-check).
+
+#### What you can remove from the map
+
+The first read that confirms a saved report was deleted immediately hides every quote drawn from it,
+including quotes in cards, drafts and approved texts. An open page updates on its next request.
+If the map sees the report return before permanent removal, the quotes reappear and the wait resets.
+The first read that still finds it deleted **at least 24 hours after the map recorded its absence**
+removes those quotes permanently. There is no timer. A full map can hide the quotes without recording
+their removal. SQLite may retain bytes in free pages.
+
+If the file is unreadable or the runs folder is missing, the map leaves quote visibility unchanged.
+Neither counts as deletion.
+Editing a report keeps its quotes. Text already copied to a plan note or playbook draft stays there.
+
+No page or command can erase titles, reasons, answers or what you wrote in pins, goals, cases and
+features. Editing leaves earlier versions in the history. Sessions in the project can read an idea's
+history. Quotes from a step removed from its plan, a forgotten plan or an expired transcript also remain.
 
 ### Individual path overrides
 
