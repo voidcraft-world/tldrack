@@ -94,7 +94,7 @@ test('an erase needs a fresh second press, including on return to a card in a se
     await ideas.getByText(/^a text in this was erased on .* UTC/).waitFor();
     assert.equal(await ideas.getByLabel('Details').inputValue(), title, 'the operator keeps what they typed');
     await ideas.reload();
-    await ideas.getByText(/^\[erased .* UTC #1\]$/).first().waitFor();
+    await ideas.getByText(/^\[erased .* UTC #2\]$/).first().waitFor();
     assert.ok(!(await ideas.content()).includes(title));
     await page.goBack();
     const feature = page.getByRole('treeitem', { name: new RegExp(name) });
