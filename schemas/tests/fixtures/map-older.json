@@ -1,0 +1,176 @@
+{
+  "about": [
+    "The one exchange of the older texts. schemas/tests/map-older.test.ts and bridge/tests/test_map_older.py both replay it, and the second holds it to what a store answers. Every name, id and number is invented.",
+    "refused: the request or the reply (`of`) of the first step with the value at `at` set to `value`. `refused_at` is the place that both sides name."
+  ],
+  "exchange": [
+    {
+      "note": "A pin that was edited and a goal that lost a case",
+      "request": {
+        "op": "older_texts",
+        "project": "prj-0a0a0a0a0a0a",
+        "refs": [
+          "idea-000000000001",
+          "goal-000000000002"
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "read_at": 1798898880,
+        "texts": [
+          {
+            "ref": "goal-000000000002",
+            "part": null,
+            "rev": 3,
+            "at": 1798898820,
+            "field": "title",
+            "text": "Sell the shed of Marta"
+          },
+          {
+            "ref": "goal-000000000002",
+            "part": "case-000000000003",
+            "rev": 3,
+            "at": 1798898820,
+            "field": "title",
+            "text": "She signs"
+          },
+          {
+            "ref": "idea-000000000001",
+            "part": null,
+            "rev": 1,
+            "at": 1798898760,
+            "field": "detail",
+            "text": "Marta Quill sold the harbour shed"
+          }
+        ],
+        "more": 0
+      }
+    },
+    {
+      "note": "Nothing older is left",
+      "request": {
+        "op": "older_texts",
+        "project": "prj-0a0a0a0a0a0a",
+        "refs": [
+          "idea-000000000001"
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "read_at": 1798898880,
+        "texts": [],
+        "more": 0
+      }
+    },
+    {
+      "note": "A session asks",
+      "request": {
+        "op": "older_texts",
+        "project": "prj-0a0a0a0a0a0a",
+        "refs": [
+          "idea-000000000001"
+        ]
+      },
+      "status": 403,
+      "reply": {
+        "ok": false,
+        "code": "not_operator",
+        "error": "this needs the operator"
+      }
+    }
+  ],
+  "refused": [
+    {
+      "why": "no thing at all",
+      "of": "request",
+      "at": [
+        "refs"
+      ],
+      "value": [],
+      "refused_at": "request.refs"
+    },
+    {
+      "why": "a thing twice",
+      "of": "request",
+      "at": [
+        "refs"
+      ],
+      "value": [
+        "idea-000000000001",
+        "idea-000000000001"
+      ],
+      "refused_at": "request.refs"
+    },
+    {
+      "why": "a thing that has no text",
+      "of": "request",
+      "at": [
+        "refs",
+        0
+      ],
+      "value": "prj-0a0a0a0a0a0a",
+      "refused_at": "request.refs.0"
+    },
+    {
+      "why": "a part that is none",
+      "of": "reply",
+      "at": [
+        "texts",
+        0,
+        "part"
+      ],
+      "value": "case-7",
+      "refused_at": "reply.texts.0.part"
+    },
+    {
+      "why": "a revision before the first",
+      "of": "reply",
+      "at": [
+        "texts",
+        0,
+        "rev"
+      ],
+      "value": 0,
+      "refused_at": "reply.texts.0.rev"
+    },
+    {
+      "why": "a field with no words",
+      "of": "reply",
+      "at": [
+        "texts",
+        0,
+        "field"
+      ],
+      "value": "locator",
+      "refused_at": "reply.texts.0.field"
+    },
+    {
+      "why": "a text of nothing",
+      "of": "reply",
+      "at": [
+        "texts",
+        0,
+        "text"
+      ],
+      "value": "",
+      "refused_at": "reply.texts.0.text"
+    },
+    {
+      "why": "fewer than none left out",
+      "of": "reply",
+      "at": [
+        "more"
+      ],
+      "value": -1,
+      "refused_at": "reply.more"
+    }
+  ]
+}

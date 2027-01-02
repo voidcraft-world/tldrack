@@ -558,6 +558,7 @@ def test_while_it_is_off_nothing_is_opened_for_any_op(world, boats, monkeypatch)
             **(words := {"project": boats, "ref": "idea-" + "1" * 12, "part": None, "rev": None, "field": "title"}),
         },
         {"op": "erase_text", "press": "press-01", **words, "key": "sha256:" + "1" * 64, "others": None},
+        {"op": "older_texts", "project": boats, "refs": ["idea-" + "1" * 12]},
         {"op": "playbook_choices", "project": boats},
         {
             "op": "prepare_playbook_draft",

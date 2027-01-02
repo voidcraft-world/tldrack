@@ -210,8 +210,8 @@ def bones(value, name=""):
 
 
 def standing(replay):  # noqa: F811
-    """What every op tells the operator but for the words. A search finds the words, so it is not asked."""
-    asked = [each for each in REPLAY["reads"] if each["op"] not in ("search", "recall", "near")]
+    """What every op tells the operator but for the words. A search finds the words and the older texts are words alone, so neither is asked."""
+    asked = [each for each in REPLAY["reads"] if each["op"] not in ("search", "recall", "near", "older_texts")]
     return [(each, bones(json.loads(replay.says(each, CALLERS["operator"])[1]))) for each in asked]
 
 

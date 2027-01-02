@@ -32,6 +32,7 @@ import * as map_goals from '../src/map-goals.ts';
 import * as idea_links from '../src/map-idea-links.ts';
 import * as map_links from '../src/map-links.ts';
 import * as map_erase from '../src/map-erase.ts';
+import * as map_older from '../src/map-older.ts';
 import * as map_near from '../src/map-near.ts';
 import * as map_followup from '../src/map-followup.ts';
 import * as map_handoff from '../src/map-handoff.ts';
@@ -767,6 +768,15 @@ describe('the Python twins', () => {
       StaleErase: map_erase.map_erase_current_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+  });
+
+  it('the older texts agree on the op, the limits and the fields', () => {
+    const wire = python('bridge/tldrack/project_map/older.py');
+    assert.deepEqual(table(wire, 'MAP_OLDER_OPS'), map_older.MAP_OLDER_OPS);
+    for (const name of ['MAP_OLDER_REFS_MAX', 'MAP_OLDER_TEXTS_MAX'] as const) assert.equal(integer(wire, name), map_older[name], name);
+    assert.deepEqual(fields(wire, 'Request'), Object.keys(map_older.map_older_request_schema.shape));
+    assert.deepEqual(fields(wire, 'OlderText'), Object.keys(map_older.map_older_text_schema.shape));
+    assert.deepEqual(fields(wire, 'Reply'), Object.keys(map_older.map_older_reply_schema.shape));
   });
 
   it('the worker text lookup agrees on its op and fields', () => {

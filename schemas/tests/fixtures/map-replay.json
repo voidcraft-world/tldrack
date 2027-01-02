@@ -59,6 +59,7 @@
     {"op": "words", "project": "$project", "source": "$turn"},
     {"op": "idea_links", "project": "$project", "idea": "$parked"},
     {"op": "digest", "project": "$project"},
+    {"op": "older_texts", "project": "$project", "refs": ["$draft", "$pin", "$parked", "$card", "$decision", "$goal", "$case", "$proposal", "$report"]},
     {"op": "changes_since", "project": "$project", "since": 0, "rev": "$rev", "limit": 25},
     {"op": "return_point", "project": "$project"},
     {"op": "next_questions", "project": "$project"},
