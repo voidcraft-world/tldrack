@@ -77,7 +77,8 @@ async function read(changed = false) {
         // Unlisted items also make everywhere false. Only then do we need the short-text
         // thresholds from erased.py to choose the defaults.
         const bare = data.text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
-        const long = data.everywhere || (data.unlisted > 0 && ([...bare].length >= 12 || (bare.match(/[\p{L}\p{N}_]+/gu)?.length ?? 0) >= 3));
+        const long =
+            data.everywhere || (data.unlisted > 0 && ([...bare].length >= 12 || (bare.match(/[\p{L}\p{N}_]+/gu)?.length ?? 0) >= 3));
         others.value = long ? extra.value.map((item) => item.ref) : [];
         message.value = changed || words !== data.text ? 'Something changed. Check this new preview before erasing.' : '';
         shield.value = true;
