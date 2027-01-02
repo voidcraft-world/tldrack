@@ -9,8 +9,13 @@ import copy
 import dataclasses
 import json
 import re
+import resource
 import sqlite3
-from contextlib import closing
+import subprocess
+import sys
+import threading
+import time
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 import pytest
@@ -35,6 +40,7 @@ from tldrack.project_map.coverage import KIND as READINGS
 from tldrack.project_map.erased import Cover, erasure_of
 from tldrack.project_map.ops import MapCall, MapRack
 from tldrack.project_map.routes import MapRoutes
+from tldrack.rack_db import BUSY_TIMEOUT
 
 FIXTURE_PATH = Path(__file__).resolve().parents[2] / "schemas/tests/fixtures/map-erase.json"
 #: Each kind of text that somebody writes: whose it is, the part and the field. The name is its word in the replay, or a text of `words_of`.
@@ -465,6 +471,113 @@ def test_a_file_that_is_in_use_is_owed_and_cleaned_later(replay):  # noqa: F811
         assert press(replay, *KINDS["pin"])["file"] == "owed"
         assert "pin" not in kept(replay), "no answer has it, whatever the file still has"
     assert press(replay, *KINDS["pin"], seen={"key": "sha256:" + "0" * 64}, status=409)["code"] == "press_conflict"
+    assert replay.map.store.clean_erased() and MARKERS["pin"].encode() not in on_disk(replay)
+
+
+@pytest.mark.parametrize("finisher", ["the same press", "the next erase", "the next start"])
+def test_a_disk_that_is_full_leaves_it_owed(replay, monkeypatch, finisher):  # noqa: F811
+    """VACUUM needs the room of the file again. Here the system really refuses it: no file may grow past 64 KB meanwhile."""
+    compact, seen = type(replay.runs.db).compact, shown(replay, *KINDS["pin"])
+    refused = []
+
+    def full(db):
+        soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 16, hard))
+        try:
+            compact(db)
+        except sqlite3.OperationalError as error:
+            refused.append(error)
+            raise
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+
+    with monkeypatch.context() as patched:
+        patched.setattr(type(replay.runs.db), "compact", full)
+        assert press(replay, *KINDS["pin"], seen=seen)["file"] == "owed" and refused
+        assert press(replay, *KINDS["pin"], seen=seen)["file"] == "owed", "it says so for as long as it is"
+    assert "pin" not in kept(replay), "no answer has it, whatever the file still has"
+    if finisher == "the same press":
+        again = press(replay, *KINDS["pin"], seen=seen)
+        assert (again["file"], again["replayed"]) == ("clean", True)
+    elif finisher == "the next erase":
+        assert press(replay, *KINDS["draft"], press="press-erase-2")["file"] == "clean"
+    else:
+        assert restarted(replay).rack.store.clean_erased()
+    assert MARKERS["pin"].encode() not in on_disk(replay)
+    with replay.runs.db.read() as conn:
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+#: Another program of the rack, with the rack's own class: it writes as soon as the file is being made again, and says how long it waited.
+WRITER = """
+import sys, time
+from pathlib import Path
+from tldrack.rack_db import RackDb
+db, began = RackDb(Path(sys.argv[1])), Path(sys.argv[2])
+with db.read() as conn:
+    conn.execute("SELECT COUNT(*) FROM said_meanwhile").fetchone()
+print("ready", flush=True)
+while not began.exists():
+    time.sleep(0.002)
+start = time.monotonic()
+with db.write() as conn:
+    conn.execute("INSERT INTO said_meanwhile VALUES ('another program')")
+print(time.monotonic() - start, flush=True)
+"""
+
+
+def test_every_other_writer_waits_for_the_file_and_loses_nothing(replay, tmp_path, monkeypatch):  # noqa: F811
+    """The file is the whole rack's. VACUUM is held for longer than it takes on a full store."""
+    db, began, held = replay.runs.db, tmp_path / "began", 1.5
+    with db.write() as conn:
+        conn.execute("CREATE TABLE said_meanwhile (who TEXT)")
+    compact, waited, seen = type(db).compact, {}, shown(replay, *KINDS["pin"])
+
+    def hold():
+        """SQLite calls this from inside of the VACUUM."""
+        if not began.exists():
+            began.touch()
+            time.sleep(held)
+        return 0
+
+    def slowly(self):
+        given = self._connection
+
+        @contextmanager
+        def held_up():
+            with given() as conn:
+                conn.set_progress_handler(hold, 1000)
+                try:
+                    yield conn
+                finally:
+                    conn.set_progress_handler(None, 0)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(self, "_connection", held_up)
+            compact(self)
+
+    def here():
+        while not began.exists():
+            time.sleep(0.002)
+        start = time.monotonic()
+        with db.write() as conn:
+            conn.execute("INSERT INTO said_meanwhile VALUES ('this bridge')")
+        waited["this bridge"] = time.monotonic() - start
+
+    monkeypatch.setattr(type(db), "compact", slowly)
+    command = [sys.executable, "-c", WRITER, str(db.path), str(began)]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as other:
+        assert other.stdout.readline() == "ready\n"
+        thread = threading.Thread(target=here)
+        thread.start()
+        receipt = press(replay, *KINDS["pin"], seen=seen)
+        thread.join(timeout=10)
+        waited["another program"] = float(other.communicate(timeout=10)[0])
+    assert other.returncode == 0 and receipt["ok"]
+    assert all(held / 2 < each < BUSY_TIMEOUT for each in waited.values()) and len(waited) == 2, waited
+    with db.read() as conn:
+        assert {row[0] for row in conn.execute("SELECT who FROM said_meanwhile")} == set(waited)
+    monkeypatch.undo()
     assert replay.map.store.clean_erased() and MARKERS["pin"].encode() not in on_disk(replay)
 
 

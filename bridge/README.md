@@ -660,8 +660,10 @@ has a button for them yet. **There is no undo.**
   and 12 characters) or you left something out, this holds only for the things it was erased from.
 - **The file is rewritten** so the old bytes are gone. Saving anything in the rack waits meanwhile: about a third of
   a second for one full project, a little over a second when the whole map is full. The press itself can take
-  several seconds on a very large project with approved texts, and the rack keeps working. If another program
-  has the file open, the reply says `owed`. Then the same press, the next erase or the next start does it.
+  several seconds on a very large project with approved texts, and the rack keeps working.
+- **The reply says whether the file is clean.** Rewriting needs free disk space of about the file's size. With too
+  little, or while another program reads the file, `file` is `owed` and not `clean`: no answer has the words,
+  but the file still may. The same press, the next erase or the next start finishes it.
 
 An erase changes the map only. The same words stay in:
 
@@ -671,8 +673,9 @@ An erase changes the map only. The same words stay in:
 - file paths, path patterns and the project's name
 - backups and other copies of the disk
 
-The map keeps a salted digest of an erased text to recognize it. Somebody who has the file can test a
-guess against it, but cannot read the words from it.
+To recognize an erased text, the map keeps a salted digest of it and 12 bits of a second digest, of its first two words.
+Somebody who has the file can test a guess against these but cannot read the words, and a refused write tells
+its writer that the words match an erased text.
 
 ### Individual path overrides
 
