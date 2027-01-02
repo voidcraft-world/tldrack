@@ -7,8 +7,8 @@ same press again is answered with what it did.
 
 WHAT IS TAKEN. The chosen thing goes with all its versions and its copies, which are what the bridge read of the same source (`_own`): half of
 one fact would bring the other half back. Any OTHER THING that holds the same words is the operator's to take or to leave out, for a common
-phrase can be anywhere. One that is left out keeps every byte, and then the words are only hidden later where they were erased
-(`erased.py`). One that the preview had no room to list is left out too: nothing is erased unseen.
+phrase can be anywhere. One that is left out keeps every byte. When it has the whole text, the words are then only hidden later where they were
+erased. When it has only how the text begins, just that beginning is not looked for later (`erased.py`). One that the preview had no room to list is left out too: nothing is erased unseen.
 
 WHAT STAYS. A marker with the time stands where the words were, so a reason is still a reason, a branch that was closed by it
 is still closed, and nothing is counted differently. WHAT THE OPERATOR MADE OF THINGS is kept beside them under a digest, and some of those
@@ -19,7 +19,7 @@ was only suggested because of the erased words has nothing to show for itself an
 
 WHAT IT DOES NOT REACH is said before the press (`left`). The map has copies: the rack's own rows of a run, a step and a decision, the
 saved reports, the plans and playbooks, the sessions and what they were given to read, git and each backup of the disk are their
-owners' to change. They cannot bring a word back to the map. A cut copy is found by how the text begins (`erased.py`), wherever it was cut. A PART
+owners' to change. They cannot bring the text back to the map, but for a plain first line or sentence of it, which is no rule for later. A cut copy is found by how the text begins (`erased.py`), wherever it was cut. A PART
 that somebody quotes alone, or a copy that was cut in its first few words, is another text, and so the preview says that one can be there. A path and a path pattern are the names of files, and the name of the project has its
 own setting. Whoever has the file of the map can also test whether a guess is the text, and cannot read it there.
 
@@ -28,7 +28,7 @@ A PROJECT THAT IS OFF or that moved is not read at all, and a preview reads, so 
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, TypedDict, cast
 
@@ -37,7 +37,7 @@ from tldrack.lessons.evidence import select
 from tldrack.project_map import digest, followup, hints, near, proposals, revisit, wire
 from tldrack.project_map.access import NO_REF
 from tldrack.project_map.coverage import KIND as READINGS
-from tldrack.project_map.erased import TEXT_FIELDS, Cover, Erasure, erasure_of, is_erased
+from tldrack.project_map.erased import TEXT_FIELDS, Cover, Erasure, erasure_of, forms_in, is_erased
 from tldrack.project_map.features import rules_of
 from tldrack.project_map.goals import roadmap_of
 from tldrack.project_map.ops import MapCall
@@ -87,11 +87,13 @@ class Place(TypedDict):
 
 
 class Thing(TypedDict):
-    """One thing with the words in it. `own`: it is the chosen one or a copy of it, and always goes. `places`: how many fields have them."""
+    """One thing with the words in it. `own`: it is the chosen one or a copy of it, and always goes. `whole`: it has the whole text, and not only how
+    it begins. `places`: how many fields have them."""
 
     ref: str
     title: str | None
     own: bool
+    whole: bool
     places: int
 
 
@@ -108,8 +110,12 @@ class Previewed:
     erasure: Erasure
     held: Erasable
     own: frozenset[str]
+    texts: Mapping[str, Collection[str]]
     counts: Mapping[str, int]
     key: str
+
+    def has_whole(self, ref: str) -> bool:
+        return any(forms_in(text, self.erasure)[0] for text in self.texts[ref])
 
     @property
     def others(self) -> list[str]:
@@ -131,7 +137,8 @@ class Previewed:
         read_from = {
             ref for row in self.held.found if not taken.isdisjoint(each.ref for each in row.changes) for ref in row.rests
         }
-        return self.erasure.of(taken | read_from, self.counts.keys() - taken)
+        left = self.counts.keys() - taken
+        return self.erasure.of(taken | read_from, left, (said for ref in left for said in self.texts[ref]))
 
 
 def preview(call: MapCall, chosen: Chosen) -> Previewed:
@@ -141,13 +148,16 @@ def preview(call: MapCall, chosen: Chosen) -> Previewed:
     salt, at = store.salt_of(project), int(store.clock())
     held = store.having(project, replace(erasure_of(text, number=1, at=at, salt=salt), everywhere=True))
     counts: dict[str, int] = {}
+    texts: dict[str, set[str]] = {}
     for row in reversed(held.found):  # what was said last first
         for change in row.changes:
             counts[change.ref] = counts.get(change.ref, 0) + 1
-    places = [[row.rev, row.version, [list(change) for change in row.changes]] for row in held.found]
+            texts.setdefault(change.ref, set()).add(change.text)
+    places = [[row.rev, row.version, [[change.ref, change.field] for change in row.changes]] for row in held.found]
     erasure = erasure_of(text, number=held.state[2] + 1, at=at, salt=salt)
     return Previewed(
-        text, erasure, held, _own(call, chosen, held), counts, proposals._digest([project, dict(chosen), text, places])
+        *(text, erasure, held, _own(call, chosen, held), texts, counts),
+        key=proposals._digest([project, dict(chosen), text, places]),
     )
 
 
@@ -172,7 +182,10 @@ def _own(call: MapCall, chosen: Chosen, held: Erasable) -> frozenset[str]:
 def things(call: MapCall, now: Previewed) -> list[Thing]:
     refs = now.listed
     titles = _titles(call, refs)
-    return [{"ref": ref, "title": titles.get(ref), "own": ref in now.own, "places": now.counts[ref]} for ref in refs]
+    return [
+        {"ref": ref, "title": titles.get(ref), "own": ref in now.own, "whole": now.has_whole(ref), "places": now.counts[ref]}
+        for ref in refs
+    ]
 
 
 def _titles(call: MapCall, refs: Sequence[str]) -> dict[str, str]:
@@ -310,7 +323,7 @@ def erase_text(call: MapCall, chosen: Chosen, others: Sequence[str] | None, *, k
         names = renamed(call, erasure, now.held)
         call.check_on()
         try:
-            return store.erase_text(project, erasure, press=press, asked=asked, state=now.held.state, renamed=names)
+            return store.erase_text(project, erasure, press=press, asked=asked, held=now.held, renamed=names)
         except MapMoved:
             continue
     raise _stale(None)

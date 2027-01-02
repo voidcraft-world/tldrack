@@ -753,6 +753,7 @@ describe('the Python twins', () => {
     const rules = python('bridge/tldrack/project_map/erase.py');
     const wire = python('bridge/tldrack/project_map/erase_routes.py');
     assert.deepEqual(table(wire, 'MAP_ERASE_OPS'), map_erase.MAP_ERASE_OPS);
+    assert.equal(string(python('bridge/tldrack/project_map/erased.py'), 'MAP_ERASED_SHORT'), map_erase.MAP_ERASED_SHORT);
     for (const name of ['MAP_ERASE_PLACES_MAX', 'MAP_ERASE_THINGS_MAX'] as const) assert.equal(integer(rules, name), map_erase[name], name);
     assert.deepEqual(tuple(rules, 'MAP_ERASE_LEFT'), [...map_erase.MAP_ERASE_LEFT]);
     for (const name of ['MAP_ERASE_FIELDS', 'MAP_ERASE_FILE'] as const) assert.deepEqual(tuple(wire, name), [...map_erase[name]], name);
