@@ -4,7 +4,6 @@ import { MAP_SOURCE_ID_RE, type MapRecord } from '@tldrack/schemas/project-map.t
 import { MAP_RECORD_ID_RE } from '@tldrack/schemas/project-map-ids.ts';
 import type { MapAddress } from './address.ts';
 import type { map_navigation } from './selection.ts';
-import { NAMED_STACKS } from './scene-camera.ts';
 import { scene_input } from './scene-input.ts';
 import { scene_read } from './scene-read.ts';
 import { SPACE_LINK, space_link } from './space-link.ts';
@@ -149,16 +148,6 @@ function toggle_run(run: string) {
     open_run.value = open_run.value === run ? undefined : run;
     if (open_run.value) scene?.fit(null);
 }
-const compact = computed(() => places.value.size > NAMED_STACKS);
-const names = computed(() =>
-    labels.value.flatMap((box) => {
-        const place = places.value.get(box.session);
-        if (!place) return [];
-        const top = place.marks.at(-1);
-        const glyph = top ? SPACE_KEY[top.kind].glyph : place.gaps.length ? SPACE_KEY.unknown.glyph : '';
-        return [{ ...box, name: compact.value ? String(place.slot) : glyph + ' ' + place.name }];
-    })
-);
 let scene: MapScene | undefined;
 let input: ReturnType<typeof scene_input> | undefined;
 
@@ -220,19 +209,11 @@ function day(seconds: number) {
                 <button v-if="selection && !timeline" @click="feature(source_row?.id ?? selection.feature)">Open timeline</button>
             </div>
             <p v-if="timeline?.cutoff != null">Loaded history through {{ new Date(plot.cutoff * 1000).toLocaleString() }}</p>
-            <div v-if="state !== 'unavailable' && !flat" class="controls">
-                <button type="button" aria-label="Turn left" @click="scene?.turn(-1)">←</button>
-                <button type="button" aria-label="Turn right" @click="scene?.turn(1)">→</button>
-                <button aria-label="Zoom in" @click="scene?.zoom(-2)">+</button>
-                <button aria-label="Zoom out" @click="scene?.zoom(2)">−</button>
-                <button type="button" @click="scene?.fit(null)">FIT</button>
-                <button type="button" @click="scene?.reset()">RESET</button>
-            </div>
             <div v-if="state !== 'unavailable'" v-show="!flat" class="stage" aria-hidden="true">
                 <canvas :key="plot.project" ref="canvas" />
                 <svg class="leaders" width="100%" height="100%">
                     <line
-                        v-for="box in names"
+                        v-for="box in labels"
                         :key="box.session"
                         :x1="box.x"
                         :y1="box.y"
@@ -241,12 +222,20 @@ function day(seconds: number) {
                     />
                 </svg>
                 <span
-                    v-for="box in names"
+                    v-for="box in labels"
                     :key="box.session"
                     :class="{ selected: selection?.feature === box.session }"
                     :style="{ left: box.left + 'px', top: box.top + 'px', width: box.width + 'px' }"
-                    >{{ box.name }}</span
+                    ><bdi>{{ box.name }}</bdi> <b v-if="box.count">{{ box.count }}</b></span
                 >
+            </div>
+            <div v-if="state !== 'unavailable' && !flat" class="controls camera">
+                <button type="button" aria-label="Turn left" @click="scene?.turn(-1)">←</button>
+                <button type="button" aria-label="Turn right" @click="scene?.turn(1)">→</button>
+                <button aria-label="Zoom in" @click="scene?.zoom(-2)">+</button>
+                <button aria-label="Zoom out" @click="scene?.zoom(2)">−</button>
+                <button type="button" @click="scene?.fit(null)">FIT</button>
+                <button type="button" @click="scene?.reset()">RESET</button>
             </div>
             <div v-if="selection" class="selected-place" role="status">
                 <b
@@ -264,8 +253,10 @@ function day(seconds: number) {
                         · {{ legend.unknown.glyph }} {{ legend.unknown.label }}</template
                     >
                 </summary>
-                <p>{{ legend.note }} Counts cover loaded history only. ↑ ↓ move between features. Enter selects.</p>
-                <p v-if="compact">Numbers match the features below. Turn or reset for obscured stacks.</p>
+                <p>
+                    {{ legend.note }} Numbers beside names count plotted entries in loaded history. ↑ ↓ move between full names in the list.
+                    Enter selects.
+                </p>
                 <p v-if="plot.places.some((place) => place.branch)">
                     Grey lines join children to parents. Close a branch to see its work together, counting shared entries once.
                 </p>
@@ -322,7 +313,7 @@ function day(seconds: number) {
                         :aria-pressed="selection?.feature === row.id"
                         @click="pick({ feature: row.id })"
                     >
-                        <template v-if="compact">{{ row.place.slot }} · </template>{{ row.name }}
+                        {{ row.name }}
                     </button>
                     <span v-if="row.total !== undefined"
                         >Including children · {{ row.total }} across both periods{{ row.place.whole?.partial ? ' · partial' : '' }}</span
@@ -381,7 +372,7 @@ function day(seconds: number) {
 }
 .stage {
     position: relative;
-    height: clamp(240px, 38dvh, 480px);
+    height: clamp(300px, 50dvh, 520px);
     margin-block: 10px;
     background: var(--rack-base);
     overflow: hidden;
@@ -406,8 +397,9 @@ canvas:active {
     position: absolute;
     box-sizing: border-box;
     padding-inline: 4px;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    display: flex;
+    justify-content: center;
+    gap: 5px;
     white-space: nowrap;
     pointer-events: none;
     color: var(--rack-text);
@@ -418,6 +410,22 @@ canvas:active {
         600 13px/20px system-ui,
         sans-serif;
     text-align: center;
+}
+.stage bdi {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.stage b {
+    color: var(--fui-accent);
+}
+.camera {
+    gap: 2px;
+    margin-bottom: 8px;
+}
+.camera button {
+    padding-inline: 4px;
+    flex: 1 0 auto;
+    white-space: nowrap;
 }
 .selected-place {
     border-inline-start: 3px solid var(--fui-accent);
@@ -443,15 +451,12 @@ canvas:active {
         position: sticky;
         top: 0;
         z-index: 1;
-        height: 29dvh;
+        height: 48dvh;
         border-bottom: 1px solid var(--line);
     }
     .evidence:has(.stage) :is(button, summary) {
-        scroll-margin-top: 31dvh;
+        scroll-margin-top: 50dvh;
     }
-}
-.controls + .controls {
-    margin-top: 6px;
 }
 .stage .selected,
 .feature button[aria-pressed='true'],

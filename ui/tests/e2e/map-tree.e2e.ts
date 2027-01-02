@@ -40,6 +40,14 @@ test('a deep feature opens by keyboard, touch, link and search', async () => {
     await page.keyboard.press('Home');
     await first.locator('.arrow').tap();
     assert.equal(await first.getAttribute('aria-expanded'), 'true');
+    const reads: string[] = [];
+    page.on('request', request => {
+        if (request.url().endsWith('/map')) reads.push(request.postDataJSON().op);
+    });
+    await page.reload();
+    await first.waitFor();
+    assert.equal(await first.getAttribute('aria-expanded'), 'true');
+    assert.deepEqual(reads.filter(op => ['remember_focus', 'acknowledge_through', 'changes_since', 'next_questions'].includes(op)), []);
     await page.getByText('Search, tools & 3D').tap();
     await page.getByRole('button', { name: /SEARCH$/ }).tap();
     await page.getByRole('searchbox').fill('Station 12');

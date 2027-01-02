@@ -203,6 +203,8 @@ test('a busy map rests between inputs and leaves the terminal alone', async () =
     const canvas = pane.locator('canvas');
     await canvas.scrollIntoViewIfNeeded();
     await pane.locator('.stage span').first().waitFor();
+    const names = await pane.locator('.stage span').allInnerTexts();
+    assert.ok(names.length && names.every(name => name.includes('Fold ')));
     const drawn = await sample('split');
     assert.ok(drawn.frames > 0);
     assert.deepEqual(drawn.reads, []);
@@ -262,11 +264,15 @@ test('a busy map rests between inputs and leaves the terminal alone', async () =
     await map.evaluate(visibility, false);
     await canvas.scrollIntoViewIfNeeded();
     await pane.locator('.stage span').first().waitFor();
-    await map.locator('button:enabled', { hasText: 'Refresh recap' }).waitFor({ state: 'attached' });
+    await grid.getByRole('tree', { name: 'Feature activity' }).waitFor();
+    assert.equal(await cell.getAttribute('aria-current'), 'true');
     const recovery = await sample('return');
     assert.equal(recovery.reads.filter((op) => op === 'project_direction').length, 1);
     assert.equal(recovery.reads.filter((op) => op === 'runs').length, 1);
-    assert.equal(recovery.reads.filter((op) => op === 'changes_since').length, 1);
+    assert.deepEqual(recovery.reads.filter((op) => ['changes_since', 'next_questions', 'remember_focus'].includes(op)), []);
+    await map.getByRole('button', { name: 'Open project recap' }).press('Enter');
+    await map.locator('button:enabled', { hasText: 'Refresh recap' }).waitFor({ state: 'attached' });
+    assert.equal((await sample('recap')).reads.filter((op) => op === 'changes_since').length, 1);
     for (const colorScheme of ['dark', 'light'] as const) {
         await map.emulateMedia({ colorScheme });
         await pane.locator('.stage .selected').waitFor();

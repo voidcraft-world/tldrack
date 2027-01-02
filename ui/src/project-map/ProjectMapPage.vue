@@ -362,7 +362,6 @@ function restore_timeline_focus() {
 
 function restore_panels() {
     navigation.restore();
-    if (cell.value && address.value.project) recap_project.value = address.value.project;
     if (inspecting.value) collapsed.value = false;
 }
 
@@ -845,7 +844,8 @@ onUnmounted(() => {
             <div v-else class="map-split" :aria-busy="!!status">
                 <div class="map-flat">
                     <ProjectReturn
-                        v-if="recap_project === address.project"
+                        v-if="recap_visible || recap_project === address.project"
+                        :deferred="recap_project !== address.project"
                         v-show="recap_visible"
                         :key="address.project"
                         ref="recap"
@@ -860,7 +860,7 @@ onUnmounted(() => {
                         @digest="go_to_digest"
                         @failed="fail"
                     />
-                    <button v-else-if="!trace && !status" @click="show_recap">Open project recap</button>
+                    <button v-if="recap_project !== address.project && !trace && !status" @click="show_recap">Open project recap</button>
                     <button v-if="!trace && !status" v-show="!compact" ref="timeline_button" @click="select_feature(cell?.id ?? null)">
                         Feature timeline
                     </button>
@@ -1086,7 +1086,7 @@ onUnmounted(() => {
                     <slot
                         v-else
                         name="split"
-                        :expect_grid="recap_visible && recap_project === address.project"
+                        :expect_grid="recap_visible"
                         :selection="address"
                         :select="select_record"
                         :navigation="navigation"

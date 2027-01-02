@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { OWN_WORK } from './feature-tree.ts';
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import {
     MAP_GOAL_CASES_MAX,
@@ -294,6 +295,7 @@ async function save(undo = false) {
                 {{ page.project.label }} / {{ feature_name ?? row?.name ?? feature ?? 'All goals' }} /
                 {{ known_at === null ? 'Latest' : 'Known by ' + stamp(known_at) }}
             </p>
+            <p v-if="feature && grid?.features.some((f) => f.parent === feature)">{{ OWN_WORK }}</p>
             <label v-if="goal"
                 >Compare goal
                 <select :value="goal.id" v-bind="goal_controls" @change="emit('choose', ($event.target as HTMLSelectElement).value)">

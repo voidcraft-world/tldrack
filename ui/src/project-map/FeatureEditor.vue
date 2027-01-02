@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import {
+    MAP_DRAFT_MAX,
     MAP_FEATURES_MAX,
     MAP_FEATURE_OVERRIDES_MAX,
     type MapFeatureOverride,
@@ -34,7 +35,8 @@ const controller = new AbortController();
 const { signal } = controller;
 let proposal: Proposal;
 let press: string;
-const history = shallowRef<Array<{ features: Row[]; overrides: MapFeatureOverride[]; selected?: string }>>([]);
+const starter = ref(false);
+const history = shallowRef<Array<{ features: Row[]; overrides: MapFeatureOverride[]; selected?: string; starter: boolean }>>([]);
 const outline = computed(() => {
     const list: { row: Row; ancestors: string[] }[] = [];
     function visit(parent: string | null, ancestors: string[]) {
@@ -119,6 +121,7 @@ function remember() {
         features: features.value.map((row) => ({ ...row })),
         overrides: overrides.value.map((rule) => ({ ...rule, features: [...rule.features] })),
         selected: selected.value,
+        starter: starter.value,
     };
     history.value = [...history.value.slice(-19), snapshot];
 }
@@ -134,6 +137,7 @@ function undo() {
     const last = history.value.at(-1);
     if (!last) return;
     history.value = history.value.slice(0, -1);
+    starter.value = last.starter;
     features.value = last.features;
     overrides.value = last.overrides;
     select(last.selected);
@@ -152,11 +156,26 @@ function add(parent: string | null = null, suggestion?: MapProposedFeature) {
     select(append(suggestion?.name ?? '', suggestion?.globs.join('\n') ?? '', parent).id);
 }
 
-// Keep the bridge's complete patterns, including escaped folder names. Only group the suggested rows.
+const starter_limit = 8;
+const suggestions = computed(
+    () => base.value?.draft.filter((item) => !features.value.some((row) => row.paths === item.globs.join('\n'))) ?? []
+);
+
+// Only a crowded draft needs the bridge to weigh all indexed records. The editor has just one page of paths.
 function start_tree(draft: MapProposedFeature[]) {
+    void run(async () => {
+        if (draft.length <= starter_limit) return group_draft(draft);
+        const reply = await preview_features({ project, if_version: version, features: draft, overrides: overrides.value }, signal);
+        if (signal.aborted) return;
+        reply.features.sort((a, b) => b.holds.records - a.holds.records || b.holds.paths - a.holds.paths);
+        group_draft(reply.features.slice(0, starter_limit));
+    });
+}
+
+function group_draft(draft: MapProposedFeature[]) {
     remember();
+    starter.value = true;
     const folders = new Map<string, Row>();
-    const limit = 6;
     function named(folder: string, paths: string, parent: string | null) {
         const words = folder
             .replace(/\[([*?[])\]/g, '$1')
@@ -170,18 +189,26 @@ function start_tree(draft: MapProposedFeature[]) {
         for (let i = 2; features.value.some((row) => row.name === name); i++) name = plain + ' (' + i + ')';
         return append(name, paths, parent);
     }
-    for (const item of draft) {
-        const glob = item.globs[0];
-        if (!glob) continue;
-        const parts = glob.split('/').slice(0, -1);
+    const areas = draft
+        .filter((item) => item.globs.length)
+        .map((item) => ({ parts: item.globs[0].split('/').slice(0, -1), paths: item.globs.join('\n') }));
+    while (areas.length > 1 && areas.every(({ parts }) => parts.length && parts[0] === areas[0].parts[0])) {
+        for (const { parts } of areas) parts.shift();
+    }
+    // Never spend a suggestion's place on a grouping row.
+    let spare = starter_limit - areas.length;
+    for (const { parts, paths } of areas) {
         const root = parts[0] ?? '';
-        const paths = item.globs.join('\n');
-        const child = parts.length > 1;
-        if (features.value.length + Number(child) + Number(!folders.has(root)) > limit) break;
-        const folder = folders.get(root) ?? named(root || 'Top files', '', null);
-        folders.set(root, folder);
-        if (child) named(parts[parts.length - 1], paths, folder.id);
-        else folder.paths = paths;
+        const group = areas.filter((area) => area.parts[0] === root);
+        let folder = folders.get(root);
+        const own = group.some((area) => area.parts.length === 1);
+        if (!folder && group.length > 1 && (own || spare > 0)) {
+            if (!own) spare--;
+            folder = named(root, '', null);
+            folders.set(root, folder);
+        }
+        if (folder && parts.length === 1) folder.paths = paths;
+        else named(parts.at(-1) || 'Top files', paths, folder?.id ?? null);
     }
     select(features.value[0]?.id);
 }
@@ -314,6 +341,13 @@ onBeforeUnmount(() => {
                 </button>
                 <button :disabled="features.length >= MAP_FEATURES_MAX" @click="add()">Add feature</button>
                 <button :disabled="!history.length" @click="undo">Undo</button>
+                <p v-if="starter && features.length && suggestions.length" role="status">
+                    {{ base.draft.length === MAP_DRAFT_MAX ? 'At least ' : '' }}{{ suggestions.length }} omitted · Add from Suggestions
+                    below.
+                </p>
+                <p v-else-if="starter && features.length && base.draft.length === MAP_DRAFT_MAX" role="status">
+                    More folders may remain · Check unassigned paths in Preview rules.
+                </p>
                 <div class="outline">
                     <button
                         v-for="{ row, ancestors } in outline"
@@ -358,9 +392,9 @@ onBeforeUnmount(() => {
                         <code>{{ path }}</code>
                     </p>
                 </details>
-                <details v-if="base.draft.length">
+                <details v-if="suggestions.length">
                     <summary>Suggestions from unassigned paths</summary>
-                    <p v-for="item in base.draft" :key="item.id">
+                    <p v-for="item in suggestions" :key="item.id">
                         <button
                             :disabled="features.length >= MAP_FEATURES_MAX || features.some((f) => f.name === item.name)"
                             @click="add(null, item)"

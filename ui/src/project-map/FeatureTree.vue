@@ -23,14 +23,15 @@ const has_branches = computed(() => props.page.features.some((f) => f.parent));
 
 function summary(row: DirectionRow, branch: boolean) {
     const work = branch && row.id ? totals.value.get(row.id) : row;
-    if (!work) return 'Unknown';
-    if (!branch && !row.mapped) return 'Outside scope';
+    if (!work) return { label: 'Unknown', mark: '' };
+    if (!branch && !row.mapped) return { label: 'Outside scope', mark: '' };
     const n = (cell: typeof work.current) => cell.changes + cell.decisions + cell.experiments + cell.verifications;
     const count = n(work.current) + n(work.prior);
     const unknown =
         work.partial || work.current.unproven_merges === null || work.prior.unproven_merges === null || row.mark === 'First unknown';
     const excluded = work.exceptions > 0 || work.current.unproven_merges || work.prior.unproven_merges;
-    return (branch ? 'Branch · ' : '') + count + (unknown ? ' ?' : excluded ? ' *' : '');
+    const mark = unknown ? '?' : excluded ? '*' : '';
+    return { label: (branch ? 'Branch · ' : '') + count + (mark && ' ' + mark), mark };
 }
 
 watch(
@@ -84,7 +85,9 @@ function move(event: KeyboardEvent, i: number) {
     void nextTick(() => tree.value?.querySelectorAll('button')[target]?.focus());
 }
 
-defineExpose({ open_branches: open, toggle_branch: toggle });
+const summaries = computed(() => items.value.map(({ row, expanded }) => summary(row, expanded !== undefined)));
+const marks = computed(() => new Set(summaries.value.map(({ mark }) => mark)));
+defineExpose({ open_branches: open, toggle_branch: toggle, marks });
 </script>
 <template>
     <div ref="tree" role="tree" aria-label="Feature activity" class="feature-tree">
@@ -114,7 +117,7 @@ defineExpose({ open_branches: open, toggle_branch: toggle });
                 }}</span>
                 <span v-else-if="has_branches" class="leaf" aria-hidden="true">·</span>
                 <span>{{ row.name }}</span>
-                <b>{{ summary(row, expanded !== undefined) }}</b>
+                <b>{{ summaries[i].label }}</b>
             </button>
         </div>
     </div>

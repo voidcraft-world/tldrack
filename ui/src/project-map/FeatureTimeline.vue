@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { OWN_WORK } from './feature-tree.ts';
 import { inject, computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import type { SourceRef } from '@tldrack/schemas/project-map.ts';
 import type { TimelineReply, TimelineRequest } from '@tldrack/schemas/map-timeline.ts';
@@ -235,6 +236,9 @@ onUnmounted(() => {
             >
             <p v-else>Known by {{ stamp(known_at) }}</p>
             <div v-if="reply" v-show="!busy">
+                <p v-if="selection.feature && link?.grid.value?.page?.features.some((f) => f.parent === selection.feature)">
+                    {{ OWN_WORK }}
+                </p>
                 <slot name="roadmap" :name_of_feature="reply.features.find((item) => item.id === selection.feature)?.name" />
                 <details v-if="reply.gaps.length">
                     <summary>Gaps in evidence · {{ reply.gaps.length }}</summary>
