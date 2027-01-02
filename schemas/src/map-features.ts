@@ -7,8 +7,15 @@
  * - **A list is sent whole.** To rename, to split, to move a border, to put in another order and to leave out are one thing: the list as
  *   it should be. A feature that is there keeps its `id`. A new one has `new-1`, `new-2` and so on, and gets an id once it is accepted.
  *   `overrides` name either. To undo, send an older version again.
- * - **`preview_features` takes what `commit_features` takes**, and says which records that would move or rename. It keeps nothing. Both name
- *   the version that the list was made from, so nobody writes over what another tab accepted.
+ * - **A feature may have one `parent`**, by its id or its `new-1` name, and one with none is at the top: there is no `parent` then, also no
+ *   null, so a flat list is what it was before there were any. A feature that goes under another keeps its id and its slot. Refused, each
+ *   in its own words: the feature itself, one that is not in the list, and a loop.
+ * - **A list may leave a parent out.** A child that is sent with the parent that it has now, and that the list no longer has, goes up to the
+ *   nearest feature above that stays, or to the top. Name another parent, or none, to choose otherwise. Only the bridge knows the list that
+ *   there is, so a request with such a parent passes here and the bridge decides.
+ * - **`preview_features` takes what `commit_features` takes**, and says which records that would move or rename, and which parent each
+ *   feature has and would have. It keeps nothing. Both name the version that the list was made from, so nobody writes over what another
+ *   tab accepted.
  * - **A draft is not a feature.** What a reply proposes, and what a session previews, changes nothing until the operator accepts it.
  * - **`slot` is the place of a feature for good**, for whatever draws the project. The order of the list is the operator's and may change.
  * - **Unassigned is a group like any other**: what no glob and no override explains is counted there and can be listed.
@@ -92,21 +99,47 @@ export const map_feature_override_schema = overrides_of(map_feature_id_schema).e
 export type MapFeatureOverride = z.infer<typeof map_feature_override_schema>;
 
 /** A feature in a list that is sent. None of its globs: it is there, and empty. */
-export const map_proposed_feature_schema = z.strictObject({ id: map_feature_key_schema, name: name_schema, globs: globs_schema });
+export const map_proposed_feature_schema = z.strictObject({ id: map_feature_key_schema, name: name_schema, globs: globs_schema, parent: map_feature_key_schema.optional() });
 export type MapProposedFeature = z.infer<typeof map_proposed_feature_schema>;
 
+type Branch = { id: string; parent?: string | undefined };
+/**
+ * The first feature whose parent cannot be, by its place in the list, and why. Null: the list is a tree. Without `whole`, a parent that has an
+ * id may be missing, because the bridge may know it as one that this list leaves out. Its twin: `tree_fault` in `features.py`.
+ */
+function tree_fault(features: readonly Branch[], whole = true): { at: number; message: string } | null {
+  const above = new Map(features.map(({ id, parent }) => [id, parent]));
+  for (const [at, { id, parent }] of features.entries()) {
+    if (parent === id) return { at, message: 'is another feature, not the feature itself' };
+    if (parent !== undefined && !above.has(parent) && (whole || MAP_NEW_FEATURE_RE.test(parent))) return { at, message: 'names a feature of this list' };
+  }
+  const at = features.findIndex(({ id, parent }) => {
+    const met = new Set<string>();
+    for (let one = parent; one !== undefined && !met.has(one); one = above.get(one)) met.add(one);
+    return met.has(id);
+  });
+  return at < 0 ? null : { at, message: 'makes no loop: the features above this one come back to it' };
+}
+/** Whether a list is a tree, with the issue when it is not. */
+function check_tree(at: string, features: readonly Branch[], ctx: z.RefinementCtx, whole = true): boolean {
+  const fault = tree_fault(features, whole);
+  if (fault) ctx.addIssue({ code: 'custom', path: [at, fault.at, 'parent'], message: fault.message });
+  return fault === null;
+}
+
 interface List {
-  features: Array<{ id: string; name: string; globs: string[] }>;
+  features: Array<Branch & { name: string; globs: string[] }>;
   overrides: Array<{ features: string[] }>;
 }
-/** What the parts of a list may not say together. */
-function check_list({ features, overrides }: List, ctx: z.RefinementCtx): boolean {
+/** What the parts of a list may not say together. One that is not `kept` yet may name a parent that it leaves out. */
+function check_list({ features, overrides }: List, ctx: z.RefinementCtx, kept = true): boolean {
   const issue = (path: Array<string | number>, message: string) => (ctx.addIssue({ code: 'custom', path, message }), false);
   const ids = new Set(features.map(({ id }) => id));
   if (ids.size !== features.length) return issue(['features'], 'a feature is there once');
   if (!distinct(features.map(({ name }) => name))) return issue(['features'], 'two features have two names');
   const patterns = features.flatMap(({ globs }) => globs).reduce((sum, glob) => sum + (map_glob_patterns(glob)?.length ?? 0), 0);
   if (patterns > MAP_FEATURE_PATTERNS_MAX) return issue(['features'], `all globs together have at most ${MAP_FEATURE_PATTERNS_MAX} alternatives`);
+  if (!check_tree('features', features, ctx, kept)) return false;
   const stray = overrides.findIndex((each) => each.features.some((id) => !ids.has(id)));
   return stray < 0 || issue(['overrides', stray, 'features'], 'names features of this list');
 }
@@ -138,13 +171,13 @@ export const map_preview_features_request_schema = z
     before: rev_schema.optional(),
   })
   .superRefine((asked, ctx) => {
-    if (!check_list(asked, ctx)) return;
+    if (!check_list(asked, ctx, false)) return;
     if (asked.before !== undefined && (asked.rev === undefined || asked.before > asked.rev)) ctx.addIssue({ code: 'custom', path: ['before'], message: 'is of the revision of the first page' });
   });
 /** Accept a list. `press` is made once by the client, so the same request again makes no second version. */
 export const map_commit_features_request_schema = z
   .strictObject({ op: z.literal('commit_features'), press: finding_submission_id_schema, project: map_project_id_schema, if_version: count_schema, ...list_fields })
-  .superRefine((asked, ctx) => void check_list(asked, ctx));
+  .superRefine((asked, ctx) => void check_list(asked, ctx, false));
 
 /** Who may ask each: see `MAP_OPS`. A session may look and try, and only the operator, from a page, accepts. */
 export const MAP_FEATURE_OPS = { features: 'reader', preview_features: 'reader', commit_features: 'operator' } as const;
@@ -157,7 +190,7 @@ export type MapFeatureRequest = z.input<typeof map_feature_request_schema>;
 /** How many paths and how many records belong somewhere. */
 export const map_feature_tally_schema = z.strictObject({ paths: count_schema, records: count_schema });
 export type MapFeatureTally = z.infer<typeof map_feature_tally_schema>;
-const accepted_fields = { id: map_feature_id_schema, slot: rev_schema, name: name_schema, globs: globs_schema };
+const accepted_fields = { id: map_feature_id_schema, slot: rev_schema, name: name_schema, globs: globs_schema, parent: map_feature_id_schema.optional() };
 export const map_accepted_feature_schema = z.strictObject(accepted_fields);
 export type MapAcceptedFeature = z.infer<typeof map_accepted_feature_schema>;
 export const map_feature_schema = z.strictObject({ ...accepted_fields, holds: map_feature_tally_schema });
@@ -203,17 +236,22 @@ export const map_features_reply_schema = z
     if (paths.length > unassigned.paths) return issue(['paths'], 'are no more than there are');
     if (next_after !== null && next_after !== paths.at(-1)) return issue(['next_after'], 'is the last of the page');
     if (!distinct(draft.map(({ id }) => id))) return issue(['draft'], 'a feature is there once');
+    check_tree('draft', draft, ctx);
   });
 export type MapFeaturesReply = z.infer<typeof map_features_reply_schema>;
 
-/** A feature of a previewed list. `slot` null: it gets its place when it is accepted. `before` null: it is not in the list that there is. */
+/**
+ * A feature of a previewed list. `slot` null: it gets its place when it is accepted. `before` null: it is not in the list that there is.
+ * Its parent changes when `parent` is not `before.parent`. When `before.parent` is one of the `removed`, that is where this child goes.
+ */
 export const map_previewed_feature_schema = z
   .strictObject({
     id: map_feature_key_schema,
     slot: rev_schema.nullable(),
     name: name_schema,
     globs: globs_schema,
-    before: z.strictObject({ name: name_schema, holds: map_feature_tally_schema }).nullable(),
+    parent: map_feature_key_schema.optional(),
+    before: z.strictObject({ name: name_schema, parent: map_feature_id_schema.optional(), holds: map_feature_tally_schema }).nullable(),
     holds: map_feature_tally_schema,
   })
   .refine(({ id, slot }) => MAP_NEW_FEATURE_RE.test(id) === (slot === null), { path: ['slot'], message: 'is there for a feature that has one' })
@@ -254,6 +292,10 @@ export const map_preview_features_reply_schema = z
     if (after.size !== features.length) return issue(['features'], 'a feature is there once');
     if (!slots_once([...features, ...removed])) return issue(['features'], 'two features have two places');
     if (!distinct(removed.map(({ id }) => id)) || removed.some(({ id }) => after.has(id))) return issue(['removed'], 'are not in the list');
+    if (!check_tree('features', features, ctx)) return;
+    const stray = (parent: string | undefined) => parent !== undefined && !before.has(parent);
+    for (const [i, each] of features.entries()) if (stray(each.before?.parent)) return issue(['features', i, 'before', 'parent'], 'names a feature that there is');
+    for (const [i, { parent }] of removed.entries()) if (stray(parent)) return issue(['removed', i, 'parent'], 'names a feature that there is');
     for (const [i, each] of affected.entries()) {
       if (each.rev > rev) return issue(['affected', i, 'rev'], 'is not newer than the view');
       if (i > 0 && each.rev >= affected[i - 1]!.rev) return issue(['affected', i, 'rev'], 'the newest first');
@@ -296,8 +338,8 @@ export const map_feature_reply_schemas = {
 /** The list as a refusal has it: the number of its newest version. */
 export const map_features_current_schema = z.strictObject({ kind: z.literal('features'), version: count_schema });
 /**
- * A refusal of MAP_REFUSALS. `stale_rev`: another list was accepted since `if_version`. `unknown_ref`: the project never had such a feature,
- * or has no such record. `ahead`: that version or revision is still to come. `full`: the project has all the versions it may have.
+ * A refusal of MAP_REFUSALS. `invalid`: also a parent that only the bridge can refuse, at its place in the list. `stale_rev`: another list
+ * was accepted since `if_version`. `unknown_ref`: the project never had such a feature, or has no such record. `ahead`: that version or revision is still to come. `full`: the project has all the versions it may have.
  */
 export const map_features_error_schema = z
   .strictObject({ ...map_error_reply_schema.shape, current: map_features_current_schema.optional() })

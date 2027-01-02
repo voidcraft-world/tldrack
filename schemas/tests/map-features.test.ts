@@ -21,6 +21,7 @@ interface Case {
   at: Array<string | number>;
   value?: unknown;
   absent?: true;
+  chain?: { length: number; top?: string };
 }
 const { exchange, accepted, refused } = JSON.parse(readFileSync(new URL('./fixtures/map-features.json', import.meta.url), 'utf8')) as {
   exchange: Step[];
@@ -30,8 +31,15 @@ const { exchange, accepted, refused } = JSON.parse(readFileSync(new URL('./fixtu
 
 const reply_schema = ({ request, status }: Step): z.ZodType => (status === 200 ? features.map_feature_reply_schemas[request.op] : features.map_features_error_schema);
 
+/** New features, each under the one before it. */
+const chain_of = ({ length, top }: NonNullable<Case['chain']>) =>
+  Array.from({ length }, (_, i) => {
+    const parent = i > 0 ? `new-${i}` : top;
+    return { id: `new-${i + 1}`, name: `Fold ${i + 1}`, globs: [], ...(parent && { parent }) };
+  });
+
 /** Where a case is refused, or null. */
-function checked({ step: note, of, at, value, absent }: Case): string | null {
+function checked({ step: note, of, at, value, absent, chain }: Case): string | null {
   const step = exchange.find((one) => one.note === note);
   assert.ok(step, note);
   const root = { it: structuredClone(step[of]) } as Record<string | number, unknown>;
@@ -39,7 +47,7 @@ function checked({ step: note, of, at, value, absent }: Case): string | null {
   const last = path.pop()!;
   const parent = path.reduce((node, key) => node[key] as Record<string | number, unknown>, root);
   if (absent) delete parent[last];
-  else parent[last] = value;
+  else parent[last] = chain ? chain_of(chain) : value;
   const parsed = (of === 'request' ? features.map_feature_request_schema : reply_schema(step)).safeParse(root.it);
   return parsed.success ? null : [of, ...parsed.error.issues[0]!.path].join('.');
 }
@@ -60,6 +68,16 @@ describe('the features of a project', () => {
     assert.deepEqual([...new Set(exchange.map(({ request }) => request.op))].sort(), Object.keys(features.MAP_FEATURE_OPS).sort());
     assert.deepEqual(Object.entries(features.MAP_FEATURE_OPS).filter(([, who]) => who === 'operator').map(([op]) => op), ['commit_features']);
     assert.deepEqual(Object.keys(features.MAP_FEATURE_OPS).filter((op) => op in MAP_OPS), []);
+  });
+
+  it('says in its own words why a parent cannot be', () => {
+    const words = (parent: string, above?: string) => {
+      const list = [{ id: 'new-1', name: 'Hull', globs: [], parent }, { id: 'new-2', name: 'Sail', globs: [], ...(above && { parent: above }) }];
+      const asked = { op: 'preview_features', project: 'prj-0a0a0a0a0a0a', if_version: 0, features: list, overrides: [] };
+      return features.map_feature_request_schema.safeParse(asked).error?.issues[0]?.message;
+    };
+    assert.equal(words('new-2'), undefined);
+    assert.equal(new Set([words('new-1'), words('new-9'), words('new-2', 'new-1')].map((said) => said ?? assert.fail('it is refused'))).size, 3);
   });
 
   it('writes the braces of a glob out as the bridge does, and not at all when they are too many', () => {

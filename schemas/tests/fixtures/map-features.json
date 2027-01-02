@@ -2,7 +2,7 @@
   "about": [
     "The one exchange of the features of a project. schemas/tests/map-features.test.ts and bridge/tests/test_map_features.py both replay all of it, and the second holds it to what a store answers. Every name, id and number is invented.",
     "exchange: a request, its status and the reply. A 200 is read as the reply to its op, anything else as a refusal.",
-    "accepted and refused: the request or the reply of a step (`of`) with the value at `at` changed: set to `value`, or removed (`absent`). `refused_at` is the place that both sides name."
+    "accepted and refused: the request or the reply of a step (`of`) with the value at `at` changed: set to `value`, removed (`absent`), or set to as many new features as `chain.length` says, each under the one before it and the first under `chain.top`. `refused_at` is the place that both sides name."
   ],
   "exchange": [
     {
@@ -1092,6 +1092,1018 @@
         "code": "unknown_ref",
         "error": "this project never had such a feature"
       }
+    },
+    {
+      "note": "The list as a tree, under a feature that is new",
+      "request": {
+        "op": "preview_features",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_version": 2,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "new-1",
+            "name": "Boats",
+            "globs": []
+          },
+          {
+            "id": "feature-000000000005",
+            "name": "Folds",
+            "globs": [
+              "folds/hull/**"
+            ],
+            "parent": "new-1"
+          },
+          {
+            "id": "feature-000000000008",
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ],
+            "parent": "feature-000000000005"
+          }
+        ],
+        "overrides": [
+          {
+            "path": null,
+            "record": "idea-000000000004",
+            "features": [
+              "feature-000000000008"
+            ]
+          },
+          {
+            "path": "README.md",
+            "record": null,
+            "features": []
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 5,
+        "version": 2,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "slot": 2,
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ],
+            "before": {
+              "name": "Till",
+              "holds": {
+                "paths": 2,
+                "records": 1
+              }
+            },
+            "holds": {
+              "paths": 2,
+              "records": 1
+            }
+          },
+          {
+            "id": "new-1",
+            "slot": null,
+            "name": "Boats",
+            "globs": [],
+            "before": null,
+            "holds": {
+              "paths": 0,
+              "records": 0
+            }
+          },
+          {
+            "id": "feature-000000000005",
+            "slot": 1,
+            "name": "Folds",
+            "globs": [
+              "folds/hull/**"
+            ],
+            "parent": "new-1",
+            "before": {
+              "name": "Folds",
+              "holds": {
+                "paths": 2,
+                "records": 1
+              }
+            },
+            "holds": {
+              "paths": 2,
+              "records": 1
+            }
+          },
+          {
+            "id": "feature-000000000008",
+            "slot": 4,
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ],
+            "parent": "feature-000000000005",
+            "before": {
+              "name": "Sails",
+              "holds": {
+                "paths": 1,
+                "records": 2
+              }
+            },
+            "holds": {
+              "paths": 1,
+              "records": 2
+            }
+          }
+        ],
+        "removed": [],
+        "unassigned": {
+          "before": {
+            "paths": 1,
+            "records": 0
+          },
+          "after": {
+            "paths": 1,
+            "records": 0
+          }
+        },
+        "moved": 0,
+        "renamed": 0,
+        "affected": [],
+        "next_before": null
+      }
+    },
+    {
+      "note": "The tree is accepted",
+      "request": {
+        "op": "commit_features",
+        "press": "press-tree",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_version": 2,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "new-1",
+            "name": "Boats",
+            "globs": []
+          },
+          {
+            "id": "feature-000000000005",
+            "name": "Folds",
+            "globs": [
+              "folds/hull/**"
+            ],
+            "parent": "new-1"
+          },
+          {
+            "id": "feature-000000000008",
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ],
+            "parent": "feature-000000000005"
+          }
+        ],
+        "overrides": [
+          {
+            "path": null,
+            "record": "idea-000000000004",
+            "features": [
+              "feature-000000000008"
+            ]
+          },
+          {
+            "path": "README.md",
+            "record": null,
+            "features": []
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "version": 3,
+        "accepted_at": 2020,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "slot": 2,
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "feature-000000000009",
+            "slot": 5,
+            "name": "Boats",
+            "globs": []
+          },
+          {
+            "id": "feature-000000000005",
+            "slot": 1,
+            "name": "Folds",
+            "globs": [
+              "folds/hull/**"
+            ],
+            "parent": "feature-000000000009"
+          },
+          {
+            "id": "feature-000000000008",
+            "slot": 4,
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ],
+            "parent": "feature-000000000005"
+          }
+        ],
+        "overrides": [
+          {
+            "path": null,
+            "record": "idea-000000000004",
+            "features": [
+              "feature-000000000008"
+            ]
+          },
+          {
+            "path": "README.md",
+            "record": null,
+            "features": []
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "note": "A parent is left out, and its child goes up",
+      "request": {
+        "op": "preview_features",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_version": 3,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "feature-000000000009",
+            "name": "Boats",
+            "globs": []
+          },
+          {
+            "id": "feature-000000000008",
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ],
+            "parent": "feature-000000000005"
+          }
+        ],
+        "overrides": [
+          {
+            "path": null,
+            "record": "idea-000000000004",
+            "features": [
+              "feature-000000000008"
+            ]
+          },
+          {
+            "path": "README.md",
+            "record": null,
+            "features": []
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 5,
+        "version": 3,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "slot": 2,
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ],
+            "before": {
+              "name": "Till",
+              "holds": {
+                "paths": 2,
+                "records": 1
+              }
+            },
+            "holds": {
+              "paths": 2,
+              "records": 1
+            }
+          },
+          {
+            "id": "feature-000000000009",
+            "slot": 5,
+            "name": "Boats",
+            "globs": [],
+            "before": {
+              "name": "Boats",
+              "holds": {
+                "paths": 0,
+                "records": 0
+              }
+            },
+            "holds": {
+              "paths": 0,
+              "records": 0
+            }
+          },
+          {
+            "id": "feature-000000000008",
+            "slot": 4,
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ],
+            "parent": "feature-000000000009",
+            "before": {
+              "name": "Sails",
+              "parent": "feature-000000000005",
+              "holds": {
+                "paths": 1,
+                "records": 2
+              }
+            },
+            "holds": {
+              "paths": 1,
+              "records": 2
+            }
+          }
+        ],
+        "removed": [
+          {
+            "id": "feature-000000000005",
+            "slot": 1,
+            "name": "Folds",
+            "globs": [
+              "folds/hull/**"
+            ],
+            "parent": "feature-000000000009",
+            "holds": {
+              "paths": 2,
+              "records": 1
+            }
+          }
+        ],
+        "unassigned": {
+          "before": {
+            "paths": 1,
+            "records": 0
+          },
+          "after": {
+            "paths": 3,
+            "records": 1
+          }
+        },
+        "moved": 1,
+        "renamed": 0,
+        "affected": [
+          {
+            "record": "result-000000000001",
+            "rev": 1,
+            "title": "The hull folds",
+            "change": "moved",
+            "before": [
+              "feature-000000000005"
+            ],
+            "after": []
+          }
+        ],
+        "next_before": null
+      }
+    },
+    {
+      "note": "The operator sends another parent for that child",
+      "request": {
+        "op": "preview_features",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_version": 3,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "feature-000000000009",
+            "name": "Boats",
+            "globs": []
+          },
+          {
+            "id": "feature-000000000008",
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ],
+            "parent": "feature-000000000006"
+          }
+        ],
+        "overrides": [
+          {
+            "path": null,
+            "record": "idea-000000000004",
+            "features": [
+              "feature-000000000008"
+            ]
+          },
+          {
+            "path": "README.md",
+            "record": null,
+            "features": []
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 5,
+        "version": 3,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "slot": 2,
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ],
+            "before": {
+              "name": "Till",
+              "holds": {
+                "paths": 2,
+                "records": 1
+              }
+            },
+            "holds": {
+              "paths": 2,
+              "records": 1
+            }
+          },
+          {
+            "id": "feature-000000000009",
+            "slot": 5,
+            "name": "Boats",
+            "globs": [],
+            "before": {
+              "name": "Boats",
+              "holds": {
+                "paths": 0,
+                "records": 0
+              }
+            },
+            "holds": {
+              "paths": 0,
+              "records": 0
+            }
+          },
+          {
+            "id": "feature-000000000008",
+            "slot": 4,
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ],
+            "parent": "feature-000000000006",
+            "before": {
+              "name": "Sails",
+              "parent": "feature-000000000005",
+              "holds": {
+                "paths": 1,
+                "records": 2
+              }
+            },
+            "holds": {
+              "paths": 1,
+              "records": 2
+            }
+          }
+        ],
+        "removed": [
+          {
+            "id": "feature-000000000005",
+            "slot": 1,
+            "name": "Folds",
+            "globs": [
+              "folds/hull/**"
+            ],
+            "parent": "feature-000000000009",
+            "holds": {
+              "paths": 2,
+              "records": 1
+            }
+          }
+        ],
+        "unassigned": {
+          "before": {
+            "paths": 1,
+            "records": 0
+          },
+          "after": {
+            "paths": 3,
+            "records": 1
+          }
+        },
+        "moved": 1,
+        "renamed": 0,
+        "affected": [
+          {
+            "record": "result-000000000001",
+            "rev": 1,
+            "title": "The hull folds",
+            "change": "moved",
+            "before": [
+              "feature-000000000005"
+            ],
+            "after": []
+          }
+        ],
+        "next_before": null
+      }
+    },
+    {
+      "note": "A parent that this list does not have and that was not the parent",
+      "request": {
+        "op": "preview_features",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_version": 3,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "feature-000000000009",
+            "name": "Boats",
+            "globs": []
+          },
+          {
+            "id": "feature-000000000005",
+            "name": "Folds",
+            "globs": [
+              "folds/hull/**"
+            ],
+            "parent": "feature-000000000007"
+          },
+          {
+            "id": "feature-000000000008",
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ],
+            "parent": "feature-000000000005"
+          }
+        ],
+        "overrides": [
+          {
+            "path": null,
+            "record": "idea-000000000004",
+            "features": [
+              "feature-000000000008"
+            ]
+          },
+          {
+            "path": "README.md",
+            "record": null,
+            "features": []
+          }
+        ]
+      },
+      "status": 400,
+      "reply": {
+        "ok": false,
+        "code": "invalid",
+        "error": "request.features.2.parent names a feature of this list"
+      }
+    },
+    {
+      "note": "A child that would go up to a feature that is now below it",
+      "request": {
+        "op": "preview_features",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_version": 3,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "feature-000000000009",
+            "name": "Boats",
+            "globs": [],
+            "parent": "feature-000000000008"
+          },
+          {
+            "id": "feature-000000000008",
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ],
+            "parent": "feature-000000000005"
+          }
+        ],
+        "overrides": [
+          {
+            "path": null,
+            "record": "idea-000000000004",
+            "features": [
+              "feature-000000000008"
+            ]
+          },
+          {
+            "path": "README.md",
+            "record": null,
+            "features": []
+          }
+        ]
+      },
+      "status": 400,
+      "reply": {
+        "ok": false,
+        "code": "invalid",
+        "error": "request.features.1.parent makes no loop: the features above this one come back to it"
+      }
+    },
+    {
+      "note": "The parent is left out for good",
+      "request": {
+        "op": "commit_features",
+        "press": "press-gone",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_version": 3,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "feature-000000000009",
+            "name": "Boats",
+            "globs": []
+          },
+          {
+            "id": "feature-000000000008",
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ],
+            "parent": "feature-000000000005"
+          }
+        ],
+        "overrides": [
+          {
+            "path": null,
+            "record": "idea-000000000004",
+            "features": [
+              "feature-000000000008"
+            ]
+          },
+          {
+            "path": "README.md",
+            "record": null,
+            "features": []
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "version": 4,
+        "accepted_at": 2320,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "slot": 2,
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "feature-000000000009",
+            "slot": 5,
+            "name": "Boats",
+            "globs": []
+          },
+          {
+            "id": "feature-000000000008",
+            "slot": 4,
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ],
+            "parent": "feature-000000000009"
+          }
+        ],
+        "overrides": [
+          {
+            "path": null,
+            "record": "idea-000000000004",
+            "features": [
+              "feature-000000000008"
+            ]
+          },
+          {
+            "path": "README.md",
+            "record": null,
+            "features": []
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "note": "The flat list from before the tree",
+      "request": {
+        "op": "features",
+        "project": "prj-0a0a0a0a0a0a",
+        "version": 2
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 5,
+        "version": 2,
+        "latest": 4,
+        "accepted_at": 1660,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "slot": 2,
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ],
+            "holds": {
+              "paths": 2,
+              "records": 1
+            }
+          },
+          {
+            "id": "feature-000000000005",
+            "slot": 1,
+            "name": "Folds",
+            "globs": [
+              "folds/hull/**"
+            ],
+            "holds": {
+              "paths": 2,
+              "records": 1
+            }
+          },
+          {
+            "id": "feature-000000000008",
+            "slot": 4,
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ],
+            "holds": {
+              "paths": 1,
+              "records": 2
+            }
+          }
+        ],
+        "overrides": [
+          {
+            "path": null,
+            "record": "idea-000000000004",
+            "features": [
+              "feature-000000000008"
+            ]
+          },
+          {
+            "path": "README.md",
+            "record": null,
+            "features": []
+          }
+        ],
+        "unassigned": {
+          "paths": 1,
+          "records": 0
+        },
+        "paths": [
+          "README.md"
+        ],
+        "next_after": null,
+        "draft": []
+      }
+    },
+    {
+      "note": "The flat list is sent again",
+      "request": {
+        "op": "commit_features",
+        "press": "press-flat",
+        "project": "prj-0a0a0a0a0a0a",
+        "if_version": 4,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "feature-000000000005",
+            "name": "Folds",
+            "globs": [
+              "folds/hull/**"
+            ]
+          },
+          {
+            "id": "feature-000000000008",
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ]
+          }
+        ],
+        "overrides": [
+          {
+            "path": null,
+            "record": "idea-000000000004",
+            "features": [
+              "feature-000000000008"
+            ]
+          },
+          {
+            "path": "README.md",
+            "record": null,
+            "features": []
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "version": 5,
+        "accepted_at": 2440,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "slot": 2,
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ]
+          },
+          {
+            "id": "feature-000000000005",
+            "slot": 1,
+            "name": "Folds",
+            "globs": [
+              "folds/hull/**"
+            ]
+          },
+          {
+            "id": "feature-000000000008",
+            "slot": 4,
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ]
+          }
+        ],
+        "overrides": [
+          {
+            "path": null,
+            "record": "idea-000000000004",
+            "features": [
+              "feature-000000000008"
+            ]
+          },
+          {
+            "path": "README.md",
+            "record": null,
+            "features": []
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "note": "It is flat as it was",
+      "request": {
+        "op": "features",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 5,
+        "version": 5,
+        "latest": 5,
+        "accepted_at": 2440,
+        "features": [
+          {
+            "id": "feature-000000000006",
+            "slot": 2,
+            "name": "Till",
+            "globs": [
+              "shop/*.{py,toml}"
+            ],
+            "holds": {
+              "paths": 2,
+              "records": 1
+            }
+          },
+          {
+            "id": "feature-000000000005",
+            "slot": 1,
+            "name": "Folds",
+            "globs": [
+              "folds/hull/**"
+            ],
+            "holds": {
+              "paths": 2,
+              "records": 1
+            }
+          },
+          {
+            "id": "feature-000000000008",
+            "slot": 4,
+            "name": "Sails",
+            "globs": [
+              "folds/sail.md"
+            ],
+            "holds": {
+              "paths": 1,
+              "records": 2
+            }
+          }
+        ],
+        "overrides": [
+          {
+            "path": null,
+            "record": "idea-000000000004",
+            "features": [
+              "feature-000000000008"
+            ]
+          },
+          {
+            "path": "README.md",
+            "record": null,
+            "features": []
+          }
+        ],
+        "unassigned": {
+          "paths": 1,
+          "records": 0
+        },
+        "paths": [
+          "README.md"
+        ],
+        "next_after": null,
+        "draft": []
+      }
     }
   ],
   "accepted": [
@@ -1179,6 +2191,61 @@
         "rev"
       ],
       "value": 0
+    },
+    {
+      "why": "a parent further down the list",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "parent"
+      ],
+      "value": "new-3"
+    },
+    {
+      "why": "a parent that is there, which only the bridge can say has just left",
+      "step": "The list as a tree, under a feature that is new",
+      "of": "request",
+      "at": [
+        "features",
+        3,
+        "parent"
+      ],
+      "value": "feature-ffffffffffff"
+    },
+    {
+      "why": "as many features as a list may have, each under the one before it",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features"
+      ],
+      "chain": {
+        "length": 100
+      }
+    },
+    {
+      "why": "the same in a draft",
+      "step": "Before there is a feature",
+      "of": "reply",
+      "at": [
+        "draft"
+      ],
+      "chain": {
+        "length": 12
+      }
+    },
+    {
+      "why": "a child that goes to the top",
+      "step": "A parent is left out, and its child goes up",
+      "of": "reply",
+      "at": [
+        "features",
+        2,
+        "parent"
+      ],
+      "absent": true
     }
   ],
   "refused": [
@@ -1942,6 +3009,191 @@
       ],
       "value": "idea",
       "refused_at": "reply.current.kind"
+    },
+    {
+      "why": "a feature as its own parent",
+      "step": "The list as a tree, under a feature that is new",
+      "of": "request",
+      "at": [
+        "features",
+        1,
+        "parent"
+      ],
+      "value": "new-1",
+      "refused_at": "request.features.1.parent"
+    },
+    {
+      "why": "two features that are each the parent of the other",
+      "step": "The list as a tree, under a feature that is new",
+      "of": "request",
+      "at": [
+        "features",
+        2,
+        "parent"
+      ],
+      "value": "feature-000000000008",
+      "refused_at": "request.features.2.parent"
+    },
+    {
+      "why": "a loop as long as a list may be",
+      "step": "The operator tries a first list",
+      "of": "request",
+      "at": [
+        "features"
+      ],
+      "chain": {
+        "length": 100,
+        "top": "new-100"
+      },
+      "refused_at": "request.features.0.parent"
+    },
+    {
+      "why": "a new parent that is not in the list",
+      "step": "The list as a tree, under a feature that is new",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "parent"
+      ],
+      "value": "new-9",
+      "refused_at": "request.features.0.parent"
+    },
+    {
+      "why": "a parent that is no feature",
+      "step": "The list as a tree, under a feature that is new",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "parent"
+      ],
+      "value": "Boats",
+      "refused_at": "request.features.0.parent"
+    },
+    {
+      "why": "a parent that is null, where the top has none",
+      "step": "The list as a tree, under a feature that is new",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "parent"
+      ],
+      "value": null,
+      "refused_at": "request.features.0.parent"
+    },
+    {
+      "why": "two parents",
+      "step": "The list as a tree, under a feature that is new",
+      "of": "request",
+      "at": [
+        "features",
+        0,
+        "parent"
+      ],
+      "value": [
+        "new-1",
+        "feature-000000000005"
+      ],
+      "refused_at": "request.features.0.parent"
+    },
+    {
+      "why": "an accepted feature under one that is not accepted",
+      "step": "The tree is accepted",
+      "of": "reply",
+      "at": [
+        "features",
+        2,
+        "parent"
+      ],
+      "value": "new-1",
+      "refused_at": "reply.features.2.parent"
+    },
+    {
+      "why": "an accepted feature under one that is not in the list",
+      "step": "The tree is accepted",
+      "of": "reply",
+      "at": [
+        "features",
+        2,
+        "parent"
+      ],
+      "value": "feature-ffffffffffff",
+      "refused_at": "reply.features.2.parent"
+    },
+    {
+      "why": "an accepted loop",
+      "step": "The tree is accepted",
+      "of": "reply",
+      "at": [
+        "features",
+        1,
+        "parent"
+      ],
+      "value": "feature-000000000008",
+      "refused_at": "reply.features.1.parent"
+    },
+    {
+      "why": "a listed feature under one that is not in the list",
+      "step": "It is flat as it was",
+      "of": "reply",
+      "at": [
+        "features",
+        0,
+        "parent"
+      ],
+      "value": "feature-ffffffffffff",
+      "refused_at": "reply.features.0.parent"
+    },
+    {
+      "why": "a draft under what it does not propose",
+      "step": "Before there is a feature",
+      "of": "reply",
+      "at": [
+        "draft",
+        0,
+        "parent"
+      ],
+      "value": "new-9",
+      "refused_at": "reply.draft.0.parent"
+    },
+    {
+      "why": "a previewed child that stays under what is left out",
+      "step": "A parent is left out, and its child goes up",
+      "of": "reply",
+      "at": [
+        "features",
+        2,
+        "parent"
+      ],
+      "value": "feature-000000000005",
+      "refused_at": "reply.features.2.parent"
+    },
+    {
+      "why": "a previewed child that was under what there was not",
+      "step": "A parent is left out, and its child goes up",
+      "of": "reply",
+      "at": [
+        "features",
+        2,
+        "before",
+        "parent"
+      ],
+      "value": "feature-ffffffffffff",
+      "refused_at": "reply.features.2.before.parent"
+    },
+    {
+      "why": "one that is left out from under what there was not",
+      "step": "A parent is left out, and its child goes up",
+      "of": "reply",
+      "at": [
+        "removed",
+        0,
+        "parent"
+      ],
+      "value": "feature-ffffffffffff",
+      "refused_at": "reply.removed.0.parent"
     }
   ]
 }
