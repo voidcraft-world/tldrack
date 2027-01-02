@@ -69,6 +69,7 @@ the erase. Two cases are different:
   a name or a rare word afterwards and erase what is left.
 - **Words that no page shows**, such as the name of a feature that you removed: put them in the details of a new idea and
   erase them there.
+- **Items that you cleared**, and those that the preview counts as unlisted.
 - **Everything outside the map.** Project names, paths, rack records, reports, plans, playbooks, sessions and what they
   were told, Git and backups. Restoring an older copy of the rack's database brings the words back.
 - **Open windows.** IDEAS and other browsers show the old words until they read again. Reload them.
