@@ -83,3 +83,15 @@ def test_project_visibility_and_listing_settings(tmp_path):
     assert result["budget"] == 4000
     assert result["listing_chars"] == 9
     assert audit(tmp_path, "1m", 8)["issues"]
+
+
+def test_agents_fallback_at_launch_and_only_where_no_nested_claude_guide_exists(tmp_path):
+    (tmp_path / "AGENTS.md").write_text("shared")
+    sub = tmp_path / "src"
+    sub.mkdir()
+    (sub / "AGENTS.md").write_text("fallback")
+    assert audit(tmp_path, "200k", None)["startup_chars"] == 6
+    (sub / "CLAUDE.md").write_text("specific")
+    assert {g["path"] for g in audit(tmp_path, "200k", None)["guides"]} == {"AGENTS.md", "src/CLAUDE.md"}
+    (tmp_path / "CLAUDE.local.md").write_text("local")
+    assert audit(tmp_path, "200k", None)["startup_chars"] == 5

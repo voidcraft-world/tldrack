@@ -721,7 +721,8 @@ The default assumes a 200K window. Choose `--window 1m` for newer models or `1m-
 [Claude’s on-demand limits](https://code.claude.com/docs/en/memory#claude-ignores-the-end-of-my-subdirectory-claude-md)
 apply to individual files, including scoped rules. Move long reference sections behind ordinary links.
 
-The estimate excludes personal configuration, imports, plugins and nested skills. It counts project skill names and
+The estimate assumes the [default AGENTS.md fallback](https://code.claude.com/docs/en/memory#agentsmd).
+It excludes ancestor directories, personal configuration, imports, plugins and nested skills. It counts project skill names and
 descriptions available before path matches. It uses the project's fixed character budget or listing fraction (default 1%)
 and applies the [skill visibility and description settings](https://code.claude.com/docs/en/skills).
 Use `--budget N` to match another configuration. Claude's `/context` and `/doctor` show its actual listing.

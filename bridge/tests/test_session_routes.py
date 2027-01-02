@@ -2168,3 +2168,23 @@ def test_instruction_hook_does_not_move_the_session_or_read_a_path(spawner, monk
     assert _hook(spawner, "InstructionsLoaded", data) == 200
     assert calls == ["session_start"]
     assert spawner.store.get("vc-2")["state"] == "unknown"
+
+
+def test_instruction_counts_follow_the_live_conversation_even_before_session_start(restorer, monkeypatch):
+    h = restorer
+    _record_live(h, monkeypatch, "vc-2", str(h.tmp))
+    monkeypatch.setattr(PaneSessionCache, "session_of", lambda self, pane: "vc-2")
+
+    def counts():
+        h.path = "/diagnostics?session=vc-2"
+        h._handle_diagnostics()
+        assert h.recorded.status == 200
+        assert "sensitive-name" not in json.dumps(h.recorded.body)
+        return h.recorded.body["instructions"]
+
+    body = {"session_id": SID, "load_reason": "session_start", "file_path": "sensitive-name"}
+    assert _http_hook(h, "InstructionsLoaded", body, "%7").status == 200
+    assert _http_hook(h, "UserPromptSubmit", {"session_id": SID}, "%7").status == 200
+    assert counts() == [{"reason": "Session start", "count": 1}]
+    assert _http_hook(h, "UserPromptSubmit", {"session_id": OTHER_SID}, "%7").status == 200
+    assert counts() == []

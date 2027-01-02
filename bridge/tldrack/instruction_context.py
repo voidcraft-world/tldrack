@@ -70,12 +70,17 @@ class Loads:
             self.by_id.clear()
 
 
+def has_claude_guide(folder: Path) -> bool:
+    return any((folder / name).is_file() for name in ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md"))
+
+
 def project_files(root: Path):
     """Skip linked trees, caches and the duplicate AGENTS.md links. The CLI reports incomplete reads."""
 
     def failed(error: OSError) -> None:
         raise click.ClickException(f"Cannot scan {error.filename!r}")
 
+    agent_fallback = not has_claude_guide(root)
     for directory, folders, files in os.walk(root, onerror=failed):
         base = Path(directory)
         folders[:] = sorted(name for name in folders if name not in SKIP and not (base.name == ".claude" and name == "worktrees"))
@@ -84,8 +89,10 @@ def project_files(root: Path):
                 continue
             path = base / name
             rel = path.relative_to(root).as_posix()
+            guide_dir = base.parent if base.name == ".claude" else base
             if (
                 name in ("CLAUDE.md", "CLAUDE.local.md")
+                or (name == "AGENTS.md" and agent_fallback and not has_claude_guide(guide_dir))
                 or (name.endswith(".md") and "/.claude/rules/" in "/" + rel)
                 or (name == "SKILL.md" and base.parent == root / ".claude/skills")
                 or rel == ".claude/settings.json"
@@ -117,7 +124,7 @@ def audit(root: Path, window: str, budget: int | None) -> dict:
                 issues.append(f"{rel}: invalid JSON")
             continue
         meta = header(text)
-        scoped = "paths" in meta and Path(rel).name not in ("CLAUDE.md", "CLAUDE.local.md")
+        scoped = "paths" in meta and Path(rel).name not in ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
         if rel.endswith("/SKILL.md") and rel.startswith(".claude/skills/"):
             name = meta.get("name") or Path(rel).parent.name
             desc = " ".join((meta.get("description", ""), meta.get("when_to_use", ""))).strip()
@@ -125,7 +132,7 @@ def audit(root: Path, window: str, budget: int | None) -> dict:
             mode = "manual" if manual in ("true", "on", "yes", "1") else "scoped" if scoped else "automatic"
             skills.append({"name": name, "mode": mode, "description_chars": len(desc)})
             continue
-        startup = rel in ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", ".claude/CLAUDE.local.md") or (
+        startup = rel in ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", "AGENTS.md", ".claude/AGENTS.md") or (
             Path(rel).parts[:2] == (".claude", "rules") and not scoped
         )
         guides.append({"path": rel, "chars": len(text), "startup": startup})
