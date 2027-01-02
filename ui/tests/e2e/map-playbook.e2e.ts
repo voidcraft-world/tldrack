@@ -6,7 +6,7 @@ import {
     UI_TIMEOUT_MS, bridge_json, build_playbook, open_page, run_in_pane, save_directories, set_feature, snapshot,
     start_rack, stop_rack, watch,
 } from './harness.ts';
-import { ask_map, bell_question, enroll_project, serve_map } from './map-desk.ts';
+import { ask_map, bell_question, enroll_project, serve_map, open_map_tools } from './map-desk.ts';
 
 before(() => start_rack({ reviewer: 'double' }));
 after(stop_rack);
@@ -27,6 +27,7 @@ test('only the command offers a draft and only the editor can approve it', async
     const sessions = async () => (await snapshot()).sessions.map((one) => one.session).sort();
     const before_it = await sessions();
     await page.getByLabel('Project', { exact: true }).selectOption(project);
+    await open_map_tools(page);
     await page.getByRole('button', { name: /GOAL CASES/ }).tap();
     const panel = page.getByRole('region', { name: 'Roadmap' });
     await panel.getByText('Compare next checks').tap();

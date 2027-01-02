@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { map_tree_reply_schema } from '@tldrack/schemas/project-map.ts';
 import records from '../../../schemas/tests/fixtures/project-map.json' with { type: 'json' };
@@ -7,6 +8,7 @@ import { map_direction_reply_schema } from '@tldrack/schemas/map-direction.ts';
 import fixture from '../../../schemas/tests/fixtures/map-direction.json' with { type: 'json' };
 import { MAP_PAGE } from '../../src/config/pages.ts';
 import { UI_TIMEOUT_MS, open_page, origin_repository, set_feature, start_rack, stop_rack } from './harness.ts';
+import { open_map_tools } from './map-desk.ts';
 
 const direction = map_direction_reply_schema.parse(fixture.exchange[1].reply);
 const check = direction.entries.find((entry) => entry.kind === 'verification')!;
@@ -87,7 +89,8 @@ async function open_map(read: typeof direction | null = direction) {
     });
     await picker.selectOption(id);
     const grid = page.getByRole('region', { name: 'Direction', exact: true });
-    await grid.getByText('Edit feature rules').waitFor();
+    await open_map_tools(page);
+    await grid.getByText(read ? 'Edit feature rules' : 'Start a feature tree').waitFor();
     assert.equal(
         requests.some((path) => chunk.test(path)),
         false
@@ -413,13 +416,31 @@ test('tree focus and a plotted source meet at the same citation', async () => {
 
 test('a branch folds to one stack and a shared layer still opens its own evidence', async () => {
     const { page, pane, open, grid } = await open_map(map_direction_reply_schema.parse(fixture.exchange[9].reply));
-    await page.setViewportSize({ width: 390, height: 844 });
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
     await open.tap();
     const rows = pane.getByRole('listitem').and(pane.locator('.feature'));
+    const boat = grid.getByRole('treeitem', { name: /Boat/ });
+    const expand = pane.getByRole('button', { name: 'Expand Boat' });
+    await expand.waitFor();
     await pane.locator('.stage span').first().waitFor();
+    assert.equal(await boat.getAttribute('aria-expanded'), 'false');
+    assert.equal(await rows.count(), 1);
+    if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, 'folded-1440.png'), scale: 'css' });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await boat.press('ArrowRight');
+    await pane.getByRole('button', { name: 'Expand Sail' }).tap();
+    await pane.getByRole('button', { name: 'Expand Flag', exact: true }).tap();
+    await grid.getByRole('treeitem', { name: /Flags/ }).waitFor();
     assert.deepEqual(await rows.evaluateAll(els => els.map(el => el.getAttribute('aria-level'))), ['1', '2', '2', '3', '4']);
+    await boat.press('ArrowLeft');
+    await expand.waitFor();
+    assert.equal(await rows.count(), 1);
+    await expand.tap();
+    assert.equal(await boat.getAttribute('aria-expanded'), 'true');
     await pane.getByRole('button', { name: 'Collapse Boat' }).press('Enter');
+    assert.equal(await boat.getAttribute('aria-expanded'), 'false');
+    assert.equal(await grid.getByRole('treeitem', { name: /Sail/ }).count(), 0);
     await pane.getByText(/Including children · 6 across both periods/).waitFor();
     await pane.getByText('6 plotted').waitFor();
     assert.equal(await rows.count(), 1);
@@ -431,22 +452,20 @@ test('a branch folds to one stack and a shared layer still opens its own evidenc
     await rows.getByRole('button', { name: /Cut a sail/ }).press('Enter');
     await grid.locator('.chosen', { hasText: 'Sail' }).waitFor();
     await page.emulateMedia({ colorScheme: 'light' });
-    const expand = pane.getByRole('button', { name: 'Expand Boat' });
-    if (await expand.isVisible()) {
-        await pane.locator('.selected-place', { hasText: 'Boat › Sail' }).waitFor();
-        await expand.tap();
-    }
+    assert.equal(await boat.getAttribute('aria-expanded'), 'true');
     await pane.locator('.feature .pick[aria-pressed=true]', { hasText: 'Sail' }).waitFor();
     assert.ok(await pane.evaluate(el => el.scrollWidth <= el.clientWidth));
     await page.close();
 });
 
 test('an empty scene opens the feature editor without accepting a change', async () => {
-    const { page, pane, open } = await open_map(null);
+    const { page, pane, open, grid } = await open_map(null);
     await open.tap();
     await pane.getByRole('button', { name: 'Create feature tree' }).tap();
     const dialog = page.getByRole('dialog', { name: /Feature rules/ });
     await dialog.getByRole('button', { name: 'Add feature' }).waitFor();
+    assert.equal(await grid.locator('dialog[open]').count(), 1);
+    assert.equal(await pane.locator('dialog').count(), 0);
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'detached' });
     assert.equal(await pane.locator('canvas').count(), 0);

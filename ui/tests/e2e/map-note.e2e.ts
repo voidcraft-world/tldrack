@@ -10,7 +10,7 @@ import { after, before, test } from 'node:test';
 import type { Page } from 'playwright';
 import { MAP_PAGE } from '../../src/config/pages.ts';
 import { UI_TIMEOUT_MS, open_page, run_in_pane, set_feature, start_rack, stop_rack, watch } from './harness.ts';
-import { around_the_map, ask_map, bell_question, enroll_project, fits_a_phone, measuring_session, open_step, plan_file, serve_map, steps_of } from './map-desk.ts';
+import { around_the_map, ask_map, bell_question, enroll_project, fits_a_phone, measuring_session, open_step, plan_file, serve_map, steps_of, open_map_tools } from './map-desk.ts';
 
 const NOTE = 'Ring the bell once with one queued.\nStop when one ring takes longer than a second.';
 const BRIEF = 'Plan a shorter queue.\nIt has to ring in time on a phone.';
@@ -47,6 +47,7 @@ test('an approved note reaches its step once, by the operator’s own command, a
     const was = readFileSync(path, 'utf8');
 
     await page.getByLabel('Project', { exact: true }).selectOption(project);
+    await open_map_tools(page);
     await page.getByRole('button', { name: /GOAL CASES/ }).tap();
     const panel = page.getByRole('region', { name: 'Roadmap' });
     await panel.getByText('Compare next checks').tap();

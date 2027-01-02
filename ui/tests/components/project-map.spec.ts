@@ -119,6 +119,31 @@ test('one list tab stop, independent focus, direct selection and Back at the sam
     expect(location.hash).toBe(map_hash({ ...first, known_at: null }));
 });
 
+test('tools start closed with or without runs and a dated link keeps the index available', async () => {
+    visit({ project, ref: null, known_at: null });
+    const page = mount(ProjectMapPage, { attachTo: document.body, props: { load } });
+    const tools = () => page.get('header button[aria-expanded]');
+    const index = () => page.get('[aria-label="Indexed runs"]');
+    await flushPromises();
+    expect(tools().attributes('aria-expanded')).toBe('false');
+    expect(index().isVisible()).toBe(false);
+    await tools().trigger('click');
+    expect(page.get('.map-run').isVisible()).toBe(true);
+
+    const empty = { project: projects[1].id, ref: null, known_at: null };
+    visit(empty);
+    await flushPromises();
+    expect(index().isVisible()).toBe(false);
+    await tools().trigger('click');
+    expect(index().isVisible()).toBe(true);
+    expect(index().text()).toContain('No runs indexed');
+    await tools().trigger('click');
+    visit({ ...empty, known_at: 1001000 });
+    await flushPromises();
+    expect(index().isVisible()).toBe(true);
+    expect(page.find('header button[aria-expanded]').exists()).toBe(false);
+});
+
 test('a switch clears the old index immediately and an aborted read cannot restore it', async () => {
     visit(first);
     const read = vi.fn(load);
@@ -543,6 +568,7 @@ test('the picker only asks for operator settings on demand, and a stale switch r
     expect(fetches).toHaveBeenCalledTimes(1);
     await page.get('.map-notice button').trigger('click');
     await flushPromises();
+    await vi.dynamicImportSettled();
     expect(page.get('.setting').text()).toContain(repository);
     await page.get('.setting button').trigger('click');
     await flushPromises();
@@ -1182,6 +1208,8 @@ test('the recap opens on the first control of the question, so what is newer sta
         const focus = vi.spyOn(HTMLElement.prototype, 'focus').mockClear();
         const { page } = return_page(morning, changed, { ...overnight, rev: 53, questions: [question, ...others] });
         await flushPromises();
+        expect(focus).not.toHaveBeenCalled();
+        await page.get('.review').trigger('click');
         expect((focus.mock.contexts.at(-1) as HTMLElement).textContent).toContain(focused);
         page.unmount();
     }
@@ -1450,6 +1478,11 @@ test.each(['index', 'full map'])('once the %s was open, every case without a sav
 
     const other = tab(elsewhere);
     await vi.waitFor(() => expect(other.text()).toContain(opened === 'index' ? 'Blue won' : merge.title));
+    if (opened === 'index') {
+        expect(other.get('.map-run').isVisible()).toBe(false);
+        await other.get('header button[aria-expanded]').trigger('click');
+        expect(other.get('.map-run').isVisible()).toBe(true);
+    }
     other.unmount();
     expect(flags(page)).toEqual([false, false, false, false]);
     window.dispatchEvent(new StorageEvent('storage'));

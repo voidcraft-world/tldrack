@@ -66,7 +66,7 @@ Here is the first turn's card input. In a test project, use a separate turn for 
    **Save** and **Open in IDEAS**. Your pin is open immediately. For a session's draft, read it and
    choose **Accept draft** to open it.
 
-To resume later, use **Open project recap** or **Refresh recap**. Check **All changes** and **Load more changes**
+To resume later, press **Open project recap** if shown, then **Review**. Use **Refresh recap** for a new batch. Check **All changes** and **Load more changes**
 before **Start from here** or **Mark reviewed through**. These cover the entire displayed revision, including
 rows you did not load. Late arrivals stay pending. **Undo review** and **Undo inspection** work independently.
 
@@ -82,9 +82,19 @@ Find cards outside the digest under **TURN CARDS**. A **Seen** receipt leaves th
 
 ## See where work went
 
-In the recap under **Direction → Edit feature rules**, choose **Add feature**, name it “Alerts” and enter `endings/**` in
-**Path patterns**. **Preview rules**, check the assignments, then **Accept rules**. A path can match several
-features. Check unassigned work too. Choose a **Period** to compare two adjacent intervals of equal length.
+Select a project to see its features. With no features yet, **Start a feature tree** opens the editor.
+**Search, tools & 3D** also shows unassigned work, even before the first feature. If indexed paths are
+available, **Start from indexed paths** drafts a tree. Or choose **Add feature**, name it “Alerts” and enter
+`endings/**` in **Path patterns**. **Preview rules**, check the assignments, then **Accept rules**.
+
+Use the triangle to open a branch. Its number counts entries across both periods, including everything below
+it. Shared entries count once per branch. Select the name to inspect its own work, or **Include descendants**
+to see the branch's entries. **?** marks partial or unknown evidence. **Unassigned** stays separate.
+Move with ↑ and ↓, open with →, close with ←, jump with Home and End, and inspect with Enter.
+This browser remembers open branches per project. **Feature link** opens the path to that feature.
+
+Under **Search, tools & 3D**, use **Edit feature rules** to change the tree, or **Periods & filters** to
+compare two adjacent intervals of equal length, inspect source gaps and sort siblings.
 
 | Measure | How to read it |
 |---|---|
@@ -101,8 +111,10 @@ for a different cutoff and **Only what the map knew by this time** to exclude ev
 
 ### Follow a feature in 3D
 
-**+ 3D** opens a linked column. If you see **3D · No run or record**, select a record or choose a project
-with an indexed run. Historical observations use the dated map alone.
+Under **Search, tools & 3D**, choose **+ 3D**. Open or close a branch in the tree or the 3D list and both
+views follow. A closed branch has one stack for the work below it. **Create feature tree** in an empty
+column opens the same editor as **Start a feature tree**. If **3D · No run or record** appears, add a
+feature or choose a project with an indexed run. Historical observations use the dated map alone.
 
 1. Choose **Jump to features**, move with ↑ and ↓ and press Enter to select a feature. With more than
    four stacks, the numbers on the stacks match the numbers in the list.

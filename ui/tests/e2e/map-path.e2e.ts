@@ -9,6 +9,7 @@ import {
     UI_TIMEOUT_MS, close_step, current_rack, eventually, launched_lead, open_page, origin_repository, post_from_pane, set_feature,
     snapshot, spawned_worker, start_rack, stop_rack,
 } from './harness.ts';
+import { open_map_tools } from './map-desk.ts';
 
 // The worktrees of its workers are where the reviewer's double says (`spawned_worker`).
 before(() => start_rack({ reviewer: 'double' }));
@@ -57,6 +58,8 @@ test('a draft, an edited report and an abandoned step each say what they are', a
     appendFileSync(saved!, '\nOne more line.\n');
 
     await map.getByLabel('Project', { exact: true }).selectOption(project!);
+    await open_map_tools(map);
+    await map.getByRole('button', { name: /INDEXED RUNS/ }).press('Enter');
     await map.locator('.map-run', { hasText: 'The menu run' }).click();
     await map.locator('.related', { hasText: 'idea · Draft · Read each row once?' }).waitFor();
     const address = map.url();

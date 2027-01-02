@@ -26,7 +26,13 @@ import { same_selection } from './selection.ts';
 
 const DirectionGrid = defineAsyncComponent(() => import('./DirectionGrid.vue'));
 const FollowupResult = defineAsyncComponent(() => import('./FollowupResult.vue'));
-const { project, reading, cell = undefined } = defineProps<{ project: string; reading?: boolean; cell?: MapCell }>();
+const {
+    project,
+    reading,
+    cell = undefined,
+    compact,
+    reveal = undefined,
+} = defineProps<{ project: string; reading?: boolean; cell?: MapCell; reveal?: string | null; compact?: boolean }>();
 const emit = defineEmits<{
     select: [id: string, event: MouseEvent, rev?: number, known_at?: number];
     inspect: [id: string, event: MouseEvent, cited?: SourceRef];
@@ -44,6 +50,18 @@ const questions = shallowRef<MapQuestionsReply>();
 const selected = shallowRef<MapChange>();
 const focus = computed(() => points.value?.focus.point);
 const latest = computed(() => batch.value?.latest_investigation);
+const reviewing = ref(false);
+// Focus further down could scroll the newer results out of sight.
+function focus_question() {
+    section.value?.querySelector<HTMLButtonElement>('.newer button, .check')?.focus();
+}
+async function toggle_review() {
+    reviewing.value = !reviewing.value;
+    if (reviewing.value) {
+        await nextTick();
+        focus_question();
+    }
+}
 const queued = ref(0);
 const busy = computed(() => queued.value > 0);
 let pending = Promise.resolve();
@@ -151,10 +169,10 @@ function refresh() {
         if (
             (document.activeElement === opener || document.activeElement === document.body) &&
             !document.hidden &&
+            (reading || reviewing.value) &&
             section.value?.offsetWidth
         )
-            // The first control of a question. Focus further down could scroll its newer results out of sight.
-            section.value.querySelector<HTMLButtonElement>('.newer button, .check')?.focus();
+            focus_question();
     }, 'Could not finish reading the recap.');
 }
 
@@ -247,156 +265,181 @@ onUnmounted(() => controller.abort());
 
 <template>
     <section ref="section" class="recap" aria-label="Project recap">
-        <div class="columns">
-            <NextQuestions
-                v-if="questions"
-                :reading="reading"
-                :reply="questions"
-                @open="open"
-                @refresh="update_questions"
-                @failed="emit('failed', $event)"
-            />
-            <p v-else role="status">{{ busy ? 'Checking the project…' : 'Questions unavailable.' }}</p>
-            <div v-if="batch" class="facts">
-                <h3>Last inspected by you</h3>
-                <template v-if="focus">
-                    <p>
-                        {{ when(focus.at) }} ·
-                        {{ { same: 'Unchanged', changed: 'Updated since then', unknown: 'Current revision unknown' }[focus.changed] }}
-                    </p>
-                    <button :data-shown="focus.ref" @click="open(focus.ref, $event, focus.rev, focus.known_at ?? focus.seen.observed_at)">
-                        As inspected · r{{ focus.rev }} · {{ focus.seen.title }}
-                    </button>
-                    <p v-if="'card' in focus.seen && focus.seen.card?.next">{{ focus.seen.card.next.decision }}</p>
-                    <p>{{ summary(focus.seen) }}</p>
-                    <template v-if="focus.changed !== 'same'">
-                        <button @click="open(focus.ref, $event)">Inspect latest · {{ focus.now.title }}</button>
-                        <p>{{ summary(focus.now) }}</p>
-                    </template>
-                </template>
-                <p v-else-if="points">
-                    {{
-                        points.focus.lost
-                            ? 'Your previous selection is no longer available.'
-                            : 'No inspection saved. Open a check or a result to keep your place.'
-                    }}
-                </p>
-                <button v-if="!reading && points?.focus.can_undo" :disabled="busy" @click="undo('focus')">Undo inspection</button>
-
-                <h3>Latest worker investigation</h3>
-                <template v-if="latest">
-                    <p>{{ when(latest.effective_at) }}</p>
-                    <button :data-shown="latest.item.id" :aria-current="selected?.id === latest.id" @click="choose(latest)">
-                        {{ title(latest) }} · r{{ latest.rev }}
-                    </button>
-                    <p v-if="!('relation' in latest.item)">{{ summary(latest.item) }}</p>
-                    <p v-if="'limits' in latest.item && latest.item.limits">Limits · {{ latest.item.limits }}</p>
-                </template>
-                <p v-else>No dated investigation recorded.</p>
-                <p v-if="batch.latest_recorded && batch.latest_recorded.id !== latest?.id" :data-shown="batch.latest_recorded.item.id">
-                    Latest recorded · {{ title(batch.latest_recorded) }}
-                </p>
-
-                <h3>Changes since review · r{{ batch.since }} → r{{ batch.rev }}</h3>
-                <p>{{ batch.total }} changes through {{ when(batch.read_at) }}</p>
-                <p v-if="Math.max(questions?.rev ?? 0, points?.rev ?? 0) > batch.rev">Newer work is outside this batch.</p>
-                <button
-                    v-for="change in batch.digest.filter((row) => row.id !== latest?.id)"
-                    :key="change.id"
-                    :data-shown="change.item.id"
-                    :aria-current="selected?.id === change.id"
-                    @click="choose(change)"
-                >
-                    {{ title(change) }} · r{{ change.rev }}
-                </button>
-                <details v-if="batch.total">
-                    <summary>All changes · {{ batch.changes.length }} of {{ batch.total }}</summary>
-                    <details v-for="[group, rows] in groups" :key="group ?? ''">
-                        <summary :data-shown="group">{{ group_label(group, rows) }} · {{ rows.length }}</summary>
-                        <button
-                            v-for="change in rows"
-                            :key="change.id"
-                            :data-shown="change.item.id"
-                            :aria-current="selected?.id === change.id"
-                            @click="choose(change)"
-                        >
-                            {{ title(change) }}<span v-if="change.state"> · {{ change.state }}</span> · r{{ change.rev }}
-                        </button>
-                    </details>
-                </details>
-                <button v-if="batch.next_after" :disabled="busy" @click="perform(load_more, 'Could not load more changes.')">
-                    Load more changes
-                </button>
-            </div>
-        </div>
-        <div class="bar">
-            <button :disabled="busy" @click="refresh">Refresh recap</button>
-            <button v-if="!reading" @click="emit('digest')">Go to reading digest · reveals results ↓</button>
-            <template v-if="!reading && batch && points">
-                <template v-if="questions && batch.since < batch.rev && points.reviewed.point?.through !== batch.rev">
-                    <button
-                        :disabled="busy || points.reviewed.rev !== batch.reviewed_rev"
-                        aria-describedby="review-coverage"
-                        @click="review"
-                    >
-                        {{ batch.since === 0 ? 'Start from here · r' : 'Mark reviewed through r' }}{{ batch.rev }}
-                    </button>
-                    <span id="review-coverage">
-                        {{ batch.changes.length.toLocaleString() }} of {{ batch.total.toLocaleString() }} changes loaded.
-                        <span v-if="batch.gap">Some history is missing.</span>
-                    </span>
-                </template>
-                <span v-if="points.reviewed.point">Reviewed through r{{ points.reviewed.point.through }}</span>
-                <button v-if="points.reviewed.can_undo" :disabled="busy" @click="undo('reviewed')">Undo review</button>
-                <span v-if="points.reviewed.rev !== batch.reviewed_rev && points.reviewed.point?.through !== batch.rev"
-                    >Review changed. Refresh the recap.</span
-                >
-            </template>
-        </div>
-        <p v-if="message" role="status">{{ message }}</p>
-        <div v-if="selected" ref="detail" :data-shown="selected.item.id" tabindex="-1" class="detail">
-            <h3>{{ title(selected) }}</h3>
-            <p>r{{ selected.rev }} · Occurred {{ when(selected.effective_at) }} · Observed {{ when(selected.observed_at) }}</p>
-            <p v-if="selected.line">
-                Step · {{ selected.line }}<span v-if="selected.state"> · {{ selected.state }}</span>
-            </p>
-            <p v-if="selected.previous">Revises r{{ selected.previous }}</p>
-            <template v-if="'relation' in selected.item">
-                <button @click="open(selected.item.from_id, $event)">From · {{ selected.item.from_id }}</button>
-                <button @click="open(selected.item.to_id, $event)">To · {{ selected.item.to_id }}</button>
-            </template>
-            <template v-else>
-                <p>{{ summary(selected.item) }}</p>
-                <button @click="open(selected.item.id, $event, selected.rev, selected.observed_at)">
-                    Inspect · {{ selected.item.title }} · r{{ selected.rev }}
-                </button>
-            </template>
-        </div>
-        <!-- It is drawn anew with the questions, so it never says less than they do. A measured reading has none of it. -->
-        <FollowupResult
-            v-if="!reading && visible && questions"
-            v-model:follow="followed"
-            :project="project"
-            @open="open"
-            @failed="emit('failed', $event)"
-        />
         <DirectionGrid
             v-if="!reading && visible"
             :project="project"
             :cell="cell"
+            :reveal="reveal"
+            :compact="compact"
             @cell="emit('cell', $event)"
             @feature="emit('feature', $event)"
             @inspect="open"
             @failed="emit('failed', $event)"
         />
+        <button v-if="!reading" class="review" :aria-expanded="reviewing" @click="toggle_review">
+            {{ reviewing ? '▾' : '▸' }} Review
+            <template v-if="questions && batch">
+                · {{ batch.total }} changes <span v-if="questions.questions.length"> · {{ questions.questions[0].question }}</span
+                ><span v-if="questions.gap || questions.unread || batch.gap"> · Partial</span></template
+            >
+            <template v-else> · {{ busy ? 'Checking…' : 'Unavailable' }}</template>
+        </button>
+        <div v-show="reading || reviewing">
+            <div class="columns">
+                <NextQuestions
+                    v-if="questions"
+                    :reading="reading"
+                    :reply="questions"
+                    @open="open"
+                    @refresh="update_questions"
+                    @failed="emit('failed', $event)"
+                />
+                <p v-else role="status">{{ busy ? 'Checking the project…' : 'Questions unavailable.' }}</p>
+                <div v-if="batch" class="facts">
+                    <h3>Last inspected by you</h3>
+                    <template v-if="focus">
+                        <p>
+                            {{ when(focus.at) }} ·
+                            {{ { same: 'Unchanged', changed: 'Updated since then', unknown: 'Current revision unknown' }[focus.changed] }}
+                        </p>
+                        <button
+                            :data-shown="focus.ref"
+                            @click="open(focus.ref, $event, focus.rev, focus.known_at ?? focus.seen.observed_at)"
+                        >
+                            As inspected · r{{ focus.rev }} · {{ focus.seen.title }}
+                        </button>
+                        <p v-if="'card' in focus.seen && focus.seen.card?.next">{{ focus.seen.card.next.decision }}</p>
+                        <p>{{ summary(focus.seen) }}</p>
+                        <template v-if="focus.changed !== 'same'">
+                            <button @click="open(focus.ref, $event)">Inspect latest · {{ focus.now.title }}</button>
+                            <p>{{ summary(focus.now) }}</p>
+                        </template>
+                    </template>
+                    <p v-else-if="points">
+                        {{
+                            points.focus.lost
+                                ? 'Your previous selection is no longer available.'
+                                : 'No inspection saved. Open a check or a result to keep your place.'
+                        }}
+                    </p>
+                    <button v-if="!reading && points?.focus.can_undo" :disabled="busy" @click="undo('focus')">Undo inspection</button>
+
+                    <h3>Latest worker investigation</h3>
+                    <template v-if="latest">
+                        <p>{{ when(latest.effective_at) }}</p>
+                        <button :data-shown="latest.item.id" :aria-current="selected?.id === latest.id" @click="choose(latest)">
+                            {{ title(latest) }} · r{{ latest.rev }}
+                        </button>
+                        <p v-if="!('relation' in latest.item)">{{ summary(latest.item) }}</p>
+                        <p v-if="'limits' in latest.item && latest.item.limits">Limits · {{ latest.item.limits }}</p>
+                    </template>
+                    <p v-else>No dated investigation recorded.</p>
+                    <p v-if="batch.latest_recorded && batch.latest_recorded.id !== latest?.id" :data-shown="batch.latest_recorded.item.id">
+                        Latest recorded · {{ title(batch.latest_recorded) }}
+                    </p>
+
+                    <h3>Changes since review · r{{ batch.since }} → r{{ batch.rev }}</h3>
+                    <p>{{ batch.total }} changes through {{ when(batch.read_at) }}</p>
+                    <p v-if="Math.max(questions?.rev ?? 0, points?.rev ?? 0) > batch.rev">Newer work is outside this batch.</p>
+                    <button
+                        v-for="change in batch.digest.filter((row) => row.id !== latest?.id)"
+                        :key="change.id"
+                        :data-shown="change.item.id"
+                        :aria-current="selected?.id === change.id"
+                        @click="choose(change)"
+                    >
+                        {{ title(change) }} · r{{ change.rev }}
+                    </button>
+                    <details v-if="batch.total">
+                        <summary>All changes · {{ batch.changes.length }} of {{ batch.total }}</summary>
+                        <details v-for="[group, rows] in groups" :key="group ?? ''">
+                            <summary :data-shown="group">{{ group_label(group, rows) }} · {{ rows.length }}</summary>
+                            <button
+                                v-for="change in rows"
+                                :key="change.id"
+                                :data-shown="change.item.id"
+                                :aria-current="selected?.id === change.id"
+                                @click="choose(change)"
+                            >
+                                {{ title(change) }}<span v-if="change.state"> · {{ change.state }}</span> · r{{ change.rev }}
+                            </button>
+                        </details>
+                    </details>
+                    <button v-if="batch.next_after" :disabled="busy" @click="perform(load_more, 'Could not load more changes.')">
+                        Load more changes
+                    </button>
+                </div>
+            </div>
+            <div class="bar">
+                <button :disabled="busy" @click="refresh">Refresh recap</button>
+                <button v-if="!reading" @click="emit('digest')">Go to reading digest · reveals results ↓</button>
+                <template v-if="!reading && batch && points">
+                    <template v-if="questions && batch.since < batch.rev && points.reviewed.point?.through !== batch.rev">
+                        <button
+                            :disabled="busy || points.reviewed.rev !== batch.reviewed_rev"
+                            aria-describedby="review-coverage"
+                            @click="review"
+                        >
+                            {{ batch.since === 0 ? 'Start from here · r' : 'Mark reviewed through r' }}{{ batch.rev }}
+                        </button>
+                        <span id="review-coverage">
+                            {{ batch.changes.length.toLocaleString() }} of {{ batch.total.toLocaleString() }} changes loaded.
+                            <span v-if="batch.gap">Some history is missing.</span>
+                        </span>
+                    </template>
+                    <span v-if="points.reviewed.point">Reviewed through r{{ points.reviewed.point.through }}</span>
+                    <button v-if="points.reviewed.can_undo" :disabled="busy" @click="undo('reviewed')">Undo review</button>
+                    <span v-if="points.reviewed.rev !== batch.reviewed_rev && points.reviewed.point?.through !== batch.rev"
+                        >Review changed. Refresh the recap.</span
+                    >
+                </template>
+            </div>
+            <p v-if="message" role="status">{{ message }}</p>
+            <div v-if="selected" ref="detail" :data-shown="selected.item.id" tabindex="-1" class="detail">
+                <h3>{{ title(selected) }}</h3>
+                <p>r{{ selected.rev }} · Occurred {{ when(selected.effective_at) }} · Observed {{ when(selected.observed_at) }}</p>
+                <p v-if="selected.line">
+                    Step · {{ selected.line }}<span v-if="selected.state"> · {{ selected.state }}</span>
+                </p>
+                <p v-if="selected.previous">Revises r{{ selected.previous }}</p>
+                <template v-if="'relation' in selected.item">
+                    <button @click="open(selected.item.from_id, $event)">From · {{ selected.item.from_id }}</button>
+                    <button @click="open(selected.item.to_id, $event)">To · {{ selected.item.to_id }}</button>
+                </template>
+                <template v-else>
+                    <p>{{ summary(selected.item) }}</p>
+                    <button @click="open(selected.item.id, $event, selected.rev, selected.observed_at)">
+                        Inspect · {{ selected.item.title }} · r{{ selected.rev }}
+                    </button>
+                </template>
+            </div>
+            <!-- It is drawn anew with the questions, so it never says less than they do. A measured reading has none of it. -->
+            <FollowupResult
+                v-if="!reading && visible && questions"
+                v-model:follow="followed"
+                :project="project"
+                @open="open"
+                @failed="emit('failed', $event)"
+            />
+        </div>
         <DirectionPreview v-if="reading && batch?.total" :batch="batch" :selected="selected?.id ?? null" @select="choose" />
     </section>
 </template>
 
 <style scoped>
+.recap:has(.feature-tree) {
+    max-width: 68rem;
+    margin-inline: auto;
+}
 .recap {
     border-bottom: 1px solid var(--line);
     font-size: 15px;
+}
+.recap .review {
+    margin: 0 14px 14px;
+    min-height: 44px;
+    text-align: left;
+    max-width: calc(100% - 28px);
 }
 .columns {
     display: grid;

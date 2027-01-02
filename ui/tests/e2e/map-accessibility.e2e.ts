@@ -6,7 +6,7 @@ import { map_direction_reply_schema, map_feature_history_reply_schema } from '@t
 import fixture from '../../../schemas/tests/fixtures/map-direction.json' with { type: 'json' };
 import { MAP_PAGE } from '../../src/config/pages.ts';
 import { UI_TIMEOUT_MS, ended_run, open_page, open_rack, set_feature, start_rack, stop_rack } from './harness.ts';
-import { ask_map, bell_question, enroll_project, serve_map } from './map-desk.ts';
+import { ask_map, bell_question, enroll_project, serve_map, open_map_tools } from './map-desk.ts';
 
 let run: string;
 before(async () => {
@@ -48,6 +48,8 @@ test('keyboard round trip from a result through its report and goal to a draft a
     page.setDefaultTimeout(UI_TIMEOUT_MS);
     const project = (await ask_map(page, { op: 'projects' })).projects[0].id;
     await page.getByLabel('Project', { exact: true }).selectOption(project);
+    await open_map_tools(page);
+    await page.getByRole('button', { name: /INDEXED RUNS/ }).press('Enter');
     await page.locator('.map-run', { hasText: run }).press('Enter');
     const trace = page.getByRole('button', { name: /Trace result/ });
     await trace.press('Enter');
@@ -124,6 +126,7 @@ test('linked features stay in view with a long history, touch cancellation, zoom
     const grid = page.locator('.direction-grid');
     const hull = grid.locator('[data-column=both]', { hasText: 'Hull' });
     await hull.waitFor();
+    await open_map_tools(page);
     const link = page.url();
     const open = page.getByLabel('3D view', { exact: true });
     const pane = page.getByLabel('Linked 3D view');
@@ -241,6 +244,7 @@ test('a late run index cannot replace the project now shown', async () => {
     await switch_to(late.id);
     await arrived;
     await switch_to(current.id);
+    await open_map_tools(page);
     await page.getByText('No runs indexed for this project.').waitFor();
     release();
     await page.unrouteAll({ behavior: 'wait' });

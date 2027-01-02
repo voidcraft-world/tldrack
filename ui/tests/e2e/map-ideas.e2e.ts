@@ -7,6 +7,7 @@ import {
     UI_TIMEOUT_MS, close_session, come_back, ended_run, open_page, origin_repository,
     post_from_pane, read_findings, restart_bridge, set_feature, snapshot, start_rack, stop_rack,
 } from './harness.ts';
+import { open_map_tools } from './map-desk.ts';
 
 describe('ideas beside findings', () => {
     before(() => start_rack({ reviewer: 'double' }));
@@ -41,6 +42,8 @@ describe('ideas beside findings', () => {
         await map.getByText('Enroll repository').click();
         await map.getByText('Choose a project to see its indexed runs.').waitFor();
         await map.getByLabel('Project', { exact: true }).selectOption({ index: 1 });
+        await open_map_tools(map);
+        await map.getByRole('button', { name: /INDEXED RUNS/ }).press('Enter');
         await map.locator('.map-run', { hasText: run }).click();
         await map.setViewportSize({ width: 390, height: 844 });
         const card = map.locator('article');

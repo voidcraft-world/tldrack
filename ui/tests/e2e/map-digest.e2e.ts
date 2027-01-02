@@ -7,6 +7,7 @@ import {
     UI_TIMEOUT_MS, agent_session, come_back, current_rack, open_page, open_rack, origin_repository,
     post_from_pane, review_double, select_row, session_row, set_feature, spawn_shell, start_rack, stop_rack, watch,
 } from './harness.ts';
+import { open_map_tools } from './map-desk.ts';
 
 function requests(page: Page) {
     const sent: { op: string; rev?: number }[] = [];
@@ -62,6 +63,7 @@ describe('reading the results of a busy night', () => {
             await agent.say('Finished the test.');
         }
         await map.getByLabel('Project', { exact: true }).selectOption({ index: 1 });
+        await open_map_tools(map);
         const toggle = map.getByRole('button', { name: /READING DIGEST/ });
         await toggle.waitFor();
         const allocations = () => sent.filter(({ op }) => op === 'allocate_slots').length;

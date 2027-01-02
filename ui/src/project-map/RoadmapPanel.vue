@@ -19,7 +19,7 @@ import { FINDINGS_PAGE } from '../config/pages.ts';
 import { use_section_switches } from '../findings-page/section-switches.ts';
 import { on_local_access_change } from '../engine/terminal/local-network-gate.ts';
 import { new_press } from '../utils/new-press.ts';
-import { idea_hash, type MapCell } from './address.ts';
+import { idea_hash, map_hash, type MapCell } from './address.ts';
 import { is_map_lost } from './case-client.ts';
 import { MapFailure, send_map } from './client.ts';
 import { DIRECTION_SWITCHES } from './direction.ts';
@@ -313,6 +313,15 @@ async function save(undo = false) {
                     <p v-if="goal.owner">Owner · {{ goal.owner }}</p>
                     <p v-if="goal.revisit">Revisit when · {{ goal.revisit }}</p>
                     <p v-for="item in goal.exclusions" :key="item.title">Outside scope · {{ item.title }}</p>
+                    <template v-if="!feature && !draft && latest && grid">
+                        <a
+                            v-for="linked in grid.features.filter((item) => goal?.features.includes(item.id))"
+                            :key="linked.id"
+                            :href="map_hash({ project, feature: linked.id, ref: null, known_at: null })"
+                        >
+                            Feature · {{ linked.name }}
+                        </a>
+                    </template>
                     <small>Goal revision {{ goal.rev }} · {{ stamp(goal.at) }}</small>
                     <div v-if="latest && goal.state !== 'split'" class="bar">
                         <button v-if="!draft" ref="edit_button" :disabled="saving" @click="edit(goal)">Edit goal</button>

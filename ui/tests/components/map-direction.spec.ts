@@ -4,6 +4,7 @@ import { ref } from 'vue';
 import { map_direction_reply_schema } from '@tldrack/schemas/map-direction.ts';
 import fixture from '../../../schemas/tests/fixtures/map-direction.json';
 import DirectionGrid from '../../src/project-map/DirectionGrid.vue';
+import { branch_memory } from '../../src/project-map/feature-tree.ts';
 import { scene_read } from '../../src/project-map/scene-read.ts';
 import { SPACE_LINK, space_link } from '../../src/project-map/space-link.ts';
 import { FEATURE_SWITCH_POLL_MS } from '../../src/agent-rack/feature-switch.ts';
@@ -13,11 +14,12 @@ const project = page.project.id;
 const cell = { id: page.features[0].id, days: page.days, column: 'both' as const };
 
 afterEach(() => {
+    localStorage.clear();
     vi.restoreAllMocks();
     vi.useRealTimers();
 });
 
-function reading() {
+function reading(direction = page) {
     const link = space_link();
     const requests: { op: string; cutoff?: number }[] = [];
     let rev = page.rev;
@@ -27,7 +29,7 @@ function reading() {
         if (!init?.body) return Response.json({ secret: 'a'.repeat(32) });
         const body = JSON.parse(String(init.body));
         requests.push(body);
-        return Response.json({ ...(body.op === 'project_direction' ? page : fixture.exchange[4].reply), rev });
+        return Response.json({ ...(body.op === 'project_direction' ? direction : fixture.exchange[4].reply), rev });
     });
     const failed = vi.fn();
     const restricted = ref(false);
@@ -39,6 +41,28 @@ function reading() {
     }
     return { link, requests, split, restricted, failed, write: () => ++rev, revoke: () => (enabled = false) };
 }
+
+test('the scene and tree use the same saved branches after a refresh', async () => {
+    const direction = map_direction_reply_schema.parse(fixture.exchange[9].reply);
+    const { link } = reading(direction);
+    const grid = mount(DirectionGrid, { props: { project }, global: { provide: { [SPACE_LINK as symbol]: link } } });
+    await flushPromises();
+    const boat = direction.features[0].id;
+    const memory = branch_memory(project);
+    const root = () => grid.get('[role=treeitem]');
+    link.grid.value!.toggle_branch!(boat);
+    await flushPromises();
+    expect(root().attributes('aria-expanded')).toBe('true');
+    expect(memory.read().has(boat)).toBe(true);
+    link.grid.value!.refresh();
+    await flushPromises();
+    expect(link.grid.value!.open_branches!.has(boat)).toBe(true);
+    await root().trigger('keydown', { key: 'ArrowLeft' });
+    expect(link.grid.value!.open_branches!.has(boat)).toBe(false);
+    expect(memory.read().has(boat)).toBe(false);
+    grid.unmount();
+    expect(link.grid.value).toBeUndefined();
+});
 
 test('a split shares the checked grid across writes and refreshes stale history at the same cutoff', async () => {
     const { link, requests, split, write } = reading();
@@ -101,4 +125,54 @@ test('a restoring grid waits, a standalone view reads, and historical restrictio
     await flushPromises();
     expect(failed).toHaveBeenCalledWith(expect.objectContaining({ code: 'off' }));
     expect(scene.vm.plot).toBeUndefined();
+});
+
+test('a closed branch reports shared entries once, apart from its own evidence and exclusions', async () => {
+    const direction = map_direction_reply_schema.parse(fixture.exchange[9].reply);
+    const { requests } = reading(direction);
+    const [boat, , sail, flag] = direction.features;
+    const grid = mount(DirectionGrid, { props: { project, cell: { ...cell, id: boat.id } } });
+    await flushPromises();
+    const root = grid.get('[role=treeitem]');
+    expect(root.attributes('aria-expanded')).toBe('false');
+    expect(root.text()).toContain('Branch · 6 ?');
+    expect(grid.get('.branch').text()).toContain('5 excluded');
+    expect(grid.findAll('.evidence-entry')).toHaveLength(0);
+    await grid.get('.branch button').trigger('click');
+    expect(grid.findAll('.evidence-entry')).toHaveLength(6);
+    await grid.setProps({ cell: { ...cell, id: boat.id, column: 'prior' } });
+    await grid.get('.branch button').trigger('click');
+    expect(grid.findAll('.evidence-entry')).toHaveLength(2);
+    await grid.setProps({ reveal: flag.id });
+    expect(grid.findAll('[aria-expanded=true][role=treeitem]')).toHaveLength(2);
+    await grid.setProps({ cell: { ...cell, id: sail.id } });
+    expect(grid.get('[aria-selected=true]').text()).toContain('Sail');
+    expect(requests).toHaveLength(1);
+});
+
+test('the tree has one tab stop, and closing a parent clears the hidden selection', async () => {
+    const direction = map_direction_reply_schema.parse(fixture.exchange[9].reply);
+    reading(direction);
+    const grid = mount(DirectionGrid, { attachTo: document.body, props: { project } });
+    await flushPromises();
+    const row = () => grid.get('[role=treeitem][tabindex="0"]');
+    const move = async (key: string, name: string) => {
+        await row().trigger('keydown', { key });
+        await flushPromises();
+        expect(grid.findAll('[role=treeitem][tabindex="0"]')).toHaveLength(1);
+        expect(document.activeElement).toBe(row().element);
+        expect(row().text()).toContain(name);
+    };
+    await move('Home', 'Boat');
+    await move('ArrowRight', 'Boat');
+    await move('ArrowRight', 'Hull');
+    await move('ArrowDown', 'Sail');
+    await move('ArrowUp', 'Hull');
+    await move('End', 'Unassigned');
+    await grid.setProps({ cell });
+    await move('ArrowLeft', 'Boat');
+    await move('ArrowLeft', 'Boat');
+    expect(grid.emitted('cell')).toHaveLength(1);
+    expect(row().attributes('aria-expanded')).toBe('false');
+    grid.unmount();
 });

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { MAP_PAGE } from '../../src/config/pages.ts';
-import { UI_TIMEOUT_MS, open_page, start_rack, stop_rack, watch } from './harness.ts';
+import { UI_TIMEOUT_MS, eventually, open_page, start_rack, stop_rack, watch } from './harness.ts';
 import { ask_map, enroll_project, measuring_session, serve_map } from './map-desk.ts';
 
 before(() => start_rack({ reviewer: 'double' }));
@@ -42,6 +42,7 @@ test('compare the next checks, inspect a reading and stop once both cases hold',
     const quiet = await result('Quiet run', 'Prompt', 'Quiet rack');
     await read(0, quiet, 'The receipt appeared immediately.');
     await page.getByLabel('Project', { exact: true }).selectOption(project);
+    await page.getByText('Search, tools & 3D').tap();
     await page.getByRole('button', { name: /GOAL CASES/ }).tap();
     const panel = page.getByRole('region', { name: 'Roadmap' });
     const pick = panel.getByRole('combobox', { name: 'Compare goal', exact: true });
@@ -66,8 +67,10 @@ test('compare the next checks, inspect a reading and stop once both cases hold',
     await pick.selectOption(goal.id);
     await list.getByText('What would change the order?').waitFor();
 
-    const boundary = (await ask_map(page, { op: 'cases_at', project, goal: goal.id })).read_at;
-    await page.waitForFunction((at) => Date.now() >= (at + 1) * 1000, boundary);
+    // The browser can run on another host. The bridge dates both the cutoff and the later reading.
+    const read_time = async () => (await ask_map(page, { op: 'cases_at', project, goal: goal.id })).read_at;
+    const boundary = await read_time();
+    await eventually('the bridge has passed the cutoff', async () => (await read_time()) > boundary);
     const late = await result('Late alert', 'Six seconds', 'Phone');
     const denial = await read(2, late, 'Alert was late.', 'contradicts');
     const reload = panel.getByText('Reload goals');

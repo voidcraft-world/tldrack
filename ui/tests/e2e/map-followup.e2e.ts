@@ -42,6 +42,7 @@ test('what two workers found comes back to the question, and only the operator m
     const recap = page.getByRole('region', { name: 'Project recap' });
     const came = recap.getByRole('region', { name: 'What came of an approved check' });
     if (await open_recap.count()) await open_recap.tap();
+    await recap.locator('.review').tap();
     await recap.getByText('Refresh recap').waitFor();
     assert.equal(await came.count(), 0, 'nothing was approved');
 

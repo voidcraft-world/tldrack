@@ -190,8 +190,9 @@ test('a busy map rests between inputs and leaves the terminal alone', async () =
     await map.evaluate(visibility, false);
     await picker.selectOption(project);
     const grid = map.getByRole('region', { name: 'Direction', exact: true });
+    await map.getByText('Search, tools & 3D').press('Enter');
     await grid.getByText('Edit feature rules').waitFor();
-    await map.locator('button:enabled', { hasText: 'Refresh recap' }).waitFor();
+    await map.locator('button:enabled', { hasText: 'Refresh recap' }).waitFor({ state: 'attached' });
     assert.equal(chunks.length, 0);
     const opened = await sample('open');
     assert.equal(opened.reads.filter((op) => op === 'project_direction').length, 1);
@@ -261,7 +262,7 @@ test('a busy map rests between inputs and leaves the terminal alone', async () =
     await map.evaluate(visibility, false);
     await canvas.scrollIntoViewIfNeeded();
     await pane.locator('.stage span').first().waitFor();
-    await map.locator('button:enabled', { hasText: 'Refresh recap' }).waitFor();
+    await map.locator('button:enabled', { hasText: 'Refresh recap' }).waitFor({ state: 'attached' });
     const recovery = await sample('return');
     assert.equal(recovery.reads.filter((op) => op === 'project_direction').length, 1);
     assert.equal(recovery.reads.filter((op) => op === 'runs').length, 1);

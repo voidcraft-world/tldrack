@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, inject, nextTick, provide, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import type { MapDigestReply } from '@tldrack/schemas/map-digest.ts';
-import type { MapEnrolled, MapEnrolledReply, MapRequestInput, MapRecord, SourceRef } from '@tldrack/schemas/project-map.ts';
+import type { MapEnrolledReply, MapRequestInput, MapRecord, SourceRef } from '@tldrack/schemas/project-map.ts';
 import { is_local_access_blocked, LOCAL_ACCESS_DENIED_HINT, LOCAL_ACCESS_LOCKED_HINT } from '../engine/terminal/local-network-gate.ts';
 import { FINDINGS_PAGE } from '../config/pages.ts';
 import { SPACE_LINK } from './space-link.ts';
@@ -69,8 +69,9 @@ const digest_button = ref<HTMLButtonElement>();
 let recap_opener: HTMLElement | undefined;
 
 function go_to_digest() {
+    tools_open.value = true;
     if (!digest_open.value) toggle_digest();
-    digest_button.value?.focus();
+    void nextTick(() => digest_button.value?.focus());
 }
 
 const MapSplit = defineAsyncComponent(() => import('./MapSplit.vue'));
@@ -108,19 +109,19 @@ type Failure = 'disabled' | 'offline' | 'removed';
 const props = defineProps<{ load?: (address: MapAddress, signal: AbortSignal) => Promise<MapView | Failure> }>();
 
 const messages = {
-    disabled: ['Project map is unavailable', 'The map is switched off or this bridge does not support it.'],
-    loading: ['Loading project map…', 'Checking access to this view.'],
-    offline: ['Bridge offline', 'Reconnect to the bridge and try again.'],
+    disabled: ['Project map is unavailable', 'Map switched off or unsupported.'],
+    loading: ['Loading project map…', 'Checking access.'],
+    offline: ['Bridge offline', 'Reconnect and try again.'],
     denied: ['Local access denied', LOCAL_ACCESS_DENIED_HINT],
     locked: ['Local access unavailable', LOCAL_ACCESS_LOCKED_HINT],
-    removed: ['Selection unavailable', 'The project or record was removed, or access has changed.'],
-    fault: ['Cannot read the map', 'The bridge returned an error or an invalid answer.'],
-    stale: ['Project settings changed', 'Reload the picker and check the current settings before trying again.'],
-    unplaced: ['Repository unavailable', 'Check the repository in Manage projects.'],
-    ahead: ['Time unavailable', 'This view is ahead of the bridge.'],
-    refused: ['Request refused', 'Check access and the project settings.'],
-    full: ['Map limit reached', 'The bridge could not provide the complete selection.'],
-    invalid: ['Invalid map link', 'Choose a project to start a new view.'],
+    removed: ['Selection unavailable', 'Project or record removed, or access changed.'],
+    fault: ['Cannot read the map', 'Invalid bridge response.'],
+    stale: ['Project settings changed', 'Reload and check settings.'],
+    unplaced: ['Repository unavailable', 'Check Manage projects.'],
+    ahead: ['Time unavailable', 'Choose an earlier date.'],
+    refused: ['Request refused', 'Check project access.'],
+    full: ['Map limit reached', 'Incomplete selection.'],
+    invalid: ['Invalid map link', 'Choose a project.'],
 } as const;
 
 const status = ref<keyof typeof messages | null>('loading');
@@ -138,7 +139,20 @@ function compare_goals(event: MouseEvent, id?: string) {
 provide(SHOW_GOAL, compare_goals);
 
 const direction = inject(SPACE_LINK, null);
+const live_grid = computed(() => {
+    const grid = direction?.grid.value?.page;
+    return grid && grid.project.id === address.value.project && address.value.known_at === null ? grid : undefined;
+});
+const features = computed(() => live_grid.value?.features ?? []);
+function open_feature(id: string) {
+    const grid = live_grid.value;
+    if (!grid || !features.value.some((f) => f.id === id)) return;
+    navigation.select_cell({ id, column: 'both', days: grid.days });
+    void nextTick(() => main.value?.querySelector<HTMLElement>('.feature-tree [aria-selected=true]')?.focus());
+}
+const tools_open = ref(false);
 const recap_visible = computed(() => !address.value.ref && address.value.known_at === null);
+const compact = computed(() => recap_visible.value && !tools_open.value);
 // A link can cross runs. Only a cited source identifies a run, and only loaded
 // direction entries can name its features. Never borrow current labels for a past view.
 const context = computed(() => {
@@ -150,8 +164,8 @@ const context = computed(() => {
     for (const source of view.value?.page?.sources ?? []) {
         if ('run' in source.locator) add(source.id, 'Run ' + source.locator.run);
     }
-    const grid = direction?.grid.value?.page;
-    if (grid && grid.project.id === address.value.project && address.value.known_at === null && view.value?.record) {
+    const grid = live_grid.value;
+    if (grid && view.value?.record) {
         const names = new Map(grid.features.map((f) => [f.id, f.name]));
         for (const entry of grid.entries)
             for (const record of entry.records)
@@ -173,8 +187,7 @@ const roadmap = computed(() => {
     const point = timeline.value;
     const scope = point ? undefined : cell.value;
     const feature = point ? point.feature : scope?.id;
-    const current = direction?.grid.value?.page;
-    const grid = !point && known_at === null && current?.project.id === project ? current : undefined;
+    const grid = point ? undefined : live_grid.value;
     if (scope && grid?.days !== scope.days) return undefined;
     const cutoff = scope?.column === 'prior' && grid ? grid.windows.prior.through : (point?.cutoff ?? null);
     const at = known_at === null ? cutoff : Math.min(known_at, cutoff ?? known_at);
@@ -243,7 +256,7 @@ const card_filter = ref({ ...NO_FILTER });
 const has_link = ref(false);
 const can_go_back = ref(false);
 const settings = shallowRef<MapEnrolledReply>();
-const repository = ref('');
+const ProjectSettings = defineAsyncComponent(() => import('./ProjectSettings.vue'));
 const managing = ref(false);
 const detail = ref('');
 const drawer = shallowRef<{ id: string; cited?: SourceRef; record: MapRecord | null; pinned?: boolean; opener: HTMLElement }>();
@@ -315,15 +328,6 @@ async function manage(request: SettingsRequest): Promise<void> {
     } finally {
         if (!signal.aborted) managing.value = false;
     }
-}
-
-function enroll(): void {
-    const repo = settings.value?.repositories.find(({ key }) => key === repository.value);
-    if (repo) void manage({ op: 'enroll', repository: repo.key, label: repo.label, anew: false });
-}
-
-function configure(project: MapEnrolled): void {
-    void manage({ op: 'configure', project: project.id, if_rev: project.rev, label: null, enabled: !project.enabled });
 }
 
 function inspect(id: string, event: MouseEvent, cited?: SourceRef, record: MapRecord | null = null): void {
@@ -450,7 +454,6 @@ function reset_details(reloading?: MapAddress | null): void {
     focused_record.value = 0;
     detail.value = '';
     settings.value = undefined;
-    repository.value = '';
     managing.value = false;
 }
 
@@ -484,6 +487,7 @@ function matches(data: MapView, requested: MapAddress): boolean {
     const { project, ref } = requested;
     return (
         same_selection(data.selection, requested) &&
+        data.selection.feature === requested.feature &&
         !!data.selection.pilot === !!requested.pilot &&
         !!data.selection.reading === !!requested.reading &&
         (project === null || data.projects.some((item) => item.id === project)) &&
@@ -543,6 +547,7 @@ async function refresh(): Promise<void> {
             pilot_open.value = false;
             recap_opener = undefined;
             timeline_filter.value = '';
+            tools_open.value = !!rack_run;
             searching.value = false;
             collapsed.value = false;
             return_scroll = 0;
@@ -581,8 +586,14 @@ async function refresh(): Promise<void> {
         // The drawer was discarded while hidden. Consume its history entry so
         // Back on the restored path still reaches the card in one step.
         if (trace.value && history.state?.proof) history.back();
+        if (result.selection.feature) {
+            const { open_feature_link } = await import('./feature-tree.ts');
+            if (signal.aborted || location.hash !== hash) return;
+            open_feature_link(result);
+        }
         view.value = result;
         restore_panels();
+        if (!keep_index && !resume && recap_project.value === result.selection.project && result.runs.length) folded.value = true;
         status.value = null;
         await nextTick();
         if (signal.aborted) return;
@@ -736,7 +747,11 @@ onUnmounted(() => {
                         {{ project.label }} · {{ project.id.slice(-6) }}
                     </option>
                 </select>
+                <button v-if="address.project && recap_visible" :aria-expanded="tools_open" @click="tools_open = !tools_open">
+                    {{ tools_open ? 'Hide tools' : 'Search, tools & 3D' }}
+                </button>
                 <a
+                    v-show="!compact"
                     v-if="address.project"
                     :href="FINDINGS_PAGE + idea_hash(address.project, view.record?.kind === 'idea' ? view.record.id : undefined)"
                     >IDEAS · reveals decisions →</a
@@ -746,15 +761,16 @@ onUnmounted(() => {
                 </button>
                 <button
                     v-if="address.project && $slots.split"
+                    v-show="!compact || split_open"
                     ref="split_button"
                     :aria-pressed="split_open"
                     :aria-controls="split_open ? 'map-scene' : undefined"
                     aria-label="3D view"
-                    :disabled="!split_open && !view.runs.length && !view.record"
+                    :disabled="!split_open && !view.runs.length && !view.record && !features.length"
                     title="Show or hide linked 3D column"
                     @click="toggle_split"
                 >
-                    {{ split_open ? '− 3D' : view.runs.length || view.record ? '+ 3D' : '3D · No run or record' }}
+                    {{ split_open ? '− 3D' : view.runs.length || view.record || features.length ? '+ 3D' : '3D · No run or record' }}
                 </button>
             </template>
             <button v-else-if="has_link" @click="navigate(PICK_PROJECT)">Choose a project</button>
@@ -783,32 +799,7 @@ onUnmounted(() => {
                 </p>
                 <p v-if="!settings && view.projects.length">To avoid seeing answers first, open the local pilot from the settings below.</p>
                 <button v-if="!settings" :disabled="managing" @click="manage({ op: 'enrolled' })">Manage projects</button>
-                <template v-else>
-                    <h2>Manage projects</h2>
-                    <label>
-                        <span>Repository</span>
-                        <select v-model="repository">
-                            <option value="">Choose a repository</option>
-                            <option v-for="repo in settings.repositories" :key="repo.key" :value="repo.key">
-                                {{ repo.label }} · {{ repo.key }}
-                            </option>
-                        </select>
-                    </label>
-                    <button :disabled="!repository || managing" @click="enroll">Enroll repository</button>
-                    <div v-for="item in settings.projects" :key="item.id" class="setting">
-                        <p>{{ item.label }} · {{ item.repository ?? item.id }} · {{ item.enabled ? 'Enabled' : 'Off' }}</p>
-                        <p v-if="item.standing">Repository · {{ item.standing.replaceAll('_', ' ') }}</p>
-                        <a v-if="item.enabled" :href="pilot_link(item.id)">Open local pilot</a>
-                        <button :disabled="managing" @click="configure(item)">{{ item.enabled ? 'Turn off' : 'Enable' }}</button>
-                        <button
-                            v-if="item.standing"
-                            :disabled="managing || !repository"
-                            @click="manage({ op: 'reconcile', project: item.id, if_rev: item.rev, repository })"
-                        >
-                            Reconnect to selected repository
-                        </button>
-                    </div>
-                </template>
+                <ProjectSettings v-else :settings="settings" :busy="managing" :pilot_link="pilot_link" @manage="manage" />
             </section>
             <section v-else-if="address.pilot" aria-label="Local pilot" class="pilot-view">
                 <div v-show="!assigned" class="pilot-only">
@@ -860,6 +851,8 @@ onUnmounted(() => {
                         ref="recap"
                         :project="address.project"
                         :cell="cell"
+                        :reveal="navigation.reveal.value"
+                        :compact="compact"
                         @cell="navigation.select_cell"
                         @feature="select_feature"
                         @select="from_recap"
@@ -868,7 +861,7 @@ onUnmounted(() => {
                         @failed="fail"
                     />
                     <button v-else-if="!trace && !status" @click="show_recap">Open project recap</button>
-                    <button v-if="!trace && !status" ref="timeline_button" @click="select_feature(cell?.id ?? null)">
+                    <button v-if="!trace && !status" v-show="!compact" ref="timeline_button" @click="select_feature(cell?.id ?? null)">
                         Feature timeline
                     </button>
                     <FeatureTimeline
@@ -890,7 +883,7 @@ onUnmounted(() => {
                             <RoadmapPanel v-if="roadmap" v-bind="roadmap" :feature_name="name_of_feature" />
                         </template>
                     </FeatureTimeline>
-                    <section aria-label="Indexed runs">
+                    <section v-show="!compact" aria-label="Indexed runs">
                         <button
                             ref="fold"
                             :aria-expanded="!folded"
@@ -925,30 +918,30 @@ onUnmounted(() => {
                         </div>
                         <button v-if="!folded && view.more" :disabled="!!status" @click="more_runs">More runs</button>
                     </section>
-                    <section v-if="!trace" aria-label="Project search">
-                        <button :aria-expanded="searching" @click="searching = !searching">
-                            {{ searching ? '▾' : '▸' }} SEARCH · cards, paths and ideas
-                        </button>
+                    <section v-if="!trace" v-show="!compact" aria-label="Project search">
+                        <button :aria-expanded="searching" @click="searching = !searching">{{ searching ? '▾' : '▸' }} SEARCH</button>
                         <ProjectSearch
                             v-if="searching"
                             :key="address.project + address.known_at"
                             :project="address.project"
                             :known_at="address.known_at"
                             :selected="address.ref"
+                            :features="recap_visible ? features : []"
+                            @feature="open_feature"
                             @select="from_recap"
                             @failed="fail"
                         />
                     </section>
-                    <section v-if="address.known_at === null && !status" aria-label="Local pilot">
+                    <section v-if="address.known_at === null && !status" v-show="!compact" aria-label="Local pilot">
                         <button :aria-expanded="pilot_open" aria-controls="map-pilot" @click="pilot_open = !pilot_open">
-                            {{ pilot_open ? '▾' : '▸' }} LOCAL PILOT · settings and evidence
+                            {{ pilot_open ? '▾' : '▸' }} LOCAL PILOT
                         </button>
                         <a :href="pilot_link(address.project)">Open pilot alone</a>
                         <div id="map-pilot">
                             <PilotPanel v-if="pilot_open" :key="address.project" :project="address.project" :selected="view.record" />
                         </div>
                     </section>
-                    <section v-if="address.known_at === null" aria-label="Reading digest">
+                    <section v-if="address.known_at === null" v-show="!compact" aria-label="Reading digest">
                         <button ref="digest_button" :aria-expanded="digest_open" aria-controls="map-digest" @click="toggle_digest">
                             {{ digest_open ? '▾' : '▸' }} READING DIGEST · reveals today’s results
                         </button>
@@ -964,7 +957,7 @@ onUnmounted(() => {
                             />
                         </div>
                     </section>
-                    <section v-if="address.known_at === null" aria-label="Turn cards">
+                    <section v-if="address.known_at === null" v-show="!compact" aria-label="Turn cards">
                         <button :aria-expanded="cards_open" aria-controls="map-cards" @click="cards_open = !cards_open">
                             {{ cards_open ? '▾' : '▸' }} TURN CARDS · reveals results
                         </button>
@@ -980,8 +973,13 @@ onUnmounted(() => {
                         </div>
                     </section>
                     <template v-if="!timeline && !status">
-                        <button data-roadmap :aria-expanded="!!roadmap" @click="roadmap ? back() : compare_goals($event)">
-                            {{ roadmap ? '▾' : '▸' }} GOAL CASES · compare intent and evidence
+                        <button
+                            v-show="!compact || !!roadmap"
+                            data-roadmap
+                            :aria-expanded="!!roadmap"
+                            @click="roadmap ? back() : compare_goals($event)"
+                        >
+                            {{ roadmap ? '▾' : '▸' }} GOAL CASES
                         </button>
                         <RoadmapPanel v-if="roadmap" v-bind="roadmap" />
                     </template>
@@ -1019,7 +1017,6 @@ onUnmounted(() => {
                                     <h2>{{ view.record.title }}</h2>
                                     <p v-if="view.record.reason">{{ view.record.reason }}</p>
                                 </template>
-                                <p v-else-if="view.runs.length">Select a run to inspect its result.</p>
                             </slot>
                         </section>
                         <aside aria-label="Details">
@@ -1134,15 +1131,11 @@ onUnmounted(() => {
     max-width: 54rem;
     margin: 1rem auto;
 }
-.project-map a {
+.project-map a,
+.map-notice :deep(a) {
     display: inline-block;
     padding: 10px 6px;
     color: var(--fui-accent);
-}
-.setting {
-    margin-top: 12px;
-    padding: 8px 0;
-    border-top: 1px solid var(--line);
 }
 .related {
     display: block;
