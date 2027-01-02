@@ -14,7 +14,8 @@ export function scene_read(
     expect_grid: () => boolean,
     through: () => number | null,
     restricted: () => boolean,
-    fail: (error: unknown) => void
+    fail: (error: unknown) => void,
+    open_branches?: (read: MapDirectionReply) => ReadonlySet<string> | undefined
 ) {
     const page = shallowRef<MapDirectionReply>();
     const message = ref('');
@@ -73,7 +74,7 @@ export function scene_read(
         const read = page.value;
         const earlier = grid.value?.loaded;
         if (!read || restricted()) return undefined;
-        return plotted_history(read, { through: through() ?? read.cutoff, history: earlier });
+        return plotted_history(read, { through: through() ?? read.cutoff, history: earlier, open_branches: open_branches?.(read) });
     });
     function retry() {
         if (!on.value) reread();
