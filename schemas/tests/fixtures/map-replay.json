@@ -1,6 +1,6 @@
 {
   "about": {
-    "inputs": "Each private text of the replay, with a word that is in no other. `sees` are the callers that may be answered with it, and no other answer has it. `after`: what becomes of it once the report is deleted. `gone`: no answer and no row has it. `kept`: it is what somebody else said, or is never removed. `switch`: its own owner has it, and no answer once that part of the rack is off.",
+    "inputs": "Each private text of the replay, with a word that is in no other. `sees` are the callers that may be answered with it, and no other answer has it. `after`: what becomes of it once the report is deleted. `gone`: no answer has it from then on, and no row once a day has passed. `kept`: it is what somebody else said, or is never removed. `switch`: its own owner has it, and no answer once that part of the rack is off.",
     "reads": "What every caller asks of each of the two projects. `$name` is what the replay made.",
     "writes": "What only the operator, or a session for itself, may ask. Each is sent by every caller that may not.",
     "hostile": "Text that a session sends. `into` is the field. `code`: how it is refused, or null when it is kept as plain text."

@@ -162,6 +162,10 @@ class Replay(Rack):
         current = self.map.store.read_as_of(self.project).current()
         return next(each["id"] for each in current if each.get("kind") == "result" and source in each["evidence"])
 
+    def kept_words(self):
+        """The inputs that the map still has anywhere in its rows, whoever may be answered with them."""
+        return markers_in(json.dumps(self.stored(), default=str))
+
     def ids(self):
         """Every event of the project, in order."""
         with self.runs.db.read() as conn:
@@ -370,7 +374,7 @@ def test_hostile_text_is_refused_or_only_words(replay, sent, capsys):
 
 
 def test_a_deleted_report_takes_what_was_made_of_it_and_nothing_else(replay, capsys):
-    """No op is asked to purge: the next question does it, whoever asks, and the operator's own words stay."""
+    """Nobody presses anything for it: the next question hides them, whoever asks, and the operator's own words stay."""
     gone = {name for name, each in INPUTS.items() if each["after"] == "gone"}
     kept = {name for name, each in INPUTS.items() if each["after"] != "gone" and "operator" in each["sees"]}
     told = {who: replay.told(CALLERS[who]) for who in ("operator", "worker", "neighbour")}
@@ -381,14 +385,15 @@ def test_a_deleted_report_takes_what_was_made_of_it_and_nothing_else(replay, cap
     owners = replay.owners()
     assert replay.told(CALLERS["worker"]) == told["worker"] - gone, "a session may be the first to ask"
     assert replay.told(CALLERS["operator"]) == kept and replay.told(CALLERS["neighbour"]) == told["neighbour"]
-    assert markers_in(json.dumps(replay.stored(), default=str)) & gone == set(), "no table of the map has a copy"
-    assert replay.ids()[: len(events)] == events, "no event is ever removed: a purge takes the quotes alone"
+    assert replay.kept_words() >= gone - {"report"}, "hidden, and not yet removed (test_map_recovery.py)"
+    assert replay.ids()[: len(events)] == events, "no event is ever removed"
     assert replay.owners() == owners and not markers_in("".join(capsys.readouterr()))
     replay.map.store.rebuild_index(replay.names["$project"])
     assert replay.told(CALLERS["operator"]) == kept, "nor does a rebuilt index find one"
     replay.saved.write_text(f"{MARKERS['report']} It is back.", encoding="utf-8")
     back = replay.told(CALLERS["operator"])
-    assert back == kept | {"report"}, "a file that is back is a source again, and what was made of the first one is not back"
+    assert back == told["operator"], "a report that is back brings its words back"
+    assert replay.told(CALLERS["worker"]) == told["worker"]
 
 
 def test_what_a_worker_looks_up_loses_a_card_whose_report_is_deleted(replay):

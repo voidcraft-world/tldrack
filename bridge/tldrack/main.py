@@ -378,7 +378,7 @@ from tldrack.project_map.history_sources import Coordinator, HistoryOwners, PrIn
 from tldrack.project_map.ops import MapRack, TriedStores
 from tldrack.project_map.playbook_handoff import Handoffs
 from tldrack.project_map.routes import MapRoutes
-from tldrack.project_map.run_sources import removed_reports
+from tldrack.project_map.run_sources import saved_reports
 from tldrack.project_map.scope import Repository
 from tldrack.project_map.store import MapStore
 from tldrack.project_map.wire import MAP_BODY_MAX_BYTES, MAP_ROUTE
@@ -3562,7 +3562,7 @@ def build_status_handler(
         map_store = MapStore(
             rack_db,
             lambda: lead_service.served_repositories() if lead_service is not None else None,
-            removed=partial(removed_reports, rack_db),
+            saved=partial(saved_reports, rack_db),
         )
         # What only the operator is shown beside a tree (project_map/visibility.py), each kind under the switch of its own part.
         tried_switches = {"finding": SHARED_MEMORY, "review": ADVERSARIAL_REVIEW, "lesson": LEAD_LESSONS}
@@ -6641,8 +6641,11 @@ def build_status_handler(
             rows = snapshot_payload().get("sessions") or [] if session is not None else []
             row = next((row for row in rows if row.get("session") == session), None) or {}
             # Off the pane itself: the row leaves out that a session works for a lesson.
-            stamp = (list_tmux_sessions().get(session) or {}).get("lineage") or {} if session is not None else {}
+            live = (list_tmux_sessions().get(session) or {}) if session is not None else {}
+            stamp = live.get("lineage") or {}
             lineage, directory = stamp.get("id"), row.get("cwd")
+            if live.get("created_at") is None and directory != live.get("cwd"):
+                directory = None  # a hook said it, and nobody can tell whether of this session (`drop_older_cwds`)
             return MapCaller(
                 not_operator=answer_refusal(self.headers, secret, self._allows_origin),
                 page=browser_origin(self.headers, self._allows_origin) is not None,

@@ -14,7 +14,7 @@ from contextlib import closing, contextmanager
 from functools import partial
 
 import pytest
-from test_map_boundaries import BLANK, CALLERS, INPUTS, LEAD, MARKERS, NEIGHBOUR, WORKER, markers_in, replay, untaught  # noqa: F401
+from test_map_boundaries import BLANK, CALLERS, INPUTS, LEAD, MARKERS, NEIGHBOUR, REPLAY, WORKER, markers_in, replay, untaught  # noqa: F401
 from test_map_brief import field  # noqa: F401
 from test_map_brief import read as read_brief
 from test_map_brief import start as start_step
@@ -24,14 +24,15 @@ from test_map_metrics import rack as pilot  # noqa: F401
 from test_map_questions import COLD
 from test_map_routes import BOATS
 from test_map_store import DIGEST
-from test_memory_routes import LINEAGES, PANE_OF
+from test_memory_routes import LINEAGES, PANE_OF, build_rack
 
+from tldrack import main as main_module
 from tldrack.lead.runs import LeadRuns
 from tldrack.main import StatusStore
 from tldrack.project_map.access import Caller
 from tldrack.project_map.routes import MapRoutes
-from tldrack.project_map.run_sources import removed_reports
-from tldrack.project_map.store import MapStore
+from tldrack.project_map.run_sources import saved_reports
+from tldrack.project_map.store import KEPT_HIDDEN, MapRefused, MapStore, _Append
 from tldrack.rack_db import RackDb
 
 THE_OPERATOR = Caller(not_operator=None, page=True)
@@ -46,7 +47,7 @@ def restarted(replay):  # noqa: F811
     """The map of a bridge that starts now, on the same file. A new record has an id that is no chance, so that two runs compare."""
     count = itertools.count(1)
     db = RackDb(replay.runs.db.path)
-    store = MapStore(db, replay.map.store.served, clock=replay.clock, removed=partial(removed_reports, db))
+    store = MapStore(db, replay.map.store.served, clock=replay.clock, saved=partial(saved_reports, db))
     store.new_id = lambda kind: f"{kind}-{next(count):012x}"
     return MapRoutes(dataclasses.replace(replay.map, store=store, runs=LeadRuns(db)), log=lambda _: None)
 
@@ -220,7 +221,125 @@ def test_nobody_reads_a_deleted_word_while_others_ask_and_write(replay):  # noqa
     replies = at_once(*(partial(restarted(replay).answer, each, partial(sender, replay, each)) for each in sent_all))
     assert {status for status, _reply in replies} == {200}
     assert not markers_in(json.dumps(replies)) & GONE
-    assert not markers_in(json.dumps(replay.stored(), default=str)) & GONE
+    replay.clock.now += KEPT_HIDDEN
+    at_once(*(partial(restarted(replay).answer, each, partial(sender, replay, each)) for each in asks))
+    assert not replay.kept_words() & GONE
+
+
+# ── Hidden at once, and removed a day after ───────────────────────────────────────────────────────────────────────
+
+
+#: What the operator is told of the project once its report is gone. The other project has words of its own.
+STAY = {name for name, each in INPUTS.items() if each["after"] != "gone" and "neighbour" not in each["sees"]}
+WORDS_OF_IT = GONE - {"report"}
+
+
+@pytest.fixture
+def deleted(replay):  # noqa: F811
+    """The report is gone, and somebody asked a moment later."""
+    replay.saved_text = replay.saved.read_bytes()
+    replay.saved.unlink()
+    assert looks(replay) == STAY
+    return replay
+
+
+def looks(replay):  # noqa: F811
+    """What the operator is told of the project by a bridge that starts now."""
+    routes, replay.names["$rev"] = restarted(replay), replay.newest(replay.names["$project"])
+    replies = [routes.answer(replay.filled(request), lambda: THE_OPERATOR) for request in REPLAY["reads"]]
+    return markers_in(json.dumps(replies))
+
+
+def test_the_words_are_removed_by_the_first_look_a_day_after_the_report_was_found_gone(deleted):
+    """One second before, they can still come back. Nobody is told of them on either side, and each look is a bridge that just started."""
+    deleted.clock.now += KEPT_HIDDEN - 1
+    assert looks(deleted) == STAY and deleted.kept_words() >= WORDS_OF_IT
+    events = deleted.ids()
+    deleted.clock.now += 1
+    assert deleted.kept_words() >= WORDS_OF_IT, "no timer: it takes a look"
+    assert looks(deleted) == STAY and not deleted.kept_words() & WORDS_OF_IT
+    assert deleted.ids() == events and deleted.kept_words() >= STAY - {"finding", "review", "lesson"}
+    deleted.saved.write_bytes(deleted.saved_text)
+    assert looks(deleted) == STAY | {"report"}, "too late for what was made of it"
+
+
+def test_a_report_that_was_back_in_between_starts_its_day_again(deleted):
+    deleted.clock.now += KEPT_HIDDEN - 60
+    deleted.saved.write_bytes(deleted.saved_text)
+    assert looks(deleted) == STAY | GONE
+    deleted.saved.unlink()
+    deleted.clock.now += 60
+    assert looks(deleted) == STAY
+    deleted.clock.now += KEPT_HIDDEN - 1
+    assert looks(deleted) == STAY and deleted.kept_words() >= WORDS_OF_IT, "a day after the first time is not enough"
+    deleted.clock.now += 1
+    assert looks(deleted) == STAY and not deleted.kept_words() & WORDS_OF_IT
+
+
+def test_a_clock_that_was_set_back_removes_nothing_early(deleted):
+    found = deleted.clock.now
+    for now in (found - 3 * KEPT_HIDDEN, found - 1, found + KEPT_HIDDEN - 1):
+        deleted.clock.now = now
+        assert looks(deleted) == STAY and deleted.kept_words() >= WORDS_OF_IT, now - found
+    deleted.clock.now = found + KEPT_HIDDEN
+    assert looks(deleted) == STAY and not deleted.kept_words() & WORDS_OF_IT
+
+
+@pytest.mark.parametrize("away", ["the folder of all runs", "a folder that is shut", "a file that is shut"])
+def test_what_cannot_be_looked_at_shows_nothing_that_was_hidden_and_removes_nothing(deleted, away):
+    runs, elsewhere = deleted.all_runs, deleted.all_runs.with_name("away")
+    if away == "the folder of all runs":
+        runs.rename(elsewhere)
+    elif away == "a folder that is shut":
+        deleted.folder.chmod(0o000)
+    else:
+        deleted.saved.write_bytes(deleted.saved_text)
+        deleted.saved.chmod(0o000)
+    try:
+        for _ in range(2):
+            deleted.clock.now += 2 * KEPT_HIDDEN
+            assert looks(deleted) == STAY and deleted.kept_words() >= WORDS_OF_IT
+    finally:
+        if away == "the folder of all runs":
+            elsewhere.rename(runs)
+        elif away == "a folder that is shut":
+            deleted.folder.chmod(0o700)
+        else:
+            deleted.saved.chmod(0o600)
+            deleted.saved.unlink()
+    looks(deleted)
+    deleted.clock.now += KEPT_HIDDEN
+    assert looks(deleted) == STAY and not deleted.kept_words() & WORDS_OF_IT, "and then it goes as any other"
+
+
+def test_what_is_written_over_hidden_words_neither_shows_nor_loses_them(deleted):
+    """The operator parks a draft whose detail they cannot see, and a second tab is refused. The detail is there again with the report."""
+    names = deleted.names
+    draft = restarted(deleted).rack.store.read_as_of(names["$project"]).items([names["$draft"]])[names["$draft"]]
+    assert draft["detail"] is None
+    request = actions(deleted)["decide"] | {"if_rev": draft["rev"], "decision": "park", "reason": "Too wet."}
+    status, text = deleted.says(request, CALLERS["operator"])
+    assert status == 200 and not markers_in(text.decode()) & GONE
+    status, text = deleted.says({**request, "press": "press-tab"}, CALLERS["operator"])
+    assert status == 409 and not markers_in(text.decode()) & GONE, "a refusal has the draft as it is, and not its words"
+    deleted.saved.write_bytes(deleted.saved_text)
+    now = restarted(deleted).rack.store.read_as_of(names["$project"]).items([names["$draft"]])[names["$draft"]]
+    assert (now["state"], now["reason"], now["detail"]) == ("parked", "Too wet.", MARKERS["draft"])
+
+
+def test_a_map_that_is_full_hides_them_all_the_same(replay, monkeypatch):  # noqa: F811
+    """That the report is gone could not be kept, so it is found anew each time, and nothing is removed for good."""
+
+    def full(*_args):
+        raise MapRefused("full", "no room")
+
+    monkeypatch.setattr(_Append, "_make_room", full)
+    events = replay.ids()
+    replay.saved.unlink()
+    for _ in range(2):
+        assert looks(replay) == STAY and replay.ids() == events
+        replay.clock.now += 2 * KEPT_HIDDEN
+    assert replay.kept_words() >= WORDS_OF_IT
 
 
 # ── Approved before, and sent again ───────────────────────────────────────────────────────────────────────────────
@@ -242,7 +361,6 @@ def test_a_draft_that_is_sent_again_brings_no_word_back(replay):  # noqa: F811
     replay.saved.unlink()
     status, text = replay.says(replay.draft, CALLERS["worker"])
     assert status == 200 and json.loads(text)["idea"]["id"] == replay.names["$draft"] and not markers_in(text.decode()) & GONE
-    assert not markers_in(json.dumps(replay.stored(), default=str)) & GONE
 
 
 @pytest.mark.parametrize("when", ["the same press", "a new press"])
@@ -252,7 +370,9 @@ def test_an_approval_from_before_a_deletion_brings_no_word_back(replay, when):  
     approval = replay.approval if when == "the same press" else {**replay.approval, "press": "press-later"}
     status, text = replay.says({"project": "$project", **approval}, CALLERS["operator"])
     assert status in (200, 409, 422) and MARKERS["approved"].encode() not in text
-    assert MARKERS["approved"] not in json.dumps(replay.stored(), default=str)
+    replay.clock.now += KEPT_HIDDEN
+    status, text = replay.says({"project": "$project", **approval}, CALLERS["operator"])
+    assert MARKERS["approved"].encode() not in text and "approved" not in replay.kept_words()
     note = {"op": "take_note", "ref": replay.proposal["key"]}
     status, text = replay.says(note, CALLERS["worker"])
     assert status in (409, 422) and not markers_in(text.decode())
@@ -273,6 +393,8 @@ def test_a_brief_has_no_claim_whose_report_was_deleted(field):  # noqa: F811
     path.unlink()
     text = read_brief(field)
     assert card not in text and MARKERS["card"] not in text
+    path.write_text("It held.", encoding="utf-8")
+    assert MARKERS["card"] in read_brief(field)
 
 
 # ── A consent that ended ──────────────────────────────────────────────────────────────────────────────────────────
@@ -348,11 +470,43 @@ def test_a_name_that_is_used_again_reads_nothing_by_the_directory_of_the_one_bef
     }
     response, _text = replay.rack.call("POST", "/hook?event=UserPromptSubmit", {**told, "prompt": "Fold it"}, pane=pane)
     assert response.status == 200
-    replay.live[WORKER]["cwd"] = str(replay.barges)
+    replay.live[WORKER] |= {"cwd": str(replay.barges), "created_at": int(time.time()) - 60}
     assert "draft" in replay.told(CALLERS["worker"]), "a session is where its hook says"
     fresh = {"cwd": replay.rows[1]["path"], "created_at": int(time.time()) + 1}
     replay.live[WORKER] = {**replay.live[WORKER], **fresh, "lineage": {"id": "0f0f0f0f-0000-4000-8000-00000000000f"}}
     assert replay.told(CALLERS["worker"]) == {"foreign_title", "foreign_report"}
+
+
+def test_a_session_whose_start_is_not_known_gets_no_map_by_what_a_hook_said(replay):  # noqa: F811
+    pane = PANE_OF[WORKER]
+    hook = {"hook_event_name": "Stop", "session_id": "0e0e0e0e-0000-4000-8000-00000000000e", "cwd": replay.rows[0]["path"]}
+    assert replay.rack.call("POST", "/hook?event=Stop", hook, pane=pane)[0].status == 200
+    assert "draft" in replay.told(CALLERS["worker"]), "the hook and the pane say the same"
+    replay.live[WORKER]["cwd"] = replay.rows[1]["path"]
+    assert "created_at" not in replay.live[WORKER] and replay.told(CALLERS["worker"]) == set()
+
+
+def test_an_ordinary_session_keeps_its_map_over_a_restart_of_the_bridge(replay, tmp_path, monkeypatch):  # noqa: F811
+    """The new bridge has heard no hook yet. Then the session's next one says where it works, in a folder that its pane is not in."""
+    replay.live[WORKER]["created_at"] = int(time.time()) - 3600
+    before = replay.told(CALLERS["worker"])
+    live = replay.live
+    again, httpd = build_rack(tmp_path, monkeypatch, plans=replay.plans)
+    try:
+        for name in ("list_tmux_sessions", "read_tmux_sessions"):
+            monkeypatch.setattr(main_module, name, lambda: live)
+        monkeypatch.setattr(again.handler.lead, "_repos", lambda: replay.rows)
+        again.handler.project_map.rack.store.clock = replay.clock
+        replay.rack = again
+        assert "draft" in before and replay.told(CALLERS["worker"]) == before
+        live[WORKER]["cwd"] = str(tmp_path)
+        assert replay.told(CALLERS["worker"]) == set()
+        hook = {"hook_event_name": "Stop", "session_id": "0e0e0e0e-0000-4000-8000-00000000000e", "cwd": replay.rows[0]["path"]}
+        assert again.call("POST", "/hook?event=Stop", hook, pane=PANE_OF[WORKER])[0].status == 200
+        assert replay.told(CALLERS["worker"]) == before
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
 
 
 def test_only_a_directory_from_before_the_session_is_forgotten():

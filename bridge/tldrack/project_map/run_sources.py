@@ -37,12 +37,13 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import stat
 import time
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import NamedTuple, Any
 
 from tldrack.checklists import LINEAGE
 from tldrack.findings import compact_json, is_link
@@ -163,33 +164,38 @@ def run_records(
     )
 
 
-def removed_reports(db: RackDb, locators: Collection[Mapping[str, str]]) -> list[Mapping[str, str]]:
-    """Which of these saved reports somebody deleted. One that cannot be read now is none, and neither is any while the folder that holds
-    every run (lead/service.py `verb_report`) is not there: a disk that went away deletes nothing."""
+class SavedReport(NamedTuple):
+    run: str
+    step: str
+    path: Path
+
+    def is_there(self) -> bool | None:
+        """Whether it is there to be read: False once it was deleted, and None where nobody can say."""
+        try:
+            there = stat.S_ISREG(os.lstat(self.path).st_mode) and os.access(self.path, os.R_OK)
+        except (FileNotFoundError, NotADirectoryError):
+            return None if _is_away(self.path) else False
+        except OSError:
+            return None
+        return there or None
+
+
+def saved_reports(db: RackDb) -> list[SavedReport]:
+    """Every report that a step saved, whether its file is there or not."""
     with db.read() as conn:
-        rows = select(
-            conn,
-            "SELECT run_id, step_id, report_path FROM lead_steps WHERE report_path IS NOT NULL"
-            " AND run_id IN (SELECT value FROM json_each(?))",
-            compact_json(sorted({locator["run"] for locator in locators})),
-        )
-    paths = {(row["run_id"], row["step_id"]): Path(row["report_path"]) for row in rows}
-    asked = ((locator, paths.get((locator["run"], locator["step"]))) for locator in locators)
-    return [
-        locator
-        for locator, path in asked
-        if path is not None and _is_deleted(path) and not _is_deleted(path.parent.parent.parent)
-    ]
+        rows = conn.execute("SELECT run_id, step_id, report_path FROM lead_steps WHERE report_path IS NOT NULL").fetchall()
+    return [SavedReport(row["run_id"], row["step_id"], Path(row["report_path"])) for row in rows]
 
 
-def _is_deleted(path: Path) -> bool:
-    try:
-        os.lstat(path)
-    except (FileNotFoundError, NotADirectoryError):
-        return True
-    except OSError:
-        return False
-    return False
+def _is_away(path: Path) -> bool:
+    """Whether the folder that holds every run (lead/service.py `verb_report`) is not there. A disk that went away deletes nothing."""
+    return not path.parent.parent.parent.is_dir()
+
+
+def report_bytes(path: Path) -> tuple[bytes | None, str | None]:
+    """`kept_bytes` of a saved report, which is `missing` only once it was deleted."""
+    data, lost = kept_bytes(path)
+    return data, "unreadable" if lost == "missing" and _is_away(path) else lost
 
 
 def work_sources(project: str, run: Mapping[str, Any], step: Mapping[str, Any] | None, now: int) -> list[SourceRef]:
@@ -412,7 +418,7 @@ class _Reader:
         digest = f"sha256:{recorded}" if isinstance(recorded, str) and _SHA256.fullmatch(recorded) else None
         latest, coverage, limits = None, NONE_RECORDED, NO_REPORT
         if digest is not None:
-            data, lost = kept_bytes(Path(step["report_path"])) if step["report_path"] else (None, "missing")
+            data, lost = report_bytes(Path(step["report_path"])) if step["report_path"] else (None, "missing")
             if data is not None:
                 latest, coverage, limits = f"sha256:{hashlib.sha256(data).hexdigest()}", COVERED, REPORT_CHANGED
             elif lost == "missing":
