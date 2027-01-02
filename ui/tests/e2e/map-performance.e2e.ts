@@ -280,13 +280,10 @@ test('a busy map rests between inputs and leaves the terminal alone', async () =
         parent: i < 3 ? null : flat[i % 3].id,
     }));
     await ask_map(map, { op: 'commit_features', project, press: 'fold-nested', if_version: latest, features: nested, overrides: placed });
-    await map.reload();
-    await map.getByText('Open project recap').click();
-    await map.getByText('Search, tools & 3D').click();
+    await map.getByText(/Periods & filters/).click();
+    await map.getByText('Refresh direction', { exact: true }).click();
     const branches = grid.locator('[role=treeitem][aria-expanded=false]');
     await branches.nth(2).waitFor();
-    await map.locator('button:enabled', { hasText: 'Refresh recap' }).waitFor({ state: 'attached' });
-    if (!(await pane.count())) await split.press('Enter');
     await canvas.scrollIntoViewIfNeeded();
     await pane.locator('.stage span').first().waitFor();
     await sample('nested');

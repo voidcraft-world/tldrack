@@ -79,6 +79,7 @@ test('a branch counts shared work once, leads to its source and back, and flatte
         ids.push((await ask_map(page, { op: 'enroll', repository: key, label: 'Kites', anew: false })).project.id);
     }
     const [other, project] = ids;
+    await ask_map(page, { op: 'changes_since', project, limit: 10 }); // reads the runs
     const { records } = await ask_map(page, { op: 'select', project, ref: null, known_at: null, limit: 10 });
     assert.equal(records.length, 4);
     const names = ['Kite', 'Tail', 'Frame'];
