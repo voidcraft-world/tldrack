@@ -6158,9 +6158,14 @@ def build_status_handler(
                 named = mirror.plan_for_path(payload.get("path"))
                 step_id = payload.get("step")
                 if found is not None and named is not None and found["key"] == named["key"] and isinstance(step_id, str):
-                    run_step = plan_link.led_step(lead_service.runs.steps(role[1]), found["plan"], step_id)
+                    steps = lead_service.runs.steps(role[1])
+                    run_step = plan_link.led_step(steps, found["plan"], step_id)
                     if run_step is not None:
                         answer = {"ok": True, "led": True, "run": role[1], "run_step": run_step["step_id"]}
+                    elif any(s["id"] == step_id and s.get("checks") for s in found["plan"]["steps"]):
+                        heads = plan_link.delivered_heads(steps, found["plan"], step_id)
+                        if heads:
+                            answer["revision"] = heads[0] if len(heads) == 1 else None
             self._send_json(200, answer)
 
         def _handle_plan_forget(self) -> None:

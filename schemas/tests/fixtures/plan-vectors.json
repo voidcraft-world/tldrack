@@ -59,6 +59,7 @@
     "detail_missing": { "format": "tldrack-plan-detail/1", "key": "0000000000000000", "revision": null, "plan": null }
   },
   "valid": [
+    { "name": "committed file and named CI checks", "set": [[["steps", 2, "checks"], [{ "kind": "file", "path": ".github/ci.yml" }, { "kind": "contains", "path": "a.txt", "text": "ready" }, { "kind": "github", "name": "ci-ok" }]]] },
     { "name": "the base plan", "set": [] },
     {
       "name": "the smallest plan",
@@ -92,6 +93,10 @@
     { "name": "a run that says only its cap", "set": [[["run"], { "parallel": 8 }]] }
   ],
   "invalid": [
+    { "name": "a shell command in checks", "set": [[["steps", 2, "checks"], [{ "kind": "command", "run": "echo ok" }]]], "problem": ".kind", "shape": true },
+    { "name": "a check outside the repository", "set": [[["steps", 2, "checks"], [{ "kind": "file", "path": "a/../b" }]]], "problem": ".path", "shape": true },
+    { "name": "a check with a caller-selected host", "set": [[["steps", 2, "checks"], [{ "kind": "github", "name": "ci-ok", "host": "other" }]]], "problem": "unknown key", "shape": true },
+    { "name": "an unchecked completion", "set": [[["steps", 0, "checks"], [{ "kind": "file", "path": "a" }]]], "problem": "evidence", "shape": false },
     { "name": "another format version", "set": [[["format"], "tldrack-plan/9"]], "problem": "format", "shape": true },
     { "name": "a state the format does not have", "set": [[["steps", 2, "state"], "finished"]], "problem": "state", "shape": true },
     { "name": "a step id with a space", "set": [[["steps", 2, "id"], "2 1"]], "problem": "id", "shape": true },

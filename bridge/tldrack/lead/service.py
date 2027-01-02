@@ -1944,9 +1944,11 @@ class LeadService:
         groups = self._groups(run.get("repo"))
         workers = self._workers(run, groups)
         steps = self.runs.steps(run["id"])
-        # Only a plan this spawn's CLI just pushed, and never a follow-up (lead/plan_link.py § A STEP STARTS ON WHAT
-        # THE PLAN SAYS NOW).
-        found = self.bridge.plan_for_path(run.get("plan_path")) if payload.get("plan_current") is True and not follow_up else None
+        # Spawn checks and brief freshness: owned by lead/plan_link.py — see the note there.
+        mirror = self.bridge.plan_for_path(run.get("plan_path")) if not follow_up else None
+        if mirror and (hold := plan_link.check_hold(step, mirror["plan"])):
+            raise LeadError(hold, 409)
+        found = mirror if payload.get("plan_current") is True else None
         unsaid = plan_link.unexplained(step, steps, found["plan"]) if found else []
         if found and unsaid:
             why = plan_link.unexplained_refusal(step, found["plan"], unsaid)

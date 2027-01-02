@@ -104,6 +104,14 @@ A STEP
     change      the exact change, by function
     test        the test that proves it
     done_when   one line an observer can check
+    checks      optional list of 1–8 required checks on a committed change. Examples:
+                [{"kind":"file","path":"readme.md"},{"kind":"contains","path":"app.ts","text":"ready"},
+                 {"kind":"github","name":"ci-ok"}]
+                Regular files from the repository root. Literal text in files up to 1 MiB.
+                github needs one successful GitHub Actions check with that name on origin.
+                Check HEAD before handoff. A LEAD verifies the merged PR head, never a report.
+                Completion repeats the checks and saves the commit and run ids in done.evidence.
+                Reopen before editing checks. Other commits need their own verification.
     notes       anything else the session must know
     state       "todo". The CLI moves it to "doing", "done" or "dropped"
     claim       { "by", "at" }  written by `claim`
@@ -123,6 +131,7 @@ RUNNING A PLAN
     tldrack plan status              the chart in the terminal
     tldrack plan next                what can start now, with the model each step wants
     tldrack plan brief 1.2           one step and the rules
+    tldrack plan verify 1.2          preview checks on HEAD or --revision <full commit id>, optional --json
     tldrack plan claim 1.2           this session holds the step (doing)
     tldrack plan done 1.2 "PR #7"    record proof once dependencies settle
     tldrack plan drop 1.2 --reason … the plan no longer owes it

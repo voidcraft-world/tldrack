@@ -55,6 +55,18 @@ export const plan_phase_schema = z.object({
 });
 export type PlanPhase = z.infer<typeof plan_phase_schema>;
 
+const check_path = z.string().max(300).regex(/^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[A-Za-z0-9_@.+-]+(?:\/[A-Za-z0-9_@.+-]+)*$/);
+const check_spec = z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('file'), path: check_path }),
+    z.strictObject({ kind: z.literal('contains'), path: check_path, text: z.string().min(1).max(300) }),
+    z.strictObject({ kind: z.literal('github'), name: z.string().regex(/^[ -~]{1,120}$/) }),
+]);
+const evidence = z.object({
+    revision: z.string().regex(/^[0-9a-f]{40}$/),
+    criteria: z.string().regex(/^[0-9a-f]{64}$/),
+    runs: z.array(z.string().regex(/^[1-9][0-9]{0,19}$/)).max(8),
+});
+
 export const plan_step_schema = z.object({
     id: plan_id,
     phase: plan_id,
@@ -70,12 +82,13 @@ export const plan_step_schema = z.object({
     change: z.string().max(6000).optional(),
     test: z.string().max(6000).optional(),
     done_when: z.string().max(2000).optional(),
+    checks: z.array(check_spec).min(1).max(8).optional(),
     notes: z.string().max(2000).optional(),
     state: z.enum(PLAN_STEP_STATES),
     /** Who holds a `doing` step, and since when. */
     claim: z.object({ by: z.string().min(1).max(120), at: z.string().max(40) }).nullable().optional(),
     /** Present exactly when the step is `done`: the day, and the proof (a PR, a branch). */
-    done: z.object({ at: z.string().max(40), note: z.string().max(400) }).nullable().optional(),
+    done: z.object({ at: z.string().max(40), note: z.string().max(400), evidence: evidence.optional() }).nullable().optional(),
 });
 export type PlanStep = z.infer<typeof plan_step_schema>;
 
@@ -157,18 +170,22 @@ export type SyncedPlan = z.infer<typeof synced_plan_schema>;
 export const PLAN_ASK_KINDS = ['new', 'import'] as const;
 /** The most NEW PLAN's `about` holds, line breaks included: owned by `bridge/tldrack/plan_ask.py` — see the note there. */
 export const PLAN_ASK_ABOUT_MAX = 20_000;
-const plan_ask_where = {
-    session: z.string().min(1).max(64).optional(),
-    new_session: z.strictObject({ cwd: z.string().min(1).max(4096).optional() }).optional(),
-};
-export const plan_ask_request_schema = z
-    .discriminatedUnion('kind', [
-        z.object({ kind: z.literal('new'), about: z.string().min(1).max(PLAN_ASK_ABOUT_MAX), ...plan_ask_where }),
-        z.object({ kind: z.literal('import'), path: z.string().min(1).max(512), ...plan_ask_where }),
-    ])
-    .refine((request) => (request.session === undefined) !== (request.new_session === undefined), {
-        message: 'name a session or ask for a new one, not both',
-    });
+// The browser uses the request types alone. Let its build omit the unused request validators.
+function plan_ask_request() {
+    const plan_ask_where = {
+        session: z.string().min(1).max(64).optional(),
+        new_session: z.strictObject({ cwd: z.string().min(1).max(4096).optional() }).optional(),
+    };
+    return z
+        .discriminatedUnion('kind', [
+            z.object({ kind: z.literal('new'), about: z.string().min(1).max(PLAN_ASK_ABOUT_MAX), ...plan_ask_where }),
+            z.object({ kind: z.literal('import'), path: z.string().min(1).max(512), ...plan_ask_where }),
+        ])
+        .refine((request) => (request.session === undefined) !== (request.new_session === undefined), {
+            message: 'name a session or ask for a new one, not both',
+        });
+}
+export const plan_ask_request_schema = /* @__PURE__ */ plan_ask_request();
 export type PlanAskRequest = z.infer<typeof plan_ask_request_schema>;
 /**
  * Its answer, at 200 (drafted), 201 (`started`: a new session has it) or a refusal: `text` is the line, so a page
@@ -264,16 +281,19 @@ export const checklist_item_schema = z.strictObject({
 export type ChecklistItem = z.infer<typeof checklist_item_schema>;
 
 /** `POST /checklist/sync`: what the CLI parsed out of the Markdown. Ids are unique. */
-export const checklist_sync_schema = z.object({
-    title: one_line(120),
-    /** The file it came from, for the reader: the bridge never opens it. */
-    source: one_line(4096).optional(),
-    items: z
-        .array(checklist_item_schema)
-        .min(1)
-        .max(CHECKLIST_MAX_ITEMS)
-        .refine((items) => new Set(items.map((item) => item.id)).size === items.length, 'an item id is there twice'),
-});
+function checklist_sync() {
+    return z.object({
+        title: one_line(120),
+        /** The file it came from, for the reader: the bridge never opens it. */
+        source: one_line(4096).optional(),
+        items: z
+            .array(checklist_item_schema)
+            .min(1)
+            .max(CHECKLIST_MAX_ITEMS)
+            .refine((items) => new Set(items.map((item) => item.id)).size === items.length, 'an item id is there twice'),
+    });
+}
+export const checklist_sync_schema = /* @__PURE__ */ checklist_sync();
 export type ChecklistSync = z.infer<typeof checklist_sync_schema>;
 
 /** A row's `plan` value on `/snapshot`, from a checklist or a LEAD's run: the chip's wire

@@ -1,6 +1,6 @@
 ---
 name: plan
-description: Write or run a tldrack plan — one HTML file of phases, waves and steps with a model per step, which the rack draws in the canvas pane and workers tick under a lock. Use for "plan this in phases", "which steps can run side by side", "write an implementation plan", "convert this plan", or when a brief names `tldrack plan`. Skip for a to-do list that lives and dies inside one session.
+description: Write, convert or run a tldrack HTML plan with phases, dependencies, checks and models. Use for implementation planning across sessions or a brief naming tldrack plan.
 ---
 
 # Plan — one file that is the plan
@@ -34,7 +34,9 @@ Read it before writing a plan. This skill is the method around it. The why of ea
    The branch it lands on and the most sessions at once go in `run`, which a lead starts with, never only in `rules`.
 4. **Steps are one session each**, sized `XS` to `L`; split anything larger. A step names its files,
    the exact change by function, the test, and one `done_when` line an observer can check. Whoever
-   runs it has only its brief.
+   runs it has only its brief. For a committed change, add `checks` where a file or a named CI
+   job proves an outcome. The list and limits are in `tldrack plan guide`. Preview with
+   `tldrack plan verify 1.2` after committing. Keep operator decisions gated.
 5. **A model per step, by what the step decides.** The strongest model gets a step that designs a
    contract, a format or a schema other steps build on. A step that follows a written contract goes
    to a cheaper one. If every step is on the strongest model, the contracts are not written yet.

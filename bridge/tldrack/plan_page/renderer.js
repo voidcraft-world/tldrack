@@ -317,6 +317,18 @@
             if (step.change) row('Change', markdown_block(step.change));
             if (step.test) row('Test', markdown_block(step.test));
             if (step.done_when) row('Done when', markdown_block(step.done_when));
+            if (step.checks?.length) {
+                const runs = [...(step.done?.evidence?.runs || [])];
+                const check_item = (check) => {
+                    const run = check.kind === 'github' ? runs.shift() : null;
+                    const label = check.kind === 'github' ? 'GitHub Actions' : 'File';
+                    const target = el('code', '', check.name || check.path);
+                    const expected = check.kind === 'contains' ? JSON.stringify(check.text) : '';
+                    return add(el('li'), label + ' ', target, expected ? ' contains ' + expected : '', run ? ' · run ' + run : '');
+                };
+                row('Checks', add(el('ul'), ...step.checks.map(check_item)));
+                if (step.done?.evidence) row('Passed at', el('code', '', step.done.evidence.revision));
+            }
             if (step.notes) row('Notes', markdown_block(step.notes));
             return add(card, rows);
         }

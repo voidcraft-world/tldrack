@@ -56,17 +56,19 @@ starts is in its brief or it comes too late. So a first spawn, right after its C
   was waived. The note opens with that step's id. What the run's own order holds is not asked about: the
   bridge spawns nothing before that has landed. An operator gate is, since its work can land with no verdict.
 
-A plan that could not be pushed changes nothing here: the mirror may be older than the stored brief. That a
-pin never moved, or that an earlier step did part of the work, no check can see: `before_it_starts` tells a
-lead who sends it to a starting worker where it belongs.
+A failed push leaves the stored brief intact. Even an older mirror can still hold a first spawn on an
+unfinished dependency with required checks. A note cannot waive that hold. Reconcile and push a fresh
+plan to clear it. For information outside the plan, `before_it_starts` tells a lead who sends it to a
+starting worker where it belongs.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 
-from tldrack import plan_doc
+from tldrack import plan_checks, plan_doc
 from tldrack.lead.close import merge_proof
 from tldrack.lead.runs import MAX_BRIEF, kind_token
 from tldrack.plan_doc import PlanError
@@ -205,7 +207,7 @@ def proof_of(run_step: Mapping) -> str | None:
     return str(proof.get("url") or run_step.get("pr_url") or run_step.get("branch") or f"run step {run_step.get('step_id')}")
 
 
-def led_step(run_steps: list[Mapping], plan: Mapping, plan_step_id: str) -> Mapping | None:
+def led_step(run_steps: Sequence[Mapping], plan: Mapping, plan_step_id: str) -> Mapping | None:
     """The run step that still owes work or proof for `plan_step_id`, blocking even a verdict by hand."""
     return next(
         (
@@ -218,12 +220,33 @@ def led_step(run_steps: list[Mapping], plan: Mapping, plan_step_id: str) -> Mapp
     )
 
 
+def delivered_heads(run_steps: Sequence[Mapping], plan: Mapping, step_id: str) -> list[str | None]:
+    """The exact head for a checked change. A saved report or multiple deliveries cannot choose a revision."""
+    heads = []
+    for step in run_steps:
+        if step.get("state") != "closed" or plan_step_of(step, plan) != step_id:
+            continue
+        proof = step["merge_proof"] if "merge_proof" in step else merge_proof(step)
+        heads.append(proof.get("head") if kind_token(step.get("kind")) == "change" and isinstance(proof, Mapping) else None)
+    return heads
+
+
+def check_hold(run_step: Mapping, plan: Mapping) -> str | None:
+    """A run dependency can settle before its checked plan step passes. Keep NEXT and spawn in agreement."""
+    pending = {s["id"] for s in plan["steps"] if s.get("checks") and s["state"] not in plan_doc.SETTLED}
+    if pending and (linked := plan_step_of(run_step, plan)):
+        waiting = [dep for dep in plan_doc.step_of(plan, linked)["after"] if dep in pending]
+        if waiting:
+            return f"{run_step['step_id']} waits for verified completion of {', '.join(waiting)}"
+    return None
+
+
 def operator_holds(run_steps: Sequence[Mapping], plan: Mapping | None) -> dict[str, str]:
     """NEXT lines for steps with an open operator gate or waiting directly on one. Advisory only."""
     if not plan:
         return {}
     gates = {s["id"] for s in plan["steps"] if s.get("gate") == "operator" and s["state"] not in plan_doc.SETTLED}
-    if not gates:
+    if not gates and not any(s.get("checks") for s in plan["steps"]):
         return {}
     holds = {}
     for step in run_steps:
@@ -231,14 +254,16 @@ def operator_holds(run_steps: Sequence[Mapping], plan: Mapping | None) -> dict[s
         if linked is None:
             continue
         sid = step["step_id"]
-        if linked in gates:
+        if check := check_hold(step, plan):
+            holds[sid] = check
+        elif linked in gates:
             holds[sid] = f"{sid} is with the operator"
         elif waiting := [dep for dep in plan_doc.step_of(plan, linked)["after"] if dep in gates]:
             holds[sid] = f"{sid} waits for the operator's verdict on {', '.join(waiting)}"
     return holds
 
 
-def reconcile(plan: dict, run_steps: list[Mapping], *, now: str, today: str) -> list[str]:
+def reconcile(plan: dict, run_steps: list[Mapping], *, now: str, today: str, directory: Path | None = None) -> list[str]:
     """Move `plan` to match the run (module note). Returns one line per change or per tick it had to leave."""
     said: list[str] = []
     for run_step in run_steps:
@@ -266,7 +291,13 @@ def reconcile(plan: dict, run_steps: list[Mapping], *, now: str, today: str) -> 
                         plan_doc.reopen(plan, plan_step_id)
                     said.append(f"plan: {plan_step_id} work is in · {proof} · awaiting the operator's verdict")
                 else:
-                    plan_doc.mark_done(plan, plan_step_id, proof, today)
+                    plan_doc.mark_done(
+                        plan,
+                        plan_step_id,
+                        proof,
+                        today,
+                        verify=lambda checked_step: _verify(directory, checked_step, run_steps, plan),
+                    )
                     said.append(f"plan: {plan_step_id} done · {proof}")
             elif state in ACTIVE and step["state"] in ("todo", "doing"):
                 by = str(worker or f"run step {run_step.get('step_id')}")
@@ -278,3 +309,10 @@ def reconcile(plan: dict, run_steps: list[Mapping], *, now: str, today: str) -> 
         except PlanError as err:
             said.append(f"plan: {plan_step_id} not ticked ({err})")
     return said
+
+
+def _verify(directory: Path | None, step: dict, run_steps: Sequence[Mapping], plan: Mapping) -> dict:
+    heads = delivered_heads(run_steps, plan, step["id"])
+    if directory is None or len(heads) != 1 or not heads[0] or led_step(run_steps, plan, step["id"]) is not None:
+        raise PlanError("checks need one verified merged change")
+    return plan_checks.require(directory, step, heads[0])
