@@ -60,6 +60,7 @@ const message = ref('');
 const loading = ref(false);
 const reading = ref(false);
 const grid = ref<HTMLElement>();
+const tree = shallowRef<InstanceType<typeof FeatureTree>>();
 const branch = ref(false);
 const filters = ref(false);
 const show_rows = computed(() => !compact || !!page.value?.features.length || !!cell);
@@ -98,14 +99,20 @@ const { on, asked, reread } = use_section_switches((path) => bridge_origin() + p
 const stop = on_local_access_change((state) => {
     access.value = state === 'open';
 });
+function edit_features() {
+    if (page.value) editing.value = true;
+}
 if (link) {
     watch(
-        [page, history, loaded],
+        [page, history, loaded, tree],
         () => {
             link.grid.value = {
-                page: page.value,
+                page: tree.value && page.value,
                 switches: on.value,
                 refresh: refresh_grid,
+                open_branches: tree.value?.open_branches,
+                toggle_branch: tree.value?.toggle_branch,
+                edit_features,
                 history: history.value,
                 loaded: [...loaded.value.values()],
             };
@@ -325,7 +332,7 @@ function toggle_scope() {
                 v-if="page"
                 v-show="!compact || !page.features.length"
                 :class="{ primary: !page.features.length }"
-                @click="editing = true"
+                @click="edit_features"
             >
                 {{ page.features.length ? 'Edit feature rules' : 'Start a feature tree' }}
             </button>
@@ -433,6 +440,7 @@ function toggle_scope() {
             </div>
             <FeatureTree
                 v-show="show_rows"
+                ref="tree"
                 :key="project"
                 :page="page"
                 :selected="selected?.id"

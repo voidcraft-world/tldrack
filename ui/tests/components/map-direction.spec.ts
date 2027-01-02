@@ -4,6 +4,7 @@ import { ref } from 'vue';
 import { map_direction_reply_schema } from '@tldrack/schemas/map-direction.ts';
 import fixture from '../../../schemas/tests/fixtures/map-direction.json';
 import DirectionGrid from '../../src/project-map/DirectionGrid.vue';
+import { branch_memory } from '../../src/project-map/feature-tree.ts';
 import { scene_read } from '../../src/project-map/scene-read.ts';
 import { SPACE_LINK, space_link } from '../../src/project-map/space-link.ts';
 import { FEATURE_SWITCH_POLL_MS } from '../../src/agent-rack/feature-switch.ts';
@@ -13,6 +14,7 @@ const project = page.project.id;
 const cell = { id: page.features[0].id, days: page.days, column: 'both' as const };
 
 afterEach(() => {
+    localStorage.clear();
     vi.restoreAllMocks();
     vi.useRealTimers();
 });
@@ -39,6 +41,28 @@ function reading(direction = page) {
     }
     return { link, requests, split, restricted, failed, write: () => ++rev, revoke: () => (enabled = false) };
 }
+
+test('the scene and tree use the same saved branches after a refresh', async () => {
+    const direction = map_direction_reply_schema.parse(fixture.exchange[9].reply);
+    const { link } = reading(direction);
+    const grid = mount(DirectionGrid, { props: { project }, global: { provide: { [SPACE_LINK as symbol]: link } } });
+    await flushPromises();
+    const boat = direction.features[0].id;
+    const memory = branch_memory(project);
+    const root = () => grid.get('[role=treeitem]');
+    link.grid.value!.toggle_branch!(boat);
+    await flushPromises();
+    expect(root().attributes('aria-expanded')).toBe('true');
+    expect(memory.read().has(boat)).toBe(true);
+    link.grid.value!.refresh();
+    await flushPromises();
+    expect(link.grid.value!.open_branches!.has(boat)).toBe(true);
+    await root().trigger('keydown', { key: 'ArrowLeft' });
+    expect(link.grid.value!.open_branches!.has(boat)).toBe(false);
+    expect(memory.read().has(boat)).toBe(false);
+    grid.unmount();
+    expect(link.grid.value).toBeUndefined();
+});
 
 test('a split shares the checked grid across writes and refreshes stale history at the same cutoff', async () => {
     const { link, requests, split, write } = reading();

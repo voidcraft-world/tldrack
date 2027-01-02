@@ -83,6 +83,8 @@ function move(event: KeyboardEvent, i: number) {
     event.preventDefault();
     void nextTick(() => tree.value?.querySelectorAll('button')[target]?.focus());
 }
+
+defineExpose({ open_branches: open, toggle_branch: toggle });
 </script>
 <template>
     <div ref="tree" role="tree" aria-label="Feature activity" class="feature-tree">
