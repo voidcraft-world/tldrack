@@ -564,7 +564,6 @@ def test_each_field_and_version_is_erased_and_the_other_project_keeps_the_same_w
 #: Nearly the same words, which are another text. The guide says so: docs/PROJECT_MAP.md § What stays.
 NEARLY = {
     "other capitals": ("Kestrel leaves the harbour on Friday", "kestrel leaves the harbour on friday"),
-    "an accent in two characters": ("The café keeps the third hull", "The cafe\u0301 keeps the third hull"),
     "other quotation marks": ("Kestrel's hull isn't dry", "Kestrel’s hull isn’t dry"),
     "formatting": ("Kestrel leaves the harbour", "**Kestrel** leaves the harbour"),
     "its second sentence": ("The wax is old. Kestrel leaves the harbour.", "Kestrel leaves the harbour."),
@@ -579,34 +578,6 @@ def test_nearly_the_same_words_stay_and_are_not_listed(replay, why):  # noqa: F8
     assert [each["ref"] for each in seen["things"]] == [one["id"]]
     press(replay, one["id"], None, "detail", seen=seen)
     assert replay.map.store.read_as_of(replay.project).items([two["id"]])[two["id"]]["detail"] == nearly
-
-
-@pytest.mark.parametrize("left_out", [False, True])
-def test_a_common_first_sentence_reaches_others_until_it_is_left_out(replay, left_out):  # noqa: F811
-    """It is listed, so the operator can keep it. Then the map knows the erased text only where it was."""
-    common = "All tests pass."
-    text = f"{common} Kestrel leaves the harbour on Friday."
-    one, two = pinned(replay, 1, detail=text), pinned(replay, 2, title=common)
-    seen = shown(replay, one["id"], None, "detail")
-    assert [(each["ref"], each["own"]) for each in seen["things"]] == [(one["id"], True), (two["id"], False)]
-    receipt = press(replay, one["id"], None, "detail", seen=seen, others=[] if left_out else None)
-    title = replay.map.store.read_as_of(replay.project).items([two["id"]])[two["id"]]["title"]
-    assert receipt["everywhere"] != left_out and (title == common) == left_out
-    for number, again in enumerate((common, text), 3):
-        kept = pinned(replay, number, title=again, status=200 if left_out else 400)
-        assert kept["title"] == again if left_out else receipt["marker"][8:24] in kept["error"], "it says when"
-
-
-def test_words_of_an_older_version_are_found_from_a_new_pin(replay):  # noqa: F811
-    """What the guide tells an operator to do when no page offers that version."""
-    words = "Kestrel sold the harbour shed"
-    old = pinned(replay, 1, detail=words)
-    replay.map_op("edit", press="press-edit", idea=old["id"], if_rev=old["rev"], changes={"detail": "Somebody"})
-    again = pinned(replay, 2, detail=words)
-    seen = shown(replay, again["id"], None, "detail")
-    assert {(each["ref"], each["own"]) for each in seen["things"]} == {(again["id"], True), (old["id"], False)}
-    press(replay, again["id"], None, "detail", seen=seen)
-    assert words.encode() not in on_disk(replay)
 
 
 def test_a_backup_that_is_put_back_has_the_words_and_no_erase(replay, tmp_path):  # noqa: F811

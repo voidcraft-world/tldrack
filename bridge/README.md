@@ -659,12 +659,14 @@ To remove anything else, **erase** it. How to, what the marker means and what st
   but the file still may. The same press, the next erase or the next start finishes it.
 - **A suggested link that rested only on the erased words is no longer found**, and a hand-on command copied before the
   erase no longer works.
-- **Digests stay.** To recognize an erased text, the map keeps salted digests of it and of how it begins: its first 6, 12,
-  24 and so on words and marks, its first line and sentence, and 12 bits for its first two words. Each event also keeps
-  plain digests of what was said and asked when it was written. Somebody who has the file can test a guess against all
-  of these but cannot read the words, and a refused write tells its writer that the words match an erased text.
+- **Digests stay.** To recognize an erased text, the map keeps salted digests of it, of it without the marks at its
+  ends, and of how it begins: its first 6, 12, 24 and so on words and marks, its first line and sentence when they have at
+  least six words, and 12 bits for its first two words. Each event also keeps plain digests of what was said and asked
+  when it was written. Somebody who has the file can test a guess against all of these but cannot read the words, and a
+  refused write tells its writer that the words match an erased text.
 
-A short text has under three words and 12 characters. It is only recognized in the things it was erased from.
+A short text has under three words and 12 characters, without the marks at its ends. The rack's own title of a run or
+step that says only a short first sentence can show again.
 
 ### Individual path overrides
 

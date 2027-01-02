@@ -39,35 +39,34 @@ Opening the recap can read all the project's runs. Check for missing history bef
 Only you can erase, and **there is no undo**.
 
 1. On the map, open the record, source, feature or goal and choose **Erase text…**. For a reading, open its case.
-   For an approved text, open **Texts to hand on → Approval details**. IDEAS has no such button: use **View on map**.
-2. Choose the field under **Text to erase** and read the words. The chosen item loses them in every version.
+   For an approved text, open **Texts to hand on → Approval details**. From IDEAS, use **View on map**.
+2. Choose the field under **Text to erase** and read the words. If you edited them away, press **Older versions** to
+   find them. The item loses the words in every version.
 3. Check **Same words elsewhere**. Clear an item to keep it as it is. A long text starts with all of them chosen, a
-   short one with none. An item can be listed because it only says the first line or first sentence of your text,
-   such as “All tests pass.”
+   short one with none. An item can be there because it only says the first line or sentence of your text, such as
+   “All tests pass.”
 4. Open **What stays**, then press **Erase here**. This also clears unsaved map drafts of this project.
 
 If the reply is lost, **Retry the same erase** checks that press and erases nothing twice.
 
-**Words that only an older version has** are often not offered. Pin the same words as a new idea and erase that.
-The preview then lists the older versions too. Choose them if they are not chosen.
-
 ### What the marker means
 
 **Erased · 2027-01-02** stands where the words were. Dates, links, decisions and approvals stay. IDEAS and sessions show
-`[erased 2027-01-02 14:05 UTC #3]`. `#3` is the third erase of this project, and `#3.17` a shortened copy of 17 words
-and marks.
+`[erased 2027-01-02 14:05 UTC #3]`. `#3` is the third erase of this project, and `#3.17` a copy of 17 words and marks that
+was shortened or had other marks at its ends. In a full field, a lone **Erased** or `␡` stands there, so that no other
+word is lost.
 
-If nothing was left out and the text is not short, the map hides these words from then on and refuses new text that
-has them. The refusal gives the time of the erase. That also holds for the first line and first sentence when they
-stand alone. If you left something out, the map can take the same words again elsewhere.
+From then on the map hides these words and refuses new text that has them. The refusal gives the time and number of
+the erase. Two cases are different:
 
-In an item that is almost full, the longer marker can push its last words out. They are gone too.
+- If the text is short, or you left out an item that has all of it, this holds only for the items you erased it from.
+- A first line or sentence of fewer than six words can be written again.
 
 ### What stays
 
-- **Nearly the same words.** Other capitals, accents, quotation marks or formatting, or no final full stop, make
-  another text. So does a part quoted alone, or a copy cut in its first few words. Search for a name or a rare word
-  afterwards and erase what is left.
+- **Nearly the same words.** Other capitals, or other quotation marks or formatting between the words, make another
+  text. So does a part quoted alone, or a copy cut in its first few words. Search for a name or a rare word afterwards
+  and erase what is left.
 - **Everything outside the map.** Project names, paths, rack records, reports, plans, playbooks, sessions and what they
   were told, Git and backups. Restoring an older copy of the rack's database brings the words back.
 - **Open windows.** IDEAS and other browsers show the old words until they read again. Reload them.
