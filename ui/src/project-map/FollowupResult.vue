@@ -24,7 +24,7 @@ import {
 } from './followup-client.ts';
 import { correct_link } from './link-client.ts';
 import { SIDE_WORDS, holds_words, refused_as } from './proposal-client.ts';
-import { OUTCOMES } from './question-words.ts';
+import { OUTCOMES, read_words } from './question-words.ts';
 import { SHOW_GOAL } from './selection.ts';
 
 const props = defineProps<{ project: string }>();
@@ -177,6 +177,10 @@ onUnmounted(() => controller.abort());
                             <p>Your reading · {{ each.reading.reason }}</p>
                             <p v-for="why in each.reading.stale" :key="why">{{ STALE_WORDS[why] }}</p>
                         </template>
+                        <template v-for="other in each.others" :key="other.case">
+                            <p>{{ read_words(other, trail.approval.goal) }} · {{ other.reading.reason }}</p>
+                            <p v-for="why in other.reading.stale" :key="why">{{ STALE_WORDS[why] }}</p>
+                        </template>
                         <p>
                             <small>
                                 <template v-if="each.conditions">{{ each.conditions }} · </template
@@ -193,8 +197,8 @@ onUnmounted(() => controller.abort());
                     <p v-if="trail.more">{{ trail.more }} more results are not listed.</p>
                     <p v-if="trail.nearby">
                         {{ trail.nearby }} later {{ trail.nearby === 1 ? 'result' : 'results' }} beside this case
-                        {{ trail.nearby === 1 ? 'is' : 'are' }} unread, and nothing ties {{ trail.nearby === 1 ? 'it' : 'them' }} to this
-                        text.
+                        {{ trail.nearby === 1 ? 'was' : 'were' }} not read against it, and nothing ties
+                        {{ trail.nearby === 1 ? 'it' : 'them' }} to this text.
                     </p>
                 </div>
             </div>
@@ -226,7 +230,9 @@ onUnmounted(() => controller.abort());
                     {{ trail.next.asks?.text ?? case_words(trail.next) }}
                 </p>
                 <template v-if="trail.next.asks">
-                    <p v-if="trail.next.asks.check">Check · {{ trail.next.asks.check }}</p>
+                    <p v-if="trail.next.asks.check">
+                        {{ trail.next.asks.came_back ? 'Check that came back' : 'Check' }} · {{ trail.next.asks.check }}
+                    </p>
                     <p>Stop when · {{ trail.next.asks.stop ?? 'Not specified' }}</p>
                 </template>
                 <p>

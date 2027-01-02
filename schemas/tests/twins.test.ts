@@ -769,10 +769,13 @@ describe('the Python twins', () => {
       assert.deepEqual(tuple(rules, name), [...map_questions[name]], name);
     }
     assert.deepEqual(fields(rules, 'Citation'), Object.keys(map_questions.map_question_citation_schema.shape));
+    assert.deepEqual(fields(rules, 'CaseRead'), Object.keys(map_questions.map_case_read_schema.shape));
+    assert.deepEqual(fields(rules, 'CameResult'), Object.keys(map_questions.map_came_result_schema.shape));
+    assert.deepEqual(fields(rules, 'CameBack'), Object.keys(map_questions.map_came_back_schema.shape));
     assert.deepEqual(fields(rules, 'GoalCheck'), Object.keys(map_questions.map_goal_check_schema.shape));
     assert.deepEqual(fields(rules, 'Comparison'), Object.keys(map_questions.map_question_comparison_schema.shape));
     assert.equal(integer(rules, 'MAP_QUESTIONS_MAX'), map_questions.MAP_QUESTIONS_MAX);
-    assert.equal(integer(rules, 'MAP_NEWER_MAX'), map_questions.MAP_NEWER_MAX);
+    for (const name of ['MAP_NEWER_MAX', 'MAP_CAME_BACK_MAX', 'MAP_CASE_READS_MAX'] as const) assert.equal(integer(rules, name), map_questions[name], name);
     assert.deepEqual(table(rules, 'MAP_QUESTION_ORDER'), map_questions.MAP_QUESTION_ORDER);
     const wire = python('bridge/tldrack/project_map/question_routes.py');
     assert.deepEqual(table(wire, 'MAP_QUESTION_OPS'), map_questions.MAP_QUESTION_OPS);

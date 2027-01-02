@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_map_goals import PLAN
+from test_map_goals import PLAN, says, sent
 from test_map_next_goal import _no_runs, desk as _desk  # noqa: F401  (fixtures)
 from test_map_playbook_handoff import Board
 from test_map_proposals import OURS, PUSH, STEP, Rack, bench, desk, rack  # noqa: F401  (fixtures)
@@ -20,11 +20,15 @@ from test_map_store import OTHER, SESSION, read, result, source
 from test_memory_routes import PANE_OF
 from test_playbook_store import at_work, press, save
 
-from tldrack.project_map import followup, followup_routes, hint_routes, wire
+from tldrack.project_map import followup, followup_routes, hint_routes, question_routes, wire
 from tldrack.project_map.access import Caller
+from tldrack.project_map.ops import MapCall
 from tldrack.project_map.run_sources import REMOVED
 
 FIXTURE_PATH = Path(__file__).resolve().parents[2] / "schemas/tests/fixtures/map-followup.json"
+QUESTIONS_PATH = FIXTURE_PATH.with_name("map-questions.json")
+ANOTHER = "It was read against another case"
+CAME_BACK = "An approved check came back"
 PHONE = 1
 
 
@@ -80,6 +84,16 @@ class Trail:
         assert answered == status, reply
         check_reply(status, copy.deepcopy(reply))
         return json.loads(json.dumps(reply))
+
+    def bench_ask_recap(self, **more):
+        reply = self.desk.act("next_questions", **more)
+        return question_routes.check_questions_reply(json.loads(json.dumps(reply)))
+
+    def proven(self, approvals=None):
+        """What whoever only asks for the results that a link proves is told."""
+        kept, boats = self.desk.kept, self.desk.boats
+        call = MapCall(self.desk.asks.rack, Caller(not_operator=None), kept.opened(boats))
+        return followup.exact_results(call, kept.read_as_of(boats), approvals)
 
     # Workers.
 
@@ -285,6 +299,228 @@ def test_work_of_the_step_that_was_done_before_did_not_come_of_it(trail):
     assert old not in roles(found) and found["answer"]["state"] in ("not_run", "under_way", "no_result")
 
 
+# ── A result that was read against another case ───────────────────────────────────────────────────────────────────
+
+
+def recap(trail, **more):
+    """The question of the idea in the recap, or in the goal's own comparison."""
+    reply = trail.bench_ask_recap(**more)
+    return next(each for each in reply["questions"] if each["id"] == trail.desk.pushed)
+
+
+def test_a_result_read_against_another_case_was_read_and_answers_nothing(trail):
+    trail.note()
+    trail.starts("S5", state="closed")
+    ref = trail.reports("S5", "Ten pushes with one queued", "All ten in time.")
+    trail.desk.read(2, ref, "supports", "One queued was timed.", "One queued")
+    trail.desk.tick()
+    found = trail.follow()
+    (came,) = found["results"]
+    assert (came["role"], came["reading"]) == ("other_case", None)
+    (other,) = came["others"]
+    case = trail.desk.goal["cases"][2]
+    assert (other["goal"], other["case"]) == (trail.desk.goal["id"], case["id"])
+    assert other["reading"]["case"] == {"title": case["title"], "conditions": case["conditions"]}
+    assert (other["reading"]["verdict"], other["reading"]["reason"]) == ("supports", "One queued was timed.")
+    assert found["answer"] == {"state": "other_case", "sessions": 0}, "it waits for nobody, and answers nothing"
+    assert ("unread", ref) not in left(found)
+    assert (found["case"]["was"], found["case"]["now"]) == ("contradicted", "contradicted")
+    trail.reads(ref)
+    found = trail.follow()
+    assert found["answer"]["state"] == "answered" and roles(found) == {ref: "answer"}
+    assert [each["case"] for each in found["results"][0]["others"]] == [case["id"]]
+
+
+def test_a_reading_that_was_taken_back_leaves_the_result_waiting(trail):
+    trail.note()
+    trail.starts("S5")
+    ref = trail.reports("S5", "Ten pushes with one queued", "All ten in time.")
+    kept = trail.desk.read(2, ref, "supports")
+    trail.desk.read(2, ref, "elsewhere", "The timer was wrong.", if_read=kept["rev"])
+    found = trail.follow()
+    assert found["answer"]["state"] == "unread" and found["results"][0]["others"] == []
+
+
+def test_another_result_still_waits_and_a_reading_that_went_stale_is_said(trail):
+    trail.note()
+    for step in ("S5", "S6"):
+        trail.starts(step)
+    one, two = (trail.reports(step, f"Ten pushes, {step}", "All ten in time.") for step in ("S5", "S6"))
+    trail.desk.read(2, one, "contradicts")
+    trail.desk.change(one, standing="stale")
+    found = trail.follow()
+    assert found["answer"]["state"] == "unread" and roles(found) == {two: "unread", one: "other_case"}
+    assert {("stale", one), ("unread", two)} <= left(found)
+
+
+def test_a_result_that_does_not_cover_the_case_and_was_read_against_another_says_both(trail):
+    trail.note()
+    trail.starts("S5")
+    ref = trail.reports("S5", "Ten pushes with one queued", "All ten in time.")
+    trail.desk.read(2, ref, "supports")
+    trail.reads(ref, "elsewhere", "It was one queued.")
+    found = trail.follow()
+    assert roles(found) == {ref: "elsewhere"} and len(found["results"][0]["others"]) == 1
+    assert found["answer"]["state"] == "other_case"
+
+
+def test_the_case_of_the_check_keeps_its_answer_in_a_split_and_is_named_with_the_goal_that_it_moved_to(trail):
+    desk = trail.desk
+    trail.note()
+    trail.starts("S5")
+    trail.reads(trail.reports("S5", "Ten pushes", "All ten in time."))
+    moved = desk.goal["cases"][PHONE]
+    rest = {**sent(desk.goal), "cases": [each for each in desk.goal["cases"] if each != moved], "plans": []}
+    phone = {**sent(desk.goal), "title": "On a phone", "cases": [moved]}
+    first = desk.split(desk.goal, rest, phone)
+    assert first["ok"]
+    found = trail.follow()
+    assert found["answer"]["state"] == "answered" and found["results"][0]["others"] == []
+    desk.undo()
+    desk.goal = next(each for each in desk.goals()["goals"] if each["id"] == desk.goal["id"])
+    desk.goal = desk.revise(desk.goal, cases=rest["cases"])
+    other_goal = desk.create({**says("On a phone"), "cases": [moved]})
+    found = trail.follow()
+    (other,) = found["results"][0]["others"]
+    assert found["case"] is None and (other["goal"], other["case"]) == (other_goal["id"], moved["id"])
+    assert found["answer"]["state"] == "other_case"
+
+
+# ── The recap says that the check came back ───────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("goal", [False, True])
+def test_a_check_that_came_back_is_said_where_its_question_stands(trail, goal):
+    desk = trail.desk
+    more = {"goal": desk.goal["id"]} if goal else {}
+    trail.note()
+    trail.starts("S5", state="closed")
+    assert "came_back" not in recap(trail, **more), "a run that is over brought nothing"
+    ref = trail.reports("S5", "Ten pushes with one queued", "All ten in time.", OTHER)
+    asked = recap(trail, **more)
+    assert asked["came_back"] == {"count": 1, "results": [{"ref": ref, "readings": []}]}
+    desk.read(2, ref, "supports", "One queued was timed.")
+    asked = recap(trail, **more)
+    ((came, readings),) = [(each["ref"], each["readings"]) for each in asked["came_back"]["results"]]
+    assert came == ref
+    assert [(each["case"], each["reading"]["verdict"]) for each in readings] == [(desk.goal["cases"][2]["id"], "supports")]
+    assert desk.record(desk.pushed)["state"] == "open", "only the operator settles it"
+    assert trail.follow()["next"]["asks"]["came_back"]
+
+
+def test_when_nothing_is_left_the_recap_and_the_goal_agree(trail):
+    """The report's own steps: the other case has support, and then the contrary reading is taken back."""
+    desk = trail.desk
+    trail.note()
+    trail.starts("S5", state="closed")
+    ref = trail.reports("S5", "Ten pushes", "All ten in time.", OTHER)
+    for n in (0, 1, 2):
+        desk.read(n, ref, "supports")
+    desk.read(PHONE, desk.late, "elsewhere", "A wrong timer.", if_read=desk.beside(PHONE, desk.late)["reading"]["rev"])
+    desk.tick()
+    assert trail.bench_ask_recap(goal=desk.goal["id"])["comparison"]["stop"] and trail.follow()["stop"]
+    (came,) = recap(trail)["came_back"]["results"]
+    assert came["ref"] == ref and {each["reading"]["verdict"] for each in came["readings"]} == {"supports"}
+
+
+def test_what_no_link_proves_or_nobody_measured_did_not_come_back(trail):
+    trail.note()
+    trail.starts("S5", state="closed")
+    trail.merges("S5")
+    trail.starts("S6", standing="suggested")
+    ref = trail.reports("S6", "Ten pushes", "All ten in time.")
+    assert "came_back" not in recap(trail)
+    trail.says(next(each for each in trail.follow()["work"] if each["link"]), "confirm")
+    assert [each["ref"] for each in recap(trail)["came_back"]["results"]] == [ref]
+
+
+def test_what_was_removed_since_is_asked_again(trail):
+    trail.note()
+    trail.starts("S5")
+    ref = trail.reports("S5", "Ten pushes", "All ten in time.")
+    trail.reads(ref)
+    assert recap(trail)["came_back"]["count"] == 1
+    trail.desk.change(ref, coverage=REMOVED)
+    assert "came_back" not in recap(trail)
+
+
+def test_only_the_question_that_was_approved_has_what_came_of_it(trail):
+    desk = trail.desk
+    trail.note()
+    trail.starts("S5")
+    trail.reports("S5", "Ten pushes", "All ten in time.")
+    other = trail.bench.accepts(trail.bench.suggests("Would a louder bell do?", SESSION, desk.late))
+    asked = {each["id"]: each for each in trail.bench_ask_recap()["questions"]}
+    assert "came_back" in asked[desk.pushed] and "came_back" not in asked[other]
+
+
+def test_nothing_is_looked_for_while_no_shown_question_was_approved(trail, monkeypatch):
+    monkeypatch.setattr(followup, "_Sent", lambda *_: pytest.fail("there is nothing to follow"))
+    assert "came_back" not in recap(trail)
+
+
+def test_an_earlier_moment_does_not_know_what_came_back(trail):
+    trail.note()
+    trail.starts("S5")
+    trail.reports("S5", "Ten pushes", "All ten in time.")
+    now = int(trail.desk.now)
+    asked = trail.bench_ask_recap(goal=trail.desk.goal["id"], known_at=now)["questions"]
+    assert asked and all("came_back" not in each for each in asked)
+
+
+# ── The results that a link proves, for whoever asks only that ────────────────────────────────────────────────────
+
+
+def test_the_proven_results_are_those_of_exact_links_in_the_order_in_which_they_came(trail):
+    desk, kept = trail.desk, trail.note()
+    for step, standing in (("S5", "exact"), ("S6", "exact"), ("S7", "suggested")):
+        trail.starts(step, standing=standing)
+    first = trail.reports("S6", "Ten pushes on a train", "Three never came.", OTHER)
+    guess = trail.reports("S7", "Ten pushes in a lift", "None came.", OTHER)
+    last = trail.reports("S5", "Ten pushes", "All ten in time.")
+    said = {kept["proposal"]: (first, last)}
+    events = trail.events()
+    assert trail.proven() == said and trail.events() == events, "it only reads"
+    trail.says(next(each for each in trail.follow()["work"] if each["link"]), "confirm")
+    assert {each["ref"] for each in recap(trail)["came_back"]["results"]} == {first, guess, last}
+    assert trail.proven() == said, "a link that the operator confirmed is not one that an id proves"
+    trail.reads(first, goal=desk.goal)
+    assert trail.proven() == said, "a reading changes no link"
+    found = {each["ref"] for each in trail.follow()["results"] if each["by"]["standing"] == "exact"}
+    assert found == {first, last}, "and the trail says the same"
+
+
+def test_what_came_before_the_approval_is_proven_of_nothing_however_it_was_read_since(trail):
+    trail.starts("S5")
+    old = trail.reports("S5", "Ten pushes, last week", "All ten in time.")
+    trail.note()
+    for verdict, role in (("supports", "apart"), ("elsewhere", "elsewhere")):
+        rev = next((each["reading"]["rev"] for each in trail.follow()["results"]), 0)
+        trail.reads(old, verdict, if_read=rev)
+        assert roles(trail.follow()) == {old: role}
+        assert trail.proven() == {} and "came_back" not in recap(trail)
+
+
+def test_every_approval_is_asked_over_one_reading_of_the_project(trail, monkeypatch):
+    read_board, boards = followup.coverage.board_of, []
+    monkeypatch.setattr(followup.coverage, "board_of", lambda *given: boards.append(1) or read_board(*given))
+
+    def asked(approvals=None):
+        boards.clear()
+        return trail.proven(approvals), len(boards)
+
+    assert asked() == ({}, 0)
+    trail.approves(target=None)
+    assert asked() == ({}, 0), "no link can prove a text that is on no step"
+    kept = trail.note()
+    trail.note("Push to two phones, ten times.")
+    trail.starts("S5")
+    ref = trail.reports("S5", "Ten pushes", "All ten in time.")
+    found, read_once = asked()
+    assert found[kept["proposal"]] == (ref,) and read_once == 1
+    assert asked([]) == ({}, 0)
+
+
 # ── Which work it is ──────────────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -444,6 +680,7 @@ def test_a_superseded_playbook_keeps_the_run_that_asked_it(board):
     assert (book["state"], book["rev"], [each["run"] for each in book["runs"]]) == ("superseded", 2, [run])
     assert found["answer"]["state"] == "unread"
     assert found["results"][0]["by"] == {"ref": run, "standing": "exact"} and found["results"][0]["ref"] == came
+    assert [*trail.proven().values()] == [(came,)], "the text itself proves it, on no step of a plan"
     trail.reads(came)
     assert trail.follow()["answer"] == {"state": "answered", "sessions": 1}
 
@@ -504,8 +741,31 @@ def exchange_of(trail):
     return steps
 
 
+def exchange_of_another_case(trail):
+    """The same, where the one result was read against another case of the goal."""
+    trail.note()
+    trail.starts("S5", state="closed")
+    ref = trail.reports("S5", "Ten pushes with one queued", "All ten within a second.", OTHER)
+    trail.desk.read(2, ref, "supports", "One queued was timed.", "One queued")
+    trail.desk.tick()
+    asked = {"op": "trace_followup", "project": trail.desk.boats}
+    return [{"note": ANOTHER, "request": asked, "status": 200, "reply": trail.bench_ask(asked)}]
+
+
 def test_the_exchange_is_what_a_store_answers(trail):
-    assert exchange_of(trail) == fixture()["exchange"]
+    assert exchange_of(trail) == fixture()["exchange"][:-1]
+
+
+def test_the_exchange_of_another_case_is_what_a_store_answers(trail):
+    assert exchange_of_another_case(trail) == fixture()["exchange"][-1:]
+
+
+def test_the_exchange_of_the_recap_is_what_a_store_answers(trail):
+    """The one step of `map-questions.json` that has an approved check. It is the same store, just after the look above."""
+    exchange_of_another_case(trail)
+    asked = {"op": "next_questions", "project": trail.desk.boats}
+    kept = json.loads(QUESTIONS_PATH.read_text(encoding="utf-8"))["exchange"][-1]
+    assert kept == {"note": CAME_BACK, "request": asked, "status": 200, "reply": trail.bench_ask_recap()}
 
 
 def test_reads_the_exchange():

@@ -171,6 +171,9 @@ That rules out shortening the queue as a sufficient fix there. In **IDEAS**, cho
 give that reason and fill **Where it holds** with the phone, queue and tested revision. Stop pursuing
 that fix. Only you settle the idea. Later contrary evidence on an active goal can prompt another look.
 
+If you approved the check for another case, the trail names the case you read it against. The approved
+case stays as it was. The recap says that the check came back, and the idea stays open until you settle it.
+
 ## Look up work from a session
 
 In a rack pane in the enrolled checkout, try `tldrack map near endings/confirm.ts`. Use a path relative

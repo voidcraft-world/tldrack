@@ -36,6 +36,9 @@ before turning to other work, so what answers it is more likely among the first,
 says where that work is now. This choice is by order and never by words, so past the bound it can miss: the count says that there are more.
 What a page shows of them before a press is its own, and no reason to name fewer: one that it was not told of cannot be opened there.
 
+THAT AN APPROVED CHECK CAME BACK is another thing: a link proves it, and it may be read by now (`came_back`). It is added to what is shown and
+moves nothing either. Which results those are: owned by `followup.py` § `CheckedBack`, see the note there.
+
 `visible_records` and `audience_projection` come before anything is counted or ranked: owned by `visibility.py`, see the note there.
 This is a question of a project, never a control of a rack row: those are `tldrack/next_step.py`'s, and neither reads the other.
 """
@@ -43,7 +46,7 @@ This is a question of a project, never a control of a rack row: those are `tldra
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, TypedDict, cast
@@ -62,6 +65,9 @@ MAP_CHECK_KINDS = ("test", "repeat", "compare", "weakest", "proof")
 MAP_LEADS_TO = ("change", "replace", "reopen", "settle", "decline", "keep")
 MAP_NEWER_BY = ("session", "step")
 MAP_NEWER_MAX = 20
+#: Results of an approved check that one question names, the newest, and readings of one result.
+MAP_CAME_BACK_MAX = 20
+MAP_CASE_READS_MAX = 20
 MAP_LEFT_OUT = ("routine", "no_check", "no_scope", "answered", "parked", "proposed", "unavailable")
 #: The facts that order questions, and the values of each, the one that comes first first.
 MAP_QUESTION_ORDER: Mapping[str, tuple[str, ...]] = MappingProxyType(
@@ -115,6 +121,28 @@ class Citation(TypedDict):
     reading: coverage.Reading
 
 
+class CaseRead(TypedDict):
+    """What the operator made of one record against one case, and the goal that has that case now."""
+
+    goal: str
+    case: str
+    reading: coverage.Reading
+
+
+class CameResult(TypedDict):
+    """`readings` empty: nobody read it yet."""
+
+    ref: str
+    readings: list[CaseRead]
+
+
+class CameBack(TypedDict):
+    """`count` is of all the results, and `results` are the newest."""
+
+    count: int
+    results: list[CameResult]
+
+
 class GoalCheck(TypedDict):
     case: str
     kind: str
@@ -134,7 +162,8 @@ class Comparison(TypedDict):
 @dataclass
 class Found:
     """`shown` are the questions as the wire has them, and `items` every source and record that this audience may see. `standing` and
-    `answered` are of all questions, by `Question.name`, the first with each as the wire has it and the check that its group has. `gap`: not all that the project holds was looked at."""
+    `answered` are of all questions, by `Question.name`, the first with each as the wire has it and the check that its group has. `gap`: not all that the project holds was looked at.
+    `asked_as`: every name of each question that is shown, those of the others that ask the same too."""
 
     shown: list[Row]
     items: Mapping[str, Row]
@@ -143,6 +172,7 @@ class Found:
     answered: Mapping[tuple[str, str, str | None], str]
     gap: bool
     comparison: Comparison | None = None
+    asked_as: Sequence[Collection[tuple[str, str, str | None]]] = ()
 
 
 @dataclass(frozen=True)
@@ -186,7 +216,8 @@ def next_questions(
         shown.append({**first.said, "also": also[: wire.MAP_PAGE_MAX], "order": order, **held.newer_than(first)})
     counts = {**{why: len(refs) for why, refs in held.left_out.items()}, "proposed": held.waiting_drafts(asked)}
     left_out = {why: counts[why] for why in MAP_LEFT_OUT if counts.get(why)}
-    return Found(shown, held.items, left_out, standing, held.answered, held.gap, comparison)
+    asked_as = [{each.name for each in group} for _first, group in groups[:MAP_QUESTIONS_MAX]]
+    return Found(shown, held.items, left_out, standing, held.answered, held.gap, comparison, asked_as)
 
 
 def _cite(case: str, found: list[coverage.Found], group: str) -> Citation | None:
@@ -253,12 +284,17 @@ def _compare(evidence: revisit.Against, goal: Goal, groups: list[Group], invited
 
 def named_by(said: Mapping[str, Any]) -> list[str]:
     """Every id that a question names."""
-    return list(dict.fromkeys([*rests_on(said), *said["also"], *newer_of(said)]))
+    return list(dict.fromkeys([*rests_on(said), *said["also"], *newer_of(said), *came_back_of(said)]))
 
 
 def newer_of(said: Mapping[str, Any]) -> list[str]:
     """The results that a question names as newer than itself, in the order they came."""
     return [each["ref"] for each in said["newer"]["results"]] if "newer" in said else []
+
+
+def came_back_of(said: Mapping[str, Any]) -> list[str]:
+    """The results that came of the approved check of a question."""
+    return [each["ref"] for each in said["came_back"]["results"]] if "came_back" in said else []
 
 
 def rests_on(said: Mapping[str, Any]) -> list[str]:

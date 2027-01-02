@@ -73,6 +73,9 @@ export type MapAheadBy = (typeof MAP_AHEAD_BY)[number];
 export const MAP_NEWER_BY = ['session', 'step'] as const;
 /** Newer results that one question names. A page may show fewer of them until a press, and says so. */
 export const MAP_NEWER_MAX = 20;
+/** Results that one question names of an approved check that came back, the newest, and readings of one record. */
+export const MAP_CAME_BACK_MAX = 20;
+export const MAP_CASE_READS_MAX = 20;
 
 const count_schema = z.int().min(0).max(MAP_REV_MAX);
 const words_schema = map_result_schema.shape.outcome.unwrap();
@@ -128,6 +131,23 @@ export const map_newer_schema = z
   })
   .refine(({ count, results }) => Math.min(count, MAP_NEWER_MAX) === results.length, { path: ['count'], message: 'of all of them, and only past the bound are some not named' });
 
+/** What the operator made of one record against one case. `goal`: the one that has the case now. */
+export const map_case_read_schema = z.strictObject({ goal: map_goal_id_schema, case: map_case_id_schema, reading: map_case_reading_schema });
+export type MapCaseRead = z.infer<typeof map_case_read_schema>;
+export const map_case_reads_schema = z.array(map_case_read_schema).max(MAP_CASE_READS_MAX).refine((reads) => distinct(reads.map((read) => read.case)), TWICE);
+export const map_came_result_schema = z.strictObject({ ref: map_newer_result_schema.shape.ref, readings: map_case_reads_schema });
+/**
+ * What came of a check that the operator approved for the question, by the links of its trail (`map-followup.ts`). Not there: nothing did.
+ * `readings` empty: nobody read it yet. It settles nothing and moves no question, and a page no longer recommends a check that was read.
+ */
+export const map_came_back_schema = z
+  .strictObject({
+    count: count_schema.min(1),
+    results: z.array(map_came_result_schema).max(MAP_CAME_BACK_MAX).refine((results) => distinct(results.map(({ ref }) => ref)), TWICE),
+  })
+  .refine(({ count, results }) => Math.min(count, MAP_CAME_BACK_MAX) === results.length, { path: ['count'], message: 'of all of them, and only past the bound are some not named' });
+export type MapCameBack = z.infer<typeof map_came_back_schema>;
+
 interface RestsOn {
   id: string;
   at_stake: z.infer<typeof map_at_stake_schema>;
@@ -141,7 +161,7 @@ const rests_on = ({ id, at_stake, why_now, check, evidence }: RestsOn) => [id, a
 /**
  * `id` is the record that asks, and `evidence` starts with it. `outcomes`: what the check can find, first the one that turns the direction.
  * `stop`: what would make the check unnecessary. Null: nobody said, so one run of the check is where to stop. `also`: the others that ask
- * the same. How many they are moves nothing. `newer`: see `map_newer_schema`.
+ * the same. How many they are moves nothing. `newer`: see `map_newer_schema`. `came_back`: see `map_came_back_schema`.
  */
 export const map_question_schema = z
   .strictObject({
@@ -157,6 +177,7 @@ export const map_question_schema = z
     also: z.array(map_ref_schema).max(MAP_PAGE_MAX).refine(distinct, TWICE),
     order: map_question_order_schema,
     newer: map_newer_schema.optional(),
+    came_back: map_came_back_schema.optional(),
   })
   .refine(({ kind, at_stake }) => (kind === 'next_decision') === (at_stake.ref === null), { path: ['at_stake', 'ref'], message: 'the record at stake. A card names its decision only in words' })
   .refine(({ outcomes }) => new Set(outcomes.map(({ leads_to }) => leads_to)).size === 2, { path: ['outcomes'], message: 'two that lead to different things' })
@@ -169,7 +190,11 @@ export const map_left_out_schema = z.strictObject({ why: z.enum(MAP_LEFT_OUT), c
 /** `by` is what answered it: another record, or the idea itself once the operator closed it. */
 export const map_answered_schema = z.strictObject({ question: map_record_id_schema, by: map_record_id_schema });
 
-const named_by = (question: MapQuestion) => [...rests_on(question), ...question.also, ...(question.newer?.results ?? []).map(({ ref }) => ref)];
+const named_by = (question: MapQuestion) => [
+  ...rests_on(question),
+  ...question.also,
+  ...[...(question.newer?.results ?? []), ...(question.came_back?.results ?? [])].map(({ ref }) => ref),
+];
 
 /** The first fact that puts `first` before `after`, or null. `wrong`: it is not before it. */
 function ahead_by(first: MapQuestion, after: MapQuestion): MapAheadBy | 'wrong' | null {
