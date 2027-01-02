@@ -32,6 +32,10 @@ automatic coordination, `tldrack lead advance --apply RUN` rechecks and takes up
 on that run. It can start registered steps and close verified merged changes. Read status on any
 stop or error. Keep reviews, decisions, retries, merges and ending the run in your own turn.
 
+Before landing parallel changes, `tldrack lead rehearse` tries the committed worker tips together.
+For an ongoing preview use `--watch` in the background. Add `--notify` only to send advisories.
+Run `--affected` once for trusted code. See `bridge/guides/rehearsal.md` for limits.
+
 ## Your background wait
 
 If your CLI cannot wake you on background completion (some Codex panes), rely on typed wakes.

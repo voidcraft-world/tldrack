@@ -423,6 +423,11 @@ An API key is refused, and no key or token in your environment is ever used: `AN
 charged by a review. The token is kept in `review-login.json` in the config directory, in a file only your user can read.
 Any program you run as that user can read it too.
 
+### Rehearse parallel changes
+
+Run `tldrack lead rehearse` to check the current workers together before landing their changes.
+[Integration rehearsals](guides/rehearsal.md) covers the clean order, conflict notices and optional tests.
+
 ### Automatic steps for one LEAD run
 
 In the lead's shell, `tldrack lead advance` previews the routine part of NEXT without taking news or starting a
