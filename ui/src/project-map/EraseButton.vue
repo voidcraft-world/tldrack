@@ -1,0 +1,83 @@
+<script setup lang="ts">
+import { computed, inject } from 'vue';
+import type { Target } from './erase-client.ts';
+import { ERASE, is_marker, type Choice } from './erase-page.ts';
+
+const names: Record<Target['field'], string> = {
+    title: 'Title',
+    name: 'Name',
+    text: 'Text',
+    detail: 'Details',
+    answer: 'Answer',
+    outcome: 'Outcome',
+    reason: 'Reason',
+    how: 'How',
+    limits: 'Weakest point',
+    test: 'How to check',
+    owner: 'Owner',
+    conditions: 'Conditions',
+    revisit: 'Revisit when',
+    decision: 'Next decision',
+    changes: 'What would change',
+    unless: 'Stop if',
+    intent: 'Intent',
+    question: 'Question',
+    check: 'Check',
+    stop: 'Stop',
+};
+type Fields = Partial<Record<Target['field'], string | null>>;
+interface Item extends Fields {
+    id: string;
+    rev?: number;
+    caption?: string;
+    abandoned?: Fields;
+    scope?: Fields | null;
+    card?: (Fields & { next?: Fields | null }) | null;
+    cases?: (Fields & { id: string })[];
+    exclusions?: Fields[];
+    outcomes?: Fields[];
+}
+const props = defineProps<{ project: string; item: Item; related?: Item[]; version?: number }>();
+const open = inject(ERASE, null);
+const choices = computed(() => {
+    const rows: Choice[] = [];
+    for (const item of [props.item, ...(props.related ?? [])]) {
+        const rev = item.rev ?? props.version ?? null;
+        const add = (fields: Fields, prefix = '', part: string | null = null) => {
+            for (const field of Object.keys(names) as Target['field'][]) {
+                const words = fields[field];
+                if (typeof words !== 'string' || is_marker(words)) continue;
+                rows.push({
+                    target: { project: props.project, ref: item.id, rev, field, part },
+                    label: prefix + names[field],
+                    words,
+                });
+            }
+        };
+        add(
+            { ...item, ...item.abandoned, ...item.scope, ...item.card, ...item.card?.next },
+            item === props.item ? '' : (item.caption ?? item.id.split('-')[0]) + ' r' + rev + ' · '
+        );
+        item.cases?.forEach((row, i) => add(row, 'Case ' + (i + 1) + ' · ', row.id));
+        item.exclusions?.forEach((row, i) => add(row, 'Exclusion ' + (i + 1) + ' · ', 'exclusion-' + i));
+        item.outcomes?.forEach((row, i) => add(row, 'Outcome ' + (i + 1) + ' · ', 'outcome-' + i));
+    }
+    return rows;
+});
+</script>
+
+<template>
+    <button v-if="open && choices.length" class="erase" type="button" aria-haspopup="dialog" @click="open(choices)">Erase text…</button>
+</template>
+
+<style scoped>
+.project-map button.erase {
+    display: block;
+    min-height: 44px;
+    padding-inline: 4px;
+    border-color: transparent;
+    background: transparent;
+    font-weight: 400;
+    color: var(--rack-muted);
+}
+</style>

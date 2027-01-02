@@ -6,7 +6,8 @@ import { is_local_access_blocked, LOCAL_ACCESS_DENIED_HINT, LOCAL_ACCESS_LOCKED_
 import { FINDINGS_PAGE } from '../config/pages.ts';
 import { SPACE_LINK } from './space-link.ts';
 import { track_visits } from './pilot-visit.ts';
-import { provide_idea_drafts } from './idea-drafts.ts';
+import { erase_page, show_markers } from './erase-page.ts';
+import { provide_idea_drafts, proposal_drafts } from './idea-drafts.ts';
 import { idea_hash, map_hash, parse_map_address, PICK_PROJECT, take_map_run, type MapAddress } from './address.ts';
 import { map_call, MapFailure } from './client.ts';
 import {
@@ -23,9 +24,21 @@ import {
     SHOW_GOAL,
 } from './selection.ts';
 import type { TracePosition } from './tree-layout.ts';
-import { record_words } from './record-words.ts';
 
-provide_idea_drafts();
+const drafts = provide_idea_drafts();
+const EraseText = defineAsyncComponent(() => import('./EraseText.vue'));
+const { choices, notice, erased } = erase_page(discard);
+
+function discard(project: string) {
+    for (const cache of [drafts, proposal_drafts]) for (const id of cache.keys()) if (id.startsWith(project + '/')) cache.delete(id);
+    if (parse_map_address(location.hash)?.project !== project) return;
+    timeline_filter.value = '';
+    card_filter.value = { ...NO_FILTER };
+    searching.value = false;
+    clear('loading', address.value);
+    void nextTick(refresh);
+}
+
 const PilotPanel = defineAsyncComponent(() => import('./PilotPanel.vue'));
 const pilot_open = ref(false);
 const track = track_visits();
@@ -93,7 +106,7 @@ const ResultCard = defineAsyncComponent(() => import('./ResultCard.vue'));
 const SourceDrawer = defineAsyncComponent(() => import('./SourceDrawer.vue'));
 const ReadingDigest = defineAsyncComponent(() => import('./ReadingDigest.vue'));
 const CardList = defineAsyncComponent(() => import('./CardList.vue'));
-const LinkInspector = defineAsyncComponent(() => import('./LinkInspector.vue'));
+const RecordDetails = defineAsyncComponent(() => import('./RecordDetails.vue'));
 const RoadmapPanel = defineAsyncComponent(() => import('./RoadmapPanel.vue'));
 const FeatureTimeline = defineAsyncComponent(() => import('./FeatureTimeline.vue'));
 const timeline_filter = ref('');
@@ -101,7 +114,6 @@ const timeline_button = ref<HTMLButtonElement>();
 let timeline_opener: HTMLElement | undefined;
 const ProjectSearch = defineAsyncComponent(() => import('./ProjectSearch.vue'));
 const searching = ref(false);
-const links_button = ref<HTMLButtonElement>();
 const collapsed = ref(false);
 const DecisionTree = defineAsyncComponent(() => import('./DecisionTree.vue'));
 
@@ -126,7 +138,6 @@ const messages = {
 
 const status = ref<keyof typeof messages | null>('loading');
 const view = shallowRef<MapView | null>(null);
-const others = computed(() => view.value?.records?.filter((item) => item.id !== view.value?.record?.id) ?? []);
 const address = computed<MapAddress>(() => view.value?.selection ?? PICK_PROJECT);
 const navigation = map_navigation(() => address.value);
 const { cell, timeline, inspecting, goal } = navigation;
@@ -153,34 +164,6 @@ function open_feature(id: string) {
 const tools_open = ref(false);
 const recap_visible = computed(() => !address.value.ref && address.value.known_at === null);
 const compact = computed(() => recap_visible.value && !tools_open.value);
-// A link can cross runs. Only a cited source identifies a run, and only loaded
-// direction entries can name its features. Never borrow current labels for a past view.
-const context = computed(() => {
-    const labels = new Map<string, Set<string>>();
-    const add = (id: string, name: string) => {
-        if (!labels.has(id)) labels.set(id, new Set());
-        labels.get(id)?.add(name);
-    };
-    for (const source of view.value?.page?.sources ?? []) {
-        if ('run' in source.locator) add(source.id, 'Run ' + source.locator.run);
-    }
-    const grid = live_grid.value;
-    if (grid && view.value?.record) {
-        const names = new Map(grid.features.map((f) => [f.id, f.name]));
-        for (const entry of grid.entries)
-            for (const record of entry.records)
-                for (const { feature } of entry.features) {
-                    const name = names.get(feature);
-                    if (name) add(record.ref, 'Feature ' + name);
-                }
-    }
-    return labels;
-});
-function record_context(item: MapRecord) {
-    const ids = [item.id, ...item.evidence];
-    if (item.kind === 'idea' && item.origin) ids.push(item.origin);
-    return [...new Set(ids.flatMap((id) => [...(context.value.get(id) ?? [])]))].join(' · ');
-}
 const roadmap = computed(() => {
     const { project, known_at } = address.value;
     if (!project || status.value || goal.value === undefined) return undefined;
@@ -221,7 +204,6 @@ const picker = ref<HTMLSelectElement>();
 const rows = ref<HTMLElement>();
 const card = ref<HTMLElement>();
 const fold = ref<HTMLButtonElement>();
-const focused_record = ref(0);
 const focus_id = ref<string | null>(null);
 const folded = ref(false);
 const digest_open = ref(false);
@@ -366,6 +348,7 @@ function restore_panels() {
 }
 
 function popped(): void {
+    choices.value = undefined;
     // A different fragment goes through refresh first, including its project access check.
     if (view.value && map_hash(address.value) === location.hash) {
         const was_open = timeline.value;
@@ -377,7 +360,7 @@ function popped(): void {
             void nextTick(() => (opener?.isConnected ? opener : main.value?.querySelector<HTMLButtonElement>('[data-roadmap]'))?.focus());
         }
         if (was_open && !timeline.value) restore_timeline_focus();
-        if (links && !inspecting.value) void nextTick(() => links_button.value?.focus());
+        if (links && !inspecting.value) void nextTick(() => main.value?.querySelector<HTMLButtonElement>('[data-links]')?.focus());
     }
     if (assigned.value && !history.state?.pilot_recap) {
         assigned.value = undefined;
@@ -450,7 +433,6 @@ function reset_details(reloading?: MapAddress | null): void {
     }
     drawer.value = undefined;
     checked.value.clear();
-    focused_record.value = 0;
     detail.value = '';
     settings.value = undefined;
     managing.value = false;
@@ -617,6 +599,7 @@ async function refresh(): Promise<void> {
 }
 
 async function navigate(next: MapAddress, revision?: number): Promise<void> {
+    notice.value = '';
     const hash = map_hash(next);
     if (location.hash === hash && !timeline.value) return;
     history.pushState(
@@ -691,6 +674,8 @@ function move(event: KeyboardEvent, index: number): void {
 // Back within the map keeps the frozen batch. A new link in the same window
 // and a restored tab both require another press before opening runs.
 function restore(event: Event): void {
+    if (event.type === 'hashchange' || document.hidden) choices.value = undefined;
+    if (event.type === 'hashchange') notice.value = '';
     if (event.type === 'visibilitychange' || !history.state) {
         recap_project.value = undefined;
         recap_opener = undefined;
@@ -699,11 +684,14 @@ function restore(event: Event): void {
 }
 
 function offline(): void {
+    choices.value = undefined;
     clear('offline');
 }
 
+let markers: MutationObserver | undefined;
 let header_size: ResizeObserver | undefined;
 onMounted(() => {
+    if (main.value) markers = show_markers(main.value);
     const header = main.value?.querySelector('header');
     if (header) {
         header_size = new ResizeObserver(() => main.value?.style.setProperty('--map-top', header.offsetHeight + 6 + 'px'));
@@ -716,6 +704,7 @@ onMounted(() => {
     void refresh();
 });
 onUnmounted(() => {
+    markers?.disconnect();
     header_size?.disconnect();
     stop_opening();
     pending?.abort();
@@ -775,6 +764,18 @@ onUnmounted(() => {
             <button v-else-if="has_link" @click="navigate(PICK_PROJECT)">Choose a project</button>
         </header>
 
+        <EraseText
+            v-if="choices"
+            :choices="choices"
+            @close="choices = undefined"
+            @erased="erased"
+            @uncertain="erased"
+            @failed="
+                choices = undefined;
+                fail($event);
+            "
+        />
+        <p v-if="notice && !address.pilot && !address.reading" role="status">{{ notice }}</p>
         <section v-if="status && !view" class="map-notice" role="status">
             <span class="fui-corner tl"></span><span class="fui-corner br"></span>
             <h2>{{ messages[status][0] }}</h2>
@@ -1026,56 +1027,19 @@ onUnmounted(() => {
                             <div v-show="!collapsed">
                                 <p v-if="status === 'loading'">Loading details…</p>
                                 <slot v-else name="detail" :record="view.record" :select="select_record">
-                                    <template v-if="view.record">
-                                        <strong>REVISION {{ view.record.rev }}</strong>
-                                        <p v-if="record_context(view.record)">{{ record_context(view.record) }}</p>
-                                        <p>Observed {{ new Date(view.record.observed_at * 1000).toLocaleString() }}</p>
-                                        <p v-if="view.record.kind === 'result' && view.record.proof.kind === 'merge'">
-                                            Verified head · {{ view.record.proof.head }}
-                                        </p>
-                                        <p
-                                            v-if="
-                                                view.record.kind === 'result' &&
-                                                view.record.proof.kind !== 'claim' &&
-                                                view.record.proof.commit
-                                            "
-                                        >
-                                            Commit · {{ view.record.proof.commit }}
-                                        </p>
-                                        <template v-if="address.known_at === null">
-                                            <button ref="links_button" :aria-expanded="inspecting" @click="navigation.inspect_link">
-                                                Inspect links
-                                            </button>
-                                            <LinkInspector
-                                                v-if="inspecting"
-                                                :key="address.project + view.record.id"
-                                                :project="address.project"
-                                                :record="view.record.id"
-                                                @inspect="inspect"
-                                                @select="select_record"
-                                                @failed="fail"
-                                            />
-                                        </template>
-                                        <template v-if="others.length">
-                                            <h3>Related records</h3>
-                                            <p>Matching run IDs show work from the same run. Features reflect loaded periods.</p>
-                                            <div>
-                                                <button
-                                                    v-for="(item, index) in others"
-                                                    :key="item.id"
-                                                    class="related"
-                                                    :data-shown="item.id"
-                                                    :tabindex="focused_record === index ? 0 : -1"
-                                                    @focus="focused_record = index"
-                                                    @keydown="move($event, index)"
-                                                    @click="select_record(item.id)"
-                                                >
-                                                    {{ record_words(item) }} · {{ item.title
-                                                    }}<small v-if="record_context(item)"> · {{ record_context(item) }}</small>
-                                                </button>
-                                            </div>
-                                        </template>
-                                    </template>
+                                    <RecordDetails
+                                        v-if="view.record"
+                                        :key="view.record.id"
+                                        :record="view.record"
+                                        :view="view"
+                                        :grid="live_grid"
+                                        @select="select_record"
+                                        @move="move"
+                                        :inspecting="inspecting"
+                                        @links="navigation.inspect_link"
+                                        @inspect="inspect"
+                                        @failed="fail"
+                                    />
                                 </slot>
                             </div>
                         </aside>
@@ -1136,10 +1100,5 @@ onUnmounted(() => {
     display: inline-block;
     padding: 10px 6px;
     color: var(--fui-accent);
-}
-.related {
-    display: block;
-    text-align: left;
-    margin: 6px 0;
 }
 </style>

@@ -13,6 +13,8 @@ import { FINDINGS_PAGE } from '../config/pages.ts';
 import { idea_hash } from './address.ts';
 import { map_call, MapFailure } from './client.ts';
 import { use_idea_drafts, type Draft, type IdeaAction, type IdeaPress } from './idea-drafts.ts';
+import EraseButton from './EraseButton.vue';
+import { vMarker } from './marker-field.ts';
 
 /** `about` names what a pin starts from, so that two starts from one source keep their own drafts. `suggestion` fills the form, and
  *  only Save sends it. */
@@ -144,7 +146,7 @@ async function save() {
             }
             message.value =
                 error.code === 'invalid'
-                    ? 'Check the fields and make at least one change.'
+                    ? (error.erased ?? 'Check the fields and make at least one change.')
                     : 'Save refused · ' + error.code.replaceAll('_', ' ');
         } else message.value = 'Save unconfirmed. Retry sends the same request once more.';
     } finally {
@@ -196,12 +198,14 @@ onUnmounted(() => pending.abort());
                             v-if="name === 'title' || name === 'owner'"
                             :required="name === 'title'"
                             :maxlength="MAP_LINE_MAX"
+                            v-marker
                             :value="draft.fields[name] ?? idea?.[name] ?? ''"
                             @input="draft.fields[name] = ($event.target as HTMLInputElement).value"
                         />
                         <textarea
                             v-else
                             :maxlength="MAP_TEXT_MAX"
+                            v-marker
                             :value="draft.fields[name] ?? idea?.[name] ?? ''"
                             @input="draft.fields[name] = ($event.target as HTMLTextAreaElement).value"
                         />
@@ -219,6 +223,7 @@ onUnmounted(() => pending.abort());
                     <textarea
                         :required="draft.action === 'park'"
                         :maxlength="MAP_TEXT_MAX"
+                        v-marker
                         :value="draft.fields.revisit ?? idea?.revisit ?? ''"
                         @input="draft.fields.revisit = ($event.target as HTMLTextAreaElement).value"
                     />
@@ -246,6 +251,7 @@ onUnmounted(() => pending.abort());
             @toggle="($event.target as HTMLDetailsElement).open && !versions.length && history_page()"
         >
             <summary>History</summary>
+            <EraseButton v-if="idea && versions.length" :project="project" :item="{ id: idea.id }" :related="versions" />
             <ol>
                 <li v-for="version in versions" :key="version.rev">
                     <strong

@@ -22,7 +22,9 @@ import {
     STAYS_WORDS,
     typed_text,
 } from './proposal-client.ts';
+import { MapFailure } from './client.ts';
 import { CHECKS, OUTCOMES } from './question-words.ts';
+import { vMarker } from './marker-field.ts';
 
 const props = defineProps<{ project: string; goal: string; question: MapQuestionRef }>();
 const emit = defineEmits<{ close: []; evidence: [id: string, verdict: MapCaseVerdict, record: string]; failed: [error: unknown] }>();
@@ -95,7 +97,8 @@ async function look(note = '') {
     } catch (error) {
         if (now.aborted || lost(error)) return;
         const code = refused_as(error);
-        if (code === 'unknown_ref')
+        if (error instanceof MapFailure && error.erased) message.value = error.erased;
+        else if (code === 'unknown_ref')
             message.value = 'The goal does not ask this now, or the step is over. Your words are kept here. Reload goals to compare again.';
         else if (code === 'bad_transition') message.value = 'The goal is not active any more. Your words are kept here.';
         else message.value = 'Could not check this. Your words are kept here. Review again to retry.';
@@ -118,7 +121,8 @@ async function press(wish: { key: string; text: string } | { if_version: number 
     } catch (error) {
         if (lost(error)) return;
         const code = refused_as(error);
-        if (code === 'stale_rev')
+        if (error instanceof MapFailure && error.erased) message.value = error.erased;
+        else if (code === 'stale_rev')
             await look('Something changed since you reviewed this. Your words are kept: read it again, then press again.');
         else if (code === 'full') message.value = 'This project has all the approvals and declines that it may have.';
         else if (code) await look('This cannot be approved now. Your words are kept.');
@@ -191,7 +195,15 @@ onUnmounted(() => {
             </label>
             <label
                 >Text
-                <textarea v-model="text" class="map-field" rows="6" :maxlength="MAP_PROPOSAL_TEXT_MAX" :disabled="busy" @input="write" />
+                <textarea
+                    v-model="text"
+                    v-marker
+                    class="map-field"
+                    rows="6"
+                    :maxlength="MAP_PROPOSAL_TEXT_MAX"
+                    :disabled="busy"
+                    @input="write"
+                />
             </label>
             <p v-if="reply.text.draft === null">
                 The question itself stays here, so there is no draft. You can write the text in your own words.

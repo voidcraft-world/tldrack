@@ -14,6 +14,7 @@ import { is_local_access_blocked } from '../engine/terminal/local-network-gate.t
 import { new_press } from '../utils/new-press.ts';
 import { MapFailure } from './client.ts';
 import { accept_features, feature_names, load_features, preview_features, type Proposal } from './direction.ts';
+import { vMarker } from './marker-field.ts';
 
 const { project, version } = defineProps<{ project: string; version: number }>();
 const emit = defineEmits<{ close: []; accepted: [version: number]; failed: [error: unknown] }>();
@@ -93,6 +94,10 @@ async function run(action: () => Promise<void>) {
         if (reason instanceof MapFailure && reason.code === 'stale_rev') {
             stale.value = true;
             error.value = 'Another tab changed the rules. Close and refresh direction.';
+        } else if (reason instanceof MapFailure && reason.erased) {
+            error.value = reason.erased;
+            sent.value = false;
+            preview.value = undefined;
         } else if (reason instanceof MapFailure && reason.code === 'invalid')
             error.value = 'Check for duplicate names or rules, invalid paths, overrides or too many patterns.';
         else
@@ -361,7 +366,9 @@ onBeforeUnmount(() => {
                 </div>
                 <div v-if="current" class="rule">
                     <template v-if="destination === undefined">
-                        <label>Feature {{ features.indexOf(current) + 1 }} <input v-model="current.name" class="feature-name" /></label>
+                        <label
+                            >Feature {{ features.indexOf(current) + 1 }} <input v-model="current.name" v-marker class="feature-name"
+                        /></label>
                     </template>
                     <p v-else>Remove {{ label(current) }}? Move {{ children.map(label).join(', ') }} to</p>
                     <label

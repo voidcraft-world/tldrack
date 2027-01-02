@@ -13,9 +13,12 @@ export interface Draft {
 
 // reset_details unmounts the entire path while hidden. Keep only the operator's inputs
 // and any unacknowledged press in this page, never a cached record or source excerpt.
+export const proposal_drafts = new Map<string, string>();
 const key: InjectionKey<Map<string, Draft>> = Symbol('idea drafts');
 export function provide_idea_drafts() {
-    provide(key, reactive(new Map<string, Draft>()));
+    const drafts = reactive(new Map<string, Draft>());
+    provide(key, drafts);
+    return drafts;
 }
 export function use_idea_drafts() {
     return inject(key, () => reactive(new Map<string, Draft>()), true);

@@ -129,6 +129,11 @@ async function load(action?: Action, removal?: { idea: Idea; link: string }) {
         }
     } catch (error) {
         if (signal.aborted) return;
+        if (error instanceof MapFailure && error.erased) {
+            retry.value = undefined;
+            notice.value = error.erased;
+            return;
+        }
         page.value = undefined;
         const code = error instanceof MapFailure ? error.code : 'fault';
         if (code !== 'fault') retry.value = undefined;

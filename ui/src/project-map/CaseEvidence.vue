@@ -24,6 +24,8 @@ import {
     type CasePlace,
 } from './case-client.ts';
 import { MapFailure } from './client.ts';
+import EraseButton from './EraseButton.vue';
+import { vMarker } from './marker-field.ts';
 
 const props = defineProps<{ place: CasePlace; known_at: number | null; group: MapCaseGroup; citation?: { ref: string } }>();
 const emit = defineEmits<{
@@ -126,6 +128,7 @@ async function save(row: MapCaseEvidence) {
             emit('changed');
             await read();
         } else if (code === 'full') notice.value = 'This case, or the project, has all the readings that it may have.';
+        else if (error instanceof MapFailure && error.erased) notice.value = error.erased;
         else if (code && code !== 'fault') notice.value = 'This record cannot be read against the case now.';
         else notice.value = 'Unconfirmed. Save again to repeat the same press.';
     } finally {
@@ -180,6 +183,15 @@ onUnmounted(() => controller.abort());
                 <template v-if="reply.case.excluded"> · left out of this goal: {{ reply.case.excluded }}</template>
                 <template v-if="reply.case.conflicting"> · you read one record for it and one against it</template>
             </p>
+            <EraseButton
+                :project="place.project"
+                :item="{ id: place.case }"
+                :related="
+                    reply.evidence.flatMap((row) =>
+                        row.reading ? [{ ...row.reading, id: place.case, caption: row.title ?? row.ref }] : []
+                    )
+                "
+            />
             <div v-for="{ name, rows } in groups" :key="name">
                 <h4 :data-group="name" tabindex="-1">{{ GROUP_WORDS[name] }} · {{ reply.case.counts[name] }}</h4>
                 <p v-if="!rows.length" class="quiet">None.</p>
@@ -227,9 +239,9 @@ onUnmounted(() => controller.abort());
                                     GROUP_WORDS[verdict]
                                 }}
                             </label>
-                            <label>Why<input class="map-field" v-model="draft.reason" :maxlength="MAP_LINE_MAX" required /></label>
+                            <label>Why<input class="map-field" v-model="draft.reason" v-marker :maxlength="MAP_LINE_MAX" required /></label>
                             <label v-if="!gone(row)"
-                                >Measured under<input class="map-field" v-model="draft.conditions" :maxlength="MAP_LINE_MAX"
+                                >Measured under<input class="map-field" v-model="draft.conditions" v-marker :maxlength="MAP_LINE_MAX"
                             /></label>
                             <div class="controls">
                                 <button type="submit">Save reading</button>

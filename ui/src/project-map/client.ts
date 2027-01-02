@@ -36,12 +36,19 @@ type Request =
 type Reply<Op extends Request['op']> = ReturnType<(typeof map_reply_schemas)[Op]['parse']>;
 const on_bridge = (path: string) => bridge_origin() + path;
 
-// Never carry server text, validation issues or the current value of a refused write into an error.
+// Keep only the fixed erase refusal. Never carry arbitrary server text or the current value of a refused write into an error.
 export class MapFailure extends Error {
     readonly code: MapErrorReply['code'] | 'fault';
-    constructor(code: MapFailure['code'], reason?: MapErrorReply['reason']) {
+    readonly erased?: string;
+    constructor(code: MapFailure['code'], reason?: MapErrorReply['reason'], error?: string) {
         super(reason ?? code);
         this.code = code;
+        if (
+            code === 'invalid' &&
+            error &&
+            /^a text in this was erased on \d{4}-\d\d-\d\d \d\d:\d\d UTC, so the map does not take it: say it without that$/.test(error)
+        )
+            this.erased = error;
     }
 }
 
@@ -59,7 +66,7 @@ export async function send_map(
     request: object,
     operator: boolean,
     signal: AbortSignal,
-    refusals: ZodType<Pick<MapErrorReply, 'code' | 'reason'>> = map_error_reply_schema
+    refusals: ZodType<Pick<MapErrorReply, 'code' | 'reason' | 'error'>> = map_error_reply_schema
 ): Promise<unknown> {
     const body = JSON.stringify(request);
     const send = (secret?: string) => {
@@ -90,7 +97,7 @@ export async function send_map(
     if (response.status !== 200) {
         const refused = refusals.safeParse(value);
         if (refused.success && MAP_REFUSALS[refused.data.code] === response.status)
-            throw new MapFailure(refused.data.code, refused.data.reason);
+            throw new MapFailure(refused.data.code, refused.data.reason, refused.data.error);
         throw new MapFailure('fault');
     }
     return value;

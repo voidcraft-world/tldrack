@@ -30,6 +30,8 @@ import NextQuestions from './NextQuestions.vue';
 import { read_revisits } from './revisit-client.ts';
 import RevisitNotice from './RevisitNotice.vue';
 import { read_record } from './selection.ts';
+import EraseButton from './EraseButton.vue';
+import { vMarker } from './marker-field.ts';
 
 const ApprovedTexts = defineAsyncComponent(() => import('./ApprovedTexts.vue'));
 
@@ -277,7 +279,7 @@ async function save(undo = false) {
         saving.value = false;
         message.value =
             error instanceof MapFailure && error.code !== 'fault'
-                ? 'Edit refused. Reload and review the latest goal before editing.'
+                ? (error.erased ?? 'Edit refused. Reload and review the latest goal before editing.')
                 : 'Save unconfirmed. Repeat the same edit to check it.';
     }
 }
@@ -324,6 +326,7 @@ async function save(undo = false) {
                             Feature · {{ linked.name }}
                         </a>
                     </template>
+                    <EraseButton :project="project" :item="goal" />
                     <small>Goal revision {{ goal.rev }} · {{ stamp(goal.at) }}</small>
                     <div v-if="latest && goal.state !== 'split'" class="bar">
                         <button v-if="!draft" ref="edit_button" :disabled="saving" @click="edit(goal)">Edit goal</button>
@@ -348,8 +351,8 @@ async function save(undo = false) {
                 <fieldset :disabled="saving">
                     <legend>Edit intent and cases</legend>
                     <p>Leaving this tab discards the draft.</p>
-                    <label>Title<input v-model.trim="draft.title" class="map-field" required :maxlength="MAP_LINE_MAX" /></label>
-                    <label>Intent<textarea v-model="draft.intent" class="map-field" :maxlength="MAP_TEXT_MAX" /></label>
+                    <label>Title<input v-model.trim="draft.title" v-marker class="map-field" required :maxlength="MAP_LINE_MAX" /></label>
+                    <label>Intent<textarea v-model="draft.intent" v-marker class="map-field" :maxlength="MAP_TEXT_MAX" /></label>
                     <label
                         >State<select v-model="draft.state">
                             <option>draft</option>
@@ -361,6 +364,7 @@ async function save(undo = false) {
                     <label
                         >Reason<textarea
                             v-model="draft.reason"
+                            v-marker
                             class="map-field"
                             :maxlength="MAP_TEXT_MAX"
                             :required="draft.state === 'parked'"
@@ -380,9 +384,11 @@ async function save(undo = false) {
                     </details>
                     <div v-for="(item, i) in draft.cases" :key="item.id" class="comparison">
                         <label
-                            >Case {{ i + 1 }}<input v-model.trim="item.title" class="map-field" required :maxlength="MAP_LINE_MAX"
+                            >Case {{ i + 1 }}<input v-model.trim="item.title" v-marker class="map-field" required :maxlength="MAP_LINE_MAX"
                         /></label>
-                        <label>Conditions {{ i + 1 }}<input v-model="item.conditions" class="map-field" :maxlength="MAP_LINE_MAX" /></label>
+                        <label
+                            >Conditions {{ i + 1 }}<input v-model="item.conditions" v-marker class="map-field" :maxlength="MAP_LINE_MAX"
+                        /></label>
                     </div>
                     <div class="bar">
                         <button

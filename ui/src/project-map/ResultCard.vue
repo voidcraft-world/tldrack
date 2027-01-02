@@ -5,6 +5,7 @@ import { next_as_idea } from './card-client.ts';
 import { revision_status, select_result, stale_source } from './evidence.ts';
 import IdeaActions from './IdeaActions.vue';
 import SessionSource from './SessionSource.vue';
+import EraseButton from './EraseButton.vue';
 
 const props = defineProps<{
     reading?: boolean;
@@ -165,6 +166,7 @@ const plan_area = computed(() => props.page.coverage.find(({ kind }) => kind ===
                 Plan · {{ plan_area.state }} · {{ plan_area.reason?.replaceAll('_', ' ') }}
             </p>
         </template>
+        <EraseButton v-if="!reading" :project="record.project" :item="record" :related="card.conflicts.map((row) => row.edge)" />
     </article>
 </template>
 

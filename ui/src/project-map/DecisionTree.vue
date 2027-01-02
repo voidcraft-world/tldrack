@@ -11,6 +11,7 @@ import { map_call, MapFailure } from './client.ts';
 import { SPACE_LINK } from './space-link.ts';
 import { same_selection } from './selection.ts';
 import { path_evidence, revision_status, unread_answers } from './evidence.ts';
+import EraseButton from './EraseButton.vue';
 
 const props = defineProps<{
     snapshot?: MapTreeReply;
@@ -327,6 +328,11 @@ function show_record(id: string) {
                                 :sources="tried.sources"
                             />
                         </template>
+                        <EraseButton
+                            :project="item.record.project"
+                            :item="item.record"
+                            :related="tree.page.edges.filter((edge) => item.links.some((link) => link.id === edge.id))"
+                        />
                         <IdeaActions
                             v-if="!snapshot && item.record.kind === 'idea' && page.selection.known_at === null"
                             :project="item.record.project"
