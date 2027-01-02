@@ -24,7 +24,7 @@ case or against it is `coverage.py`'s alone. A result that the operator read aga
 so it waits as before. Two sessions with the same result are two (`sessions`), and one session that says it twice is one.
 
 A CHECK CAME BACK (`CheckedBack`) when its trail has a result that a link proves or that answers it. The recap and the goal say so beside the
-question, by the same trail and no rule of their own. A delivery, a link that nobody confirmed and a result that cannot be read now bring nothing back.
+question, by the same trail and no rule of their own. Whoever only asks which results a link proves calls `exact_results`. A delivery, a link that nobody confirmed and a result that cannot be read now bring nothing back.
 
 AN ANSWER SETTLES NOTHING. `record` is the saved idea or result as it is, and only the operator's own press on it changes that (`ideas.py`).
 """
@@ -566,6 +566,10 @@ class _Sent:
                 found[ref] = sessions[cast(str, lineage)]
         return found
 
+    def _is_earlier(self, at: int | None) -> bool:
+        """Whether it is known to be of work from before the approval, which did not come of it however it was read since."""
+        return at is not None and at < self.since
+
     @cached_property
     def results(self) -> list[Came]:
         """What came since, the answers first and the newest of each first. What the question rested on already is in `before`."""
@@ -576,7 +580,7 @@ class _Sent:
         for ref in {*self.came_by, *since} - known:
             item, by = self.board.item(ref), self.came_by.get(ref)
             reading = readings.get(ref) if ref in since else None
-            earlier = item.effective_at is not None and item.effective_at < self.since
+            earlier = self._is_earlier(item.effective_at)
             if reading is None and earlier:
                 continue
             later = not earlier and (item.effective_at is not None or (by is not None and by["standing"] in _SURE))
@@ -607,12 +611,50 @@ class _Sent:
             "by": by,
         }
 
+    def tied(self, standings: Collection[str]) -> dict[str, int | None]:
+        """Each result that came of this by a link of one of `standings`, with when it came."""
+        return {
+            each["ref"]: each["at"]
+            for each in self.results
+            if each["by"] is not None
+            and each["by"]["standing"] in standings
+            and each["role"] != "apart"
+            and not self._is_earlier(each["at"])
+        }
+
     def came_back(self) -> Iterator[tuple[int, CameResult]]:
         """The results by which this check came back (module note), each with when it came."""
+        sure = self.tied(_SURE)
         for each in self.results:
-            tied = each["by"] is not None and each["by"]["standing"] in _SURE
+            tied = each["ref"] in sure
             if each["role"] == "answer" or (tied and each["role"] in ("unread", "other_case", "elsewhere")):
                 yield each["at"] or 0, {"ref": each["ref"], "readings": self._reads_of(each["ref"])[:MAP_CASE_READS_MAX]}
+
+
+def exact_results(
+    call: MapCall, view: MapView, approvals: Sequence[proposals.Proposal] | None = None
+) -> Mapping[str, tuple[str, ...]]:
+    """By the id of a proposal, the results that its trail proves by a stored id or the text itself, in the order in which they came, and those with
+    no known time last. A suggested link is not among them and neither is one that the operator confirmed. A merge that measured nothing is, since
+    a link proves it too. The project is read once for all of them, a run as the map last read it, and nothing is kept. `approvals`: those of
+    `approvals_of(view)` to answer for, or else all. The versions of one proposal are one."""
+    kept = approvals_of(view)
+    asked = kept if approvals is None else approvals
+    now = [cast(proposals.Proposal, {**each, "there": proposals._there(call, each)}) for each in asked]
+    if _store_of(call) is None:
+        now = [each for each in now if each["there"]]  # nothing else proves a link
+    if not now:
+        return {}
+    board = coverage.board_of(call)
+    came: dict[str, dict[str, int | None]] = {}
+    for each in now:
+        call.check_on()
+        came.setdefault(each["proposal"], {}).update(_Sent(call, each, kept, board).tied(("exact",)))
+
+    def in_order(refs: Mapping[str, int | None]) -> tuple[str, ...]:
+        return tuple(sorted(refs, key=lambda ref: (refs[ref] is None, refs[ref] or 0, ref)))
+
+    return {proposal: in_order(refs) for proposal, refs in came.items() if refs}
 
 
 class CheckedBack:

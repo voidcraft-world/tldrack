@@ -22,6 +22,7 @@ from test_playbook_store import at_work, press, save
 
 from tldrack.project_map import followup, followup_routes, hint_routes, question_routes, wire
 from tldrack.project_map.access import Caller
+from tldrack.project_map.ops import MapCall
 from tldrack.project_map.run_sources import REMOVED
 
 FIXTURE_PATH = Path(__file__).resolve().parents[2] / "schemas/tests/fixtures/map-followup.json"
@@ -87,6 +88,12 @@ class Trail:
     def bench_ask_recap(self, **more):
         reply = self.desk.act("next_questions", **more)
         return question_routes.check_questions_reply(json.loads(json.dumps(reply)))
+
+    def proven(self, approvals=None):
+        """What whoever only asks for the results that a link proves is told."""
+        kept, boats = self.desk.kept, self.desk.boats
+        call = MapCall(self.desk.asks.rack, Caller(not_operator=None), kept.opened(boats))
+        return followup.exact_results(call, kept.read_as_of(boats), approvals)
 
     # Workers.
 
@@ -461,6 +468,59 @@ def test_an_earlier_moment_does_not_know_what_came_back(trail):
     assert asked and all("came_back" not in each for each in asked)
 
 
+# ── The results that a link proves, for whoever asks only that ────────────────────────────────────────────────────
+
+
+def test_the_proven_results_are_those_of_exact_links_in_the_order_in_which_they_came(trail):
+    desk, kept = trail.desk, trail.note()
+    for step, standing in (("S5", "exact"), ("S6", "exact"), ("S7", "suggested")):
+        trail.starts(step, standing=standing)
+    first = trail.reports("S6", "Ten pushes on a train", "Three never came.", OTHER)
+    guess = trail.reports("S7", "Ten pushes in a lift", "None came.", OTHER)
+    last = trail.reports("S5", "Ten pushes", "All ten in time.")
+    said = {kept["proposal"]: (first, last)}
+    events = trail.events()
+    assert trail.proven() == said and trail.events() == events, "it only reads"
+    trail.says(next(each for each in trail.follow()["work"] if each["link"]), "confirm")
+    assert {each["ref"] for each in recap(trail)["came_back"]["results"]} == {first, guess, last}
+    assert trail.proven() == said, "a link that the operator confirmed is not one that an id proves"
+    trail.reads(first, goal=desk.goal)
+    assert trail.proven() == said, "a reading changes no link"
+    found = {each["ref"] for each in trail.follow()["results"] if each["by"]["standing"] == "exact"}
+    assert found == {first, last}, "and the trail says the same"
+
+
+def test_what_came_before_the_approval_is_proven_of_nothing_however_it_was_read_since(trail):
+    trail.starts("S5")
+    old = trail.reports("S5", "Ten pushes, last week", "All ten in time.")
+    trail.note()
+    for verdict, role in (("supports", "apart"), ("elsewhere", "elsewhere")):
+        rev = next((each["reading"]["rev"] for each in trail.follow()["results"]), 0)
+        trail.reads(old, verdict, if_read=rev)
+        assert roles(trail.follow()) == {old: role}
+        assert trail.proven() == {} and "came_back" not in recap(trail)
+
+
+def test_every_approval_is_asked_over_one_reading_of_the_project(trail, monkeypatch):
+    read_board, boards = followup.coverage.board_of, []
+    monkeypatch.setattr(followup.coverage, "board_of", lambda *given: boards.append(1) or read_board(*given))
+
+    def asked(approvals=None):
+        boards.clear()
+        return trail.proven(approvals), len(boards)
+
+    assert asked() == ({}, 0)
+    trail.approves(target=None)
+    assert asked() == ({}, 0), "no link can prove a text that is on no step"
+    kept = trail.note()
+    trail.note("Push to two phones, ten times.")
+    trail.starts("S5")
+    ref = trail.reports("S5", "Ten pushes", "All ten in time.")
+    found, read_once = asked()
+    assert found[kept["proposal"]] == (ref,) and read_once == 1
+    assert asked([]) == ({}, 0)
+
+
 # ── Which work it is ──────────────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -620,6 +680,7 @@ def test_a_superseded_playbook_keeps_the_run_that_asked_it(board):
     assert (book["state"], book["rev"], [each["run"] for each in book["runs"]]) == ("superseded", 2, [run])
     assert found["answer"]["state"] == "unread"
     assert found["results"][0]["by"] == {"ref": run, "standing": "exact"} and found["results"][0]["ref"] == came
+    assert [*trail.proven().values()] == [(came,)], "the text itself proves it, on no step of a plan"
     trail.reads(came)
     assert trail.follow()["answer"] == {"state": "answered", "sessions": 1}
 
