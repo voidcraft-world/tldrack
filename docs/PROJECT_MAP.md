@@ -82,15 +82,16 @@ Find cards outside the digest under **TURN CARDS**. A **Seen** receipt leaves th
 
 ## See where work went
 
-Select a project to see its features. After a reload, or Back from another project, press
-**Open project recap** to bring them back. Open branches are remembered per project in this browser.
+Select a project to see its features. After a reload, a tab switch or Back from another project,
+the tree returns with its open branches. **Review** waits behind **Open project recap**. An unsaved draft of
+feature rules or a goal is gone after a tab switch.
 
 ### Grow a feature tree
 
 1. Press **Start a feature tree**. Later, use **Search, tools & 3D → Edit feature rules**.
-2. If indexed paths are available, **Start from indexed paths** drafts up to six rows named after folders.
-   Folders beyond that are left out, and a top folder they all share, such as `src`, becomes their parent.
-   Look under **Suggestions from unassigned paths** for the rest.
+2. If indexed paths are available, **Start from indexed paths** drafts up to eight features named after folders,
+   those with the most indexed work first. It starts below a folder that holds everything, such as `src`. If it
+   leaves folders out, it says how many and **Suggestions from unassigned paths** lists them.
    Or choose **Add feature**, name it “Alerts” and enter `endings/**` in **Path patterns**.
 3. With **Alerts** selected, **Add child** puts a feature under it. Patterns are not inherited in either
    direction: each feature's own work is what its own patterns match.
@@ -98,12 +99,12 @@ Select a project to see its features. After a reload, or Back from another proje
    100 features.
 
 To rearrange, select a feature and choose another **Parent**. Everything below it moves along and keeps its
-history. In 3D only that branch changes place. **Move up** and **Move down** order it among its siblings. **Remove feature** asks where the
+history. **Move up** and **Move down** order it among its siblings in the tree. **Remove feature** asks where the
 children go first. Work that only the removed feature matched becomes unassigned. **Undo** covers the last 20 edits
 of the open draft.
 
-To go back to a flat list, set **Parent** to **Top level** for each child and accept. Every feature keeps its own
-numbers. There is no button for the whole tree, and an accepted version cannot be restored from the page.
+To go back to a flat list, set **Parent** to **Top level** for each child and accept. That takes one move per child.
+Every feature keeps its own numbers. An accepted version cannot be restored.
 
 ### Read the two figures
 
@@ -119,9 +120,9 @@ with one in common, its branch reads 5. Adding up the rows would give 6.
 that the number leaves it out. So `0 *` is not the same as no work. **Unassigned** belongs to no feature.
 
 Use the triangle to open a branch and select a name to inspect it. **Include descendants** lists the entries of the
-whole branch. Excluded work is listed per feature: open the children marked **\***, select one and press
-**Include earlier and excluded work**. **Open timeline** and **Compare goals** cover the feature's own work and its own
-goals, also when you open them from a branch.
+whole branch. Then press **Include earlier and excluded work** to add what **\*** left out. It reads one feature after
+another, so a branch of 30 takes a few seconds. **Open timeline** and **Compare goals** cover the feature's own work
+and its own goals, and say so when you open them from a branch.
 
 Move with ↑ and ↓, open with →, close with ←, jump with Home and End, and inspect with Enter.
 **Feature link** opens the path to that feature. Under **Search, tools & 3D**, use **Periods & filters** to
@@ -150,6 +151,9 @@ feature or choose a project with an indexed run. Historical observations use the
 
 1. Choose **Jump to features**, move with ↑ and ↓ and press Enter to select a feature. Numbers beside
    names count plotted entries. The list shows full names even when labels are shortened or hidden.
+   An open branch shows only its own entries here, while the tree keeps the figure of the whole branch. **?** beside
+   a name means that something is not plotted, such as excluded work. With all branches of a large tree open, most
+   names are only in the list.
 2. Use **Show stack** beside the selected feature to return to the picture. Each stack starts with the
    oldest dated evidence. Open a shared run to see a line between its stops. Distance carries no meaning.
 3. To return to the selected row in **Direction**, use **Show grid row** below the picture or **Go to grid**
