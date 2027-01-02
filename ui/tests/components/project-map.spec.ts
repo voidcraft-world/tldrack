@@ -1544,6 +1544,34 @@ async function edit_features(list: MapFeaturesReply, ...replies: Response[]) {
     return { view, button, press, requests };
 }
 
+test.each([9, 12])('the starter keeps the busiest eight of %i suggestions even beyond the first path page', async (size) => {
+    const list = map_features_reply_schema.parse(steps[0].reply);
+    list.draft = Array.from({ length: size }, (_, i) => ({
+        id: 'new-' + (i + 1), name: 'src/app/area-' + i, globs: ['src/app/area-' + i + '/**'], parent: null,
+    }));
+    const features = list.draft.map((item, i) => ({ ...item, slot: null, before: null, holds: { paths: 1, records: i } }));
+    const { view, press } = await edit_features(list, Response.json({
+        ...steps[1].reply, features, moved: 0, renamed: 0, affected: [], next_before: null,
+    }));
+    await press('Start from indexed paths');
+    const outline = () => view.findAll('.outline button').map(b => b.text());
+    expect(outline()).toEqual(Array.from({ length: 8 }, (_, i) => 'area ' + (size - i - 1)));
+    const hint = size === 12 ? 'At least 4 omitted' : '1 omitted';
+    expect(view.get('[role=status]').text()).toBe(hint + ' · Add from Suggestions below.');
+    await press('Add src/app/area-0');
+    expect(outline()).toHaveLength(9);
+    if (size === 12) {
+        expect(view.text()).toContain('At least 3 omitted');
+        for (const i of [1, 2, 3]) await press('Add src/app/area-' + i);
+        expect(view.text()).toContain('More folders may remain');
+        for (let i = 0; i < 3; i++) await press('Undo');
+    } else expect(view.text()).not.toContain('omitted');
+    await press('Undo');
+    expect(view.text()).toContain(hint);
+    await press('Undo');
+    expect(view.text()).not.toContain('omitted');
+});
+
 test('indexed paths make one editable starter tree and leaving the tab drops it without a write', async () => {
     const list = map_features_reply_schema.parse(steps[0].reply);
     const { view, press, requests } = await edit_features(list, Response.json(steps[10].reply, { status: 409 }));

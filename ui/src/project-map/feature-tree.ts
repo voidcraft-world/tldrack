@@ -1,6 +1,6 @@
 import { map_branches_of, MAP_FEATURES_MAX, MAP_FEATURE_ID_RE } from '@tldrack/schemas/map-features.ts';
-import { MAP_DIRECTION_DAYS_DEFAULT, type MapDirectionReply } from '@tldrack/schemas/map-direction.ts';
-import type { DirectionRow } from './direction.ts';
+import { MAP_DIRECTION_DAYS_DEFAULT, type MapDirectionReply, type MapFeatureHistoryReply } from '@tldrack/schemas/map-direction.ts';
+import { more_history, type DirectionRow } from './direction.ts';
 import { map_hash } from './address.ts';
 import type { MapView } from './selection.ts';
 
@@ -14,6 +14,8 @@ export function open_feature_link(view: MapView) {
     const cell = { id: feature, days: MAP_DIRECTION_DAYS_DEFAULT, column: 'both' };
     history.pushState({ ...history.state, panels: { cell } }, '');
 }
+
+export const OWN_WORK = 'Own work only · See Branch in the tree for the total.';
 
 type Features = MapDirectionReply['features'];
 
@@ -66,5 +68,24 @@ export function branch_memory(project: string) {
                 // The in-memory tree still works.
             }
         },
+    };
+}
+
+// Each feature has its own cursor. Advance one page per unfinished list at the grid's revision and cutoff.
+export async function branch_history(page: MapDirectionReply, id: string, signal: AbortSignal, previous?: MapFeatureHistoryReply[]) {
+    const pages: MapFeatureHistoryReply[] = [];
+    const saved = new Map(previous?.map((reply) => [reply.feature?.id, reply]));
+    const paths = map_branches_of(page.features);
+    for (const { id: feature, mapped } of page.features) {
+        if (!mapped || !paths.get(feature)?.includes(id)) continue;
+        const last = saved.get(feature);
+        pages.push(last && !last.next_after ? last : await more_history(page, feature, signal, last));
+    }
+    const unique = new Map(pages.flatMap((reply) => reply.entries.map((entry) => [entry.id, entry] as const)));
+    return {
+        pages,
+        entries: [...unique.values()].sort((a, b) => (b.at ?? -1) - (a.at ?? -1)),
+        questions: pages.flatMap((reply) => reply.questions),
+        more: pages.some((reply) => reply.next_after),
     };
 }
