@@ -644,6 +644,28 @@ def test_post_tool_use_flips_codex_back_to_busy(spawner):
     assert spawner.store.get("vc-2")["state"] == "busy"
 
 
+@pytest.mark.parametrize(
+    "kind, before, source, after",
+    [
+        ("codex", "UserPromptSubmit", "compact", "busy"),
+        ("codex", "PermissionRequest", "compact", "attention"),
+        ("codex", "Stop", "compact", "free"),
+        ("codex", "UserPromptSubmit", "startup", "free"),
+        ("codex", "UserPromptSubmit", "resume", "free"),
+        ("codex", "UserPromptSubmit", None, "free"),
+        ("claude-a", "UserPromptSubmit", "compact", "free"),
+    ],
+)
+def test_a_codex_that_compacts_in_its_turn_stays_in_it(spawner, kind, before, source, after):
+    path = spawner.tmp / (".codex/sessions/rollout.jsonl" if kind == "codex" else ".claude-a/projects/p/s.jsonl")
+    payload = {"transcript_path": str(path), "session_id": "one"}
+    _hook(spawner, before, payload)
+    _hook(spawner, "SessionStart", payload | ({"source": source} if source else {}))
+    assert spawner.store.get("vc-2")["state"] == after
+    _hook(spawner, "Stop", payload)
+    assert spawner.store.get("vc-2")["state"] == "free", "the turn's own end still frees it"
+
+
 @pytest.mark.parametrize("profile", ["codex", "claude-a", "unknown"])
 def test_worktree_cwd_survives_codex_turn_hooks_but_claude_can_change_directory(spawner, profile, monkeypatch):
     root = spawner.tmp / {"codex": ".codex", "claude-a": ".claude-a", "unknown": ".other"}[profile]

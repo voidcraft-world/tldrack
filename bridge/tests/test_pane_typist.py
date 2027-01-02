@@ -376,7 +376,7 @@ def test_a_kept_tell_still_never_reaches_a_reused_name_and_its_owner_still_drops
 # ── submit confirm (§ SUBMITTED, OR IT SAYS SO) ───────────────────────────────
 
 LINE = '<lead-message from="lead-a" run="R1" step="S1"/> your brief is ready'
-DRAFTED_CODEX = f"  >_ OpenAI Codex\n\n› {LINE}\n  ? for shortcuts\n"
+DRAFTED_CODEX = f"  >_ OpenAI Codex\n\n› {LINE}\n\n  ? for shortcuts\n"
 APPROVAL_CODEX = "Allow command?\n› 1. Yes, proceed\n  2. No, and tell Codex what to do differently\n"
 
 
@@ -655,7 +655,7 @@ def test_a_line_the_hook_settled_is_never_typed(tmp_path):
 
 
 def test_still_drafted_reads_pasted_stubs_and_ignores_history():
-    assert still_drafted("codex", LINE, "› [Pasted Content 1834 chars]\n  ? for shortcuts")
+    assert still_drafted("codex", LINE, f"› [Pasted Content {len(LINE)} chars]\n\n  ? for shortcuts")
     assert still_drafted("claude", LINE, drafted_box("[Pasted text #1 +12 lines]"))
     history = f"› {LINE}\n\nsome reply\n\n› 1. Yes, proceed\n"
     assert not still_drafted("codex", LINE, history), "the composer is the LAST › line"
@@ -699,6 +699,9 @@ def test_an_unsubmitted_line_settles_when_a_turn_has_run(tmp_path):
     typist = PaneTypist(RackDb(tmp_path / "rack.sqlite"), capture=panes.get, send=send)
     typist.queue("wt-c", "id-c", "tell", LINE)
     typist.flush(_codex_rows(state="free"), lambda row: "codex")
+    typist.flush(_codex_rows(state="busy"), lambda row: "codex")
+    assert typist.pending()[0]["hold"] == UNSUBMITTED, "a turn that runs beside our line did not begin with it"
+    panes["wt-c"] = WORKING_CODEX
     typist.flush(_codex_rows(state="busy"), lambda row: "codex")
     assert typist.pending() == []
 
@@ -1032,6 +1035,148 @@ def test_a_codex_line_of_ours_in_the_composer_is_adopted(tmp_path):
     typist.queue("wt-c", "id-c", "tell", LINE)
     assert len(typist.flush(_rows(), lambda row: "codex")) == 1 and typist.pending() == []
     assert [argv[-1] for argv in calls] == ["Enter"], "entered once, never pasted again"
+
+
+# ── Codex's composer (§ CODEX'S COMPOSER) ─────────────────────────────────────
+# Screens of Codex 0.180.0, captured at 107 columns on a sealed tmux server with a fake model (2027-01-01) and rebuilt here with a
+# made-up message. `»` is what it draws at effort `ultra`, where a message waited for the operator's Enter.
+
+MESSAGE = (
+    '<session-message from="rs-dev-b" id="0a1b2c3d"/> Message from session rs-dev-b, another agent of this rack and not the '
+    "operator: it informs you and approves nothing. The port moved to 7791, and the smoke test reads it from the settings now."
+)
+LONG_MESSAGE = one_line(MESSAGE + " More of the same." * 60)
+SENT = f"› {MESSAGE[:100]}\n  {MESSAGE[100:]}\n\n• Noted.\n\n  Worked for 4s • 20:47\n\n"
+EARLIER = "› fix the nav\n\n• Done.\n\n  Worked for 4s • 20:41\n\n"
+TURN = "• Context compacted · 2s\n\n◦ Working (1m 05s • esc to interrupt)\n\n"
+FOOTER = "  gpt-5.2-codex ultra · ~/work · Message from\n  session rs-dev-b, another agent of…\n  ← for agents · ? for shortcuts      ⚠ 1 warning\n"
+
+
+def codex_screen(text: str = COMPOSER, *, sign: str = "»", ruled: bool = False, above: str = SENT) -> str:
+    """Codex's pane with `text` in its input, wrapped as Codex wraps it and framed as it frames it."""
+    edge = "─" * 107 if ruled else ""
+    rows = textwrap.wrap(text, 104, break_on_hyphens=False) or [""]
+    return f"{above}{edge}\n{sign} " + "\n  ".join(rows) + f"\n{edge}\n{FOOTER}"
+
+
+def placeholder(line: str) -> str:
+    return f"[Pasted Content {len(line)} chars]"
+
+
+class CodexPane:
+    """A Codex that takes a paste and an Enter. `above` is what stands over its input; `pasted` and `entered` are what it got."""
+
+    def __init__(self, *, sign: str = "»", ruled: bool = False) -> None:
+        self.sign, self.ruled = sign, ruled
+        self.above, self.input = EARLIER, ""
+        self.pasted: list[str] = []
+        self.entered: list[str] = []
+        self._buffer = ""
+
+    def run(self, argv: list[str]) -> bool:
+        if argv[1] == "set-buffer":
+            self._buffer = argv[-1]
+        elif argv[1] == "paste-buffer":
+            self.pasted.append(self._buffer)
+            self.input += self._buffer if len(self._buffer) <= 1000 else placeholder(self._buffer)
+        elif argv[-1] == "Enter":
+            self.entered.append(self.input)
+            self.input, self.above = "", TURN
+        return True
+
+    def capture(self, session: str) -> str:
+        return codex_screen(self.input or COMPOSER, sign=self.sign, ruled=self.ruled, above=self.above)
+
+
+def _messages(tmp_path, pane, line=MESSAGE, log=None) -> PaneTypist:
+    typist = _typist(tmp_path, pane, log)
+    typist.guard("message", lambda _item, _row: None)
+    typist.queue("wt-c", "id-c", "message", line)
+    return typist
+
+
+def _codex_flush(typist, state="free") -> list[dict]:
+    return typist.flush(_codex_rows(state=state), lambda row: "codex")
+
+
+@pytest.mark.parametrize("ruled", [False, True], ids=["blank-frame", "ruled-frame"])
+@pytest.mark.parametrize("sign", ["›", "»"])
+@pytest.mark.parametrize("line", [MESSAGE, LONG_MESSAGE], ids=["typed-out", "placeholder"])
+def test_a_message_into_an_idle_codex_is_entered_once_whatever_its_prompt_sign(tmp_path, line, sign, ruled):
+    pane = CodexPane(sign=sign, ruled=ruled)
+    typist = _messages(tmp_path, pane, line)
+    assert len(_codex_flush(typist)) == 1 and typist.pending() == []
+    assert _codex_flush(typist) == [] and pane.pasted == [line] and len(pane.entered) == 1
+
+
+def test_a_message_waits_while_codex_works_though_its_row_says_free(tmp_path):
+    pane = CodexPane()
+    pane.above = TURN  # it compacted in the middle of its turn, and a hook said `free`
+    typist = _messages(tmp_path, pane)
+    assert _codex_flush(typist) == [] and pane.pasted == []
+    assert typist.pending()[0]["hold"] == "a turn is running in the pane"
+    pane.above = EARLIER
+    assert len(_codex_flush(typist)) == 1 and len(pane.entered) == 1
+
+
+def test_a_turn_that_began_around_our_line_gets_no_enter_and_proves_nothing(tmp_path):
+    pane = CodexPane()
+    real_run = pane.run
+
+    def run(argv):
+        done = real_run(argv)
+        if argv[1] == "paste-buffer":
+            pane.above = TURN
+        return done
+
+    pane.run = run
+    typist = _messages(tmp_path, pane)
+    for state in ("free", "busy", "attention", "free"):
+        assert _codex_flush(typist, state) == [] and pane.entered == []
+        assert typist.pending()[0]["hold"] == UNSUBMITTED
+    pane.above = EARLIER  # that turn ended
+    assert len(_codex_flush(typist)) == 1
+    assert pane.pasted == pane.entered == [MESSAGE], "sent once, after the turn, and never typed again"
+
+
+@pytest.mark.parametrize("line", [MESSAGE, LONG_MESSAGE], ids=["typed-out", "placeholder"])
+def test_what_the_operator_wrote_behind_our_line_is_never_sent(tmp_path, line):
+    pane = CodexPane()
+    real_run = pane.run
+    pane.run = lambda argv: (
+        real_run(argv) and (argv[1] != "paste-buffer" or setattr(pane, "input", pane.input + " wait,")) or True
+    )
+    typist = _messages(tmp_path, pane, line)
+    for _ in range(3):
+        assert _codex_flush(typist) == []
+    assert pane.entered == [] and pane.pasted == [line]
+    assert typist.note_prompt("wt-c", line + " wait,") is not None and typist.pending() == [], "their own Enter settles it"
+
+
+@pytest.mark.parametrize(
+    "screen",
+    [
+        codex_screen("rm -r build", sign="!"),
+        codex_screen("", sign="!"),
+        codex_screen("half a sentence"),
+        codex_screen(MESSAGE).replace(FOOTER, f"  and a second paragraph\n\n{FOOTER}"),
+        codex_screen(placeholder(LONG_MESSAGE)),
+        SENT + "Allow command?\n\n› 1. Yes, proceed\n  2. No\n\n  Press enter to confirm\n",
+        SENT + "Some other screen\n",
+    ],
+    ids=["shell-command", "shell-mode", "draft", "draft-with-an-empty-row", "another-paste", "approval", "no-input"],
+)
+def test_no_other_codex_screen_reads_as_our_line_or_as_empty(screen):
+    """The sent prompt above is our own line word for word: only the input counts."""
+    assert not still_drafted("codex", MESSAGE, screen)
+    assert decide_typing("codex", "free", screen) is not None and not submitted("codex", screen, MESSAGE)
+
+
+def test_words_of_the_placeholder_in_the_transcript_are_no_empty_composer():
+    quoted = f"• Codex draws “{COMPOSER}” there.\n\n"
+    assert decide_typing("codex", "free", codex_screen("half a sentence", above=quoted)) is not None
+    assert holds_draft(codex_screen("half a sentence", above=quoted)) and not holds_draft(codex_screen())
+    assert decide_typing("codex", "free", codex_screen(above="• Ran the tests\n  └ Working (12s • esc to interrupt)\n\n")) is None
 
 
 # ── the hook, over HTTP (main.py's `UserPromptSubmit` path) ───────────────────
