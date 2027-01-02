@@ -278,9 +278,11 @@ def _other_ways() -> Mapping[str, Sequence[str]]:
 def sought(row: Sequence[str]) -> tuple[str, str]:
     """What finds the texts that can have these words: the longest part of one that each copy has in the same characters, but for ASCII capitals, and a
     GLOB of the longest part in any case. They may leave no copy out. So each is empty, or matches all, where that cannot be told."""
-    parts, shapes = [""], [[]]
+    parts = [""]
+    shapes: list[list[str]] = [[]]
     for token in row:
-        part, shape = "", []
+        part = ""
+        shape: list[str] = []
         several = [way for way in _other_ways() if len(way) > 1 and way in token]
         apart = {
             at + more for way in several for at in range(len(token)) if token.startswith(way, at) for more in range(len(way))
