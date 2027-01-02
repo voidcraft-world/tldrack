@@ -4,11 +4,23 @@ import { MAP_LINE_MAX, MAP_PAGE_MAX, type MapSearchReply } from '@tldrack/schema
 import { map_call, MapFailure } from './client.ts';
 import { record_words } from './record-words.ts';
 
-const props = defineProps<{ project: string; known_at: number | null; selected: string | null }>();
-const emit = defineEmits<{ select: [id: string, event: MouseEvent, rev?: number, at?: number]; failed: [error: unknown] }>();
+const props = defineProps<{
+    project: string;
+    known_at: number | null;
+    selected: string | null;
+    features?: { id: string; name: string }[];
+}>();
+const emit = defineEmits<{
+    feature: [id: string];
+    select: [id: string, event: MouseEvent, rev?: number, at?: number];
+    failed: [error: unknown];
+}>();
 const text = ref('');
 const kind = ref('');
 const page = shallowRef<MapSearchReply>();
+const matching_features = computed(() =>
+    text.value.trim() ? props.features?.filter((f) => f.name.toLocaleLowerCase().includes(text.value.trim().toLocaleLowerCase())) : []
+);
 const busy = ref(false);
 const matches = computed(() => page.value?.records.filter((r) => !kind.value || kind.value === r.kind) ?? []);
 let pending: AbortController | undefined;
@@ -55,7 +67,7 @@ async function search(previous?: MapSearchReply) {
 <template>
     <form role="search" @submit.prevent="search()">
         <label
-            >Cards, paths and ideas
+            >{{ features?.length ? 'Features, cards, paths and ideas' : 'Cards, paths and ideas' }}
             <input type="search" v-model="text" @input="reset" :maxlength="MAP_LINE_MAX" required />
         </label>
         <button :disabled="!text.trim() || busy">Search project</button>
@@ -69,6 +81,7 @@ async function search(previous?: MapSearchReply) {
             </select>
         </label>
     </form>
+    <button v-for="f in matching_features" :key="f.id" class="map-run" @click="emit('feature', f.id)">Feature · {{ f.name }}</button>
     <p v-if="busy" role="status">Searching indexed records…</p>
     <template v-else-if="page">
         <p role="status">{{ matches.length }} of {{ page.records.length }} loaded matches · {{ page.unread }} unread runs excluded</p>

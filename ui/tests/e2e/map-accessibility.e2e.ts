@@ -48,6 +48,7 @@ test('keyboard round trip from a result through its report and goal to a draft a
     page.setDefaultTimeout(UI_TIMEOUT_MS);
     const project = (await ask_map(page, { op: 'projects' })).projects[0].id;
     await page.getByLabel('Project', { exact: true }).selectOption(project);
+    await page.getByRole('button', { name: /INDEXED RUNS/ }).press('Enter');
     await page.locator('.map-run', { hasText: run }).press('Enter');
     const trace = page.getByRole('button', { name: /Trace result/ });
     await trace.press('Enter');
@@ -124,6 +125,7 @@ test('linked features stay in view with a long history, touch cancellation, zoom
     const grid = page.locator('.direction-grid');
     const hull = grid.locator('[data-column=both]', { hasText: 'Hull' });
     await hull.waitFor();
+    await page.getByText('Search, tools & 3D').press('Enter');
     const link = page.url();
     const open = page.getByLabel('3D view', { exact: true });
     const pane = page.getByLabel('Linked 3D view');

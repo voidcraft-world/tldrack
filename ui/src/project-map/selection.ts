@@ -46,6 +46,7 @@ export function map_navigation(address: () => MapAddress, stack: Pick<History, '
     const panels = shallowRef<Panels>({});
     const cell = computed(() => panels.value.cell);
     const timeline = computed(() => panels.value.point);
+    const reveal = computed(() => panels.value.point?.feature ?? panels.value.scene?.feature);
     const scene = computed(() => panels.value.scene);
     const goal = computed(() => panels.value.goal);
     const comparing = computed(() => panels.value.comparing === true);
@@ -149,6 +150,7 @@ export function map_navigation(address: () => MapAddress, stack: Pick<History, '
         compare_checks,
         inspecting,
         scene,
+        reveal,
         pick_scene,
         focus_tree,
         select_cell,
@@ -167,7 +169,7 @@ export function timeline_selection(project: string, known_at: number | null, poi
     return { op: 'timeline_at', project, known_at, feature, cutoff, ref, file };
 }
 
-export function same_selection(a: MapAddress, b: MapAddress): boolean {
+export function same_selection(a: MapSelection | MapAddress, b: MapSelection | MapAddress): boolean {
     return a.project === b.project && a.ref === b.ref && a.known_at === b.known_at;
 }
 

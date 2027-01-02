@@ -41,6 +41,7 @@ describe('ideas beside findings', () => {
         await map.getByText('Enroll repository').click();
         await map.getByText('Choose a project to see its indexed runs.').waitFor();
         await map.getByLabel('Project', { exact: true }).selectOption({ index: 1 });
+        await map.getByRole('button', { name: /INDEXED RUNS/ }).press('Enter');
         await map.locator('.map-run', { hasText: run }).click();
         await map.setViewportSize({ width: 390, height: 844 });
         const card = map.locator('article');

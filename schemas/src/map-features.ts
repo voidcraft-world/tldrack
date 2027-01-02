@@ -26,6 +26,7 @@
  * They are ops of `POST /map` (`project-map.ts`), with the refusals of that, and strict like all of it.
  */
 import { z } from 'zod';
+import { MAP_FEATURE_ID_RE } from './project-map-ids.ts';
 
 import { finding_submission_id_schema } from './finding-parts.ts';
 import {
@@ -48,7 +49,7 @@ export const MAP_GLOB_ALTERNATIVES_MAX = 64;
 export const MAP_FEATURE_PATTERNS_MAX = 1000;
 /** Features that one draft proposes. */
 export const MAP_DRAFT_MAX = 12;
-export const MAP_FEATURE_ID_RE = /^feature-[0-9a-f]{12}$/;
+export { MAP_FEATURE_ID_RE };
 export const MAP_NEW_FEATURE_RE = /^new-[1-9][0-9]{0,2}$/;
 /** What a preview says of a record. `moved`: it would belong elsewhere. `renamed`: it stays, and a feature that it is in has another name. */
 export const MAP_FEATURE_CHANGES = ['moved', 'renamed'] as const;

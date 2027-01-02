@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { inject, computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
-import { MAP_DIRECTION_DAYS_DEFAULT, type MapDirectionReply, type MapFeatureHistoryReply } from '@tldrack/schemas/map-direction.ts';
+import {
+    map_branch_entries,
+    MAP_DIRECTION_DAYS_DEFAULT,
+    type MapDirectionReply,
+    type MapFeatureHistoryReply,
+} from '@tldrack/schemas/map-direction.ts';
 import { MAP_SOURCE_ID_RE } from '@tldrack/schemas/project-map.ts';
 import { MAP_RECORD_ID_RE } from '@tldrack/schemas/project-map-ids.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
@@ -8,7 +13,8 @@ import { use_section_switches } from '../findings-page/section-switches.ts';
 import { is_local_access_blocked, on_local_access_change } from '../engine/terminal/local-network-gate.ts';
 import { SHOW_GOAL } from './selection.ts';
 import { SPACE_LINK } from './space-link.ts';
-import type { MapCell } from './address.ts';
+import FeatureTree from './FeatureTree.vue';
+import { map_hash, type MapCell } from './address.ts';
 import { MapFailure } from './client.ts';
 import {
     cell_entries,
@@ -24,7 +30,12 @@ import {
 } from './direction.ts';
 
 const FeatureEditor = defineAsyncComponent(() => import('./FeatureEditor.vue'));
-const { project, cell = undefined } = defineProps<{ project: string; cell?: MapCell }>();
+const {
+    project,
+    cell = undefined,
+    compact,
+    reveal = undefined,
+} = defineProps<{ project: string; cell?: MapCell; reveal?: string | null; compact?: boolean }>();
 const emit = defineEmits<{
     cell: [cell?: MapCell];
     feature: [id: string | null];
@@ -48,15 +59,32 @@ const accepted = ref<number>();
 const message = ref('');
 const loading = ref(false);
 const reading = ref(false);
-const table = ref<HTMLTableElement>();
-const focus = ref<string | null>();
+const grid = ref<HTMLElement>();
+const branch = ref(false);
+const filters = ref(false);
 const selected = computed(() => cell);
 const rows = computed(() => (page.value ? direction_rows(page.value, sort.value, loose.value) : []));
+const feature = computed(() => page.value?.features.find((f) => f.id === cell?.id));
+const whole = computed(() =>
+    feature.value && page.value?.features.some((f) => f.parent === feature.value?.id) ? feature.value.own_and_below : undefined
+);
+const branch_work = computed(() =>
+    page.value && whole.value && feature.value
+        ? map_branch_entries(page.value.features, page.value.entries).get(feature.value.id)
+        : undefined
+);
 const active = computed(() => rows.value.find((row) => row.id === selected.value?.id));
 const index = computed(() => new Map(page.value?.entries.map((e) => [e.id, e])));
 const named = computed(() => history.value?.questions ?? page.value?.questions ?? []);
 const questions = computed(() => new Map(named.value.map((q) => [q.ref, q])));
 const groups = computed(() => {
+    if (branch.value && branch_work.value && selected.value) {
+        const column = selected.value.column;
+        return evidence_groups(
+            branch_work.value.filter((e) => column === 'both' || e.window === column),
+            named.value
+        );
+    }
     const entries = active.value && selected.value ? cell_entries(active.value, selected.value.column, index.value) : [];
     return evidence_groups(history.value?.entries ?? entries, named.value);
 });
@@ -64,7 +92,6 @@ type Group = keyof typeof groups.value;
 const group = ref<Group>('All entries');
 const entries = computed(() => groups.value[group.value]);
 const gaps = computed(() => page.value?.coverage.filter((c) => c.state !== 'covered') ?? []);
-const on_row = computed(() => (rows.value.some((r) => r.id === focus.value) ? focus.value : rows.value[0]?.id));
 const access = ref(true);
 const { on, asked, reread } = use_section_switches((path) => bridge_origin() + path, DIRECTION_SWITCHES);
 const stop = on_local_access_change((state) => {
@@ -91,6 +118,7 @@ let pending: AbortController | undefined;
 let detail: AbortController | undefined;
 
 function reset_detail() {
+    branch.value = false;
     stale_cutoff.value = undefined;
     detail?.abort();
     reading.value = false;
@@ -109,6 +137,7 @@ watch(
         const saved = row?.id && loaded.value.get(row.id);
         if (saved && entry && !index.value.has(entry) && saved.entries.some((item) => item.id === entry)) history.value = saved;
         if (!entry) return;
+        branch.value = false;
         if (!entries.value.some((item) => item.id === entry)) group.value = 'All entries';
     },
     { flush: 'post' }
@@ -118,7 +147,6 @@ watch(selected, (next) => {
     if (next) {
         if (next.id !== null) loose.value = false;
         days.value = next.days;
-        focus.value = next.id;
     }
 });
 
@@ -172,13 +200,21 @@ async function refresh(saved?: number, cutoff?: number) {
     }
 }
 
-watch(sort, async () => {
+watch([sort, active, () => reveal], async () => {
     await nextTick();
-    const chosen = table.value?.querySelector<HTMLElement>('.chosen');
-    const box = table.value?.parentElement;
-    if (chosen && box)
-        box.scrollTop += chosen.getBoundingClientRect().top - box.getBoundingClientRect().top - (table.value?.tHead?.offsetHeight ?? 0);
+    const chosen = grid.value?.querySelector<HTMLElement>('.feature-tree [aria-selected=true]');
+    const box = grid.value?.querySelector<HTMLElement>('.feature-tree');
+    if (chosen && box) {
+        const top = chosen.offsetTop - box.offsetTop;
+        if (top < box.scrollTop || top + chosen.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = top;
+    }
 });
+watch(
+    () => reveal,
+    (id) => {
+        if (id) loose.value = false;
+    }
+);
 
 watch([on, asked, access, days, () => project], () => {
     if (asked.value) void refresh();
@@ -191,9 +227,10 @@ onBeforeUnmount(() => {
 function select_cell(row: DirectionRow, column: Column, toggle = true) {
     const same = active.value === row && selected.value?.column === column && !history.value;
     reset_detail();
-    focus.value = row.id;
     emit('cell', toggle && same ? undefined : { id: row.id, column, days: days.value });
-    if (!toggle) void nextTick(() => table.value?.querySelector<HTMLButtonElement>('button[aria-current="true"]')?.focus());
+    if (column === 'both' && !same)
+        void nextTick(() => grid.value?.querySelector('.expanded-row h3')?.scrollIntoView({ block: 'nearest' }));
+    if (!toggle) void nextTick(() => grid.value?.querySelector<HTMLButtonElement>('[data-column][aria-current="true"]')?.focus());
 }
 
 function toggle_entry(event: MouseEvent, feature: string | null, entry: string) {
@@ -205,32 +242,10 @@ function toggle_entry(event: MouseEvent, feature: string | null, entry: string) 
     link.scene.value.pick({ feature, entry }, true);
 }
 
-function move(event: KeyboardEvent, position: number) {
-    const button = event.target as HTMLButtonElement;
-    const column = button.dataset.column as Column;
-    const row = rows.value[position];
-    if (column === 'both' && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
-        event.preventDefault();
-        if (event.key === 'ArrowRight' && active.value !== row) select_cell(row, 'both');
-        if (event.key === 'ArrowLeft' && active.value === row) close();
-        return;
-    }
-    const end = rows.value.length - 1;
-    const target: Record<string, number> = {
-        ArrowUp: Math.max(0, position - 1),
-        ArrowDown: Math.min(end, position + 1),
-        Home: 0,
-        End: end,
-    };
-    if (!Object.hasOwn(target, event.key)) return;
-    event.preventDefault();
-    table.value?.querySelectorAll<HTMLButtonElement>('[data-column="' + column + '"]')[target[event.key]]?.focus();
-}
-
 function escape(event: KeyboardEvent) {
     if (!selected.value) return;
     event.stopPropagation();
-    const opener = table.value?.querySelector<HTMLButtonElement>('button[aria-current="true"]');
+    const opener = grid.value?.querySelector<HTMLButtonElement>('[role=treeitem][aria-selected=true]');
     close();
     void nextTick(() => opener?.focus());
 }
@@ -289,19 +304,27 @@ function merges(n: number | null) {
 
 const strips = computed(() => {
     const names = new Map(page.value?.questions.map((q) => [q.ref, q.title]));
-    return rows.value.map((row) =>
-        windows.map((period) => ({
-            period,
-            trails: depth_strip(cell_entries(row, period, index.value), names),
-        }))
-    );
+    return windows.map((period) => ({
+        period,
+        trails: active.value ? depth_strip(cell_entries(active.value, period, index.value), names) : [],
+    }));
 });
+function toggle_scope() {
+    branch.value = !branch.value;
+    group.value = 'All entries';
+}
 </script>
 
 <template>
-    <section class="direction direction-grid" aria-label="Direction" @keydown.esc="escape">
+    <section ref="grid" class="direction direction-grid" aria-label="Direction" @keydown.esc="escape">
         <div class="direction-bar">
-            <h3>Direction</h3>
+            <h3>Features</h3>
+            <button v-show="!compact" :aria-expanded="filters" @click="filters = !filters">Periods &amp; filters · {{ days }}d</button>
+            <button v-show="!compact" v-if="page" @click="editing = true">
+                {{ page.features.length ? 'Edit feature rules' : 'Start a feature tree' }}
+            </button>
+        </div>
+        <div v-show="(!compact && filters) || !!message" class="direction-bar">
             <label
                 >Period
                 <select v-model="days" @change="close">
@@ -309,7 +332,6 @@ const strips = computed(() => {
                 </select></label
             >
             <button @click="on?.includes('project_map') ? refresh() : reread()">Refresh direction</button>
-            <button v-if="page" @click="editing = true">Edit feature rules</button>
         </div>
         <p v-if="accepted !== undefined" role="status">Feature rules accepted · v{{ accepted }}</p>
         <p v-if="!page" role="status">
@@ -317,256 +339,256 @@ const strips = computed(() => {
             <button v-if="stale_cutoff !== undefined" @click="refresh_history">Refresh direction and load history</button>
         </p>
         <template v-else>
-            <div class="periods">
-                <div v-for="period in windows" :key="period">
-                    <b>{{ labels[period] }}</b> · {{ when(page.windows[period].after) }} → {{ when(page.windows[period].through) }}
-                    <strong>{{ page.breadth[period] }} of {{ count(page.breadth.of, 'mapped feature') }} with proven work</strong>
-                    {{
-                        page.breadth.unproven_only[period] === null
-                            ? 'Features with only unproven merges · unknown'
-                            : page.breadth.unproven_only[period] + ' more with only unproven merges'
-                    }}
-                    <p>
-                        {{ count(page.totals[period].changes, 'verified change') }} ·
-                        {{ count(page.totals[period].decisions, 'decision') }} ·
-                        {{ count(page.totals[period].experiments + page.totals[period].verifications, 'check') }}
+            <div v-show="!compact && filters">
+                <div class="periods">
+                    <div v-for="period in windows" :key="period">
+                        <b>{{ labels[period] }}</b> · {{ when(page.windows[period].after) }} → {{ when(page.windows[period].through) }}
+                        <strong>{{ page.breadth[period] }} of {{ count(page.breadth.of, 'mapped feature') }} with proven work</strong>
+                        {{
+                            page.breadth.unproven_only[period] === null
+                                ? 'Features with only unproven merges · unknown'
+                                : page.breadth.unproven_only[period] + ' more with only unproven merges'
+                        }}
+                        <p>
+                            {{ count(page.totals[period].changes, 'verified change') }} ·
+                            {{ count(page.totals[period].decisions, 'decision') }} ·
+                            {{ count(page.totals[period].experiments + page.totals[period].verifications, 'check') }}
+                        </p>
+                        <b>{{ count(page.totals[period].further, 'follow-up') }} on existing questions</b>
+                    </div>
+                </div>
+                <details v-if="page.groups.some((g) => g.unassigned)">
+                    <summary>Unassigned work by path · both periods</summary>
+                    <p>Shared entries may appear under more than one path.</p>
+                    <p v-for="area in page.groups.filter((g) => g.unassigned)" :key="area.path ?? ''">
+                        {{ area.path ?? 'Path unknown' }} · {{ area.unassigned }} of {{ area.entries }} unassigned
                     </p>
-                    <b>{{ count(page.totals[period].further, 'follow-up') }} on existing questions</b>
+                </details>
+                <p v-if="page.partial" role="status"><b>Partial evidence.</b> Counts cover visible work only.</p>
+                <p v-if="gaps.length">
+                    Source gaps · {{ gaps.map((c) => [c.kind, c.state, c.reason].join(' · ').replaceAll('_', ' ')).join(' / ') }}
+                </p>
+                <details>
+                    <summary>
+                        How to read these periods · rules v{{ page.version }} ·
+                        {{ page.exceptions.reduce((sum, x) => sum + x.entries, 0) }} excluded through cutoff
+                    </summary>
+                    <p>
+                        The tree counts entries in both periods. Shared entries count once per branch. Each period excludes its start and
+                        includes its end. Breadth counts features with a verified change or decision. Shared entries count once in project
+                        totals. Unassigned work stays outside breadth.
+                    </p>
+                    <p>
+                        Depth numbers show the position on each question. Checks are experiments and verifications. A follow-up is a
+                        decision or check after earlier evidence.
+                    </p>
+                    <p v-for="item in page.exceptions" :key="item.reason">
+                        {{ item.reason === 'unscoped' ? 'Outside project scope' : item.reason }} · {{ item.entries }}
+                    </p>
+                    <p>After cutoff · {{ page.later }}. Open history on a row for earlier and excluded work.</p>
+                    <template v-if="page.remapping">
+                        <b
+                            >{{ page.remapping.moved.length }} entries changed features since v{{ page.remapping.version }} under the same
+                            evidence</b
+                        >
+                        <p v-for="item in page.remapping.moved" :key="item.entry">
+                            {{ index.get(item.entry)?.title }} · {{ feature_names(item.before, page.remapping.features) }} →
+                            {{ feature_names(item.after, page.features) }}
+                        </p>
+                    </template>
+                </details>
+                <div class="direction-bar">
+                    <label
+                        >Order
+                        <select v-model="sort">
+                            <option value="order">Feature order</option>
+                            <option value="recent">Latest work</option>
+                            <option value="name">Name</option>
+                        </select></label
+                    >
+                    <label><input v-model="loose" type="checkbox" @change="close" /> Unassigned only</label>
+                    <span>↑ ↓ move · → open · ← close · Enter to inspect</span>
                 </div>
             </div>
-            <p v-if="!page.breadth.of">No mapped features. Edit rules to name areas of work.</p>
-            <details v-if="page.groups.some((g) => g.unassigned)">
-                <summary>Unassigned work by path · both periods</summary>
-                <p>Shared entries may appear under more than one path.</p>
-                <p v-for="area in page.groups.filter((g) => g.unassigned)" :key="area.path ?? ''">
-                    {{ area.path ?? 'Path unknown' }} · {{ area.unassigned }} of {{ area.entries }} unassigned
-                </p>
-            </details>
-            <p v-if="page.partial" role="status"><b>Partial evidence.</b> Counts cover visible work only.</p>
-            <p v-if="gaps.length">
-                Source gaps · {{ gaps.map((c) => [c.kind, c.state, c.reason].join(' · ').replaceAll('_', ' ')).join(' / ') }}
-            </p>
-            <details>
-                <summary>
-                    How to read these periods · rules v{{ page.version }} ·
-                    {{ page.exceptions.reduce((sum, x) => sum + x.entries, 0) }} excluded through cutoff
-                </summary>
-                <p>
-                    Each period excludes its start and includes its end. Breadth counts features with a verified change or decision. Shared
-                    entries count once in project totals. Unassigned work stays outside breadth.
-                </p>
-                <p>
-                    Depth numbers show the position on each question. Checks are experiments and verifications. A follow-up is a decision or
-                    check after earlier evidence.
-                </p>
-                <p v-for="item in page.exceptions" :key="item.reason">
-                    {{ item.reason === 'unscoped' ? 'Outside project scope' : item.reason }} · {{ item.entries }}
-                </p>
-                <p>After cutoff · {{ page.later }}. Open history on a row for earlier and excluded work.</p>
-                <template v-if="page.remapping">
-                    <b
-                        >{{ page.remapping.moved.length }} entries changed features since v{{ page.remapping.version }} under the same
-                        evidence</b
-                    >
-                    <p v-for="item in page.remapping.moved" :key="item.entry">
-                        {{ index.get(item.entry)?.title }} · {{ feature_names(item.before, page.remapping.features) }} →
-                        {{ feature_names(item.after, page.features) }}
-                    </p>
-                </template>
-            </details>
-            <div class="direction-bar">
-                <label
-                    >Order
-                    <select v-model="sort">
-                        <option value="order">Feature order</option>
-                        <option value="recent">Latest work</option>
-                        <option value="name">Name</option>
-                    </select></label
+            <p v-if="!page.features.length">No features yet. Start with indexed paths or add a feature.</p>
+            <p v-if="selected && !active" role="status">This feature is unavailable.</p>
+            <div class="legend">
+                <span>Entries · two {{ days }}-day periods</span>
+                <span v-if="page.features.some((f) => f.parent)">Branch includes descendants</span>
+                <span
+                    v-if="
+                        page.partial ||
+                        gaps.length ||
+                        page.breadth.unproven_only.current === null ||
+                        page.breadth.unproven_only.prior === null
+                    "
+                    >? Partial or unknown</span
                 >
-                <label><input v-model="loose" type="checkbox" @change="close" /> Unassigned only</label>
-                <span>↑ ↓ move between rows · Tab across · Enter to inspect</span>
+                <span v-if="page.exceptions.some((e) => e.entries)">* Excluded work</span>
             </div>
-            <div class="direction-scroll">
-                <table ref="table" aria-label="Feature activity">
-                    <thead>
-                        <tr>
-                            <th scope="col">Feature</th>
-                            <th scope="col">Prior</th>
-                            <th scope="col">Current</th>
-                            <th scope="col">Depth by question</th>
-                        </tr>
-                    </thead>
-                    <tbody v-for="(row, i) in rows" :key="row.id ?? 'none'">
-                        <tr class="feature-row" :class="{ chosen: active === row }" @focusin="focus = row.id" @keydown="move($event, i)">
-                            <th scope="row">
-                                <button
-                                    data-column="both"
-                                    :tabindex="on_row === row.id ? 0 : -1"
-                                    :aria-expanded="active === row"
-                                    :aria-current="active === row && selected?.column === 'both'"
-                                    @click="active === row ? close() : select_cell(row, 'both')"
+            <FeatureTree
+                :key="project"
+                :page="page"
+                :selected="selected?.id"
+                :both="selected?.column === 'both'"
+                :reveal="reveal"
+                :rows="rows"
+                @choose="(row) => (active === row ? close() : select_cell(row, 'both'))"
+                @close="close"
+            />
+            <div v-if="active && selected" class="expanded-row" :class="{ chosen: selected.column !== 'both' }">
+                <div class="direction-bar">
+                    <h3>{{ active.name }} · Own work</h3>
+                    <span>{{ active.mark }}</span>
+                    <span v-if="active.last !== null">Last counted · {{ when(active.last) }}</span>
+                    <span v-if="active.exceptions">{{ active.exceptions }} excluded</span>
+                    <a v-if="active.id" :href="map_hash({ project, feature: active.id, ref: null, known_at: null })">Feature link</a>
+                    <button @click="close">Close</button>
+                </div>
+                <div class="metrics">
+                    <template v-for="period in windows" :key="period">
+                        <button :data-column="period" :aria-current="selected?.column === period" @click="select_cell(active, period)">
+                            <b class="cell-label">{{ labels[period] }}</b>
+                            <template v-if="!active.mapped">Outside scope</template>
+                            <template v-else>
+                                {{ count(active[period].changes, 'change') }} · {{ count(active[period].decisions, 'decision') }}
+                                <small
+                                    >{{ count(active[period].experiments + active[period].verifications, 'check') }} ·
+                                    {{ count(active[period].further, 'follow-up') }}</small
                                 >
-                                    {{ active === row ? '▾' : '▸' }} {{ row.name }}
-                                    <b v-if="row.mark">{{ row.mark }}</b>
-                                    <small v-if="row.last !== null">Last counted · {{ when(row.last) }}</small>
-                                    <small v-if="row.exceptions">{{ row.exceptions }} excluded</small>
-                                </button>
-                            </th>
-                            <td v-for="period in windows" :key="period">
-                                <button
-                                    :data-column="period"
-                                    :tabindex="on_row === row.id ? 0 : -1"
-                                    :aria-current="active === row && selected?.column === period"
-                                    @click="select_cell(row, period)"
+                                <small>{{ merges(active[period].unproven_merges) }}</small>
+                            </template>
+                        </button>
+                    </template>
+                    <button data-column="depth" :aria-current="selected?.column === 'depth'" @click="select_cell(active, 'depth')">
+                        <b class="cell-label">Depth</b>
+                        <template v-if="!active.mapped">Outside scope</template>
+                        <template v-else>
+                            <small v-for="{ period, trails } in strips" :key="period">
+                                {{ labels[period] }} · {{ trails.length ? '' : 'No checks or decisions' }}
+                                <span v-for="trail in trails.slice(0, 2)" :key="trail.ref">
+                                    <span class="question-name" :title="trail.question">{{ trail.question }}</span>
+                                    {{ trail.sequence }}
+                                </span>
+                                <span v-if="trails.length > 2"> +{{ trails.length - 2 }} more questions</span>
+                            </small>
+                        </template>
+                    </button>
+                </div>
+                <div v-if="whole" class="branch">
+                    <strong>Own and below · {{ whole.exceptions }} excluded{{ whole.partial ? ' · partial' : '' }}</strong>
+                    <p v-for="period in windows" :key="period">
+                        {{ labels[period] }} · {{ count(whole[period].changes, 'change') }} ·
+                        {{ count(whole[period].decisions, 'decision') }} ·
+                        {{ count(whole[period].experiments + whole[period].verifications, 'check') }} ·
+                        {{ count(whole[period].further, 'follow-up') }} · {{ merges(whole[period].unproven_merges) }}
+                    </p>
+                    <button v-if="!history && !reading && selected.column !== 'depth'" :aria-pressed="branch" @click="toggle_scope">
+                        {{ branch ? 'Show own entries' : 'Include descendants' }}
+                    </button>
+                </div>
+                <div class="direction-bar">
+                    <b>{{ active.name }} · {{ branch ? 'Own and below · ' : '' }}{{ history ? 'All history' : labels[selected.column] }}</b>
+                    <button v-if="active.id && show_goal" @click="show_goal">Compare goals · {{ active.name }}</button>
+                    <button @click="emit('feature', active.id)">Open timeline · {{ active.name }}</button>
+                    <button v-if="!branch && (!history || history.next_after)" :disabled="reading" @click="load_history">
+                        {{ reading ? 'Reading…' : history ? 'Load older entries' : 'Include earlier and excluded work' }}
+                    </button>
+                    <button v-if="history" @click="select_cell(active, selected.column, false)">Back to cell</button>
+                </div>
+                <p v-if="history">
+                    {{ history.entries.length }} of {{ history.total }} entries loaded · {{ history.counted }} counted overall. Filters
+                    apply to loaded entries.
+                </p>
+                <div class="evidence-groups">
+                    <button v-for="(items, key) in groups" :key="key" :aria-pressed="key === group" @click="group = key">
+                        {{ key }} · {{ source_count(key, items.length) }}
+                    </button>
+                </div>
+                <p
+                    v-if="
+                        !history &&
+                        !branch &&
+                        selected.column !== 'depth' &&
+                        windows.some(
+                            (period) => (selected?.column === 'both' || selected?.column === period) && active?.[period].unproven_merges
+                        )
+                    "
+                >
+                    Unproven merges are excluded from these entries. Include earlier and excluded work to inspect them.
+                </p>
+                <details open>
+                    <summary>
+                        {{ group }} · {{ source_count(group, entries.length) }}
+                        {{ history ? 'newest first' : 'oldest first' }}
+                    </summary>
+                    <p v-if="!entries.length">
+                        {{ !branch && !active.mapped ? 'Outside scope' : 'No matching entries in the available evidence.' }}
+                    </p>
+                    <details
+                        v-for="item in entries"
+                        :key="item.id"
+                        :data-shown="item.id"
+                        class="evidence-entry"
+                        :aria-current="highlighted === item.id"
+                        :open="highlighted === item.id"
+                    >
+                        <summary @click="toggle_entry($event, branch ? null : active.id, item.id)">
+                            <span>{{ when(item.at) }} · {{ item.window ?? 'Undated' }}</span>
+                            <b>{{ item.kind }} · {{ item.title }}</b>
+                            <span>{{ item.state }} · {{ count(item.record_count, 'record') }}</span>
+                        </summary>
+                        <p v-if="item.exception">
+                            Excluded · {{ item.exception === 'unscoped' ? 'outside project scope' : item.exception }}
+                        </p>
+                        <p v-if="item.unplaced">
+                            Unassigned ·
+                            {{ { unknown: 'paths unknown', unmatched: 'no matching rule', nowhere: 'operator override' }[item.unplaced] }}
+                        </p>
+                        <p v-else>
+                            <template v-if="!branch">Assigned by {{ item.features.find((f) => f.feature === active?.id)?.by }} ·</template
+                            ><template v-else>Assigned to </template>
+                            {{
+                                feature_names(
+                                    item.features.map((f) => f.feature),
+                                    page.features
+                                )
+                            }}
+                        </p>
+                        <p v-for="q in item.questions" :key="q.ref">
+                            {{ questions.get(q.ref)?.kind.replace('_', ' ') }} · {{ questions.get(q.ref)?.title }}
+                            <b v-if="q.place">· position {{ q.place }}</b>
+                        </p>
+                        <p v-if="item.path_count">Paths · {{ item.paths.length }} of {{ item.path_count }} · {{ item.paths.join(', ') }}</p>
+                        <p v-if="item.records.length < item.record_count">
+                            Showing {{ item.records.length }} of {{ count(item.record_count, 'record') }}. Source counts may be incomplete.
+                        </p>
+                        <div v-for="record in item.records" :key="record.ref" class="evidence-record">
+                            <b>{{ record.kind.replace('_', ' ') }} · {{ record.proof ? 'proof' : 'context' }}</b>
+                            <div>
+                                {{ record.title }} · {{ record.state }} · {{ record.standing }}
+                                <small
+                                    >{{
+                                        Object.entries(record.locator)
+                                            .map(([k, v]) => k + ' ' + v)
+                                            .join(' · ')
+                                    }}
+                                    · {{ when(record.at) }}</small
                                 >
-                                    <b class="cell-label">{{ labels[period] }}</b>
-                                    <template v-if="!row.mapped">Outside scope</template>
-                                    <template v-else>
-                                        {{ count(row[period].changes, 'change') }} · {{ count(row[period].decisions, 'decision') }}
-                                        <small
-                                            >{{ count(row[period].experiments + row[period].verifications, 'check') }} ·
-                                            {{ count(row[period].further, 'follow-up') }}</small
-                                        >
-                                        <small>{{ merges(row[period].unproven_merges) }}</small>
-                                    </template>
-                                </button>
-                            </td>
-                            <td>
-                                <button
-                                    data-column="depth"
-                                    :tabindex="on_row === row.id ? 0 : -1"
-                                    :aria-current="active === row && selected?.column === 'depth'"
-                                    @click="select_cell(row, 'depth')"
+                                <small v-if="record.coverage.state !== 'covered'"
+                                    >{{ record.coverage.state }} · {{ record.coverage.reason?.replaceAll('_', ' ') }}</small
                                 >
-                                    <b class="cell-label">Depth</b>
-                                    <template v-if="!row.mapped">Outside scope</template>
-                                    <template v-else>
-                                        <small v-for="{ period, trails } in strips[i]" :key="period">
-                                            {{ labels[period] }} · {{ trails.length ? '' : 'No checks or decisions' }}
-                                            <span v-for="trail in trails.slice(0, 2)" :key="trail.ref">
-                                                <span class="question-name" :title="trail.question">{{ trail.question }}</span>
-                                                {{ trail.sequence }}
-                                            </span>
-                                            <span v-if="trails.length > 2"> +{{ trails.length - 2 }} more questions</span>
-                                        </small>
-                                    </template>
-                                </button>
-                            </td>
-                        </tr>
-                        <tr v-if="active === row && selected" class="expanded-row">
-                            <td colspan="4">
-                                <div class="direction-bar">
-                                    <b>{{ row.name }} · {{ history ? 'All history' : labels[selected.column] }}</b>
-                                    <button v-if="row.id && show_goal" @click="show_goal">Compare goals · {{ row.name }}</button>
-                                    <button @click="emit('feature', row.id)">Open timeline · {{ row.name }}</button>
-                                    <button v-if="!history || history.next_after" :disabled="reading" @click="load_history">
-                                        {{ reading ? 'Reading…' : history ? 'Load older entries' : 'Include earlier and excluded work' }}
-                                    </button>
-                                    <button v-if="history" @click="select_cell(row, selected.column, false)">Back to cell</button>
-                                </div>
-                                <p v-if="history">
-                                    {{ history.entries.length }} of {{ history.total }} entries loaded · {{ history.counted }} counted
-                                    overall. Filters apply to loaded entries.
-                                </p>
-                                <div class="evidence-groups">
-                                    <button v-for="(items, key) in groups" :key="key" :aria-pressed="key === group" @click="group = key">
-                                        {{ key }} · {{ source_count(key, items.length) }}
-                                    </button>
-                                </div>
-                                <p
-                                    v-if="
-                                        !history &&
-                                        selected.column !== 'depth' &&
-                                        windows.some(
-                                            (period) =>
-                                                (selected?.column === 'both' || selected?.column === period) && row[period].unproven_merges
-                                        )
-                                    "
-                                >
-                                    Unproven merges are excluded from these entries. Include earlier and excluded work to inspect them.
-                                </p>
-                                <details open>
-                                    <summary>
-                                        {{ group }} · {{ source_count(group, entries.length) }}
-                                        {{ history ? 'newest first' : 'oldest first' }}
-                                    </summary>
-                                    <p v-if="!entries.length">
-                                        {{ !row.mapped ? 'Outside scope' : 'No matching entries in the available evidence.' }}
-                                    </p>
-                                    <details
-                                        v-for="item in entries"
-                                        :key="item.id"
-                                        :data-shown="item.id"
-                                        class="evidence-entry"
-                                        :aria-current="highlighted === item.id"
-                                        :open="highlighted === item.id"
-                                    >
-                                        <summary @click="toggle_entry($event, row.id, item.id)">
-                                            <span>{{ when(item.at) }} · {{ item.window ?? 'Undated' }}</span>
-                                            <b>{{ item.kind }} · {{ item.title }}</b>
-                                            <span>{{ item.state }} · {{ count(item.record_count, 'record') }}</span>
-                                        </summary>
-                                        <p v-if="item.exception">
-                                            Excluded · {{ item.exception === 'unscoped' ? 'outside project scope' : item.exception }}
-                                        </p>
-                                        <p v-if="item.unplaced">
-                                            Unassigned ·
-                                            {{
-                                                { unknown: 'paths unknown', unmatched: 'no matching rule', nowhere: 'operator override' }[
-                                                    item.unplaced
-                                                ]
-                                            }}
-                                        </p>
-                                        <p v-else>
-                                            Assigned by {{ item.features.find((f) => f.feature === row.id)?.by }} ·
-                                            {{
-                                                feature_names(
-                                                    item.features.map((f) => f.feature),
-                                                    page.features
-                                                )
-                                            }}
-                                        </p>
-                                        <p v-for="q in item.questions" :key="q.ref">
-                                            {{ questions.get(q.ref)?.kind.replace('_', ' ') }} · {{ questions.get(q.ref)?.title }}
-                                            <b v-if="q.place">· position {{ q.place }}</b>
-                                        </p>
-                                        <p v-if="item.path_count">
-                                            Paths · {{ item.paths.length }} of {{ item.path_count }} · {{ item.paths.join(', ') }}
-                                        </p>
-                                        <p v-if="item.records.length < item.record_count">
-                                            Showing {{ item.records.length }} of {{ count(item.record_count, 'record') }}. Source counts may
-                                            be incomplete.
-                                        </p>
-                                        <div v-for="record in item.records" :key="record.ref" class="evidence-record">
-                                            <b>{{ record.kind.replace('_', ' ') }} · {{ record.proof ? 'proof' : 'context' }}</b>
-                                            <div>
-                                                {{ record.title }} · {{ record.state }} · {{ record.standing }}
-                                                <small
-                                                    >{{
-                                                        Object.entries(record.locator)
-                                                            .map(([k, v]) => k + ' ' + v)
-                                                            .join(' · ')
-                                                    }}
-                                                    · {{ when(record.at) }}</small
-                                                >
-                                                <small v-if="record.coverage.state !== 'covered'"
-                                                    >{{ record.coverage.state }} · {{ record.coverage.reason?.replaceAll('_', ' ') }}</small
-                                                >
-                                            </div>
-                                            <button
-                                                v-if="MAP_SOURCE_ID_RE.test(record.ref) || MAP_RECORD_ID_RE.test(record.ref)"
-                                                @click="emit('inspect', record.ref, $event)"
-                                            >
-                                                Inspect {{ record.kind.replace('_', ' ') }}
-                                            </button>
-                                            <span v-else>{{ record.ref }}</span>
-                                        </div>
-                                    </details>
-                                </details>
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
+                            </div>
+                            <button
+                                v-if="MAP_SOURCE_ID_RE.test(record.ref) || MAP_RECORD_ID_RE.test(record.ref)"
+                                @click="emit('inspect', record.ref, $event)"
+                            >
+                                Inspect {{ record.kind.replace('_', ' ') }}
+                            </button>
+                            <span v-else>{{ record.ref }}</span>
+                        </div>
+                    </details>
+                </details>
             </div>
             <FeatureEditor
                 v-if="editing"
@@ -631,49 +653,33 @@ const strips = computed(() => {
     font-size: 18px;
     margin-top: 8px;
 }
-.direction-scroll {
-    max-height: 65dvh;
-    overflow: auto;
-    scroll-padding-top: 52px;
-    border: 1px solid var(--line);
+.legend {
+    display: flex;
+    gap: 4px 18px;
+    flex-wrap: wrap;
+    color: var(--rack-muted);
+    padding: 6px 0;
 }
-.direction-grid table {
-    table-layout: fixed;
-    border-spacing: 0;
-    width: 100%;
+.expanded-row {
+    padding: 14px 0;
+}
+.metrics {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    margin-block: 8px;
+}
+.metrics button {
     text-align: left;
-}
-.direction-grid thead th {
-    position: sticky;
-    top: 0;
-    background: var(--rack-base);
-    padding: 10px;
-    z-index: 1;
-}
-.direction-grid :is(td, th) {
-    border-bottom: 1px solid var(--line);
-    padding: 0;
-}
-.direction-grid .feature-row button {
-    display: block;
-    width: 100%;
-    margin: 0;
-    background: transparent;
-    border: 0;
-    text-align: left;
-    outline-offset: -4px;
-    padding: 10px;
     font: inherit;
 }
-.direction-grid .feature-row th {
-    border-inline-start: 4px solid transparent;
+.cell-label {
+    display: block;
 }
-.direction-grid .chosen th {
-    border-inline-start-color: var(--fui-accent);
-}
-.direction-grid .feature-row:is(:hover, :focus-within),
-.direction-grid .chosen {
-    background: var(--lit);
+.branch {
+    padding: 10px;
+    border-inline-start: 3px solid var(--fui-accent);
+    margin-block: 10px;
 }
 .direction-grid button:is([aria-current='true'], [aria-pressed='true']) {
     box-shadow: inset 0 -3px var(--fui-accent);
@@ -690,19 +696,6 @@ const strips = computed(() => {
     display: block;
     font-size: 13px;
     color: var(--rack-muted);
-}
-.direction-grid .feature-row th b {
-    display: block;
-    color: var(--fui-accent);
-}
-.direction-grid .cell-label {
-    position: absolute;
-    clip-path: inset(50%);
-    width: 1px;
-    height: 1px;
-}
-.direction-grid .expanded-row td {
-    padding: 12px;
 }
 .evidence-record,
 .evidence-entry summary {
@@ -729,31 +722,14 @@ const strips = computed(() => {
     .evidence-entry summary {
         grid-template-columns: minmax(0, 1fr);
     }
-    .direction-grid thead {
-        display: none;
-    }
-    .direction-grid :is(table, tbody, .expanded-row, .expanded-row td) {
-        display: block;
-    }
-    .direction-grid .feature-row {
-        display: grid;
+    .metrics {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .direction-grid .feature-row :is(th, td:last-child) {
+    .metrics button:last-child {
         grid-column: span 2;
-    }
-    .direction-grid .cell-label {
-        display: block;
-        clip-path: none;
-        position: static;
-        width: auto;
-        height: auto;
     }
     .direction-grid :is(button, summary, select) {
         scroll-margin-top: 160px;
-    }
-    .direction-scroll {
-        scroll-padding-top: 0;
     }
 }
 @media (forced-colors: active) {

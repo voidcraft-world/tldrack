@@ -1182,6 +1182,8 @@ test('the recap opens on the first control of the question, so what is newer sta
         const focus = vi.spyOn(HTMLElement.prototype, 'focus').mockClear();
         const { page } = return_page(morning, changed, { ...overnight, rev: 53, questions: [question, ...others] });
         await flushPromises();
+        expect(focus).not.toHaveBeenCalled();
+        await page.get('.review').trigger('click');
         expect((focus.mock.contexts.at(-1) as HTMLElement).textContent).toContain(focused);
         page.unmount();
     }

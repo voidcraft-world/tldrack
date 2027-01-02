@@ -39,6 +39,7 @@ test('return to the evidence without moving the review cutoff or starting work',
     const picker = page.getByLabel('Project', { exact: true });
     await picker.selectOption({ index: 1 });
     const recap = page.getByRole('region', { name: 'Project recap' });
+    await recap.locator('.review').tap();
     await recap.getByText(/No next question yet/).waitFor();
     assert.equal(
         sent.some(({ op }) => ['remember_focus', 'allocate_slots', 'acknowledge_through'].includes(op)),
@@ -139,6 +140,7 @@ test('return to the evidence without moving the review cutoff or starting work',
     assert.ok(pages.length && pages.every((row) => row.rev === cutoff && row.since === 0));
     await page.reload();
     await page.getByText('Open project recap').tap();
+    await recap.locator('.review').tap();
     await recap.getByText(new RegExp('Changes since review · r' + cutoff + ' →')).waitFor();
     await recap.getByText(/Wax/).first().waitFor();
     await inspected.waitFor();
@@ -149,7 +151,7 @@ test('return to the evidence without moving the review cutoff or starting work',
             const { left, top, height } = child.getBoundingClientRect();
             return node.contains(document.elementFromPoint(left + 4, top + height / 2));
         });
-    assert.ok(await newer.evaluate(in_sight), 'the newer result is seen at 390 pixels before anything is pressed');
+    assert.ok(await newer.evaluate(in_sight), 'the newer result is seen at 390 pixels on opening Review');
     const saved = recap.locator('article').filter({ hasText: idea });
     await saved.locator('.compare').tap();
     await saved.getByText('Park', { exact: true }).tap();
@@ -158,8 +160,8 @@ test('return to the evidence without moving the review cutoff or starting work',
     await saved.getByText('Save', { exact: true }).tap();
     await recap.getByText(/1 parked/).waitFor();
     await recap.getByText('All changes', { exact: false }).first().tap();
-    await recap.locator('.direction th button').first().tap();
-    await recap.locator('.direction summary').first().waitFor();
+    await recap.locator('.direction [role=treeitem]').first().tap();
+    await recap.locator('.expanded-row summary').first().waitFor();
     assert.deepEqual(await names(), before_reading);
     assert.equal(sent.filter(({ op }) => op === 'mark_seen').length, 1);
     assert.equal(

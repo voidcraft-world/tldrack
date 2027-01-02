@@ -71,7 +71,7 @@ test('a feature, an unassigned report and its live corrections share Back withou
     const grid = page.getByRole('region', { name: 'Direction', exact: true });
     const editor = page.getByRole('dialog', { name: /Feature rules|Preview changes/ });
     const button = (name: string) => editor.getByRole('button', { name, exact: true });
-    const edit = grid.getByText('Edit feature rules');
+    const edit = grid.getByRole('button', { name: /Start a feature tree|Edit feature rules/ });
     const parent = editor.getByRole('combobox');
     await edit.press('Enter');
     for (const name of ['Menus', 'Lunch', 'Soup']) {
@@ -103,6 +103,7 @@ test('a feature, an unassigned report and its live corrections share Back withou
     await button('Preview rules').tap();
     await button('Accept rules').tap();
     await grid.getByText('Feature rules accepted · v1').waitFor();
+    await page.getByText('Search, tools & 3D').press('Enter');
     await edit.tap();
     for (const target of ['Specials', 'Menus']) {
         await button('Lunch').tap();
@@ -118,7 +119,8 @@ test('a feature, an unassigned report and its live corrections share Back withou
     }
     await button('Cancel').tap();
     assert.equal(ops.filter(op => op === 'commit_features').length, 1);
-    const current = grid.locator('tbody', { hasText: 'Menus' }).locator('[data-column=current]');
+    await grid.getByRole('treeitem', { name: /Menus/ }).press('Enter');
+    const current = grid.locator('[data-column=current]');
     await current.press('Enter');
     const open = grid.getByText('Open timeline · Menus');
     await open.waitFor();

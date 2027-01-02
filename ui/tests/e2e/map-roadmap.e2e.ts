@@ -79,8 +79,12 @@ test('from a feature to a contradicted case, a proposed check and back to the sa
     const picker = page.getByLabel('Project', { exact: true });
     await picker.selectOption(project);
     const grid = page.getByRole('region', { name: 'Direction', exact: true });
+    await page.getByText('Search, tools & 3D').press('Enter');
+    await grid.getByText(/Periods & filters/).tap();
     await grid.getByLabel('Period').selectOption('7');
-    const current = grid.locator('tbody', { hasText: 'Receipts' }).locator('[data-column=current]');
+    const receipts = grid.getByRole('treeitem', { name: /Receipts/ });
+    await receipts.press('Enter');
+    const current = grid.locator('[data-column=current]');
     await current.press('Enter');
     const compare = grid.getByText('Compare goals · Receipts');
     await compare.press('Enter');
@@ -149,6 +153,7 @@ test('from a feature to a contradicted case, a proposed check and back to the sa
     await panel.getByText('Cancel', { exact: true }).tap();
     await panel.getByText('← Back to map').tap();
     await panel.waitFor({ state: 'detached' });
+    await receipts.tap();
     await current.tap();
     await compare.tap();
     await panel.getByText('Edit goal').tap();
@@ -161,7 +166,8 @@ test('from a feature to a contradicted case, a proposed check and back to the sa
     release();
     await panel.waitFor({ state: 'detached' });
     await picker.selectOption(project);
-    await grid.locator('tbody', { hasText: 'Invoices' }).locator('[data-column=current]').tap();
+    await grid.getByRole('treeitem', { name: /Invoices/ }).tap();
+    await current.tap();
     await grid.getByText('Compare goals · Invoices').tap();
     await panel.getByText('Intent · draft').waitFor();
     assert.equal(await panel.getByText('Connection interrupted').count(), 0);

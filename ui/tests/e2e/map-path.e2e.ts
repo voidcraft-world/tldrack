@@ -57,6 +57,7 @@ test('a draft, an edited report and an abandoned step each say what they are', a
     appendFileSync(saved!, '\nOne more line.\n');
 
     await map.getByLabel('Project', { exact: true }).selectOption(project!);
+    await map.getByRole('button', { name: /INDEXED RUNS/ }).press('Enter');
     await map.locator('.map-run', { hasText: 'The menu run' }).click();
     await map.locator('.related', { hasText: 'idea · Draft · Read each row once?' }).waitFor();
     const address = map.url();

@@ -38,6 +38,7 @@ test('a parked idea comes up once after a trace against it, and a dismissal is k
     await (await measuring_session('testers'))('A trace of a busy session', 'One ending was confirmed after 6 seconds.', 'busy, 3D off');
     await map.getByLabel('Project', { exact: true }).selectOption({ index: 1 });
     const recap = map.getByRole('region', { name: 'Project recap' });
+    await recap.locator('.review').tap();
     await recap.getByRole('button', { name: 'Refresh recap' }).tap();
     await recap.getByText('What should we answer next?').waitFor();
     assert.equal(await recap.locator('.notice').count(), 0, 'nobody read the trace against the case yet');
