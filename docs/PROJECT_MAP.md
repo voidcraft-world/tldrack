@@ -97,8 +97,8 @@ Select a project to see its features. After a reload, or Back from another proje
 4. **Preview rules**, check what moves, then **Accept rules**. Until then nothing is kept. A project holds up to
    100 features.
 
-To rearrange, select a feature and choose another **Parent**. Everything below it moves along, and its history and
-its place in 3D stay. **Move up** and **Move down** order it among its siblings. **Remove feature** asks where the
+To rearrange, select a feature and choose another **Parent**. Everything below it moves along and keeps its
+history. In 3D only that branch changes place. **Move up** and **Move down** order it among its siblings. **Remove feature** asks where the
 children go first. Work that only the removed feature matched becomes unassigned. **Undo** covers the last 20 edits
 of the open draft.
 
