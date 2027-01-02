@@ -7,8 +7,7 @@ import { FINDINGS_PAGE } from '../config/pages.ts';
 import { SPACE_LINK } from './space-link.ts';
 import { track_visits } from './pilot-visit.ts';
 import { provide_idea_drafts } from './idea-drafts.ts';
-import { idea_hash, map_hash, parse_map_address, PICK_PROJECT, type MapAddress } from './address.ts';
-import { take_map_run } from '../agent-rack/map-open.ts';
+import { idea_hash, map_hash, parse_map_address, PICK_PROJECT, take_map_run, type MapAddress } from './address.ts';
 import { map_call, MapFailure } from './client.ts';
 import {
     keep_shown_project,

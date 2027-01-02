@@ -1,7 +1,7 @@
 import { MAP_PROJECT_ID_RE, MAP_RECORD_ID_RE } from '@tldrack/schemas/project-map-ids.ts';
 import type { MapSelection } from '@tldrack/schemas/project-map.ts';
 import type { Column } from './direction.ts';
-import { open_map_window } from '../agent-rack/map-open.ts';
+import { open_map_window, RUN_ID, RUN_KEY } from '../agent-rack/map-open.ts';
 
 export interface MapCell {
     id: string | null;
@@ -75,4 +75,14 @@ export function idea_in_hash(hash: string) {
     if (prefix !== '#ideas' || !MAP_PROJECT_ID_RE.test(project) || extra.length) return null;
     if (id !== undefined && (!id.startsWith('idea-') || !MAP_RECORD_ID_RE.test(id))) return null;
     return { project, id: id ?? null };
+}
+
+export function take_map_run(): string | null {
+    try {
+        const run = sessionStorage.getItem(RUN_KEY);
+        sessionStorage.removeItem(RUN_KEY);
+        return run && RUN_ID.test(run) ? run : null;
+    } catch {
+        return null;
+    }
 }

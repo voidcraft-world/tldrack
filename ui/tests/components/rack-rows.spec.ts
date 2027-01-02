@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils';
 import { nextTick, ref } from 'vue';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { RACK_SWITCHES } from '../../src/agent-rack/use-feature-switch.ts';
-import { take_map_run } from '../../src/agent-rack/map-open.ts';
+import { take_map_run } from '../../src/project-map/address.ts';
 import AgentRackComponent from '../../src/agent-rack/AgentRackComponent.vue';
 import { session_status_emoji } from '../../src/engine/terminal/session-status-emoji.ts';
 import type { RackSession } from '../../src/engine/terminal/multi-terminal-layout.ts';

@@ -3,10 +3,10 @@ import test from 'node:test';
 import { map_runs_reply_schema, map_select_reply_schema } from '@tldrack/schemas/project-map.ts';
 import fixture from '../../../schemas/tests/fixtures/project-map.json' with { type: 'json' };
 import { feature_switch_on } from '../../src/agent-rack/feature-switch.ts';
-import { open_project_map, session_run, take_map_run } from '../../src/agent-rack/map-open.ts';
+import { open_project_map, session_run } from '../../src/agent-rack/map-open.ts';
 import { PROJECT_MAP_FEATURE } from '../../src/agent-rack/use-feature-switch.ts';
 import { set_bridge_origin } from '../../src/config/bridge-origin.ts';
-import { PICK_PROJECT } from '../../src/project-map/address.ts';
+import { PICK_PROJECT, take_map_run } from '../../src/project-map/address.ts';
 import { keep_shown_project, shown_project, load_rack_run } from '../../src/project-map/selection.ts';
 
 const exchange = fixture.exchange.filter(({ status }) => status === 200);
