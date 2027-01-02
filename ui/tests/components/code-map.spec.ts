@@ -204,3 +204,26 @@ test('searches the saved checkout on submit and jumps directly to a definition b
     expect(form.find('li').exists()).toBe(false);
     page.unmount();
 });
+
+test('a search hit never highlights a different file or a line that has disappeared', async () => {
+    const { page, press } = await open();
+    const form = page.get('.cm-lookup');
+    const rows = [{ path: 'src/main.ts', line: 7, text: 'rose()' }];
+    await form.get('input[type="search"]').setValue('rose');
+    answers.search = () => ok({ repo: 'ffff', cut: false, rows });
+    await press('FIND');
+    expect(form.get('[role=alert]').text()).toContain('repository changed');
+    expect(form.find('li').exists()).toBe(false);
+    answers.search = () => ok({ repo: fixture.state.repo, cut: false, rows });
+    await press('FIND');
+    answers.file = () => ok({ ...fixture.file, path: 'src/beds/rose.ts' });
+    await press('src/main.ts:7');
+    expect(page.get('[role=dialog] [role=alert]').text()).toContain('file changed');
+    expect(page.find('.cm-text li').exists()).toBe(false);
+    await press('CLOSE');
+    answers.file = () => ok(fixture.file);
+    await press('src/main.ts:7');
+    expect(page.get('[role=dialog] [role=alert]').text()).toContain('line is no longer available');
+    expect(page.find('mark').exists()).toBe(false);
+    page.unmount();
+});
