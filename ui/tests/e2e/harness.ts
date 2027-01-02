@@ -406,7 +406,7 @@ export interface RunSession {
     lead: <T = Record<string, unknown>>(verb: string, body?: object) => Promise<T>;
 }
 
-function lead_double(...args: string[]): string {
+export function lead_double(...args: string[]): string {
     const argv = ['run', '--frozen', '--quiet', '--project', join(REPO_DIR, 'bridge'), 'python', LEAD_DOUBLE, current_rack().root, ...args];
     return ran_ok(`lead_double.py ${args[0]}`, spawnSync('uv', argv, { encoding: 'utf8', timeout: 60_000 })).trim();
 }

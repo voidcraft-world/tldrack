@@ -84,11 +84,13 @@ export async function more_history(
     require_match(
         reply.project.id === project.id &&
             (reply.feature?.id ?? null) === feature &&
-            reply.rev === rev &&
             reply.days === days &&
             reply.cutoff === cutoff &&
-            reply.version === version &&
-            JSON.stringify(reply.coverage) === JSON.stringify(page.coverage) &&
+            reply.version === version
+    );
+    if (reply.rev !== rev) throw new MapFailure('stale_rev');
+    require_match(
+        JSON.stringify(reply.coverage) === JSON.stringify(page.coverage) &&
             (!previous || (reply.total === previous.total && reply.counted === previous.counted))
     );
     const known = new Set(page.features.map((row) => row.id));

@@ -145,7 +145,7 @@ test('history pins feature, version, revision, coverage and cutoff, refuses repe
     await assert.rejects(more_history(page, hull.id, signal, all), MapFailure);
     await assert.rejects(more_history(page, hull.id, signal), MapFailure);
     assert.equal((await more_history(page, null, signal)).entries.length, 1);
-    await assert.rejects(more_history(page, null, signal), MapFailure);
+    await assert.rejects(more_history(page, null, signal), { code: 'stale_rev' });
 });
 
 const { features: split, overrides, if_version } = map_preview_features_request_schema.parse(features.exchange[4].request);

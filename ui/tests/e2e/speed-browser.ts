@@ -538,6 +538,11 @@ async function check_background(front: Page, behind: Page): Promise<void> {
     });
 }
 
+export async function page_counters(session: CDPSession): Promise<Record<string, number>> {
+    const { metrics } = await session.send('Performance.getMetrics');
+    return Object.fromEntries(metrics.map(({ name, value }) => [name, value]));
+}
+
 // -- the case -------------------------------------------------------------------------------------
 
 /** What `scripts/speed_browser.py` writes for one run. */
@@ -676,8 +681,7 @@ class Layout {
     }
 
     private async counters(page: Page): Promise<Record<string, number>> {
-        const { metrics } = await this.cdp.get(page)!.send('Performance.getMetrics');
-        return Object.fromEntries(metrics.map(({ name, value }) => [name, value]));
+        return page_counters(this.cdp.get(page)!);
     }
 
     // -- load

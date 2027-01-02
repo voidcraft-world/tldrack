@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { MAP_DIRECTION_DAYS_DEFAULT, type MapDirectionReply } from '@tldrack/schemas/map-direction.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
-import { is_local_access_blocked, on_local_access_change } from '../engine/terminal/local-network-gate.ts';
+import { is_local_access_blocked, is_local_access_open, on_local_access_change } from '../engine/terminal/local-network-gate.ts';
 import { use_section_switches } from '../findings-page/section-switches.ts';
 import { MapFailure } from './client.ts';
 import type { space_link } from './space-link.ts';
@@ -11,6 +11,7 @@ import { plotted_history } from './space-layout.ts';
 export function scene_read(
     project: string | null,
     grid: ReturnType<typeof space_link>['grid'],
+    expect_grid: () => boolean,
     through: () => number | null,
     restricted: () => boolean,
     fail: (error: unknown) => void
@@ -26,9 +27,9 @@ export function scene_read(
         }
     });
     onBeforeUnmount(stop);
-    // A chunk may have been in flight while access changed. Read again after import,
-    // pinned to the grid's windows when it is present. Never widen an observation cutoff.
-    const current = computed(() => grid.value?.page);
+    // Verify switches again after import. The grid owns the observation, including its cutoff and older pages.
+    // A restored grid mounts after layout. Only a standalone scene makes its own read.
+    const current = computed(() => grid.value?.page ?? (grid.value || expect_grid() ? null : undefined));
     watch(
         [on, asked, current, restricted, attempt],
         async (_, __, cleanup) => {
@@ -39,29 +40,26 @@ export function scene_read(
                 message.value = 'Cannot verify access.';
                 return;
             }
-            if (!on.value.includes('project_map')) return fail(new MapFailure('off'));
+            if (!is_local_access_open() || !on.value.includes('project_map')) return fail(new MapFailure('off'));
             const shown = current.value;
-            if (grid.value && !shown) {
+            if (shown === null) {
                 message.value = 'Waiting for direction. Refresh the grid if it is unavailable.';
+                return;
+            }
+            if (shown) {
+                if (shown.project.id !== project || JSON.stringify(grid.value?.switches) !== JSON.stringify(on.value)) {
+                    message.value = 'Direction access changed.';
+                    return;
+                }
+                page.value = shown;
                 return;
             }
             const controller = new AbortController();
             const { signal } = controller;
             cleanup(() => controller.abort());
             try {
-                const result = await load_direction(project, shown?.days ?? MAP_DIRECTION_DAYS_DEFAULT, signal, shown?.cutoff);
-                if (signal.aborted || document.hidden) return;
-                if (
-                    shown &&
-                    (shown.project.id !== project ||
-                        result.version !== shown.version ||
-                        result.rev !== shown.rev ||
-                        JSON.stringify(result.coverage) !== JSON.stringify(shown.coverage))
-                ) {
-                    message.value = 'Evidence changed. Refresh direction to reconnect the views.';
-                    return;
-                }
-                page.value = result;
+                const result = await load_direction(project, MAP_DIRECTION_DAYS_DEFAULT, signal);
+                if (!signal.aborted && !document.hidden && is_local_access_open()) page.value = result;
             } catch (error) {
                 if (signal.aborted) return;
                 if (is_local_access_blocked(error) || (error instanceof MapFailure && !['fault', 'full'].includes(error.code)))
@@ -79,7 +77,10 @@ export function scene_read(
     });
     function retry() {
         if (!on.value) reread();
-        else attempt.value++;
+        else if (grid.value) {
+            reread();
+            grid.value.refresh();
+        } else attempt.value++;
     }
     return { page, plot, message, retry };
 }

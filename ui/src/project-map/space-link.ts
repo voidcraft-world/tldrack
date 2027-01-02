@@ -6,7 +6,13 @@ import type { SceneSelection } from './scene.ts';
 // never a second navigation stack. Nothing here goes into a link or browser history.
 export function space_link() {
     return {
-        grid: shallowRef<{ page?: MapDirectionReply; history?: MapFeatureHistoryReply; loaded?: MapFeatureHistoryReply[] }>(),
+        grid: shallowRef<{
+            page?: MapDirectionReply;
+            switches: readonly string[] | null;
+            refresh: () => void;
+            history?: MapFeatureHistoryReply;
+            loaded: MapFeatureHistoryReply[];
+        }>(),
         tree: shallowRef<string[]>(),
         stops: new Map<string | null, { project: string; version: number; known_at: number | null; dates: number[] }>(),
         scene: shallowRef<{

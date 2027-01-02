@@ -23,6 +23,7 @@ import { SPACE_KEY, space_legend } from './space-legend.ts';
 
 const props = defineProps<{
     selection: MapAddress;
+    expect_grid: boolean;
     navigation: ReturnType<typeof map_navigation>;
     record: MapRecord | null;
     source?: string;
@@ -38,6 +39,7 @@ const restricted = computed(() => props.selection.known_at !== null || !!(timeli
 const { page, plot, message, retry } = scene_read(
     props.selection.project,
     link.grid,
+    () => props.expect_grid,
     () => timeline.value?.cutoff ?? null,
     () => restricted.value,
     props.failed
@@ -166,7 +168,9 @@ function day(seconds: number) {
 <template>
     <section ref="evidence" class="evidence" aria-label="3D evidence">
         <p v-if="restricted" role="status">3D is off for historical observations. Use the dated evidence in the map.</p>
-        <p v-else-if="message" role="status">{{ message }} <button @click="retry">Retry</button></p>
+        <p v-else-if="message" role="status">
+            {{ message }} <button @click="retry">{{ link.grid.value ? 'Refresh direction' : 'Retry' }}</button>
+        </p>
         <p v-else-if="!plot || !legend" role="status">Checking 3D evidence…</p>
         <p v-else-if="!plot.places.length">No features to show.</p>
         <template v-else>
