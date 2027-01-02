@@ -240,18 +240,20 @@ test('the grid, tapped stack, date and keyboard list follow one selection', asyn
     await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
     await grid.locator('.chosen', { hasText: 'Sail' }).waitFor();
     const area = (await canvas.boundingBox())!;
+    const x = area.x + area.width / 2,
+        y = area.y + area.height / 2;
+    await page.mouse.move(x - 60, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y, { steps: 6 });
+    await page.mouse.up();
+    assert.equal(await pane.locator('details button[aria-pressed=true]').count(), 0);
+    // After the drag, the selected label's leader starts on the newly rotated stack.
     await pane.locator('.stage .selected', { hasText: 'Sail' }).waitFor();
     const top = await pane.locator('.leaders line').first().evaluate((line) => ({
         x: Number(line.getAttribute('x1')),
         y: Number(line.getAttribute('y1')),
     }));
-    const x = area.x + top.x, y = area.y + top.y;
-    await page.mouse.move(x + (top.x < 60 ? 60 : -60), y);
-    await page.mouse.down();
-    await page.mouse.move(x, y, { steps: 6 });
-    await page.mouse.up();
-    assert.equal(await pane.locator('details button[aria-pressed=true]').count(), 0);
-    await page.touchscreen.tap(x, y);
+    await page.touchscreen.tap(area.x + top.x, area.y + top.y);
     await grid.locator('.evidence-entry[aria-current=true]').waitFor();
     const chosen = pane.locator('details button[aria-pressed=true]');
     await chosen.waitFor();
