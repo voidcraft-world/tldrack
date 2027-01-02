@@ -42,6 +42,7 @@ Only you can erase, and **there is no undo**.
    For an approved text, open **Texts to hand on → Approval details**. From IDEAS, use **View on map**.
 2. Choose the field under **Text to erase** and read the words. If you edited them away, press **Older versions** to
    find them. The item loses the words in every version.
+   No page shows a feature that you removed. Put its name in the details of a new idea and erase it there.
 3. Check **Same words elsewhere**. Clear an item to keep it as it is. A long text starts with all of them chosen, a
    short one with none. An item can be there because it only says the first line or sentence of your text, such as
    “All tests pass.”
