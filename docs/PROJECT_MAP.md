@@ -65,8 +65,8 @@ the erase. Two cases are different:
 ### What stays
 
 - **Nearly the same words.** Other quotation marks or formatting between the words, or accents left out, make another
-  text. So does a part quoted alone, or a copy cut in its first few words. Search for a name or a rare word afterwards
-  and erase what is left.
+  text. So do the dotted and dotless i of Turkish, a part quoted alone, or a copy cut in its first few words. Search for
+  a name or a rare word afterwards and erase what is left.
 - **Everything outside the map.** Project names, paths, rack records, reports, plans, playbooks, sessions and what they
   were told, Git and backups. Restoring an older copy of the rack's database brings the words back.
 - **Open windows.** IDEAS and other browsers show the old words until they read again. Reload them.
