@@ -170,13 +170,13 @@ test('a busy map rests between inputs and leaves the terminal alone', async () =
     await map.evaluate(visibility, true);
     await picker.waitFor({ state: 'detached' });
     await pause(250);
-    assert.deepEqual(chunks, []);
+    assert.equal(chunks.length, 0);
     await map.evaluate(visibility, false);
     await picker.selectOption(project);
     const grid = map.getByRole('region', { name: 'Direction', exact: true });
     await grid.getByText('Edit feature rules').waitFor();
     await map.locator('button:enabled', { hasText: 'Refresh recap' }).waitFor();
-    assert.deepEqual(chunks, []);
+    assert.equal(chunks.length, 0);
     await sample('open');
     const split = map.getByLabel('3D view', { exact: true });
     await split.press('Enter');

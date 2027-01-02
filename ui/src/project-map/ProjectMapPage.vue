@@ -1090,7 +1090,7 @@ onUnmounted(() => {
                     <slot
                         v-else
                         name="split"
-                        :expect-grid="recap_visible && recap_project === address.project"
+                        :expect_grid="recap_visible && recap_project === address.project"
                         :selection="address"
                         :select="select_record"
                         :navigation="navigation"
