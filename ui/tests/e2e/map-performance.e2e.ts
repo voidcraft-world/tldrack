@@ -277,6 +277,31 @@ test('a busy map rests between inputs and leaves the terminal alone', async () =
         await map.emulateMedia({ colorScheme });
         await pane.locator('.stage .selected').waitFor();
     }
+    // The same features under three parents. Folding is drawn from the read that is on the page, and rests after it.
+    const { latest, features: flat, overrides: placed } = await ask_map(map, { op: 'features', project });
+    const nested = flat.map(({ id, name, globs }: { id: string; name: string; globs: string[] }, i: number) => ({
+        id,
+        name,
+        globs,
+        parent: i < 3 ? null : flat[i % 3].id,
+    }));
+    await ask_map(map, { op: 'commit_features', project, press: 'fold-nested', if_version: latest, features: nested, overrides: placed });
+    await map.getByText(/Periods & filters/).click();
+    await map.getByText('Refresh direction', { exact: true }).click();
+    const branches = grid.locator('[role=treeitem][aria-expanded=false]');
+    await branches.nth(2).waitFor();
+    await canvas.scrollIntoViewIfNeeded();
+    await pane.locator('.stage span').first().waitFor();
+    await sample('nested');
+    assert.equal(await pane.locator('.feature').count(), 3);
+    await branches.first().press('ArrowRight');
+    await pane.locator('.feature').nth(5).waitFor();
+    await pause(300);
+    assert.deepEqual((await sample('branch opened')).reads, []);
+    await pause(600);
+    const folded = await sample('settled again');
+    assert.equal(folded.frames, 0);
+    assert.deepEqual(folded.reads, []);
     assert.deepEqual((await terminal.sample('alongside map')).reads, []);
     await map.close();
     await rack.waitForResponse('**/snapshot');
