@@ -833,6 +833,18 @@ class MapView:
             else said
         )
 
+    def versions(self, refs: Collection[str]) -> Iterator[tuple[int, int, Item]]:
+        """Every version of these sources, records and links up to this revision, the newest first: its revision, when it was observed, and it."""
+        with self.db.read() as conn:
+            rows = conn.execute(
+                "SELECT e.rev, e.kind, e.observed_at, e.body, q.quotes FROM json_each(?) j"
+                " CROSS JOIN map_events e ON e.project = ? AND e.subject = j.value"
+                " LEFT JOIN map_quotes q ON q.project = e.project AND q.rev = e.rev WHERE e.rev <= ? ORDER BY e.rev DESC",
+                (_listed(refs), self.project["id"], self.rev),
+            )
+            for row in rows:
+                yield row["rev"], row["observed_at"], self._item(row)
+
     def current(self) -> Iterator[dict[str, Any]]:
         """Each current source, record and link, newest first. No page cut before an audience has been applied."""
         with self.db.read() as conn:

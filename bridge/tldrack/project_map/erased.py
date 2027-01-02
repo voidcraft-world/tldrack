@@ -240,8 +240,7 @@ def _begins(text: str, core: list[str], salt: str, *, dots: bool) -> tuple[Begin
     line = text.splitlines()[0] if text else ""
     heads: dict[tuple[str, ...], None] = {}
     for head in (line, _SENTENCE.split(line, maxsplit=1)[0]):
-        row = _tokens(head)
-        row = row[slice(*_core(row))]
+        row = core_of(head)
         if 1 < len(row) < len(core) and _is_distinct(" ".join(row), row):
             heads[tuple(row)] = None
     stem = core[:-1] if dots and len(core) > 2 and _is_distinct(" ".join(core[:-1]), core[:-1]) else None
@@ -256,6 +255,12 @@ def _begins(text: str, core: list[str], salt: str, *, dots: bool) -> tuple[Begin
 
 def _tokens(text: str) -> list[str]:
     return _folded(_read(text)[1])
+
+
+def core_of(text: str) -> list[str]:
+    """What every copy of a text has, whatever its capitals and the marks at its ends are: two texts with the same are one."""
+    found = _tokens(text)
+    return found[slice(*_core(found))]
 
 
 def _folded(found: Iterable[str]) -> list[str]:

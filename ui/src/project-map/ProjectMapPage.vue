@@ -27,7 +27,7 @@ import type { TracePosition } from './tree-layout.ts';
 
 const drafts = provide_idea_drafts();
 const EraseText = defineAsyncComponent(() => import('./EraseText.vue'));
-const { choices, notice, erased } = erase_page(discard);
+const { subject, notice, erased } = erase_page(discard);
 
 function discard(project: string) {
     for (const cache of [drafts, proposal_drafts]) for (const id of cache.keys()) if (id.startsWith(project + '/')) cache.delete(id);
@@ -348,7 +348,7 @@ function restore_panels() {
 }
 
 function popped(): void {
-    choices.value = undefined;
+    subject.value = undefined;
     // A different fragment goes through refresh first, including its project access check.
     if (view.value && map_hash(address.value) === location.hash) {
         const was_open = timeline.value;
@@ -674,7 +674,7 @@ function move(event: KeyboardEvent, index: number): void {
 // Back within the map keeps the frozen batch. A new link in the same window
 // and a restored tab both require another press before opening runs.
 function restore(event: Event): void {
-    if (event.type === 'hashchange' || document.hidden) choices.value = undefined;
+    if (event.type === 'hashchange' || document.hidden) subject.value = undefined;
     if (event.type === 'hashchange') notice.value = '';
     if (event.type === 'visibilitychange' || !history.state) {
         recap_project.value = undefined;
@@ -684,7 +684,7 @@ function restore(event: Event): void {
 }
 
 function offline(): void {
-    choices.value = undefined;
+    subject.value = undefined;
     clear('offline');
 }
 
@@ -765,13 +765,13 @@ onUnmounted(() => {
         </header>
 
         <EraseText
-            v-if="choices"
-            :choices="choices"
-            @close="choices = undefined"
+            v-if="subject"
+            :subject="subject"
+            @close="subject = undefined"
             @erased="erased"
             @uncertain="erased"
             @failed="
-                choices = undefined;
+                subject = undefined;
                 fail($event);
             "
         />

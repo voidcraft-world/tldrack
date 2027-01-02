@@ -42,6 +42,7 @@ from tldrack.project_map import (
     hint_routes,
     idea_routes,
     near_routes,
+    older,
     playbook_handoff,
     proposal_routes,
     question_routes,
@@ -74,6 +75,8 @@ MODULES: Mapping[str, Mapping[str, Op]] = MappingProxyType(
         "enrollment": enrollment.OPS,
         # Erasing a text for good (erase.py).
         "erase": erase_routes.OPS,
+        # The texts of earlier versions, to choose one of them to erase (older.py).
+        "older": older.OPS,
         # The runs, a selection, a source, a history and a search.
         "reads": reads.OPS,
         # A selection as a tree of decisions (tree.py).

@@ -213,17 +213,23 @@ def chosen_text(call: MapCall, chosen: Chosen) -> str:
         item = _said(call.rack.store.read_as_of(call.project.id, rev=rev), ref, chosen["part"])
     if item is None:
         raise MapRefused("unknown_ref", NO_REF)
-    text = item.get(name)
-    for way in _WITHIN.get(name, ()) if text is None else ():
-        found = item
-        for step in way:
-            found = (found or {}).get(step)
-        text = (found or {}).get(name)
-    if not isinstance(text, str) or name not in TEXT_FIELDS:
+    text = text_in(item, name)
+    if text is None:
         raise MapRefused("unknown_ref", NO_TEXT)
     if is_erased(text):
         raise MapRefused("bad_transition", IS_ERASED)
     return text
+
+
+def text_in(item: Mapping[str, Any], name: str) -> str | None:
+    """What one version of a thing, or of a part of it, says in a field."""
+    text = item.get(name)
+    for way in _WITHIN.get(name, ()) if text is None else ():
+        found: Any = item
+        for step in way:
+            found = (found or {}).get(step)
+        text = (found or {}).get(name)
+    return text if isinstance(text, str) and name in TEXT_FIELDS else None
 
 
 def _said(view: MapView, ref: str, part: str | None) -> Mapping[str, Any] | None:
