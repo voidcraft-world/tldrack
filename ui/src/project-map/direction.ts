@@ -10,6 +10,7 @@ import {
 } from '@tldrack/schemas/map-direction.ts';
 import {
     map_feature_request_schema,
+    map_features_error_schema,
     map_features_reply_schema,
     map_preview_features_reply_schema,
     map_commit_features_reply_schema,
@@ -175,22 +176,24 @@ export function feature_names(ids: string[], list: { id: string; name: string }[
 async function rules_call(body: MapFeatureRequest, signal: AbortSignal) {
     const request = map_feature_request_schema.safeParse(body);
     if (!request.success) throw new MapFailure('invalid');
-    return send_map(request.data, request.data.op === 'commit_features', signal);
+    return send_map(request.data, request.data.op === 'commit_features', signal, map_features_error_schema);
 }
 
 export async function load_features(project: string, version: number, signal: AbortSignal) {
     const page = map_features_reply_schema.parse(await rules_call({ op: 'features', project, limit: MAP_PAGE_MAX }, signal));
-    require_match(page.project.id === project && page.version === version && page.latest === version);
+    require_match(page.project.id === project);
+    if (page.version !== version || page.latest !== version) throw new MapFailure('stale_rev');
     return page;
 }
 
-function same_rules(sent: MapProposedFeature[], received: MapProposedFeature[], committed = false) {
+function same_rules(sent: MapProposedFeature[], received: MapProposedFeature[], ids?: Map<string, string>) {
     return (
         sent.length === received.length &&
-        sent.every(({ id, name, globs }, i) => {
+        sent.every(({ id, name, globs, parent }, i) => {
             const item = received[i];
             return (
-                (id === item.id || (committed && id.startsWith('new-'))) &&
+                (id === item.id || (ids && id.startsWith('new-'))) &&
+                (parent ? (ids?.get(parent) ?? parent) : null) === item.parent &&
                 name === item.name &&
                 JSON.stringify(globs) === JSON.stringify(item.globs)
             );
@@ -227,6 +230,6 @@ export async function accept_features(proposal: Proposal, press: string, signal:
         record,
         features: features.map((id) => ids.get(id)),
     }));
-    require_match(same_rules(proposal.features, reply.features, true) && JSON.stringify(resolved) === JSON.stringify(reply.overrides));
+    require_match(same_rules(proposal.features, reply.features, ids) && JSON.stringify(resolved) === JSON.stringify(reply.overrides));
     return reply.version;
 }
