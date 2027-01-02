@@ -13,6 +13,7 @@ import { use_section_switches } from '../findings-page/section-switches.ts';
 import { is_local_access_blocked, on_local_access_change } from '../engine/terminal/local-network-gate.ts';
 import { SHOW_GOAL } from './selection.ts';
 import { SPACE_LINK } from './space-link.ts';
+import { branch_history } from './feature-tree.ts';
 import FeatureTree from './FeatureTree.vue';
 import { map_hash, type MapCell } from './address.ts';
 import { MapFailure } from './client.ts';
@@ -46,6 +47,9 @@ const windows = ['prior', 'current'] as const;
 const labels = { both: 'Both periods', prior: 'Prior', current: 'Current', depth: 'Depth' };
 const page = shallowRef<MapDirectionReply>();
 const history = shallowRef<MapFeatureHistoryReply>();
+const combined = shallowRef<Awaited<ReturnType<typeof branch_history>>>();
+const past = computed(() => combined.value ?? history.value);
+const more = computed(() => combined.value?.more ?? history.value?.next_after);
 // A page of older work belongs to this exact direction read, even after another row is selected.
 const loaded = shallowRef(new Map<string, MapFeatureHistoryReply>());
 const show_goal = inject(SHOW_GOAL, null);
@@ -77,9 +81,10 @@ const branch_work = computed(() =>
 );
 const active = computed(() => rows.value.find((row) => row.id === selected.value?.id));
 const index = computed(() => new Map(page.value?.entries.map((e) => [e.id, e])));
-const named = computed(() => history.value?.questions ?? page.value?.questions ?? []);
+const named = computed(() => past.value?.questions ?? page.value?.questions ?? []);
 const questions = computed(() => new Map(named.value.map((q) => [q.ref, q])));
 const groups = computed(() => {
+    if (past.value) return evidence_groups(past.value.entries, named.value);
     if (branch.value && branch_work.value && selected.value) {
         const column = selected.value.column;
         return evidence_groups(
@@ -88,7 +93,7 @@ const groups = computed(() => {
         );
     }
     const entries = active.value && selected.value ? cell_entries(active.value, selected.value.column, index.value) : [];
-    return evidence_groups(history.value?.entries ?? entries, named.value);
+    return evidence_groups(entries, named.value);
 });
 type Group = keyof typeof groups.value;
 const group = ref<Group>('All entries');
@@ -122,15 +127,17 @@ if (link) {
     onBeforeUnmount(() => (link.grid.value = undefined));
 }
 const stale_cutoff = ref<number>();
+let stale_branch = false;
 let pending: AbortController | undefined;
 let detail: AbortController | undefined;
 
-function reset_detail() {
-    branch.value = false;
+function reset_detail(include_descendants = false) {
+    branch.value = include_descendants;
     stale_cutoff.value = undefined;
     detail?.abort();
     reading.value = false;
     history.value = undefined;
+    combined.value = undefined;
     group.value = 'All entries';
 }
 
@@ -142,10 +149,10 @@ function close() {
 watch(
     [highlighted, active],
     ([entry, row]) => {
+        if (entry && branch.value) reset_detail();
         const saved = row?.id && loaded.value.get(row.id);
         if (saved && entry && !index.value.has(entry) && saved.entries.some((item) => item.id === entry)) history.value = saved;
         if (!entry) return;
-        branch.value = false;
         if (!entries.value.some((item) => item.id === entry)) group.value = 'All entries';
     },
     { flush: 'post' }
@@ -232,13 +239,18 @@ onBeforeUnmount(() => {
     clear();
 });
 
-function select_cell(row: DirectionRow, column: Column, toggle = true) {
-    const same = active.value === row && selected.value?.column === column && !history.value;
+function select_cell(row: DirectionRow, column: Column) {
+    const same = active.value === row && selected.value?.column === column && !past.value;
     reset_detail();
-    emit('cell', toggle && same ? undefined : { id: row.id, column, days: days.value });
+    emit('cell', same ? undefined : { id: row.id, column, days: days.value });
     if (column === 'both' && !same)
         void nextTick(() => grid.value?.querySelector('.expanded-row h3')?.scrollIntoView({ block: 'nearest' }));
-    if (!toggle) void nextTick(() => grid.value?.querySelector<HTMLButtonElement>('[data-column][aria-current="true"]')?.focus());
+}
+
+function back_to_cell() {
+    reset_detail(branch.value);
+    if (!branch.value) emit('cell', selected.value);
+    void nextTick(() => grid.value?.querySelector<HTMLButtonElement>('[data-column][aria-current="true"]')?.focus());
 }
 
 function toggle_entry(event: MouseEvent, feature: string | null, entry: string) {
@@ -265,13 +277,21 @@ async function load_history() {
     const { signal } = detail;
     reading.value = true;
     try {
-        const reply = await more_history(page.value, active.value.id, signal, history.value);
-        if (signal.aborted || document.hidden) return;
-        history.value = reply;
-        if (reply.feature) loaded.value = new Map(loaded.value).set(reply.feature.id, reply);
+        const id = active.value.id;
+        if (branch.value && id) {
+            const result = await branch_history(page.value, id, signal, combined.value?.pages);
+            if (signal.aborted || document.hidden) return;
+            combined.value = result;
+        } else {
+            const reply = await more_history(page.value, id, signal, history.value);
+            if (signal.aborted || document.hidden) return;
+            history.value = reply;
+            if (reply.feature) loaded.value = new Map(loaded.value).set(reply.feature.id, reply);
+        }
         group.value = 'All entries';
     } catch (error) {
         if (!signal.aborted) {
+            stale_branch = branch.value;
             clear();
             if (error instanceof MapFailure && error.code === 'stale_rev') {
                 stale_cutoff.value = cutoff;
@@ -287,7 +307,10 @@ async function load_history() {
 async function refresh_history() {
     const row = selected.value;
     await refresh(undefined, stale_cutoff.value);
-    if (row === selected.value && active.value) await load_history();
+    if (row === selected.value && active.value) {
+        branch.value = stale_branch && !!whole.value;
+        await load_history();
+    }
 }
 
 function when(at: number | null) {
@@ -426,17 +449,9 @@ function toggle_scope() {
             <p v-if="selected && !active" role="status">This feature is unavailable.</p>
             <div v-show="show_rows" class="legend">
                 <span>Entries · two {{ days }}-day periods</span>
-                <span v-if="page.features.some((f) => f.parent)">Branch includes descendants</span>
-                <span
-                    v-if="
-                        page.partial ||
-                        gaps.length ||
-                        page.breadth.unproven_only.current === null ||
-                        page.breadth.unproven_only.prior === null
-                    "
-                    >? Partial or unknown</span
-                >
-                <span v-if="page.exceptions.some((e) => e.entries)">* Excluded work</span>
+                <span v-if="!loose && page.features.some((f) => f.parent)">Branch includes descendants</span>
+                <span v-if="tree?.marks.has('?')">? Partial or unknown</span>
+                <span v-if="tree?.marks.has('*')">* Excluded work</span>
             </div>
             <FeatureTree
                 v-show="show_rows"
@@ -497,20 +512,21 @@ function toggle_scope() {
                         {{ count(whole[period].experiments + whole[period].verifications, 'check') }} ·
                         {{ count(whole[period].further, 'follow-up') }} · {{ merges(whole[period].unproven_merges) }}
                     </p>
-                    <button v-if="!history && !reading && selected.column !== 'depth'" :aria-pressed="branch" @click="toggle_scope">
+                    <button v-if="!past && !reading && selected.column !== 'depth'" :aria-pressed="branch" @click="toggle_scope">
                         {{ branch ? 'Show own entries' : 'Include descendants' }}
                     </button>
                 </div>
                 <div class="direction-bar">
-                    <b>{{ active.name }} · {{ branch ? 'Own and below · ' : '' }}{{ history ? 'All history' : labels[selected.column] }}</b>
+                    <b>{{ active.name }} · {{ branch ? 'Own and below · ' : '' }}{{ past ? 'All history' : labels[selected.column] }}</b>
                     <button v-if="active.id && show_goal" @click="show_goal">Compare goals · {{ active.name }}</button>
                     <button @click="emit('feature', active.id)">Open timeline · {{ active.name }}</button>
-                    <button v-if="!branch && (!history || history.next_after)" :disabled="reading" @click="load_history">
-                        {{ reading ? 'Reading…' : history ? 'Load older entries' : 'Include earlier and excluded work' }}
+                    <button v-if="!past || more" :disabled="reading" @click="load_history">
+                        {{ reading ? 'Reading…' : past ? 'Load older entries' : 'Include earlier and excluded work' }}
                     </button>
-                    <button v-if="history" @click="select_cell(active, selected.column, false)">Back to cell</button>
+                    <button v-if="past" @click="back_to_cell">Back to cell</button>
                 </div>
-                <p v-if="history">
+                <p v-if="combined">{{ combined.entries.length }} entries loaded{{ more ? ' · More available' : '' }}</p>
+                <p v-else-if="history">
                     {{ history.entries.length }} of {{ history.total }} entries loaded · {{ history.counted }} counted overall. Filters
                     apply to loaded entries.
                 </p>
@@ -521,11 +537,12 @@ function toggle_scope() {
                 </div>
                 <p
                     v-if="
-                        !history &&
-                        !branch &&
+                        !past &&
                         selected.column !== 'depth' &&
                         windows.some(
-                            (period) => (selected?.column === 'both' || selected?.column === period) && active?.[period].unproven_merges
+                            (period) =>
+                                (selected?.column === 'both' || selected?.column === period) &&
+                                (branch ? whole : active)?.[period].unproven_merges
                         )
                     "
                 >
@@ -534,7 +551,7 @@ function toggle_scope() {
                 <details open>
                     <summary>
                         {{ group }} · {{ source_count(group, entries.length) }}
-                        {{ history ? 'newest first' : 'oldest first' }}
+                        {{ past ? 'newest first' : 'oldest first' }}
                     </summary>
                     <p v-if="!entries.length">
                         {{ !branch && !active.mapped ? 'Outside scope' : 'No matching entries in the available evidence.' }}

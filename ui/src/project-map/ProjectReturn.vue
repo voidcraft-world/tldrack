@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import {
     map_changes_request_schema,
     map_changes_reply_schema,
@@ -29,10 +29,11 @@ const FollowupResult = defineAsyncComponent(() => import('./FollowupResult.vue')
 const {
     project,
     reading,
+    deferred,
     cell = undefined,
     compact,
     reveal = undefined,
-} = defineProps<{ project: string; reading?: boolean; cell?: MapCell; reveal?: string | null; compact?: boolean }>();
+} = defineProps<{ project: string; reading?: boolean; deferred?: boolean; cell?: MapCell; reveal?: string | null; compact?: boolean }>();
 const emit = defineEmits<{
     select: [id: string, event: MouseEvent, rev?: number, known_at?: number];
     inspect: [id: string, event: MouseEvent, cited?: SourceRef];
@@ -214,6 +215,7 @@ function undo(point: 'focus' | 'reviewed') {
 // Only a deliberate open arrives here. The source drawer has a fresh source but no project revision.
 function remember(id: string, rev?: number, known_at: number | null = null) {
     void perform(async () => {
+        if (!points.value && deferred) points.value = await read_points();
         if (!points.value) throw new MapFailure('fault');
         const if_rev = points.value.focus.rev;
         if (rev === undefined) {
@@ -249,8 +251,15 @@ function choose(change: MapChange) {
 const followed = ref<MapTrailName>();
 // A hidden recap stays mounted behind the selected result. Only load direction and what was followed for a visible recap.
 const visible = ref(false);
+// Opening the recap can spend a revisit slot. Restoring the tree alone must not.
+watch(
+    () => deferred,
+    (wait) => {
+        if (!wait) void refresh();
+    },
+    { immediate: true }
+);
 onMounted(() => {
-    void refresh();
     if (reading || !section.value) return;
     const observer = new ResizeObserver(([size]) => {
         if (!size?.contentRect.width) return;
@@ -276,7 +285,7 @@ onUnmounted(() => controller.abort());
             @inspect="open"
             @failed="emit('failed', $event)"
         />
-        <button v-if="!reading" class="review" :aria-expanded="reviewing" @click="toggle_review">
+        <button v-if="!reading && !deferred" class="review" :aria-expanded="reviewing" @click="toggle_review">
             {{ reviewing ? '▾' : '▸' }} Review
             <template v-if="questions && batch">
                 · {{ batch.total }} changes <span v-if="questions.questions.length"> · {{ questions.questions[0].question }}</span

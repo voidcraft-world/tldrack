@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi } from 'vitest';
 import { ref } from 'vue';
-import { map_direction_reply_schema } from '@tldrack/schemas/map-direction.ts';
+import { map_direction_reply_schema, map_feature_history_reply_schema } from '@tldrack/schemas/map-direction.ts';
 import fixture from '../../../schemas/tests/fixtures/map-direction.json';
 import DirectionGrid from '../../src/project-map/DirectionGrid.vue';
 import { branch_memory } from '../../src/project-map/feature-tree.ts';
@@ -19,7 +19,7 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
-function reading(direction = page) {
+function reading(direction = page, history: (id: string, after?: string) => object = () => fixture.exchange[4].reply) {
     const link = space_link();
     const requests: { op: string; cutoff?: number }[] = [];
     let rev = page.rev;
@@ -29,7 +29,7 @@ function reading(direction = page) {
         if (!init?.body) return Response.json({ secret: 'a'.repeat(32) });
         const body = JSON.parse(String(init.body));
         requests.push(body);
-        return Response.json({ ...(body.op === 'project_direction' ? direction : fixture.exchange[4].reply), rev });
+        return Response.json({ ...(body.op === 'project_direction' ? direction : history(body.feature, body.after)), rev });
     });
     const failed = vi.fn();
     const restricted = ref(false);
@@ -136,6 +136,8 @@ test('a closed branch reports shared entries once, apart from its own evidence a
     const root = grid.get('[role=treeitem]');
     expect(root.attributes('aria-expanded')).toBe('false');
     expect(root.text()).toContain('Branch · 6 ?');
+    expect(grid.get('.legend').text()).toContain('? Partial or unknown');
+    expect(grid.get('.legend').text()).not.toContain('* Excluded work');
     expect(grid.get('.branch').text()).toContain('5 excluded');
     expect(grid.findAll('.evidence-entry')).toHaveLength(0);
     await grid.get('.branch button').trigger('click');
@@ -175,4 +177,53 @@ test('the tree has one tab stop, and closing a parent clears the hidden selectio
     expect(grid.emitted('cell')).toHaveLength(1);
     expect(row().attributes('aria-expanded')).toBe('false');
     grid.unmount();
+});
+
+test('a switched-off source stays in gaps but adds no mark to a complete tree', async () => {
+    const direction = map_direction_reply_schema.parse(fixture.exchange[0].reply);
+    direction.coverage = page.coverage;
+    reading(direction);
+    const grid = mount(DirectionGrid, { props: { project } });
+    await flushPromises();
+    expect(grid.get('.feature-tree').text()).not.toMatch(/[?*]/);
+    expect(grid.get('.legend').text()).not.toMatch(/[?*]/);
+    expect(grid.text()).toMatch(/Source gaps.*off/);
+});
+
+test('branch history combines pages by entry id, including shared exclusions and earlier work', async () => {
+    const direction = map_direction_reply_schema.parse(fixture.exchange[9].reply);
+    const [boat, hull, sail] = direction.features;
+    const first = map_feature_history_reply_schema.parse(fixture.exchange[4].reply);
+    const older = map_feature_history_reply_schema.parse(fixture.exchange[5].reply);
+    const shared = first.entries[0];
+    shared.features.push({ feature: sail.id, by: 'path' });
+    const { requests } = reading(direction, (feature, after) => {
+        const { id, slot, name } = direction.features.find(f => f.id === feature)!;
+        const entries = feature === hull.id ? (after ? older.entries : first.entries) : feature === sail.id ? [shared] : [];
+        return {
+            ...first, version: direction.version, feature: { id, slot, name }, entries,
+            questions: (after ? older : first).questions.filter(q => entries.some(e => e.questions.some(item => item.ref === q.ref))),
+            total: id === hull.id ? 6 : entries.length, counted: id === hull.id ? 5 : 0,
+            next_after: id === hull.id && !after ? first.next_after : null,
+        };
+    });
+    const grid = mount(DirectionGrid, { props: { project, cell: { ...cell, id: boat.id } } });
+    await flushPromises();
+    const press = async (name: string) => {
+        const button = grid.findAll('button').find(b => b.text() === name);
+        expect(button, name).toBeDefined();
+        await button!.trigger('click');
+        await flushPromises();
+    };
+    await press('Include descendants');
+    await press('Include earlier and excluded work');
+    expect(grid.findAll('.evidence-entry')).toHaveLength(3);
+    expect(grid.text()).toContain('Excluded · unproven');
+    await press('Load older entries');
+    expect(grid.findAll('.evidence-entry')).toHaveLength(6);
+    expect(grid.text()).not.toContain('Load older entries');
+    expect(requests.filter(r => r.op === 'feature_history')).toHaveLength(direction.breadth.of + 1);
+    await press('Back to cell');
+    expect(grid.get('.branch button').text()).toBe('Show own entries');
+    expect(grid.findAll('.evidence-entry')).toHaveLength(6);
 });

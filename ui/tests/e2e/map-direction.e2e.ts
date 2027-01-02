@@ -84,6 +84,14 @@ test('a feature, an unassigned report and its live corrections share Back withou
         await page.getByRole('button', { name: /Review ·/ }).waitFor();
     };
     await check_empty();
+    await picker.selectOption(other);
+    await check_empty();
+    const before_back = ops.length;
+    await page.goBack();
+    await starter.waitFor();
+    assert.equal(await picker.inputValue(), project);
+    assert.ok(!ops.slice(before_back).some(op => ['changes_since', 'next_questions', 'remember_focus'].includes(op)));
+    await page.getByText('Open project recap').tap();
     await edit.press('Enter');
     for (const name of ['Menus', 'Lunch', 'Soup']) {
         await button(name === 'Menus' ? 'Add feature' : 'Add child').press('Enter');
@@ -130,6 +138,17 @@ test('a feature, an unassigned report and its live corrections share Back withou
     }
     await button('Cancel').tap();
     assert.equal(ops.filter(op => op === 'commit_features').length, 1);
+    await grid.getByRole('treeitem', { name: /Specials/ }).press('Enter');
+    await grid.getByText('Compare goals · Specials').tap();
+    const scope = /Own work only.*Branch/;
+    await page.locator('.roadmap').getByText(scope).waitFor();
+    await page.getByText('← Back to feature').tap();
+    await grid.getByText('Open timeline · Specials').tap();
+    const timeline = page.getByRole('dialog', { name: 'Feature timeline' });
+    await timeline.getByText(scope).waitFor();
+    await page.keyboard.press('Escape');
+    await timeline.waitFor({ state: 'detached' });
+    cuts.length = 0;
     await grid.getByRole('treeitem', { name: /Menus/ }).press('Enter');
     const current = grid.locator('[data-column=current]');
     await current.press('Enter');
@@ -139,6 +158,7 @@ test('a feature, an unassigned report and its live corrections share Back withou
     await open.press('Enter');
     const dialog = page.getByRole('dialog', { name: 'Feature timeline' });
     await dialog.getByText(/No matching evidence/).waitFor();
+    assert.doesNotMatch(await dialog.innerText(), scope);
     const feature = dialog.getByRole('combobox');
     assert.match(cuts[0].feature!, /^feature-/);
     assert.equal(await feature.inputValue(), cuts[0].feature);
