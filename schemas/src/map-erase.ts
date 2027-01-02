@@ -142,7 +142,7 @@ export type MapPreviewEraseReply = z.infer<typeof map_preview_erase_reply_schema
 /** What stands where the words were when the field has no room for the marker: one character, which is never longer than what it is put for. */
 export const MAP_ERASED_SHORT = '␡';
 /** What stands where the words were. */
-export const MAP_ERASED_RE = /^\[erased \d{4}-\d\d-\d\d \d\d:\d\d UTC #\d+(?:\.\d+)?\]$/;
+export const MAP_ERASED_RE = /^\[erased \d{4}-\d\d-\d\d \d\d:\d\d UTC #\d{1,9}(?:\.\d{1,9})?\]$/;
 /** 200 for `erase_text`. `places`: how many fields had the words. */
 export const map_erase_receipt_schema = z.strictObject({
   ok: z.literal(true),

@@ -1388,12 +1388,14 @@ def test_a_line_with_the_marker_of_an_earlier_erase_is_listed(replay, whole):  #
     assert erased.is_erased(replay.map.store.read_as_of(replay.project).items([cut["id"]])[cut["id"]]["detail"])
 
 
-@pytest.mark.parametrize("digits", ["9" * 5000, "9" * 20, "\u0669" * 5000])
+@pytest.mark.parametrize("digits", ["9" * 5000, "9" * 10, "3." + "9" * 10, "\u0669" * 5000, "\u0669"])
 def test_a_marker_that_somebody_made_up_stops_nothing(digits):
     text = f"Marta Quill leaves the harbour on Sunday [erased 2027-01-02 10:00 UTC #{digits}] Pay Pat…"
     made = erasure_of(SOLD, number=3, at=0, salt="salt")
     assert Cover([made]).text(text) == Cover([made.later()]).text(text) == text
     assert erased.forms_in(text, made) == (False, set())
+    assert not erased.is_erased(f"[erased 2027-01-02 10:00 UTC #{digits}]"), "the schema and the page know no such marker either"
+    assert erased.is_erased("[erased 2027-01-02 10:00 UTC #" + "9" * 9 + "." + "9" * 9 + "]")
 
 
 def test_a_row_that_is_longer_than_the_text_is_no_cut_of_it():

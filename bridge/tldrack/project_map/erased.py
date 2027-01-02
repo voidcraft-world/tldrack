@@ -76,13 +76,12 @@ TEXT_FIELDS = frozenset(
 _NO_WORDS = frozenset(("actor", "author", "maker", "locator", "proof", "coverage", "paths", "globs", "project", "label"))
 #: The most that a field takes, as the wire has them. A text stays under the one that it was under.
 _LIMITS = (200, 2000, 8000)
-_MARKER = re.compile(rf"\[erased \d{{4}}-\d\d-\d\d \d\d:\d\d UTC #\d+(?:\.\d+)?\]|{MAP_ERASED_SHORT}")
+#: The same as `MAP_ERASED_RE` of the schema. Anybody can write one: with more digits, or those of another script, it is none of ours.
+_MARKER = re.compile(rf"(?a:\[erased \d{{4}}-\d\d-\d\d \d\d:\d\d UTC #\d{{1,9}}(?:\.\d{{1,9}})?\])|{MAP_ERASED_SHORT}")
 #: What is not printed and is inside of a word: a hyphen for the end of a line, and what joins two letters or keeps them apart.
 _JOINERS = "\u00ad\u200c\u200d\u2060"
 #: Where the signs of rare scripts are, which make the pattern slow (`_token`).
 _RARE = re.compile("[\U00010000-\U0001efff\U000e0100-\U000e01ef]")
-#: The most digits of the number of an erase. Anybody can write a marker, and a very long number cannot be read.
-_DIGITS = 18
 #: The same in an erase that has no `core`, which was made before there was one. Its digests are of these.
 _TOKEN_BEFORE = re.compile(r"\w+|[^\w\s]")
 
@@ -588,7 +587,7 @@ def _never_had(token: str, erasure: Erasure) -> bool:
     if token in erasure.row or not _MARKER.fullmatch(token):
         return False
     number = re.search(r"#(\d+)", token)
-    return number is None or len(number[1]) > _DIGITS or int(number[1]) >= erasure.number
+    return number is None or int(number[1]) >= erasure.number
 
 
 def _begun(found: Sequence[str], at: int, words: int, erasure: Erasure) -> list[Row]:
