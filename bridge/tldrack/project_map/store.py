@@ -7,7 +7,9 @@ FOUR KINDS OF ROWS, KEPT APART (rack_db.py V40):
 - `map_events` is what was said: one row for each version of a source, a record, an edge or a run cursor. Nothing edits or removes one. What
   the operator said is an event like any other, that only the operator can follow with another.
 - `map_quotes` is the part of an event that only quotes its source (QUOTED, DRAFTED). `purge_quotes` removes it, and the event stands
-  with that field null. No rule of the wire rests on a quoted field, so nothing else changes.
+  with that field null. No rule of the wire rests on a quoted field, so nothing else changes. WHEN A SAVED REPORT IS DELETED what quotes
+  it goes too, before anybody is next answered with words of the project (`_looked_at`, `removed`): nothing watches for it, and no page,
+  search, brief or approved text has it again. What the operator wrote, each title and each reason stay.
 - `map_index`, `map_index_cites` and `map_index_state` are made of the events. `rebuild_index` makes them again.
 
 A REVISION is of the project. An event takes the next one, and nothing removes an event, so the newest event's is the
@@ -218,9 +220,12 @@ class MapStore:
         *,
         clock: Callable[[], float] = time.time,
         new_id: Callable[[str], str] = _new_id,
+        removed: Callable[[Collection[Mapping[str, str]]], list[Mapping[str, str]]] = lambda _: [],
     ) -> None:
+        """`removed`: which of these saved reports, each by its locator, somebody deleted (`run_sources.py`)."""
         self.db = db
         self.served = served
+        self.removed = removed
         self.clock = clock
         self.new_id = new_id
 
@@ -356,7 +361,7 @@ class MapStore:
         edges."""
         if len(events) > MAP_BATCH_MAX:
             raise MapRefused("full", f"one write takes at most {MAP_BATCH_MAX} events")
-        self.opened(project)
+        self._looked_at(project)
         with self._writing() as conn:
             _switched_on(_known(conn, project))
             _indexed(conn, project)
@@ -368,7 +373,7 @@ class MapStore:
     def observe_run(self, project: str, source: str, cursor: Mapping[str, Any]) -> None:
         """Pin a run's history to a project revision. Only catch_up.py supplies these internal cursors. They take space like any
         other observation but never become records, quotes, or changes to a source that the operator inspected."""
-        self.opened(project)
+        self._looked_at(project)
         with self._writing() as conn:
             _switched_on(_known(conn, project))
             _indexed(conn, project)
@@ -394,7 +399,7 @@ class MapStore:
     def pressed_own(self, project: str, kind: str, *, press: str, asked: object) -> list[Own] | None:
         """All of a kind of OWN_KINDS up to what this press made before, or None: it is a new one. For a change that is checked against
         what may have moved since, so that the same press is not refused for that."""
-        self.opened(project)
+        self._looked_at(project)
         with self.db.read() as conn:
             before = pressed_in(conn, project, _OPERATOR, press, _digest([kind, asked]))
             return _own(conn, project, kind, before) if before is not None else None
@@ -415,7 +420,7 @@ class MapStore:
         route asks."""
         if kind not in OWN_KINDS:
             raise ValueError(f"{kind!r} is not of the operator alone")
-        self.opened(project)
+        self._looked_at(project)
         with self._writing() as conn:
             _switched_on(_known(conn, project))
             _indexed(conn, project)
@@ -442,8 +447,8 @@ class MapStore:
             return [*held, Own(append.rev, append.at, said)], False
 
     def purge_quotes(self, project: str, source: str | None = None) -> int:
-        """Remove what the events of a project quote, or only those that cite `source`. How many had a quote. A draft goes at every
-        version, when any of them rests on `source`, by way of other records too. It works in a project that is off or that
+        """Remove what the events of a project quote, or only those that cite `source`. How many had a quote. A draft and a card
+        go at every version, when any of them rests on `source`, by way of other records too. It works in a project that is off or that
         moved: removing private text waits for nothing."""
         with self._writing() as conn:
             _known(conn, project)
@@ -451,24 +456,45 @@ class MapStore:
                 return conn.execute("DELETE FROM map_quotes WHERE project = ?", (project,)).rowcount
             _indexed(conn, project)
             return conn.execute(
-                "DELETE FROM map_quotes WHERE project = ? AND rev IN (WITH RECURSIVE resting(ref) AS (SELECT ? UNION"
-                " SELECT i.subject FROM resting CROSS JOIN map_index_cites c ON c.project = ? AND c.ref = resting.ref"
-                " CROSS JOIN map_index i ON i.project = c.project AND i.rev = c.rev)"
-                " SELECT rev FROM map_index_cites WHERE project = ? AND ref = ? UNION"
-                " SELECT i.rev FROM resting CROSS JOIN map_index i ON i.project = ? AND i.subject = resting.ref"
-                " WHERE i.kind = 'idea')",
-                (project, source, project, project, source, project),
+                f"DELETE FROM map_quotes WHERE project = :project AND rev IN ({_RESTING})", _of(project, source)
             ).rowcount
 
-    # ── Reads ──
-
-    def read_as_of(self, project: str, *, known_at: int | None = None, rev: int | None = None) -> MapView:
-        """The project as it was known at a time, at a revision, or now. Asking what is still to come is `ahead`."""
+    def _looked_at(self, project: str) -> MapProject:
+        """A project that may be read now, with its index whole and nothing left of what was deleted. Whatever answers with words that
+        are kept comes by here first: a view, and a press that is answered again with what it made."""
         found = self.opened(project)
         with self.db.read() as conn:
             stale = not _is_indexed(conn, project)
         if stale:
             self.rebuild_index(project)
+        self._discard_removed(project)
+        return found
+
+    def _discard_removed(self, project: str) -> None:
+        """Remove what quotes a report that is deleted (module note). It only reads while there is none."""
+        with self.db.read() as conn:
+            cited = conn.execute(
+                "SELECT i.subject, e.body FROM map_index i JOIN map_events e ON e.project = i.project AND e.rev = i.rev"
+                " WHERE i.project = ? AND i.kind = 'source' AND i.until IS NULL AND i.subject IN"
+                " (SELECT c.ref FROM map_index_cites c WHERE c.project = i.project)",
+                (project,),
+            ).fetchall()
+            locators = {row["subject"]: json.loads(row["body"])["locator"] for row in cited}
+            reports = [locator for locator in locators.values() if locator["kind"] == "report"]
+            gone = self.removed(reports) if reports else []
+            lost = [ref for ref, locator in locators.items() if locator in gone]
+            held = [ref for ref in lost if conn.execute(f"{_DERIVED} LIMIT 1", _of(project, ref)).fetchone() is not None]
+        if held:
+            with self._writing() as conn:
+                _indexed(conn, project)
+                for ref in held:
+                    conn.execute(f"DELETE FROM map_quotes WHERE project = :project AND rev IN ({_DERIVED})", _of(project, ref))
+
+    # ── Reads ──
+
+    def read_as_of(self, project: str, *, known_at: int | None = None, rev: int | None = None) -> MapView:
+        """The project as it was known at a time, at a revision, or now. Asking what is still to come is `ahead`."""
+        found = self._looked_at(project)
         with self.db.read() as conn:
             newest, last_at = _newest(conn, project)
             # The newest event can be later than the clock, when the clock was set back. It is known all the same.
@@ -677,6 +703,27 @@ _SEEN = "(i.until IS NULL OR i.until > ?)"
 _A_RECORD = "i.kind NOT IN ('source', 'edge')"
 #: Any number of ids as one argument, a JSON list: an older SQLite takes no more than 999 arguments.
 _LISTED = "(SELECT value FROM json_each(?))"
+
+
+#: The revisions whose quotes go with a source: what cites it, and each version of an idea or a result that rests on it by way of anything.
+_RESTING = (
+    "WITH RECURSIVE resting(ref) AS (SELECT :source UNION"
+    " SELECT i.subject FROM resting CROSS JOIN map_index_cites c ON c.project = :project AND c.ref = resting.ref"
+    " CROSS JOIN map_index i ON i.project = c.project AND i.rev = c.rev)"
+    " SELECT rev FROM map_index_cites WHERE project = :project AND ref = :source UNION"
+    " SELECT i.rev FROM resting CROSS JOIN map_index i ON i.project = :project AND i.subject = resting.ref"
+    " WHERE i.kind IN ('idea', 'result')"
+)
+#: Those of them that still have a quote, but for what the bridge itself says of a result: that its report is gone.
+_DERIVED = (
+    "SELECT q.rev FROM map_quotes q JOIN map_events e ON e.project = q.project AND e.rev = q.rev"
+    f" WHERE q.project = :project AND q.rev IN ({_RESTING})"
+    " AND NOT (e.kind = 'result' AND e.producer = 'bridge' AND json_extract(q.quotes, '$.card') IS NULL)"
+)
+
+
+def _of(project: str, source: str) -> dict[str, str]:
+    return {"project": project, "source": source}
 
 
 def _listed(ids: Collection[str]) -> str:

@@ -35,9 +35,10 @@ so that each item is one the wire takes. The records are as they stand now, the 
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -65,6 +66,7 @@ from tldrack.project_map.wire import (
     check_source,
     source_id,
 )
+from tldrack.rack_db import RackDb
 
 COVERED = Coverage(state="covered", reason=None)
 NONE_RECORDED = Coverage(state="missing", reason="none_recorded")
@@ -159,6 +161,35 @@ def run_records(
         records=[check_record(unstored(record, now, place)) for place, record in enumerate(records, 1)],
         coverage={kind: reader.looked(kind) for kind in MAP_SOURCE_KINDS if kind != "plan_step"},
     )
+
+
+def removed_reports(db: RackDb, locators: Collection[Mapping[str, str]]) -> list[Mapping[str, str]]:
+    """Which of these saved reports somebody deleted. One that cannot be read now is none, and neither is any while the folder that holds
+    every run (lead/service.py `verb_report`) is not there: a disk that went away deletes nothing."""
+    with db.read() as conn:
+        rows = select(
+            conn,
+            "SELECT run_id, step_id, report_path FROM lead_steps WHERE report_path IS NOT NULL"
+            " AND run_id IN (SELECT value FROM json_each(?))",
+            compact_json(sorted({locator["run"] for locator in locators})),
+        )
+    paths = {(row["run_id"], row["step_id"]): Path(row["report_path"]) for row in rows}
+    asked = ((locator, paths.get((locator["run"], locator["step"]))) for locator in locators)
+    return [
+        locator
+        for locator, path in asked
+        if path is not None and _is_deleted(path) and not _is_deleted(path.parent.parent.parent)
+    ]
+
+
+def _is_deleted(path: Path) -> bool:
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
 
 
 def work_sources(project: str, run: Mapping[str, Any], step: Mapping[str, Any] | None, now: int) -> list[SourceRef]:

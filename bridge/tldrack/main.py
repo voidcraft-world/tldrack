@@ -378,6 +378,7 @@ from tldrack.project_map.history_sources import Coordinator, HistoryOwners, PrIn
 from tldrack.project_map.ops import MapRack, TriedStores
 from tldrack.project_map.playbook_handoff import Handoffs
 from tldrack.project_map.routes import MapRoutes
+from tldrack.project_map.run_sources import removed_reports
 from tldrack.project_map.scope import Repository
 from tldrack.project_map.store import MapStore
 from tldrack.project_map.wire import MAP_BODY_MAX_BYTES, MAP_ROUTE
@@ -853,6 +854,7 @@ class StatusStore:
                 "model": previous.get("model") if model is KEEP else model,
                 "usage": previous.get("usage") if usage is KEEP else usage,
                 "cwd": previous.get("cwd") if cwd is KEEP else cwd,
+                "cwd_at": previous.get("cwd_at") if cwd is KEEP else time.time(),
                 "profile": previous.get("profile") if profile is KEEP else profile,
                 "tasks": tasks if fold_tasks is None else fold_tasks(tasks),
                 "fresh": state == "free" and was_fresh,
@@ -1286,6 +1288,17 @@ class StatusStore:
                 return False
             self._sessions[new] = entry
             return True
+
+    def drop_older_cwds(self, panes: Mapping[str, Mapping]) -> None:
+        """Forget where a session is said to be when that was said before the live session of its name was made. A name that is used
+        again outside /spawn (`tmux new`, a ttyd URL) else works where its last occupant did, and may read that one's project
+        (project_map/access.py). tmux counts whole seconds, so what was said within the same second is not believed either: the
+        next hook says it again."""
+        with self._lock:
+            for session, pane in panes.items():
+                entry, made = self._sessions.get(session), pane.get("created_at")
+                if entry is not None and made is not None and entry.get("cwd") and (entry.get("cwd_at") or 0) < made + 1:
+                    entry["cwd"] = None
 
     def forget(self, session: str) -> bool:
         """Drop a session's reported state; True if there was any. Called by `forget_reported`
@@ -1831,6 +1844,7 @@ def build_status_handler(
             verdict_left_row(name, "expired")
         recover_codex(panes)
         recover_codex_asks(panes)
+        store.drop_older_cwds(panes)
         store_rows = store.list()
         # A hook-reported cwd (where Claude is) overrides the pane's (where the
         # shell is) BEFORE merge and repo resolution, so `cwd` and `repo` move
@@ -3545,7 +3559,11 @@ def build_status_handler(
     map_assignment: MapAssignment | None = None
     if rack_db is not None and plans is not None:
         map_books = PlaybookStore(rack_db)
-        map_store = MapStore(rack_db, lambda: lead_service.served_repositories() if lead_service is not None else None)
+        map_store = MapStore(
+            rack_db,
+            lambda: lead_service.served_repositories() if lead_service is not None else None,
+            removed=partial(removed_reports, rack_db),
+        )
         # What only the operator is shown beside a tree (project_map/visibility.py), each kind under the switch of its own part.
         tried_switches = {"finding": SHARED_MEMORY, "review": ADVERSARIAL_REVIEW, "lesson": LEAD_LESSONS}
         tried_stores = TriedStores(
