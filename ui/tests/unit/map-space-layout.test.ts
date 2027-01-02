@@ -339,7 +339,7 @@ test('a grandchild never reduces the whole project to pinpoints in the default d
 
 test('eight folded roots fill the column independently of their hundred slots', () => {
     const roots = [7, 20, 33, 46, 59, 72, 85, 98];
-    const names = ['Booking', 'Boarding', 'Fleet', 'Routes', 'Payments', 'Crew', 'Messages', 'Reports'];
+    const names = ['Booking', 'Boarding', 'Boats', 'Routes', 'Payments', 'Dock', 'Messages', 'Reports'];
     const features = Array.from({ length: 100 }, (_, i) => {
         const slot = i + 7;
         const root = roots[Math.floor(i / 13)];
@@ -369,11 +369,11 @@ test('eight folded roots fill the column independently of their hundred slots', 
     for (const place of closed) assert.ok(stack_width(place, camera, pitch) >= 24, place.name);
     const labels = scene_labels(camera, closed, pitch, 288, 432);
     assert.deepEqual(new Set(labels.map(box => box.name)), new Set(names));
-    assert.equal(labels.find(box => box.name === 'Fleet')?.count, '11');
+    assert.equal(labels.find(box => box.name === 'Boats')?.count, '11');
 });
 
 test('a parent and five children all get labels in the column', () => {
-    const features = ['Ferry', 'Booking', 'Fleet', 'Routes', 'Payments', 'Crew'].map((name, i) => ({
+    const features = ['Ferry', 'Booking', 'Boats', 'Routes', 'Payments', 'Dock'].map((name, i) => ({
         ...flag, name, id: name, slot: i + 1, parent: i ? 'Ferry' : null,
     }));
     const places = scene_places(plotted_history({ ...direction, features, entries: [] }).places);
