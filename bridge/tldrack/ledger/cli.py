@@ -251,6 +251,22 @@ def search_cmd(query: str, limit: int, as_json: bool) -> None:
         conn.close()
 
 
+@ledger_group.command(name="ask")
+@click.argument("question")
+@retrieval.budget_option
+def ask_cmd(question: str, budget: int) -> None:
+    """Which sessions had the most turns, tool calls, interruptions, compactions, input tokens or output tokens?"""
+    from contextlib import closing
+    from tldrack.ledger.recall import leaders
+
+    with closing(_read_ledger()) as conn:
+        answer = leaders(conn, question)
+    if answer is None:
+        raise click.UsageError("unsupported question. See ledger ask --help for metrics or ledger recall for dialogue")
+    metric, rows = answer
+    retrieval.display(f"Local ledger · up to 20 main transcripts by recorded {metric}", rows, budget)
+
+
 @ledger_group.command(name="recall")
 @retrieval.options
 @click.option("--session", help="One exact session id. Otherwise search across the local ledger.")

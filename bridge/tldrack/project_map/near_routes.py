@@ -35,9 +35,16 @@ def check_near_request(value: object) -> NearRequest:
     return cast(NearRequest, asked)
 
 
-def check_near_reply(value: object) -> NearReply:
-    reply = wire._fields("reply", value, NearReply)
+def pane_reply(value: object, shape: type, count: str | None = None) -> dict[str, Any]:
+    reply = wire._fields("reply", value, shape)
     wire._match("reply.project", reply["project"], wire.MAP_PROJECT_ID_RE)
+    if count:
+        wire._whole(f"reply.{count}", reply[count], 0, wire.MAP_SEARCH_LOOK_MAX)
+    return reply
+
+
+def check_near_reply(value: object) -> NearReply:
+    reply = pane_reply(value, NearReply)
     for at, row in cited_rows(reply["rows"], near.NearRow, near.MAP_NEAR_LIMITS):
         wire._ref(f"{at}.ref", row["ref"])
         _line(f"{at}.why", row["why"], near.MAP_NEAR_WHY_BYTES)

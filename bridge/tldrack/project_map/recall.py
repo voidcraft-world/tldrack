@@ -37,9 +37,7 @@ def check_request(value: object) -> Request:
 
 
 def check_reply(value: object) -> Reply:
-    reply = wire._fields("reply", value, Reply)
-    wire._match("reply.project", reply["project"], wire.MAP_PROJECT_ID_RE)
-    wire._whole("reply.matches", reply["matches"], 0, wire.MAP_SEARCH_LOOK_MAX)
+    reply = near_routes.pane_reply(value, Reply, "matches")
     seen = set()
     for at, row in wire._items("reply.rows", reply["rows"], most=min(reply["matches"], MAX_ROWS)):
         wire._fields(at, row, near.NearRow)
@@ -75,20 +73,18 @@ def recall(project: str, loaded: near.Loaded, asked: Request) -> Reply:
             sources[ref] = source
             docs.append(_passage(item))
     hits = retrieval.rank(asked["text"], docs, asked["related"])
-    against = {
-        edge["from_id"]: edge["to_id"]
-        for edge in loaded.edges.values()
-        if edge["standing"] != "suggested" and edge["relation"] == "contradicts"
-    }
+    disputes = {}
+    for edge in loaded.edges.values():
+        if edge["standing"] != "suggested" and edge["relation"] == "contradicts":
+            start, end = edge["from_id"], edge["to_id"]
+            disputes[start] = " · contradicts " + end
+            disputes.setdefault(end, " · disputed by " + start)
     rows = []
     for hit in hits[:MAX_ROWS]:
         ref = hit.doc.ref
         item = loaded.items[ref]
         state = item["proof"]["kind"] if item["kind"] == "result" else item["state"]
-        if ref in against:
-            state += " · contradicts " + against[ref]
-        elif ref in against.values():
-            state += " · disputed by " + next(key for key, target in against.items() if target == ref)
+        state += disputes.get(ref, "")
         title = near._clip(hit.doc.title, 84)
         text = f"{state} · {title}" + (f" — {hit.excerpt}" if hit.excerpt else "")
         rows.append(

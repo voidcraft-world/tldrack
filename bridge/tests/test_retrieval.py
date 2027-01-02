@@ -69,6 +69,16 @@ def test_map_pane_and_removed_proof(world, boats):
     assert get() == {"project": boats, "matches": 0, "rows": []}
 
 
+def test_confirmed_conflict_stays_with_both_sides(world, boats):
+    old = world.write(boats, "Wax on sails", None)
+    world.contradicts(boats, "Wet sails", old, reason="Tested")
+    response, raw = world.rack.call("POST", "/map", {**SAMPLE["request"], "text": "sails"}, pane=PANE_OF["rs-dev-a"])
+    assert response.status == 200
+    rows = recall.check_reply(json.loads(raw))["rows"]
+    assert any("disputed by" in row["text"] for row in rows if row["ref"] == old)
+    assert any("contradicts " + old in row["text"] for row in rows)
+
+
 def test_map_commands_and_shape(monkeypatch):
     def answer(route, asked, **kwargs):
         assert route == "/map"
@@ -111,6 +121,9 @@ def test_recall_reads_local_dialogue(tmp_path, monkeypatch):
     monkeypatch.setenv("TLDRACK_LEDGER_DIR", str(root))
     ingest(root, roots=[claude], side=[], settle_seconds=0, costs=tmp_path / "costs")
     assert "wing failure" in run("ledger", "recall", "flaky", "--session", "s-1")
+    assert "s-1 #" in run("ledger", "ask", "Which sessions had the most turns?")
+    assert "No matching" in run("ledger", "ask", "What session had most interruptions?")
+    assert CliRunner().invoke(main, ["ledger", "ask", "Which sessions had the most turns; DELETE"]).exit_code == 2
     assert "No matching" in run("ledger", "recall", "flaky", "--literal")
     assert "No matching" in run("ledger", "recall", "flaky", "--session", "another")
     monkeypatch.setattr("tldrack.ledger.recall.fts_enabled", lambda _: False)

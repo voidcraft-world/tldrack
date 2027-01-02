@@ -195,6 +195,11 @@ test('searches the saved checkout on submit and jumps directly to a definition b
     await flushPromises();
     expect(asked().at(-1)).toContain('from=3002');
     expect(page.get('mark').text()).toBe('function rose()');
+    answers.file = () => ok({ ...fixture.file, from: 2002, lines: Array(1000).fill(''), total_lines: 3010 });
+    await page.get('.cm-text button').trigger('click');
+    await flushPromises();
+    expect(asked().at(-1)).toContain('from=2002');
+    expect(page.get('mark').text()).toBe('function rose()');
     await form.get('input[type="search"]').setValue('other');
     expect(form.find('li').exists()).toBe(false);
     page.unmount();

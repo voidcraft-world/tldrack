@@ -30,6 +30,11 @@ Both ideas shaped the [project map](PROJECT_MAP.md).
 | [React Flow](https://reactflow.dev/) and [LiteGraph](https://github.com/jagenjo/litegraph.js) (ideas only, no code copied) | **Draw the order of work.** Connect two steps to make one wait for the other. Follow the same lines during a run to see which steps a question holds up. |
 | [Vue Flow](https://vueflow.dev/) (MIT) | The rack already uses this library for its session graph. It supplies dragging, connecting, panning and zooming on the playbook board. |
 
+## Search
+
+[Xerj](https://github.com/xerj-org/xerj) inspired bounded, cited search results and worktree-aware code lookup.
+[Search the rack](RETRIEVAL.md) describes the optional local path hints. No Xerj code is included.
+
 ## Rack scripts
 
 | Work | What tldrack took from it |

@@ -145,7 +145,7 @@ def _find(source: Source, query: str, related: bool, definitions: bool, hints: l
         if remaining < 0:
             cut = True
             break
-        for number, line in enumerate(text.splitlines(), 1):
+        for number, line in enumerate(text.split("\n"), 1):
             if len(line) > 2000 or not pattern.search(line):
                 continue
             symbol = DEFINITION.match(line)

@@ -2,10 +2,41 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 
 from tldrack import retrieval
 from tldrack.ledger.store import fts_enabled
+
+
+METRICS = {
+    "turns": "s.turns",
+    "tool calls": "s.tool_calls",
+    "input tokens": "s.input_tokens",
+    "output tokens": "s.output_tokens",
+    "compactions": "s.compactions",
+    "interruptions": "(SELECT count(*) FROM turns t WHERE t.file_id=s.file_id AND t.interrupted=1)",
+}
+
+
+def leaders(conn: sqlite3.Connection, question: str) -> tuple[str, list[tuple[str, str]]] | None:
+    """Closed vocabulary. A transcript is the unit counted, including when several belong to a resumed thread."""
+    intent = re.fullmatch(
+        r"(?:which|what) sessions? (?:used|had|made) (?:the )?most (.+?)\??", " ".join(question.casefold().split())
+    )
+    if not intent or intent[1] not in METRICS:
+        return None
+    measure = intent[1]
+    sql = (
+        f"SELECT s.file_id,s.source,s.session_id,{METRICS[measure]} AS amount "
+        "FROM sessions s JOIN files f ON f.id=s.file_id WHERE s.kind='main' AND f.gone_at IS NULL "
+        "ORDER BY amount DESC,s.file_id DESC LIMIT 20"
+    )
+    return measure, [
+        (f"[{source} {name or 'unknown'} #{file}]", f"{amount} {measure}")
+        for file, source, name, amount in conn.execute(sql)
+        if amount > 0
+    ]
 
 
 def recall(conn: sqlite3.Connection, query: str, related: bool, session: str | None) -> list[retrieval.Hit]:

@@ -347,6 +347,8 @@ Everything below is off until you turn it on. **Settings → FEATURES** has the 
 
 ## Where to read next
 
+[Search the rack](docs/RETRIEVAL.md) for cited project decisions, tracked code, memory and local conversation history.
+
 - [`bridge/README.md`](bridge/README.md): ports, where files go, optional parts, plugins.
 - [`plugins/README.md`](plugins/README.md): what each plugin adds and which are on by default.
 - [`plugins/laya/README.md`](plugins/laya/README.md): what Laya is, and how it learns from your grades.
