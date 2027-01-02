@@ -123,7 +123,7 @@ test('what two workers found comes back to the question, and only the operator m
         await page.setViewportSize({ width: 390, height: 844 });
     }
 
-    const kept = await ask_map(page, { op: 'trace_followup', project });
+    const { read_at: _then, ...kept } = await ask_map(page, { op: 'trace_followup', project });
     await came.getByRole('button', { name: 'Open the goal and its cases' }).tap();
     const goals = page.getByRole('region', { name: 'Roadmap' }).locator('select', { hasText: 'Ring in time' });
     await goals.waitFor();
@@ -133,7 +133,8 @@ test('what two workers found comes back to the question, and only the operator m
     await page.getByText('Trace result →').first().waitFor();
     await page.goBack();
     await came.getByText('Results disagree').waitFor();
-    assert.deepEqual(await ask_map(page, { op: 'trace_followup', project }), { ...kept, read_at: (await ask_map(page, { op: 'trace_followup', project })).read_at });
+    const { read_at: _now, ...still } = await ask_map(page, { op: 'trace_followup', project });
+    assert.deepEqual(still, kept);
     assert.deepEqual(await around_the_map(), before_it, 'following it starts nothing');
 
     const url = page.url().split('&')[0]!;

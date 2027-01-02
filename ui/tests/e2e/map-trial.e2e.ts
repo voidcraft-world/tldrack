@@ -103,6 +103,20 @@ test('consent and withdrawal stay local to the project, on a keyboard and by tou
         await cases.selectOption({ index: 1 });
         await pilot.getByText(/Read the ordinary close in the rack for R0101-ab12 · S12/).waitFor();
         await pilot.getByText('decision-000000000003', { exact: true }).waitFor();
+        // How wide the text is depends on the machine's own font, so a log has to say which one it was.
+        const devtools = await page.context().newCDPSession(page);
+        await devtools.send('DOM.enable');
+        await devtools.send('CSS.enable');
+        const { root } = await devtools.send('DOM.getDocument');
+        const { nodeId } = await devtools.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'select.cases' });
+        const { fonts } = await devtools.send('CSS.getPlatformFontsForNode', { nodeId });
+        const widths = await cases.evaluate((select: HTMLSelectElement) => {
+            const canvas = document.createElement('canvas').getContext('2d')!;
+            canvas.font = getComputedStyle(select).font;
+            return { font: canvas.font, client: select.clientWidth, options: Array.from(select.options, ({ text }) => Math.round(canvas.measureText(text).width)) };
+        });
+        t.diagnostic(`the case select: ${fonts.map(({ familyName }) => familyName).join(', ')} ${JSON.stringify(widths)}`);
+        await devtools.detach();
         assert.ok(
             await cases.evaluate((select: HTMLSelectElement) => {
                 const canvas = document.createElement('canvas').getContext('2d')!;
