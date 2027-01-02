@@ -5,13 +5,7 @@ import EraseButton from '../../src/project-map/EraseButton.vue';
 import { ERASE, is_marker, shown, type Choice } from '../../src/project-map/erase-page.ts';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi, type Mock } from 'vitest';
-import {
-    MAP_PAGE_MAX,
-    map_projects_reply_schema,
-    map_select_reply_schema,
-    type MapRecord,
-    type SourceRef,
-} from '@tldrack/schemas/project-map.ts';
+import { MAP_PAGE_MAX, map_projects_reply_schema, map_select_reply_schema, type MapRecord, type SourceRef } from '@tldrack/schemas/project-map.ts';
 import { FEATURE_SWITCH_POLL_MS } from '../../src/agent-rack/feature-switch.ts';
 import { DECISION_SECRET_HEADER } from '@tldrack/schemas/decision-secret.ts';
 import { map_tried_reply_schema } from '@tldrack/schemas/map-tried.ts';
@@ -42,12 +36,9 @@ function replies(op: string): unknown[] {
 }
 
 // Two projects to go between, and two records of the first one.
-const { projects } = replies('projects')
-    .map((reply) => map_projects_reply_schema.parse(reply))
-    .find((reply) => reply.projects.length > 1)!;
+const { projects } = replies('projects').map((reply) => map_projects_reply_schema.parse(reply)).find((reply) => reply.projects.length > 1)!;
 const project = projects[0].id;
-const { records } = replies('select')
-    .map((reply) => map_select_reply_schema.parse(reply))
+const { records } = replies('select').map((reply) => map_select_reply_schema.parse(reply))
     .find((reply) => reply.project.id === project && reply.records.length > 1)!;
 const first = { project, ref: records[0].id, known_at: 1001000 };
 const second = { ...first, ref: records[1].id };
@@ -81,7 +72,7 @@ function visit(address: MapAddress) {
 afterEach(() => {
     sessionStorage.clear();
     localStorage.clear();
-    decision_secret_cache((path) => bridge_origin() + path).invalidate();
+    decision_secret_cache(path => bridge_origin() + path).invalidate();
     history.replaceState(null, '', '/');
     vi.restoreAllMocks();
 });
@@ -210,13 +201,7 @@ test('the optional 3D slot leaves the index in place, returns focus and closes a
     expect(document.activeElement).toBe(grip.element);
     expect(page.get('.map-scene').text()).toBe('Evidence');
     expect(split).toHaveBeenCalledWith(expect.objectContaining({ selection: first, select: expect.any(Function) }));
-    for (const [key, value] of [
-        ['ArrowRight', 296],
-        ['Home', 240],
-        ['ArrowLeft', 256],
-        ['End', 520],
-        ['Enter', 312],
-    ] as const) {
+    for (const [key, value] of [['ArrowRight', 296], ['Home', 240], ['ArrowLeft', 256], ['End', 520], ['Enter', 312]] as const) {
         await grip.trigger('keydown', { key });
         expect(grip.attributes('aria-valuetext')).toBe(value + ' pixels');
     }
@@ -292,9 +277,7 @@ test('denied storage still allows resizing and reopening the column at its chose
     visit(first);
     const page = mount(ProjectMapPage, { props: { load }, slots: { split: 'Evidence' } });
     await flushPromises();
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-        throw new Error('Blocked');
-    });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Blocked'); });
     const toggle = page.get('[aria-label="3D view"]');
     await toggle.trigger('click');
     await vi.dynamicImportSettled();
@@ -478,12 +461,10 @@ async function open_card(
         const page = { ...sample, selection: { ...selection, ref: body.ref }, next_before: null };
         if (body.op === 'select') return Response.json(page);
         if (body.op === 'tree') {
-            const branches = sample.records
-                .filter((r) => r.kind !== 'result')
-                .map((r) => {
-                    const settled = r.kind === 'decision' && r.state === 'answered';
-                    return { id: r.id, status: settled ? 'settled' : 'unknown', grounds: settled ? [r.id] : [] };
-                });
+            const branches = sample.records.filter((r) => r.kind !== 'result').map((r) => {
+                const settled = r.kind === 'decision' && r.state === 'answered';
+                return { id: r.id, status: settled ? 'settled' : 'unknown', grounds: settled ? [r.id] : [] };
+            });
             return Response.json({ page, branches });
         }
         const source = sample.sources.find((item) => item.id === body.source)!;
@@ -532,14 +513,7 @@ test.each([report, merge])('a comparison keeps only the assigned result $title a
 test('a report has limits, a conflicting claim and inert selectable proof, and Back restores the exact citation', async () => {
     const page = await open_card(report);
     const card = page.get('article');
-    for (const text of [
-        'Saved report',
-        'Outcome',
-        'Weakest point',
-        'Conflict',
-        'Stale',
-        'Not recorded on this card · method, next question',
-    ])
+    for (const text of ['Saved report', 'Outcome', 'Weakest point', 'Conflict', 'Stale', 'Not recorded on this card · method, next question'])
         expect(card.text()).toContain(text);
     expect(card.text()).not.toMatch(/Unknown ·|Next decision|How/);
     const opener = card.get('.citation button');
@@ -678,7 +652,7 @@ test.each([
 });
 
 function map_posts() {
-    return vi.mocked(fetch).mock.calls.flatMap(([, init]) => (init?.body ? [JSON.parse(String(init.body)) as { op: string }] : []));
+    return vi.mocked(fetch).mock.calls.flatMap(([, init]) => init?.body ? [JSON.parse(String(init.body)) as { op: string }] : []);
 }
 
 test('the path keeps the card revision, distinguishes incomplete coverage and restores focus through both Back actions', async () => {
@@ -691,8 +665,7 @@ test('the path keeps the card revision, distinguishes incomplete coverage and re
     expect(map_posts().slice(-2)).toEqual(['tree', 'tried'].map((op) => ({ op, ...selection, rev: sample.rev })));
     const path = page.get('.trace');
     const [own, beyond] = path.findAll('.coverage').map((strip) => strip.text());
-    for (const words of ['report · 1 covered, 1 missing removed', 'merge · covered', 'file · revision changed'])
-        expect(own).toContain(words);
+    for (const words of ['report · 1 covered, 1 missing removed', 'merge · covered', 'file · revision changed']) expect(own).toContain(words);
     expect(beyond).toContain('not read in full');
     expect(beyond).toContain('decision · partial · older unread');
     expect(path.get('.selected').text()).toContain(report.title);
@@ -721,10 +694,7 @@ test('the path keeps the card revision, distinguishes incomplete coverage and re
 });
 
 /** The path of `anchor` alone, as the bridge answers a pinned read: it never says what a source is at now. */
-async function open_path(
-    anchor: typeof report,
-    change: { sources: SourceRef[]; records?: MapRecord[]; known_at?: number; tried?: () => Promise<Response> }
-) {
+async function open_path(anchor: typeof report, change: { sources: SourceRef[]; records?: MapRecord[]; known_at?: number; tried?: () => Promise<Response> }) {
     const { sources, records = [anchor], known_at = null } = change;
     const page = await open_card(anchor, change.tried);
     const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
@@ -739,12 +709,9 @@ async function open_path(
             const then = known_at === null ? sources : sources.map((s) => ({ ...s, latest: null }));
             return Response.json({ ...whole, selection, absent, sources: then });
         }
-        if (body.op === 'source')
-            return Response.json({ project: sample.project, source: sources.find((s) => s.id === body.source), excerpt: null });
+        if (body.op === 'source') return Response.json({ project: sample.project, source: sources.find((s) => s.id === body.source), excerpt: null });
         if (body.op !== 'tree') return answer(url, init);
-        const branches = records.flatMap((r) =>
-            r.kind === 'idea' ? [{ id: r.id, status: r.state === 'open' ? 'unknown' : r.state, grounds: [] }] : []
-        );
+        const branches = records.flatMap((r) => (r.kind === 'idea' ? [{ id: r.id, status: r.state === 'open' ? 'unknown' : r.state, grounds: [] }] : []));
         return Response.json({ page: { ...whole, selection, absent, sources: sources.map((s) => ({ ...s, latest: null })) }, branches });
     });
     visit({ project, ref: anchor.id, known_at });
@@ -755,8 +722,7 @@ async function open_path(
     return page;
 }
 
-const of_kind = (kind: string, step = 'S1') =>
-    sample.sources.find(({ locator }) => locator.kind === kind && (!('step' in locator) || locator.step === step))!;
+const of_kind = (kind: string, step = 'S1') => sample.sources.find(({ locator }) => locator.kind === kind && (!('step' in locator) || locator.step === step))!;
 const proof = { ...of_kind('report'), latest: of_kind('report').revision };
 const other_bytes = 'sha256:' + '9'.repeat(64);
 
@@ -806,19 +772,9 @@ test('the path says of its own proof what the card says, whatever the rest of th
     for (const [anchor, source, strip, line] of [
         [report, proof, 'report · covered', 'Check source'],
         [report, { ...proof, latest: other_bytes }, 'report · revision changed', 'Stale · revision changed'],
-        [
-            report,
-            { ...proof, latest: null, coverage: { state: 'missing', reason: 'removed' } },
-            'report · missing removed',
-            'missing · removed',
-        ],
+        [report, { ...proof, latest: null, coverage: { state: 'missing', reason: 'removed' } }, 'report · missing removed', 'missing · removed'],
         [merge, { ...head, latest: '9'.repeat(40) }, 'merge · revision changed', 'Stale · revision changed'],
-        [
-            merge,
-            { ...head, revision: null, latest: null, coverage: { state: 'missing', reason: 'none_recorded' } },
-            'merge · missing none recorded',
-            'missing · none recorded',
-        ],
+        [merge, { ...head, revision: null, latest: null, coverage: { state: 'missing', reason: 'none_recorded' } }, 'merge · missing none recorded', 'missing · none recorded'],
     ] as const) {
         const page = await open_path(anchor, { sources: [source as SourceRef] });
         expect(page.get('.trace .coverage').text()).toBe('Sources on this path' + strip);
@@ -850,31 +806,15 @@ test('a draft and a step the lead gave up are not the operator’s question or d
     const step = { ...of_kind('step', 'S2'), title: 'Fold a year at once', abandoned: { at: 1000020, reason: hostile } };
     const idea = sample.records.find((r) => r.kind === 'idea')!;
     const origin = report.evidence[0];
-    const mine = {
-        ...idea,
-        id: 'idea-0000000000a1',
-        rev: 2,
-        title: 'Fold at night?',
-        state: 'open' as const,
-        actor: { kind: 'operator' as const },
-        reason: null,
-        evidence: [origin],
-        origin,
-    };
+    const mine = { ...idea, id: 'idea-0000000000a1', rev: 2, title: 'Fold at night?', state: 'open' as const, actor: { kind: 'operator' as const }, reason: null, evidence: [origin], origin };
     const draft = { ...mine, id: 'idea-0000000000a2', rev: 1, title: 'Fold by machine?', state: 'proposed' as const, actor: report.actor };
     const page = await open_path(report, { sources: [proof, step], records: [report, mine, draft] as MapRecord[] });
-    const event = (title: string) =>
-        page
-            .findAll('.event')
-            .find((item) => item.text().includes(title))!
-            .get('strong')
-            .text();
+    const event = (title: string) => page.findAll('.event').find((item) => item.text().includes(title))!.get('strong').text();
     expect(event('Fold at night?')).toBe('idea · Status unknown');
     expect(event('Fold by machine?')).toBe('idea · Draft');
     expect(page.get('.trace .coverage').text()).not.toContain('step');
     const aside = page.get('[aria-label="Set aside by the lead"]');
-    for (const words of [step.title, 'Reason · ' + hostile, 'no recorded link', "not recorded as the operator's decision"])
-        expect(aside.text()).toContain(words);
+    for (const words of [step.title, 'Reason · ' + hostile, 'no recorded link', "not recorded as the operator's decision"]) expect(aside.text()).toContain(words);
     expect(aside.find('img, a').exists()).toBe(false);
     await page.get('.jump').trigger('click');
     expect(document.activeElement).toBe(aside.element);
@@ -888,9 +828,7 @@ test('a draft and a step the lead gave up are not the operator’s question or d
     await page.get('header button').trigger('click');
     await vi.waitFor(() => expect(page.findAll('.related')).toHaveLength(2));
     const related = page.findAll('.related').map((item) => item.text());
-    expect(related).toEqual(
-        expect.arrayContaining(['idea · open · Fold at night? · Run R0402-0a1b', 'idea · Draft · Fold by machine? · Run R0402-0a1b'])
-    );
+    expect(related).toEqual(expect.arrayContaining(['idea · open · Fold at night? · Run R0402-0a1b', 'idea · Draft · Fold by machine? · Run R0402-0a1b']));
 });
 
 test('a run has its own title, and says where it opens', async () => {
@@ -910,7 +848,7 @@ test('a different time or revision cannot replace a card with an unrelated path'
     const page = await open_card(report);
     const fetches = vi.mocked(globalThis.fetch);
     const answer = fetches.getMockImplementation()!;
-    fetches.mockImplementation((url, init) => (init?.body ? Promise.resolve(Response.json(replies('tree')[0])) : answer(url, init)));
+    fetches.mockImplementation((url, init) => init?.body ? Promise.resolve(Response.json(replies('tree')[0])) : answer(url, init));
     await page.get('[aria-label=Selection] > button').trigger('click');
     await vi.dynamicImportSettled();
     await flushPromises();
@@ -949,25 +887,19 @@ test('a run opened from the rack over an open path shows its own card, and each 
     await flushPromises();
     expect(old_page.get('.trace .selected').text()).toContain(report.title);
     // The launch loads the named window again at an address with no hash: a new entry, a new page and the one-use hint.
-    vi.stubGlobal(
-        'open',
-        vi.fn(() => ({ sessionStorage, location, focus: vi.fn() }))
-    );
+    vi.stubGlobal('open', vi.fn(() => ({ sessionStorage, location, focus: vi.fn() })));
     expect(open_project_map(new MouseEvent('click'), run)).toBe(true);
     old_page.unmount();
     history.pushState(null, '', '/map.html');
     const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
     const record = { id: merge.id, project, title: merge.title };
     const row = { source: merge.evidence[0], run, title: merge.title, started_at: 1, ended_at: null, read: true, record };
-    const fetches = vi
-        .mocked(globalThis.fetch)
-        .mockClear()
-        .mockImplementation(async (url, init) => {
-            if (!init?.body) return answer(url, init);
-            const { op } = JSON.parse(String(init.body));
-            if (op === 'projects') return Response.json({ projects: projects.slice(0, 1) });
-            return op === 'runs' ? Response.json({ project: projects[0], runs: [row], next_before: null }) : answer(url, init);
-        });
+    const fetches = vi.mocked(globalThis.fetch).mockClear().mockImplementation(async (url, init) => {
+        if (!init?.body) return answer(url, init);
+        const { op } = JSON.parse(String(init.body));
+        if (op === 'projects') return Response.json({ projects: projects.slice(0, 1) });
+        return op === 'runs' ? Response.json({ project: projects[0], runs: [row], next_before: null }) : answer(url, init);
+    });
     const page = mount(ProjectMapPage, { attachTo: document.body });
     await flushPromises();
     await vi.dynamicImportSettled();
@@ -1042,10 +974,7 @@ test('losing project access on return discards the trace and never reads it agai
     hidden.mockReturnValue(true);
     document.dispatchEvent(new Event('visibilitychange'));
     await flushPromises();
-    const fetches = vi
-        .mocked(globalThis.fetch)
-        .mockClear()
-        .mockResolvedValueOnce(Response.json({ projects: [] }));
+    const fetches = vi.mocked(globalThis.fetch).mockClear().mockResolvedValueOnce(Response.json({ projects: [] }));
     hidden.mockReturnValue(false);
     document.dispatchEvent(new Event('visibilitychange'));
     await flushPromises();
@@ -1076,7 +1005,7 @@ async function trace_with(tried: () => Promise<Response>, enabled = switches, kn
     await page.get('[aria-label=Selection] > button').trigger('click');
     await vi.dynamicImportSettled();
     await flushPromises();
-    const posts = vi.mocked(fetch).mock.calls.flatMap(([, init]) => (init?.body ? [init] : []));
+    const posts = vi.mocked(fetch).mock.calls.flatMap(([, init]) => init?.body ? [init] : []);
     const path = posts.find((init) => JSON.parse(String(init.body)).op === 'tree')!;
     const read = posts.at(-1)!;
     expect(JSON.parse(String(read.body))).toEqual({ op: 'tried', project, ref: report.id, known_at, rev: sample.rev });
@@ -1087,12 +1016,7 @@ async function trace_with(tried: () => Promise<Response>, enabled = switches, kn
 
 test('late evidence belongs to its own source, leaving the tree, labels, counts and focus intact', async () => {
     let finish!: (reply: Response) => void;
-    const page = await trace_with(
-        () =>
-            new Promise((resolve) => {
-                finish = resolve;
-            })
-    );
+    const page = await trace_with(() => new Promise((resolve) => { finish = resolve; }));
     const path = page.get('.trace');
     const labels = () => path.findAll('.guide, .lanes, .event, .coverage:not([aria-label])').map((item) => item.text());
     const before = labels();
@@ -1113,38 +1037,15 @@ test('late evidence belongs to its own source, leaving the tree, labels, counts 
     const [one, two] = path.findAll('.details');
     const held = one.get('.tried-row');
     expect(held.element.previousElementSibling?.textContent).toContain(of_kind('step').title);
-    for (const word of [
-        'finding · dismissed',
-        'Delivered revision',
-        finding.what,
-        hostile,
-        finding.citations[0].text,
-        finding.citations[0].link,
-    ])
+    for (const word of ['finding · dismissed', 'Delivered revision', finding.what, hostile, finding.citations[0].text, finding.citations[0].link])
         expect(held.text()).toContain(word);
     expect(held.find('img, a').exists()).toBe(false);
     const stale = two.get('.tried-row');
     expect(stale.element.previousElementSibling?.textContent).toContain(of_kind('step', 'S2').title);
-    for (const word of [
-        'review · refuted',
-        'Earlier revision only',
-        review.revision,
-        review.what,
-        review.reason,
-        review.citations[0].label,
-        review.citations[0].text,
-    ])
+    for (const word of ['review · refuted', 'Earlier revision only', review.revision, review.what, review.reason, review.citations[0].label, review.citations[0].text])
         expect(stale.text()).toContain(word);
     const run = path.get('.aside');
-    for (const word of [
-        of_kind('run').title,
-        'lesson · hurt',
-        'Revision match unknown',
-        lesson.what,
-        lesson.reason,
-        of_kind('step').title,
-        'Excerpt shortened',
-    ])
+    for (const word of [of_kind('run').title, 'lesson · hurt', 'Revision match unknown', lesson.what, lesson.reason, of_kind('step').title, 'Excerpt shortened'])
         expect(run.text()).toContain(word);
     expect(path.findAll('.tried-row')).toHaveLength(3);
 });
@@ -1178,15 +1079,9 @@ test('a switch discards the entire answer and hiding aborts its replacement befo
     try {
         const enabled = [...switches];
         let finish!: (reply: Response) => void;
-        const tried = vi
-            .fn<() => Promise<Response>>()
+        const tried = vi.fn<() => Promise<Response>>()
             .mockResolvedValueOnce(Response.json(tried_reply))
-            .mockImplementationOnce(
-                () =>
-                    new Promise((resolve) => {
-                        finish = resolve;
-                    })
-            )
+            .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
             .mockResolvedValue(new Response(null, { status: 501 }));
         const page = await trace_with(tried, enabled);
         await page.get('.event').trigger('keydown', { key: 'ArrowRight' });
@@ -1232,16 +1127,15 @@ test('evidence about a step set aside stays beside that step even when no event 
     const step = { ...of_kind('step', 'S2'), abandoned: { at: 1000020, reason: 'Too slow' } };
     const page = await open_path(report, {
         sources: [proof, step],
-        tried: async () =>
-            Response.json({
-                ...present,
-                coverage: [
-                    { kind: 'finding', state: 'partial', reason: 'limit' },
-                    { kind: 'review', state: 'unavailable', reason: 'off' },
-                    { kind: 'lesson', state: 'missing', reason: 'none_recorded' },
-                ],
-                rows: [{ ...finding, about: step.id, reason: null, citations: [] }],
-            }),
+        tried: async () => Response.json({
+            ...present,
+            coverage: [
+                { kind: 'finding', state: 'partial', reason: 'limit' },
+                { kind: 'review', state: 'unavailable', reason: 'off' },
+                { kind: 'lesson', state: 'missing', reason: 'none_recorded' },
+            ],
+            rows: [{ ...finding, about: step.id, reason: null, citations: [] }],
+        }),
     });
     expect(page.get('[aria-label="What was tried"]').text()).toContain('findings · partial · limit reached');
     const aside = page.get('[aria-label="Set aside by the lead"]');
@@ -1256,16 +1150,8 @@ const changed = points.exchange[8].reply;
 const overnight = questions.exchange[1].reply;
 /** The fixture's second question, which a result came after. */
 const with_newer = map_questions_reply_schema.parse(overnight).questions[1];
-const morning = {
-    ...catch_up.reply,
-    project: overnight.project,
-    rev: 52,
-    since: 29,
-    reviewed_rev: 2,
-    changes: [],
-    total: 0,
-    next_after: null,
-};
+const morning = { ...catch_up.reply, project: overnight.project, rev: 52, since: 29, reviewed_rev: 2,
+    changes: [], total: 0, next_after: null };
 
 function return_page(...replies: unknown[]) {
     const sent: Array<{ op: string; since?: number }> = [];
@@ -1279,12 +1165,10 @@ function return_page(...replies: unknown[]) {
 }
 
 test('recap separates the old question from its answer, explains the ranking and checks for later answers', async () => {
-    const { page, sent } = return_page(morning, changed, { ...overnight, rev: 53 }, morning, changed, {
-        ...questions.exchange[2].reply,
-        rev: 54,
-    });
+    const { page, sent } = return_page(morning, changed, { ...overnight, rev: 53 }, morning, changed,
+        { ...questions.exchange[2].reply, rev: 54 });
     await flushPromises();
-    expect(sent.map((r) => r.op)).toEqual(['changes_since', 'return_point', 'next_questions']);
+    expect(sent.map(r => r.op)).toEqual(['changes_since', 'return_point', 'next_questions']);
     expect(sent.at(-1)?.since).toBe(52);
     expect(page.get('.facts').text()).toContain('Fold it once more.');
     expect(page.text()).toContain('No dated investigation recorded');
@@ -1306,15 +1190,8 @@ test('recap separates the old question from its answer, explains the ranking and
 test('a question names what came after it before any press, and only says that it is newer', async () => {
     const [first, , third] = overnight.questions!;
     const [late] = with_newer.newer!.results;
-    const { page } = return_page(morning, changed, {
-        ...overnight,
-        rev: 53,
-        questions: [
-            { ...first, newer: with_newer.newer },
-            { ...with_newer, newer: { count: 1, results: [{ ...late, by: 'step' }] } },
-            third,
-        ],
-    });
+    const { page } = return_page(morning, changed, { ...overnight, rev: 53, questions: [
+        { ...first, newer: with_newer.newer }, { ...with_newer, newer: { count: 1, results: [{ ...late, by: 'step' }] } }, third] });
     await flushPromises();
     const [nearest, other, last] = page.findAll('article');
     const block = nearest.get('.newer');
@@ -1332,10 +1209,7 @@ test('a question names what came after it before any press, and only says that i
 test('the recap opens on the first control of the question, so what is newer stays in sight', async () => {
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(390);
     const [first, ...others] = overnight.questions!;
-    for (const [question, focused] of [
-        [{ ...first, newer: with_newer.newer }, 'Cut with a guide'],
-        [first, 'Inspect check'],
-    ] as const) {
+    for (const [question, focused] of [[{ ...first, newer: with_newer.newer }, 'Cut with a guide'], [first, 'Inspect check']] as const) {
         const focus = vi.spyOn(HTMLElement.prototype, 'focus').mockClear();
         const { page } = return_page(morning, changed, { ...overnight, rev: 53, questions: [question, ...others] });
         await flushPromises();
@@ -1346,70 +1220,46 @@ test('the recap opens on the first control of the question, so what is newer sta
     }
 });
 
-test.each([4, 5, 6, 20, 21])(
-    'of %i newer results the first four and the newest are in sight, and a press opens the rest in place',
-    async (count) => {
-        const late = overnight.records!.find((item) => item.id === with_newer.newer!.results[0].ref)!;
-        const came = Array.from({ length: count }, (_, i) => ({
-            ...late,
-            title: 'Turn ' + (i + 1),
-            id: 'result-0000000001' + String(i).padStart(2, '0'),
-            outcome: i ? null : 'It sank.',
-            limits: i === 1 ? 'Dry cargo.' : null,
-        }));
-        const told = count > MAP_NEWER_MAX ? [...came.slice(0, MAP_NEWER_MAX - 1), came.at(-1)!] : came;
-        const newer = { count, results: told.map(({ id }) => ({ ref: id, by: 'session' as const })) };
-        const only = { ...with_newer, newer, order: { ...with_newer.order, ahead_by: null } };
-        const { page } = return_page(morning, changed, {
-            ...overnight,
-            rev: 53,
-            records: [...overnight.records!, ...told],
-            questions: [only],
-        });
-        await flushPromises();
-        const block = page.get('.newer');
-        const rows = () => block.findAll('button:not([aria-expanded])').map((row) => row.get('b').text());
-        const titles = told.map(({ title }) => title);
-        const in_sight = count > 5 ? [...titles.slice(0, 4), titles.at(-1)] : titles;
-        expect(block.text()).toContain(
-            count + ' newer results · ' + (count > MAP_NEWER_MAX ? 'same session or step' : 'same session') + ', oldest first'
-        );
-        expect(
-            block
-                .findAll('button')
-                .slice(0, 3)
-                .map((row) => row.attributes('aria-label'))
-        ).toEqual(['Inspect · Turn 1 · It sank.', 'Inspect · Turn 2 · Dry cargo.', 'Inspect · Turn 3 · No outcome recorded']);
-        expect(rows()).toEqual(in_sight);
-        const more = block.find('[aria-expanded]');
-        expect(more.exists()).toBe(count > 5);
-        if (count <= 5) return;
-        const button = more.element;
-        expect(more.attributes('aria-expanded')).toBe('false');
-        expect(more.text()).toBe('+ ' + (count - 5) + ' more before the newest');
-        expect(block.findAll('button').at(4)?.element).toBe(button);
-        expect(block.text()).not.toContain('not listed');
-        await more.trigger('click');
-        expect(rows()).toEqual(titles);
-        expect(block.get('[aria-expanded]').element).toBe(button);
-        expect(more.attributes('aria-expanded')).toBe('true');
-        expect(block.findAll('p').map((line) => line.text())).toEqual(
-            count > MAP_NEWER_MAX ? ['1 more not listed here. Look under TURN CARDS or INDEXED RUNS below.'] : []
-        );
-        await block.findAll('button').at(5)!.trigger('click');
-        expect(page.emitted('select')?.[0]?.[0]).toBe(told[4].id);
-        await more.trigger('click');
-        expect(rows()).toEqual(in_sight);
-    }
-);
+test.each([4, 5, 6, 20, 21])('of %i newer results the first four and the newest are in sight, and a press opens the rest in place', async (count) => {
+    const late = overnight.records!.find((item) => item.id === with_newer.newer!.results[0].ref)!;
+    const came = Array.from({ length: count }, (_, i) => ({ ...late, title: 'Turn ' + (i + 1), id: 'result-0000000001' + String(i).padStart(2, '0'),
+        outcome: i ? null : 'It sank.', limits: i === 1 ? 'Dry cargo.' : null }));
+    const told = count > MAP_NEWER_MAX ? [...came.slice(0, MAP_NEWER_MAX - 1), came.at(-1)!] : came;
+    const newer = { count, results: told.map(({ id }) => ({ ref: id, by: 'session' as const })) };
+    const only = { ...with_newer, newer, order: { ...with_newer.order, ahead_by: null } };
+    const { page } = return_page(morning, changed, { ...overnight, rev: 53, records: [...overnight.records!, ...told], questions: [only] });
+    await flushPromises();
+    const block = page.get('.newer');
+    const rows = () => block.findAll('button:not([aria-expanded])').map((row) => row.get('b').text());
+    const titles = told.map(({ title }) => title);
+    const in_sight = count > 5 ? [...titles.slice(0, 4), titles.at(-1)] : titles;
+    expect(block.text()).toContain(count + ' newer results · ' + (count > MAP_NEWER_MAX ? 'same session or step' : 'same session') + ', oldest first');
+    expect(block.findAll('button').slice(0, 3).map((row) => row.attributes('aria-label'))).toEqual(
+        ['Inspect · Turn 1 · It sank.', 'Inspect · Turn 2 · Dry cargo.', 'Inspect · Turn 3 · No outcome recorded']);
+    expect(rows()).toEqual(in_sight);
+    const more = block.find('[aria-expanded]');
+    expect(more.exists()).toBe(count > 5);
+    if (count <= 5) return;
+    const button = more.element;
+    expect(more.attributes('aria-expanded')).toBe('false');
+    expect(more.text()).toBe('+ ' + (count - 5) + ' more before the newest');
+    expect(block.findAll('button').at(4)?.element).toBe(button);
+    expect(block.text()).not.toContain('not listed');
+    await more.trigger('click');
+    expect(rows()).toEqual(titles);
+    expect(block.get('[aria-expanded]').element).toBe(button);
+    expect(more.attributes('aria-expanded')).toBe('true');
+    expect(block.findAll('p').map((line) => line.text())).toEqual(
+        count > MAP_NEWER_MAX ? ['1 more not listed here. Look under TURN CARDS or INDEXED RUNS below.'] : []);
+    await block.findAll('button').at(5)!.trigger('click');
+    expect(page.emitted('select')?.[0]?.[0]).toBe(told[4].id);
+    await more.trigger('click');
+    expect(rows()).toEqual(in_sight);
+});
 
 test('an incomplete read reports its gaps and a wrong-project reply clears the batch', async () => {
-    const partial = {
-        ...morning,
-        gap: true,
-        total: 1,
-        changes: [{ ...catch_up.reply.changes[0], rev: 52, item: { ...catch_up.reply.changes[0].item, project: overnight.project!.id } }],
-    };
+    const partial = { ...morning, gap: true, total: 1, changes: [{ ...catch_up.reply.changes[0], rev: 52,
+        item: { ...catch_up.reply.changes[0].item, project: overnight.project!.id } }] };
     const { page, sent } = return_page(partial, changed, { ...questions.exchange[0].reply, rev: 52 }, catch_up.reply);
     await flushPromises();
     expect(page.text()).toContain('Unread runs · 1');
@@ -1423,23 +1273,19 @@ test('an incomplete read reports its gaps and a wrong-project reply clears the b
     await flushPromises();
     expect(page.text()).toContain('Could not finish reading');
     expect(page.text()).not.toContain('Which paper?');
-    expect(sent.map((row) => row.op)).not.toContain('acknowledge_through');
+    expect(sent.map(row => row.op)).not.toContain('acknowledge_through');
 });
 
 test('the first cutoff needs only the first page, even with thousands of changes still unloaded', async () => {
     const changes = Array.from({ length: MAP_PAGE_MAX }, (_, i) => ({
-        ...catch_up.reply.changes[0],
-        id: 'lead-' + (i + 1),
-        rev: 20_000 - i,
+        ...catch_up.reply.changes[0], id: 'lead-' + (i + 1), rev: 20_000 - i,
         item: { ...catch_up.reply.changes[0].item, project: overnight.project!.id },
     }));
     const first = { ...morning, since: 0, rev: 20_000, reviewed_rev: 0, total: 20_000, changes, next_after: changes.at(-1)!.id };
     const start = { ...points.exchange[0].reply, rev: 20_001 };
     const receipt = { ok: true, point: 'reviewed', rev: 1, can_undo: true, replayed: false };
-    const { page, sent } = return_page(first, start, { ...overnight, rev: start.rev }, receipt, {
-        ...start,
-        reviewed: { rev: 1, can_undo: true, point: { through: first.rev, at: 1001200 } },
-    });
+    const { page, sent } = return_page(first, start, { ...overnight, rev: start.rev }, receipt,
+        { ...start, reviewed: { rev: 1, can_undo: true, point: { through: first.rev, at: 1001200 } } });
     await flushPromises();
     expect(sent[0]).toMatchObject({ op: 'changes_since', limit: MAP_PAGE_MAX });
     const button = page.get('[aria-describedby="review-coverage"]');
@@ -1453,10 +1299,8 @@ test('the first cutoff needs only the first page, even with thousands of changes
 
 test('a gap stays visible beside an actionable review cutoff', async () => {
     const receipt = { ok: true, point: 'reviewed', rev: 3, can_undo: true, replayed: false };
-    const { page, sent } = return_page({ ...morning, gap: true }, changed, { ...overnight, rev: 52 }, receipt, {
-        ...changed,
-        reviewed: { rev: 3, can_undo: true, point: { through: 52, at: 1001200 } },
-    });
+    const { page, sent } = return_page({ ...morning, gap: true }, changed, { ...overnight, rev: 52 }, receipt,
+        { ...changed, reviewed: { rev: 3, can_undo: true, point: { through: 52, at: 1001200 } } });
     await flushPromises();
     const button = page.get('[aria-describedby="review-coverage"]');
     expect(button.text()).toBe('Mark reviewed through r52');
@@ -1470,17 +1314,10 @@ test('a gap stays visible beside an actionable review cutoff', async () => {
 test('a review uses the original cutoff and undo uses its own receipt even with later work', async () => {
     const moved = { ok: true, point: 'reviewed', rev: 3, can_undo: true, replayed: false };
     const later = { ...changed, rev: 55, reviewed: { rev: 3, can_undo: true, point: { through: 52, at: 1001200 } } };
-    const { page, sent } = return_page(
-        morning,
-        changed,
-        { ...overnight, rev: 52 },
-        moved,
-        later,
-        { ...moved, rev: 4 },
-        { ...changed, reviewed: { ...changed.reviewed, rev: 4 } }
-    );
+    const { page, sent } = return_page(morning, changed, { ...overnight, rev: 52 },
+        moved, later, { ...moved, rev: 4 }, { ...changed, reviewed: { ...changed.reviewed, rev: 4 } });
     await flushPromises();
-    const action = (word: string) => page.findAll('.bar button').find((b) => b.text().startsWith(word))!;
+    const action = (word: string) => page.findAll('.bar button').find(b => b.text().startsWith(word))!;
     await action('Mark reviewed').trigger('click');
     await flushPromises();
     expect(sent[3]).toEqual({ op: 'acknowledge_through', project: overnight.project!.id, through: 52, if_rev: 2 });
@@ -1493,12 +1330,8 @@ test('a review uses the original cutoff and undo uses its own receipt even with 
 });
 
 test('a repeated event on a later page cannot fill a batch or replace the first page', async () => {
-    const first = {
-        ...morning,
-        total: 2,
-        changes: [{ ...catch_up.reply.changes[0], rev: 52, item: { ...catch_up.reply.changes[0].item, project: overnight.project!.id } }],
-        next_after: 'lead-99',
-    };
+    const first = { ...morning, total: 2, changes: [{ ...catch_up.reply.changes[0], rev: 52,
+        item: { ...catch_up.reply.changes[0].item, project: overnight.project!.id } }], next_after: 'lead-99' };
     const { page, sent } = return_page(first, changed, { ...overnight, rev: 52 }, { ...first, next_after: null });
     await flushPromises();
     await page.get('.facts > button:last-child').trigger('click');
@@ -1522,9 +1355,8 @@ test('only a press reads the recap, including after a new link in the same windo
         return Response.json({ ...overnight, rev: 52 });
     });
     visit(selection);
-    const page = mount(ProjectMapPage, {
-        props: { load: async (selection: MapAddress) => ({ selection, projects: [project], runs: [], record: null }) },
-    });
+    const page = mount(ProjectMapPage, { props: { load: async (selection: MapAddress) =>
+        ({ selection, projects: [project], runs: [], record: null }) } });
     await flushPromises();
     const press = async () => {
         const button = page.get('.map-flat > button');
@@ -1553,7 +1385,7 @@ test('only a press reads the recap, including after a new link in the same windo
 });
 
 test('the pilot entrance bypasses the index and opens only the assigned recap, with Back to the same case', async () => {
-    const trial = map_trial_reply_schema.parse(trial_fixture.exchange.find((item) => item.note === 'What is kept so far')!.reply);
+    const trial = map_trial_reply_schema.parse(trial_fixture.exchange.find(item => item.note === 'What is kept so far')!.reply);
     const batch = trial.batch!;
     // A batch of the older rules, whose recap comes second. Nothing that it shows has an id of a later case.
     batch.reading.splice(1, 0, batch.reading.pop()!);
@@ -1585,16 +1417,14 @@ test('the pilot entrance bypasses the index and opens only the assigned recap, w
     await vi.waitFor(() => expect(page.find('.cases').exists()).toBe(true));
     const cases = page.get<HTMLSelectElement>('.cases');
     expect(ops).toEqual(['projects', 'enrolled', 'projects', 'trial']);
-    expect(page.text()).not.toMatch(
-        /Indexed runs|Extra pane|IDEAS|reading digest|turn cards|Fold it|Check the folds|Below zero|open project recap/i
-    );
+    expect(page.text()).not.toMatch(/Indexed runs|Extra pane|IDEAS|reading digest|turn cards|Fold it|Check the folds|Below zero|open project recap/i);
     const [seconds, sources] = page.get('.pilot form').findAll('input');
     await seconds!.setValue(20);
     await sources!.setValue(1);
     await page.get('.pilot form').trigger('submit');
     await vi.waitFor(() => expect(page.text()).toContain('Reading counted'));
     await cases.setValue('1');
-    const open = page.findAll('button').find((node) => node.text() === 'Open project recap')!;
+    const open = page.findAll('button').find(node => node.text() === 'Open project recap')!;
     await open.trigger('click');
     await vi.dynamicImportSettled();
     await flushPromises();
@@ -1605,7 +1435,7 @@ test('the pilot entrance bypasses the index and opens only the assigned recap, w
     await page.findAll('.check')[1].trigger('click');
     await vi.dynamicImportSettled();
     await flushPromises();
-    expect(page.get('.comparison').text()).toContain(records.find((record) => record.id === 'result-000000000003')!.title);
+    expect(page.get('.comparison').text()).toContain(records.find(record => record.id === 'result-000000000003')!.title);
     history.back();
     await vi.waitFor(() => expect(page.find('.comparison').exists()).toBe(false));
     await page.get('header button').trigger('click');
@@ -1613,7 +1443,7 @@ test('the pilot entrance bypasses the index and opens only the assigned recap, w
     expect(document.activeElement).toBe(open.element);
     expect(cases.element.value).toBe('1');
     expect(page.text()).not.toMatch(/already shown|Fold it|Below zero/);
-    const flags = () => page.findAll('.cases option').map((option) => option.text().startsWith('•'));
+    const flags = () => page.findAll('.cases option').map(option => option.text().startsWith('•'));
     expect(flags()).toEqual([false, false, true, true]);
     await cases.setValue('2');
     expect(page.findAll('.warning').at(-1)!.text()).toContain('Maybe already shown');
@@ -1621,15 +1451,11 @@ test('the pilot entrance bypasses the index and opens only the assigned recap, w
 });
 
 test.each(['index', 'full map'])('once the %s was open, every case without a saved reading is marked, in every tab', async (opened) => {
-    const trial = map_trial_reply_schema.parse(trial_fixture.exchange.find((item) => item.note === 'What is kept so far')!.reply);
+    const trial = map_trial_reply_schema.parse(trial_fixture.exchange.find(item => item.note === 'What is kept so far')!.reply);
     // No id here is one of the batch: a turn card can repeat a report's finding under an id of its own.
     const read = async (selection: MapAddress) => ({
-        projects,
-        selection,
-        runs:
-            selection.pilot || opened !== 'index'
-                ? []
-                : [{ run: 'R0101-ab12', source: 'src-000000000001', title: 'Blue won', record: null }],
+        projects, selection,
+        runs: selection.pilot || opened !== 'index' ? [] : [{ run: 'R0101-ab12', source: 'src-000000000001', title: 'Blue won', record: null }],
         record: selection.ref ? merge : null,
     });
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
@@ -1644,7 +1470,7 @@ test.each(['index', 'full map'])('once the %s was open, every case without a sav
         history.replaceState(null, '', '/map.html' + map_hash(address));
         return mount(ProjectMapPage, { props: { load: read }, attachTo: document.body });
     };
-    const flags = (page: ReturnType<typeof tab>) => page.findAll('.cases option').map((option) => option.text().startsWith('•'));
+    const flags = (page: ReturnType<typeof tab>) => page.findAll('.cases option').map(option => option.text().startsWith('•'));
     const marked = [false, true, true, true];
 
     const page = tab(pilot);
@@ -1683,14 +1509,11 @@ test.each(['index', 'full map'])('once the %s was open, every case without a sav
 });
 
 test('a map that was open before there was a batch marks nothing of it', async () => {
-    const trial = map_trial_reply_schema.parse(trial_fixture.exchange.find((item) => item.note === 'What is kept so far')!.reply);
+    const trial = map_trial_reply_schema.parse(trial_fixture.exchange.find(item => item.note === 'What is kept so far')!.reply);
     const { batch } = trial;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => Response.json(init?.body ? trial : { secret }));
     const read = async (selection: MapAddress) => ({
-        projects,
-        selection,
-        runs: selection.pilot ? [] : [{ run: 'R0101-ab12', record: merge }],
-        record: null,
+        projects, selection, runs: selection.pilot ? [] : [{ run: 'R0101-ab12', record: merge }], record: null,
     });
     trial.batch = null;
     visit({ project, ref: null, known_at: null });
@@ -1718,7 +1541,7 @@ async function edit_features(list: MapFeaturesReply, ...replies: Response[]) {
     });
     const view = mount(FeatureEditor, { props: { project: list.project.id, version: list.version } });
     await flushPromises();
-    const button = (name: string) => view.findAll('button').find((b) => b.text().replace(/^↳\s*/, '') === name)!;
+    const button = (name: string) => view.findAll('button').find(b => b.text().replace(/^↳\s*/, '') === name)!;
     async function press(name: string) {
         await button(name).trigger('click');
         await flushPromises();
@@ -1729,25 +1552,14 @@ async function edit_features(list: MapFeaturesReply, ...replies: Response[]) {
 test.each([9, 12])('the starter keeps the busiest eight of %i suggestions even beyond the first path page', async (size) => {
     const list = map_features_reply_schema.parse(steps[0].reply);
     list.draft = Array.from({ length: size }, (_, i) => ({
-        id: 'new-' + (i + 1),
-        name: 'src/app/area-' + i,
-        globs: ['src/app/area-' + i + '/**'],
-        parent: null,
+        id: 'new-' + (i + 1), name: 'src/app/area-' + i, globs: ['src/app/area-' + i + '/**'], parent: null,
     }));
     const features = list.draft.map((item, i) => ({ ...item, slot: null, before: null, holds: { paths: 1, records: i } }));
-    const { view, press } = await edit_features(
-        list,
-        Response.json({
-            ...steps[1].reply,
-            features,
-            moved: 0,
-            renamed: 0,
-            affected: [],
-            next_before: null,
-        })
-    );
+    const { view, press } = await edit_features(list, Response.json({
+        ...steps[1].reply, features, moved: 0, renamed: 0, affected: [], next_before: null,
+    }));
     await press('Start from indexed paths');
-    const outline = () => view.findAll('.outline button').map((b) => b.text());
+    const outline = () => view.findAll('.outline button').map(b => b.text());
     expect(outline()).toEqual(Array.from({ length: 8 }, (_, i) => 'area ' + (size - i - 1)));
     const hint = size === 12 ? 'At least 4 omitted' : '1 omitted';
     expect(view.get('[role=status]').text()).toBe(hint + ' · Add from Suggestions below.');
@@ -1773,39 +1585,34 @@ test('indexed paths make one editable starter tree and leaving the tab drops it 
     expect(view.find('.feature-name').exists()).toBe(false);
     await press('Start from indexed paths');
     await press('folds');
-    expect(view.findAll('option').map((o) => o.text())).toEqual(['Top level', 'Top files', 'shop']);
+    expect(view.findAll('option').map(o => o.text())).toEqual(['Top level', 'Top files', 'shop']);
     await view.get('.feature-name').setValue('Folding');
     await press('hull');
     expect(view.get('option:checked').text()).toBe('Folding');
     await press('Preview rules');
     const proposed = requests[1].features!;
-    expect(proposed.map((row) => row.parent)).toEqual([null, null, proposed[1].id, null]);
-    expect(proposed.flatMap((row) => row.globs)).toEqual(list.draft.flatMap((row) => row.globs));
+    expect(proposed.map(row => row.parent)).toEqual([null, null, proposed[1].id, null]);
+    expect(proposed.flatMap(row => row.globs)).toEqual(list.draft.flatMap(row => row.globs));
     expect(view.get('[role=alert]').text()).toContain('Another tab');
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
     document.dispatchEvent(new Event('visibilitychange'));
     expect(view.emitted('close')).toHaveLength(1);
-    expect(requests.map((row) => row.op)).toEqual(['features', 'preview_features']);
+    expect(requests.map(row => row.op)).toEqual(['features', 'preview_features']);
     view.unmount();
 });
 
 function tree_list() {
     const flat = map_features_reply_schema.parse(steps[8].reply);
     const saved = map_commit_features_reply_schema.parse(steps[13].reply);
-    const features = saved.features.map((row) => ({
-        ...row,
-        holds: flat.features.find((f) => f.id === row.id)?.holds ?? { paths: 0, records: 0 },
+    const features = saved.features.map(row => ({
+        ...row, holds: flat.features.find(f => f.id === row.id)?.holds ?? { paths: 0, records: 0 },
     }));
     return { ...flat, features, version: saved.version, latest: saved.version };
 }
 
 test('removing a parent names the destination, undo restores its branch and a stale acceptance cannot overwrite another tab', async () => {
-    const { view, button, press, requests } = await edit_features(
-        tree_list(),
-        Response.json(steps[16].reply),
-        Response.json(steps[17].reply),
-        Response.json(steps[10].reply, { status: 409 })
-    );
+    const { view, button, press, requests } = await edit_features(tree_list(),
+        Response.json(steps[16].reply), Response.json(steps[17].reply), Response.json(steps[10].reply, { status: 409 }));
     await press('Folds');
     await press('Remove feature');
     expect(view.text()).toContain('Move Sails to');
@@ -1826,17 +1633,13 @@ test('removing a parent names the destination, undo restores its branch and a st
     expect(view.get('[role=alert]').text()).toContain('Another tab');
     expect(view.emitted('accepted')).toBeUndefined();
     expect(requests[3].features).toEqual(requests[2].features);
-    expect(requests.map((row) => row.op)).toEqual(['features', 'preview_features', 'preview_features', 'commit_features']);
+    expect(requests.map(row => row.op)).toEqual(['features', 'preview_features', 'preview_features', 'commit_features']);
     view.unmount();
 });
 
 test('a preview with a different parent cannot be accepted, and a second preview keeps the branch and overrides', async () => {
-    const { view, press, requests } = await edit_features(
-        tree_list(),
-        Response.json(steps[17].reply),
-        Response.json(steps[16].reply),
-        Response.json(steps[20].reply)
-    );
+    const { view, press, requests } = await edit_features(tree_list(),
+        Response.json(steps[17].reply), Response.json(steps[16].reply), Response.json(steps[20].reply));
     await press('Boats');
     await press('Move up');
     expect(view.get('.outline button').text()).toBe('Boats');
@@ -1870,19 +1673,9 @@ async function erase_dialog(...answers: (number | Response | Error)[]) {
         if (step instanceof Response) return step;
         throw step;
     });
-    const choices = [
-        {
-            label: 'Reason',
-            words: first_preview.text,
-            target: {
-                project: first_preview.project.id,
-                ref: first_preview.things[0].ref,
-                part: null,
-                rev: null,
-                field: 'reason' as const,
-            },
-        },
-    ];
+    const choices = [{ label: 'Reason', words: first_preview.text, target: {
+        project: first_preview.project.id, ref: first_preview.things[0].ref, part: null, rev: null, field: 'reason' as const,
+    } }];
     const dialog = mount(EraseText, { props: { choices }, attachTo: document.body });
     await flushPromises();
     async function click(selector: string) {
@@ -1893,35 +1686,27 @@ async function erase_dialog(...answers: (number | Response | Error)[]) {
 }
 
 test('a short text, a double tap and Cancel never opt another record in', async () => {
-    const { dialog, requests, click } = await erase_dialog(
-        Response.json({ ...first_preview, everywhere: false, text: 'Later', more: 1, unlisted: 4 })
-    );
+    const { dialog, requests, click } = await erase_dialog(Response.json({ ...first_preview, everywhere: false, text: 'Later', more: 1, unlisted: 4 }));
     expect(dialog.text()).toContain('4 unlisted items');
     expect(dialog.text()).toContain('1 more place is');
     expect(dialog.get<HTMLInputElement>('input').element.checked).toBe(false);
     expect(dialog.get('.confirm').text()).toBe('Erase here');
     await dialog.get('.confirm').trigger('click', { detail: 2 });
     await click('.bar button');
-    expect(requests.map((r) => r.op)).toEqual(['preview_erase']);
+    expect(requests.map(r => r.op)).toEqual(['preview_erase']);
     expect(dialog.emitted('close')).toHaveLength(1);
     dialog.unmount();
 });
 
 test('a changed preview is read again and a lost receipt repeats the same wordless press', async () => {
-    const { dialog, requests, click } = await erase_dialog(
-        0,
-        1,
-        2,
-        new Error('lost'),
-        Response.json({ ...exchange[4].reply, file: 'owed' })
-    );
+    const { dialog, requests, click } = await erase_dialog(0, 1, 2, new Error('lost'), Response.json({ ...exchange[4].reply, file: 'owed' }));
     expect(dialog.text()).toContain('Plans and notes');
     expect(dialog.text()).toContain('Revision 1');
     expect(dialog.get('.confirm').text()).toBe('Erase here and in 1 other thing');
     await click('.confirm');
     expect(dialog.text()).toContain('Something changed');
     expect(dialog.get('.confirm').text()).toBe('Erase here and in 2 other things');
-    expect(requests.map((r) => r.op)).toEqual(['preview_erase', 'erase_text', 'preview_erase']);
+    expect(requests.map(r => r.op)).toEqual(['preview_erase', 'erase_text', 'preview_erase']);
     await dialog.findAll('input')[1].setValue(false);
     expect(dialog.text()).toContain('Hidden later only');
     await click('.confirm');
@@ -1929,10 +1714,7 @@ test('a changed preview is read again and a lost receipt repeats the same wordle
     await dialog.setProps({ choices: [] });
     expect(dialog.text()).not.toContain(first_preview.text);
     await click('dialog > button');
-    expect(requests[3]).toMatchObject({
-        op: 'erase_text',
-        others: [map_preview_erase_reply_schema.parse(exchange[2].reply).things[1].ref],
-    });
+    expect(requests[3]).toMatchObject({ op: 'erase_text', others: [map_preview_erase_reply_schema.parse(exchange[2].reply).things[1].ref] });
     expect(requests[4]).toEqual(requests[3]);
     expect(JSON.stringify(requests)).not.toContain(first_preview.text);
     expect(dialog.emitted('erased')?.[0][1]).toContain('next bridge start');
@@ -1940,13 +1722,7 @@ test('a changed preview is read again and a lost receipt repeats the same wordle
 });
 
 test('an offline preview, a different project and a text erased in another tab offer no press', async () => {
-    const { dialog, click } = await erase_dialog(
-        new Error('away'),
-        Response.json({ ...first_preview, project: { id: 'prj-bbbbbbbbbbbb', label: hostile } }),
-        0,
-        6,
-        5
-    );
+    const { dialog, click } = await erase_dialog(new Error('away'), Response.json({ ...first_preview, project: { id: 'prj-bbbbbbbbbbbb', label: hostile } }), 0, 6, 5);
     expect(dialog.text()).toContain('Reconnect');
     await click('dialog > button');
     expect(dialog.find('.confirm').exists()).toBe(false);
@@ -1962,17 +1738,10 @@ test('the chooser names each stored field, part and revision without offering a 
     const open = vi.fn();
     const view = mount(EraseButton, {
         global: { provide: { [ERASE]: open } },
-        props: {
-            project,
-            item: {
-                id: 'goal-000000000001',
-                rev: 18,
-                title: '[erased 2027-01-02 14:05 UTC #1.17]',
-                intent: 'Keep dry',
-                cases: [{ id: 'case-000000000001', title: 'Rain', conditions: 'Light wind' }],
-                exclusions: [{ title: 'Storms' }],
-            },
-        },
+        props: { project, item: {
+            id: 'goal-000000000001', rev: 18, title: '[erased 2027-01-02 14:05 UTC #1.17]', intent: 'Keep dry',
+            cases: [{ id: 'case-000000000001', title: 'Rain', conditions: 'Light wind' }], exclusions: [{ title: 'Storms' }],
+        } },
     });
     async function targets() {
         await view.get('button').trigger('click');
@@ -1980,26 +1749,14 @@ test('the chooser names each stored field, part and revision without offering a 
     }
     const goal = 'goal-000000000001';
     expect(await targets()).toEqual([
-        [goal, 18, null, 'intent'],
-        [goal, 18, 'case-000000000001', 'title'],
-        [goal, 18, 'case-000000000001', 'conditions'],
-        [goal, 18, 'exclusion-0', 'title'],
+        [goal, 18, null, 'intent'], [goal, 18, 'case-000000000001', 'title'],
+        [goal, 18, 'case-000000000001', 'conditions'], [goal, 18, 'exclusion-0', 'title'],
     ]);
     const proposal = 'proposal-000000000001';
     await view.setProps({ item: { id: proposal, rev: 19, text: 'Time the first run', outcomes: [{ text: 'Go' }, { text: 'Wait' }] } });
-    expect(await targets()).toEqual([
-        [proposal, 19, null, 'text'],
-        [proposal, 19, 'outcome-0', 'text'],
-        [proposal, 19, 'outcome-1', 'text'],
-    ]);
-    await view.setProps({
-        item: { id: report.id, rev: 21, card: { how: 'Timer', next: { decision: 'Try again?' } }, scope: { conditions: 'Rain' } },
-    });
-    expect(await targets()).toEqual([
-        [report.id, 21, null, 'how'],
-        [report.id, 21, null, 'conditions'],
-        [report.id, 21, null, 'decision'],
-    ]);
+    expect(await targets()).toEqual([[proposal, 19, null, 'text'], [proposal, 19, 'outcome-0', 'text'], [proposal, 19, 'outcome-1', 'text']]);
+    await view.setProps({ item: { id: report.id, rev: 21, card: { how: 'Timer', next: { decision: 'Try again?' } }, scope: { conditions: 'Rain' } } });
+    expect(await targets()).toEqual([[report.id, 21, null, 'how'], [report.id, 21, null, 'conditions'], [report.id, 21, null, 'decision']]);
     await view.setProps({ item: { id: report.id, title: '[erased 2027-01-02 14:05 UTC #1]' } });
     expect(view.find('button').exists()).toBe(false);
     view.unmount();
@@ -2011,13 +1768,7 @@ test('both forms of a marker are shown as erased, and marks around one are no wo
     for (const text of [full, MAP_ERASED_SHORT, `“${full}”.`, `${MAP_ERASED_SHORT}…`, ' ']) expect(is_marker(text)).toBe(true);
     for (const text of [`${full} boats`, `${MAP_ERASED_SHORT} x`, '?!', 'erased']) expect(is_marker(text)).toBe(false);
     const nine = '9'.repeat(9);
-    for (const [digits, known] of [
-        [nine, true],
-        [`${nine}.${nine}`, true],
-        [`${nine}9`, false],
-        [`3.${nine}9`, false],
-        ['٩', false],
-    ] as const) {
+    for (const [digits, known] of [[nine, true], [`${nine}.${nine}`, true], [`${nine}9`, false], [`3.${nine}9`, false], ['٩', false]] as const) {
         const made_up = `[erased 2027-01-02 14:05 UTC #${digits}]`;
         expect([is_marker(made_up), MAP_ERASED_RE.test(made_up)]).toEqual([known, known]);
     }
