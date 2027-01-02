@@ -130,10 +130,89 @@ elapsed seconds and reported dollars for each arm, overall and per skill. The de
 ones and is absent on partial comparisons. Pin the commit and model when comparing experiments.
 The graders check exact structured outcomes, ignore dependency ordering and validate canvas answers through
 the plugin. No model output is executed. These measure adherence to supplied guidance on small development
-tasks. Automatic skill discovery and full repository edits require separate experiments.
+tasks. For discovery, see Natural skill activation below.
 
 Exit 0 means all guided answers passed, 1 means at least one failed, 2 means incomplete. Paid trials never run
 in CI. The root tests use a local stub and cover both scoring and failure handling.
+
+### Natural skill activation
+
+A well-written skill can help once supplied and still go unused on a real request. The activation experiment
+counts which skills Claude actually calls. The development benchmark above grades the answer. Run both
+before changing a description based on a small sample.
+
+Start offline. The default suite in `tests/skill-activation.json` has two positive prompts and two close
+negatives for each of seven skills. For example, setting up a parallel checkout should trigger the
+worktree skill. Explaining a git term should leave it alone.
+
+```bash
+python3 scripts/development_eval.py --activation --list
+python3 scripts/development_eval.py --activation --preview isolate-change
+python3 scripts/development_eval.py --activation --repo ../example --cases tests/skill-activation.json --list
+```
+
+For another repository, commit the case file and `.claude/skills/<name>/SKILL.md` to its HEAD.
+Use synthetic text and non-sensitive case ids. The case file uses this shape.
+
+```json
+{
+  "format": "skill-activation/1",
+  "cases": [
+    {"id":"graph","skill":"chart","prompt":"Plot the trend in these measurements.","expect":true},
+    {"id":"title","skill":"chart","prompt":"Correct the typo in this graph title.","expect":false}
+  ]
+}
+```
+
+Give each independently labelled case a unique lowercase id. The target skill and expected action stay
+out of the prompt. A skill with `disable-model-invocation: true` takes negative probes only. An explicit
+slash command tests a different path. The experiment supports plain single-line descriptions, optional
+`when_to_use` and invocation flags. File-scoped skills need their matching workspace and are rejected.
+
+**The following command spends usage** on four calls through Claude Code with `ANTHROPIC_API_KEY`.
+The full default run is 168 calls. Set provider limits and review prompts and descriptions first.
+
+```bash
+python3 scripts/development_eval.py --activation --run --case isolate-change --case git-concept --runs 1 --max-usd 0.50
+```
+
+Each pair runs identical text with discovery disabled and enabled in alternating order. Every process
+gets a temporary home and project. The enabled project contains all the suite's skills even when
+`--case` selects just one prompt. Only discovery metadata is copied. A short inert body replaces each
+skill's commands, hooks and instructions. The CLI exposes only the Skill tool. This mode needs normal
+[skill reminders](https://code.claude.com/docs/en/headless#bare-mode). The disabled process has no staged
+skills and gets `--disable-slash-commands`.
+
+The report counts an assistant `tool_use` for the named Skill once per trial, even on retries. Text claiming
+a call, a matching tool result and a call to a different skill do not establish a hit. Each case labels
+only its target. The `called` list includes other suite skills for inspection. A hit measures selection,
+without judging whether the invoked skill completed or improved the answer.
+
+Read `by_skill.<name>.arms.with` alongside `without`. Precision is the fraction of calls on positives,
+recall the fraction of positives that triggered and false positive rate the fraction of negatives that
+triggered. A zero denominator gives `null`. Check `false_positive_cases` and the trial ids to refine
+ambiguous descriptions. The disabled control should have no calls. Exit 0 means every enabled probe
+matched its label, 1 means a mismatch and 2 means incomplete. Check `stopped` and `measured` before
+comparing partial results. Timeouts, malformed streams, an unexpected tool inventory and missing costs
+stop the experiment. Reports omit prompts, arguments and provider replies.
+
+An offline `--runner PATH` for activation reads the same plain prompt from stdin. It sees the temporary
+project, with no inherited credentials, and writes Claude print-mode newline-delimited JSON. A
+`system/init` event lists `tools` and `skills`, then `assistant` events carry `message.content` blocks.
+A call has `{"type":"tool_use","name":"Skill","input":{"skill":"chart"}}`. End with a successful
+`result` event with `is_error: false` and `total_cost_usd`. See `tests/test_development_activation.py`.
+
+To inspect the same probes in [Claude's native plugin evaluator](https://code.claude.com/docs/en/plugin-evals),
+export into a new directory outside the checkout. Export is offline and writes synthetic prompts, skill
+descriptions and per-skill `tool_used` graders. The separate native run **spends usage**, writes reports
+locally and uses plugin namespacing. Compare invocation grader verdicts directly. These cases contain
+no quality grader, so the native score delta cannot measure answer improvement.
+
+```bash
+python3 scripts/development_eval.py --activation --export-plugin ../activation-probes
+claude plugin validate ../activation-probes
+claude plugin eval ../activation-probes --case isolate-change --ablation with-without --runs 1 --max-cost-usd 0.50 --no-scaffold --no-publish
+```
 
 ## What runs
 

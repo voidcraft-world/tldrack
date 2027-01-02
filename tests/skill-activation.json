@@ -1,0 +1,39 @@
+{
+  "format": "skill-activation/1",
+  "cases": [
+    {"id":"artifact-link","skill":"agent-canvas","prompt":"I generated the trace report in this session. Put the file on the rack where I can download it and make sure the preview opens.","expect":true},
+    {"id":"side-panel","skill":"agent-canvas","prompt":"Draw the request flow in the supplied canvas pane and give me two choices for where the retry belongs.","expect":true},
+    {"id":"canvas-source","skill":"agent-canvas","prompt":"The canvas widget in our drawing app loses its focus ring on resize. Patch its CSS and add a regression test.","expect":false},
+    {"id":"inline-report","skill":"agent-canvas","prompt":"Summarize the trace in a paragraph here in chat. No file or preview needed.","expect":false},
+
+    {"id":"coordinate","skill":"lead","prompt":"The approved plan is ready on the rack. Take charge of the workers, start the independent changes and review the PRs as they come in.","expect":true},
+    {"id":"resume-workers","skill":"lead","prompt":"Resume LEAD run R3. One worker needs a decision and the others are waiting on reviews.","expect":true},
+    {"id":"worker-not-lead","skill":"lead","prompt":"I am a worker on a LEAD run. Help me write a short update about a flaky test for the person coordinating us.","expect":false},
+    {"id":"lead-label","skill":"lead","prompt":"In the docs, fix the typo in the sentence about the LEAD button. Leave the running sessions alone.","expect":false},
+
+    {"id":"plan-rollout","skill":"plan","prompt":"Turn the migration notes into a TLDRack implementation plan. Split work across sessions and flag which steps can run side by side.","expect":true},
+    {"id":"plan-convert","skill":"plan","prompt":"Convert the release checklist to one HTML plan for the rack with model choices, dependencies and a human sign-off step.","expect":true},
+    {"id":"plan-this-turn","skill":"plan","prompt":"Before you fix this one assertion, tell me your plan in two bullets here. Finish it in this session.","expect":false},
+    {"id":"plan-component","skill":"plan","prompt":"The plan card clips long titles. Fix the Vue component and run the layout test.","expect":false},
+
+    {"id":"batch-workers","skill":"rack-script","prompt":"Script runner (experimental, on for this session). In one program, count open workers needing attention across the rack and return their names.","expect":true},
+    {"id":"batch-status","skill":"rack-script","prompt":"Script runner (experimental, on for this session). Batch the rack reads so I get one short report of running sessions and their statuses.","expect":true},
+    {"id":"no-runner","skill":"rack-script","prompt":"Count open workers needing attention across the rack. The experimental runner is disabled here.","expect":false},
+    {"id":"shell-script","skill":"rack-script","prompt":"Write a shell script to count the lines in each build log. It should also work outside the rack.","expect":false},
+
+    {"id":"grab-bag","skill":"random-upgrade","prompt":"Give me a grab bag of improvements to TLDRack. Include quick fixes and something ambitious. Wait for me to pick.","expect":true},
+    {"id":"surprise","skill":"random-upgrade","prompt":"Surprise me with a few upgrades for the rack. I am looking for ideas first.","expect":true},
+    {"id":"specific-upgrade","skill":"random-upgrade","prompt":"Upgrade just the screenshot dependency to its next patch release and rerun the tests.","expect":false},
+    {"id":"random-test","skill":"random-upgrade","prompt":"The random input generator makes this test flaky. Pin its seed and explain the failure.","expect":false},
+
+    {"id":"refresh-screens","skill":"readme-images","prompt":"Refresh the screenshots of TLDRack in the README using demo sessions. The current ones still show the old controls.","expect":true},
+    {"id":"annotate-screens","skill":"readme-images","prompt":"Redo the README infographic with arrows pointing to the session name and the new review button.","expect":true},
+    {"id":"readme-prose","skill":"readme-images","prompt":"Shorten the text in the README installation section. Keep the images exactly as they are.","expect":false},
+    {"id":"screenshot-test","skill":"readme-images","prompt":"Compare the failing Playwright screenshot against its baseline and explain the layout regression.","expect":false},
+
+    {"id":"isolate-change","skill":"worktree","prompt":"Set up a separate managed checkout for the retry fix so I can keep working on the main branch. Verify the rack can see it.","expect":true},
+    {"id":"parallel-checkout","skill":"worktree","prompt":"Start a parallel coding session in its own rack-managed worktree for the settings page.","expect":true},
+    {"id":"git-concept","skill":"worktree","prompt":"Explain the difference between a git worktree and a branch in one sentence. This is a terminology question.","expect":false},
+    {"id":"workspace-label","skill":"worktree","prompt":"Change the worktree path label in the rack sidebar to wrap on narrow screens.","expect":false}
+  ]
+}
