@@ -25,7 +25,46 @@ A **related** hit used a local word group, such as “flaky” and “intermitte
 A **context** hint shares at least two words repeatedly associated with the topic in the visible material.
 Both can be wrong. Add `--literal` to turn off both expansions. This still matches individual words.
 The word groups and scoring rules live in [retrieval.py](../bridge/tldrack/retrieval.py).
-No model is downloaded. Ranking runs in memory and creates no persistent search database.
+Search runs in memory. It never downloads a model or saves an index of project records.
+
+## Local semantic search
+
+A search for “why does the terminal disappear?” can find “the shell window closes unexpectedly”
+even when no words match. Use `--semantic` for this on-demand second ranking.
+
+```sh
+tldrack embeddings setup
+tldrack embeddings status
+tldrack map search 'why does the terminal disappear?' --semantic
+tldrack map ask 'What did we decide about session recovery?' --semantic
+tldrack memory search 'reduce startup delay' --semantic
+tldrack ledger recall 'lost connection' --semantic
+tldrack code search 'restart a failed job' --semantic
+```
+
+**Setup** needs `curl`, `uv` and network access. It downloads the tokenizer and 23 MB quantized ONNX weights
+for [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/1110a243fdf4706b3f48f1d95db1a4f5529b4d41)
+and checks their SHA-256 digests. It installs a separate Python 3.12 CPU runtime in `minilm-v1` under the
+[bridge state directory](../bridge/README.md#where-files-go). The bridge's own dependencies stay the same.
+Run setup once on the machine that runs the rack. Status tests two example phrases offline.
+Omit the flag for keyword search. It cannot be combined with `--literal`, `--definition` or `--xerj-index`.
+
+**Each search** sends the query and at most 128 eligible passages through a private pipe to a local process.
+It embeds the first 640 characters, at most 128 tokens, of each input. The process returns cosine similarities
+and exits. No service runs in the background. No query, text or vector is saved by the model.
+Project Map rechecks the visible evidence after scoring. A change discards the scores and reruns
+keyword search on the current records. Worker briefs and the trial never request embeddings.
+
+**Ranking** reserves up to 64 places for the strongest keyword hits and uses the remaining space to
+try other passages. Spare places go to more keyword hits. The ledger also considers up to 128 recent
+messages under the same filters. Code search samples declarations, comments and documentation across
+scanned files, with nearby lines for short fragments. A large project can have relevant text outside the sample.
+
+MiniLM is an English sentence model. Similarity can be misleading for code. The number after `semantic`
+is a cosine similarity, not a probability. Scores below 0.33 contribute nothing. Reciprocal rank fusion
+adds `1 / (60 + rank)` for each list a passage appears in, starting at rank one. Ties favour the keyword list.
+`MiniLM on N` reports how many passages were scored. A busy, missing or failed model, or an eight-second
+inference timeout, leaves the keyword results available with a notice.
 
 ## Project and memory
 
@@ -59,7 +98,7 @@ The command rejects unsupported questions. Neither command opens the raw archive
 
 On **Code**, use **Code and docs** to search across the saved repository, then select a hit to open its line.
 **Definitions only** looks for common declaration forms. The existing file filter narrows the drawing separately.
-Refresh after staging new files. A file may have changed since the lookup.
+Choose **Semantic search** for [local similarity](#local-semantic-search). Refresh after staging new files. A file may have changed since the lookup.
 
 The CLI uses the current checkout's Git index and tracked working changes. It reads the actual file again, so a
 deleted file drops out and a linked checkout's edits stay local. The scan covers common source and documentation

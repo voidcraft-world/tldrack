@@ -6,6 +6,7 @@ from types import MappingProxyType
 from typing import TypedDict, cast
 
 from tldrack import retrieval
+from tldrack.wire_checks import NotRequired
 from tldrack.project_map import near, near_routes, wire
 from tldrack.project_map.ops import MapCall, Op
 
@@ -19,25 +20,33 @@ class Request(TypedDict):
     text: str
     kind: str
     related: bool
+    semantic: NotRequired[bool]
 
 
 class Reply(TypedDict):
     project: str
     matches: int
     rows: list[near.NearRow]
+    embedded: NotRequired[int]
 
 
 def check_request(value: object) -> Request:
-    asked = wire._fields("request", value, Request)
+    asked = wire._fields("request", value, Request, optional=("semantic",))
     wire._one_of("request.op", asked["op"], tuple(MAP_RECALL_OPS))
     wire._line("request.text", asked["text"], wire.MAP_LINE_MAX)
     wire._one_of("request.kind", asked["kind"], KINDS)
     wire._bool("request.related", asked["related"])
+    if "semantic" in asked:
+        wire._bool("request.semantic", asked["semantic"])
+        if asked["semantic"] and not asked["related"]:
+            raise wire.MapInvalid("request.semantic", "requires related search")
     return cast(Request, asked)
 
 
 def check_reply(value: object) -> Reply:
-    reply = near_routes.pane_reply(value, Reply, "matches")
+    reply = near_routes.pane_reply(value, Reply, "matches", optional=("embedded",))
+    if "embedded" in reply:
+        wire._whole("reply.embedded", reply["embedded"], 0, retrieval.MAX_PASSAGES)
     seen = set()
     for at, row in wire._items("reply.rows", reply["rows"], most=min(reply["matches"], MAX_ROWS)):
         wire._fields(at, row, near.NearRow)
@@ -72,7 +81,8 @@ def recall(project: str, loaded: near.Loaded, asked: Request) -> Reply:
         if source:
             sources[ref] = source
             docs.append(_passage(item))
-    hits = retrieval.rank(asked["text"], docs, asked["related"])
+    result = retrieval.retrieve(asked["text"], docs, asked["related"], asked.get("semantic", False))
+    hits = result.hits
     disputes = {}
     for edge in loaded.edges.values():
         if edge["standing"] != "suggested" and edge["relation"] == "contradicts":
@@ -96,12 +106,23 @@ def recall(project: str, loaded: near.Loaded, asked: Request) -> Reply:
                 text=near._clip(text, near.MAP_NEAR_TEXT_BYTES),
             )
         )
-    return {"project": project, "matches": len(hits), "rows": rows}
+    reply: Reply = {"project": project, "matches": len(hits), "rows": rows}
+    if result.embedded is not None:
+        reply["embedded"] = result.embedded
+    return reply
 
 
 def _answer(call: MapCall, asked: Request) -> Reply:
     with near_routes.pane_project(call) as scoped:
-        return recall(scoped.project.id, near.load_near(scoped), asked)
+        visible = near.load_near(scoped)
+        reply = recall(scoped.project.id, visible, asked)
+        if "embedded" in reply:
+            # A report can disappear during inference without a map revision change.
+            current = near.load_near(scoped)
+            if current != visible:
+                reply = recall(scoped.project.id, current, {**asked, "semantic": False})
+                reply["embedded"] = 0
+        return reply
 
 
 OPS = MappingProxyType({"recall": Op(MAP_RECALL_OPS["recall"], check_request, _answer, check_reply, scoped=False)})

@@ -60,7 +60,7 @@ class RackPluginContext(PluginContext):
     operator_refusal: Callable[[Mapping[str, str]], str | None] = field(default=lambda _headers: NO_OPERATOR_PROOF, repr=False)
     subscription_calls: SubscriptionCalls | None = field(default=None, repr=False)
     offer_settings: Callable[[str, Callable[[], list[dict]]], None] = field(default=lambda _name, _read: None, repr=False)
-    code_lookup: Callable[[str, str, bool], dict] | None = field(default=None, repr=False)
+    code_lookup: Callable[[str, str, bool, bool], dict] | None = field(default=None, repr=False)
     saved_directories: Callable[[], list[dict[str, str]]] = field(default=list, repr=False)
     changed: Callable[[str], None] = field(default=lambda _domain: None, repr=False)
     #: The gated plugins switched on from the Settings page, read once when the context is built:

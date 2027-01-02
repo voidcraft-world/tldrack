@@ -270,14 +270,18 @@ def ask_cmd(question: str, budget: int) -> None:
 @ledger_group.command(name="recall")
 @retrieval.options
 @click.option("--session", help="One exact session id. Otherwise search across the local ledger.")
-def recall_cmd(query: str, literal: bool, budget: int, session: str | None) -> None:
+def recall_cmd(query: str, literal: bool, semantic: bool, budget: int, session: str | None) -> None:
     """Rank up to 500 indexed dialogue excerpts locally, excluding machine messages."""
     from contextlib import closing
     from tldrack.ledger.recall import recall
 
     with closing(_read_ledger()) as conn:
-        hits = recall(conn, query, not literal, session)
-    retrieval.display("Local ledger · up to 500 candidates", ((f"[{h.doc.ref}] {h.why}", h.excerpt) for h in hits), budget)
+        result = recall(conn, query, not literal, session, semantic)
+    retrieval.display(
+        "Local ledger · up to 500 keyword candidates" + retrieval.model_note(result.embedded),
+        ((f"[{h.doc.ref}] {h.why}", h.excerpt) for h in result.hits),
+        budget,
+    )
 
 
 if __name__ == "__main__":  # `python -m tldrack.ledger.cli ingest` — the bridge's child

@@ -128,3 +128,25 @@ def test_search_provider_is_opt_in_and_never_returns_remote_text(repo, monkeypat
 
     monkeypatch.setattr(xerj.http.client, "HTTPConnection", unavailable)
     assert xerj.hints("current", "q") is None
+
+
+def test_semantic_scan_visits_nonmatching_tracked_lines_and_local_edits(repo, monkeypatch):
+    from tldrack import embeddings
+
+    (repo / "usage.md").write_text("Puppies need a home.\n")
+    (repo / "missing.md").write_text("Untracked file.\n")
+    seen = []
+
+    def scores(query, texts):
+        seen.extend(texts)
+        return [0.74 if "Puppies" in t else 0.01 for t in texts]
+
+    monkeypatch.setattr(embeddings, "scores", scores)
+    assert "No matching" in search("dog adoption") and not seen
+    result = search("dog adoption", "--semantic")
+    assert "[usage.md:1] semantic 0.74" in result
+    assert "Untracked" not in str(seen) and "copy.py" not in result
+    assert sum("match_near" in text for text in seen) == 1
+    monkeypatch.setattr(embeddings, "scores", lambda *_: None)
+    assert "MiniLM skipped" in search("Puppies", "--semantic")
+    assert "Puppies" in search("Puppies", "--semantic")

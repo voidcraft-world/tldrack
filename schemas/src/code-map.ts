@@ -56,5 +56,6 @@ export const code_search_schema = z.strictObject({
     repo: z.string().min(1),
     rows: z.array(z.strictObject({ path: z.string().min(1), line: z.int().positive(), text: z.string().max(240) })).max(20),
     cut: z.boolean(),
+    embedded: z.int().min(0).max(128).optional(),
 });
 export type CodeSearchResult = z.infer<typeof code_search_schema>;

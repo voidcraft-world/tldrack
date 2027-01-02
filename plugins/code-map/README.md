@@ -9,7 +9,7 @@ saved on Settings → Directories; there is nothing else to set.
 ```text
 GET /plugin/code-map/repos                                  → {version, repos: [{id, name}]}
 GET /plugin/code-map/state?repo=<id>[&refresh=1]            → {version, repo, name, branch, sha, files[], scan_ms}
-GET /plugin/code-map/search?repo=<id>&q=<words>&mode=text|definition → {version, repo, rows[], cut}
+GET /plugin/code-map/search?repo=<id>&q=<words>&mode=text|definition|semantic → {version, repo, rows[], cut, embedded?}
 GET /plugin/code-map/file?repo=<id>&path=<rel>[&from&count] → {version, path, from, lines[], total_lines, truncated}
 ```
 

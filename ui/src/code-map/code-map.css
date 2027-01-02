@@ -298,6 +298,9 @@
     flex: 1;
     min-width: 0;
 }
+.cm-lookup label {
+    display: block;
+}
 .cm-lookup label,
 .cm-lookup p {
     font-size: 0.8125rem;

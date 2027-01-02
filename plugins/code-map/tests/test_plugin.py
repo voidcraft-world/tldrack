@@ -116,11 +116,12 @@ def test_search_only_returns_saved_tracked_text(repo, context_for):
     asked = {"repo": [row["id"]], "mode": ["definition"], "q": ["fold"]}
     assert plugin.handle_get("/search", asked)[0] == 503
 
-    def search(root, query, definitions):
-        assert (root, query, definitions) == (str(repo), "fold", True)
+    def search(root, query, definitions, semantic):
+        assert (root, query, definitions) == (str(repo), "fold", not semantic)
         return {
             "rows": [{"path": name, "line": 2, "text": "fold"} for name in ("src/a.ts", "untracked.ts", ".env")],
             "cut": False,
+            **({"embedded": 3} if semantic else {}),
         }
 
     context.code_lookup = search
@@ -129,6 +130,7 @@ def test_search_only_returns_saved_tracked_text(repo, context_for):
         200,
         {"version": 1, "repo": row["id"], "rows": [{"path": "src/a.ts", "line": 2, "text": "fold"}], "cut": False},
     )
+    assert plugin.handle_get("/search", {**asked, "mode": ["semantic"]})[1]["embedded"] == 3
     for bad in ({"q": ["\n"]}, {"mode": ["all"]}, {"repo": ["bad"]}, {"root": [str(repo)]}, {"q": ["a", "b"]}):
         assert plugin.handle_get("/search", {**asked, **bad})[0] == 400
     plugin._lookup = lambda *_: (_ for _ in ()).throw(ValueError("sensitive"))

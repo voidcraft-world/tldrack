@@ -626,7 +626,7 @@ def fixed_command(finding_id: str, pull_request: str | None, commit: str | None,
 @retrieval.options
 @scope_option
 @click.option("--prefix", default="", help="Limit the search to keys under this literal prefix.")
-def search_command(query: str, literal: bool, budget: int, scope: str, prefix: str) -> None:
+def search_command(query: str, literal: bool, semantic: bool, budget: int, scope: str, prefix: str) -> None:
     """Rank values in one shared memory scope. Each citation includes its revision."""
     from voidcraft_world_bridge.shape import typed
     from tldrack import shared_memory as shared
@@ -671,7 +671,9 @@ def search_command(query: str, literal: bool, budget: int, scope: str, prefix: s
             break
         if not records or type(page["next_before"]) is not int or page["next_before"] != before:
             raise bad
-    hits = retrieval.rank(query, documents, not literal)
+    result = retrieval.retrieve(query, documents, not literal, semantic)
     retrieval.display(
-        f"Memory · {scope} · {len(documents)} records read", ((f"[{h.doc.ref}] {h.why}", h.excerpt) for h in hits), budget
+        f"Memory · {scope} · {len(documents)} records read" + retrieval.model_note(result.embedded),
+        ((f"[{h.doc.ref}] {h.why}", h.excerpt) for h in result.hits),
+        budget,
     )

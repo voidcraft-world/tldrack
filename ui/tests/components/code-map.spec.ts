@@ -227,3 +227,20 @@ test('a search hit never highlights a different file or a line that has disappea
     expect(page.find('mark').exists()).toBe(false);
     page.unmount();
 });
+
+test('semantic search sends an explicit mode and distinguishes local ranking from fallback', async () => {
+    const { page, press } = await open();
+    const form = page.get('.cm-lookup');
+    await form.get('input[type="search"]').setValue('flower');
+    const [definition, semantic] = form.findAll('input[type="checkbox"]');
+    await semantic!.setValue(true);
+    expect(definition!.attributes('disabled')).toBeDefined();
+    answers.search = () => ok({ repo: fixture.state.repo, cut: false, rows: [], embedded: 12 });
+    await press('FIND');
+    expect(asked().at(-1)).toContain('mode=semantic');
+    expect(form.text()).toContain('MiniLM compared 12 passages locally');
+    answers.search = () => ok({ repo: fixture.state.repo, cut: false, rows: [], embedded: 0 });
+    await press('FIND');
+    expect(form.text()).toContain('keyword results');
+    page.unmount();
+});

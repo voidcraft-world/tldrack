@@ -348,6 +348,7 @@ Everything below is off until you turn it on. **Settings → FEATURES** has the 
 ## Where to read next
 
 [Search the rack](docs/RETRIEVAL.md) for cited project decisions, tracked code, memory and local conversation history.
+[Local semantic search](docs/RETRIEVAL.md#local-semantic-search) can also find paraphrases.
 
 - [`bridge/README.md`](bridge/README.md): ports, where files go, optional parts, plugins.
 - [`plugins/README.md`](plugins/README.md): what each plugin adds and which are on by default.

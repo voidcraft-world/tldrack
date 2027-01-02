@@ -35,8 +35,8 @@ def check_near_request(value: object) -> NearRequest:
     return cast(NearRequest, asked)
 
 
-def pane_reply(value: object, shape: type, count: str | None = None) -> dict[str, Any]:
-    reply = wire._fields("reply", value, shape)
+def pane_reply(value: object, shape: type, count: str | None = None, *, optional: tuple[str, ...] = ()) -> dict[str, Any]:
+    reply = wire._fields("reply", value, shape, optional=optional)
     wire._match("reply.project", reply["project"], wire.MAP_PROJECT_ID_RE)
     if count:
         wire._whole(f"reply.{count}", reply[count], 0, wire.MAP_SEARCH_LOOK_MAX)
