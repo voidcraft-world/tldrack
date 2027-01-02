@@ -160,7 +160,23 @@ test('a busy map rests between inputs and leaves the terminal alone', async () =
     const later = await ask_map(setup, changes);
     assert.equal(later.since, first.rev);
     assert.match(JSON.stringify(later.changes), /Later 0 S2/);
-    await setup.close();
+    // Real writes from another tab must never detach a split from the snapshot already on the grid.
+    async function write_idea(press: string) {
+        const { idea } = await ask_map(setup, {
+            op: 'pin',
+            project,
+            press,
+            title: 'Check the folds',
+            detail: null,
+            test: null,
+            owner: null,
+            origin: null,
+            scope: null,
+            revisit: null,
+            evidence: [records[0].id],
+        });
+        return idea.rev as number;
+    }
 
     const map = await open_blank();
     const { sample, chunks } = await meter(map);
@@ -177,14 +193,20 @@ test('a busy map rests between inputs and leaves the terminal alone', async () =
     await grid.getByText('Edit feature rules').waitFor();
     await map.locator('button:enabled', { hasText: 'Refresh recap' }).waitFor();
     assert.equal(chunks.length, 0);
-    await sample('open');
+    const opened = await sample('open');
+    assert.equal(opened.reads.filter((op) => op === 'project_direction').length, 1);
+    const before_split = await write_idea('fold-before');
     const split = map.getByLabel('3D view', { exact: true });
     await split.press('Enter');
     const pane = map.getByLabel('Linked 3D view');
     const canvas = pane.locator('canvas');
     await canvas.scrollIntoViewIfNeeded();
     await pane.locator('.stage span').first().waitFor();
-    assert.ok((await sample('split')).frames > 0);
+    const drawn = await sample('split');
+    assert.ok(drawn.frames > 0);
+    assert.deepEqual(drawn.reads, []);
+    assert.ok((await write_idea('fold-after')) > before_split);
+    await setup.close();
     assert.ok(chunks.some((path) => path.includes('/MapScene-')));
     assert.equal(await pane.locator('.feature').count(), features.length);
     assert.equal(await pane.locator('.feature details button').count(), 2 * records.length);
@@ -209,11 +231,27 @@ test('a busy map rests between inputs and leaves the terminal alone', async () =
     await map.waitForFunction(() => performance.getEntriesByName('key to paint').length > 0);
     console.log('key_to_paint_ms', await map.evaluate(() => Math.round(performance.getEntriesByName('key to paint')[0]!.duration)));
     await pause(300);
-    assert.ok((await sample('active')).frames > 0);
+    const active = await sample('active');
+    assert.ok(active.frames > 0);
+    assert.deepEqual(active.reads, []);
     await pause(600);
     const still = await sample('settled');
     assert.equal(still.frames, 0);
     assert.deepEqual(still.reads, []);
+    const history_reads: number[] = [];
+    map.on('request', (request) => {
+        if (new URL(request.url()).pathname !== '/map') return;
+        const body = request.postDataJSON();
+        if (body.op === 'feature_history' || body.op === 'project_direction') history_reads.push(body.cutoff);
+    });
+    await grid.getByText('Include earlier and excluded work', { exact: true }).click();
+    await grid.getByText('Refresh direction and load history', { exact: true }).click();
+    await grid.getByText(/entries loaded/).waitFor();
+    await canvas.scrollIntoViewIfNeeded();
+    await pane.locator('.stage span').first().waitFor();
+    assert.ok(Number.isInteger(history_reads[0]));
+    assert.deepEqual(history_reads, Array(3).fill(history_reads[0]));
+    assert.deepEqual((await sample('history')).reads, ['feature_history', 'project_direction', 'feature_history']);
     await map.evaluate(visibility, true);
     await canvas.waitFor({ state: 'detached' });
     await pause(600);
@@ -225,7 +263,7 @@ test('a busy map rests between inputs and leaves the terminal alone', async () =
     await pane.locator('.stage span').first().waitFor();
     await map.locator('button:enabled', { hasText: 'Refresh recap' }).waitFor();
     const recovery = await sample('return');
-    assert.equal(recovery.reads.filter((op) => op === 'project_direction').length, 2);
+    assert.equal(recovery.reads.filter((op) => op === 'project_direction').length, 1);
     assert.equal(recovery.reads.filter((op) => op === 'runs').length, 1);
     assert.equal(recovery.reads.filter((op) => op === 'changes_since').length, 1);
     for (const colorScheme of ['dark', 'light'] as const) {

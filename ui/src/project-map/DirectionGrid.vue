@@ -39,14 +39,6 @@ const history = shallowRef<MapFeatureHistoryReply>();
 const loaded = shallowRef(new Map<string, MapFeatureHistoryReply>());
 const show_goal = inject(SHOW_GOAL, null);
 const link = inject(SPACE_LINK, null);
-if (link) {
-    watch(
-        [page, history, loaded],
-        () => (link.grid.value = { page: page.value, history: history.value, loaded: [...loaded.value.values()] }),
-        { immediate: true }
-    );
-    onBeforeUnmount(() => (link.grid.value = undefined));
-}
 const highlighted = computed(() => link?.scene.value?.selection?.entry);
 const days = ref(cell?.days ?? MAP_DIRECTION_DAYS_DEFAULT);
 const sort = ref<'order' | 'name' | 'recent'>('order');
@@ -78,10 +70,28 @@ const { on, asked, reread } = use_section_switches((path) => bridge_origin() + p
 const stop = on_local_access_change((state) => {
     access.value = state === 'open';
 });
+if (link) {
+    watch(
+        [page, history, loaded],
+        () => {
+            link.grid.value = {
+                page: page.value,
+                switches: on.value,
+                refresh: refresh_grid,
+                history: history.value,
+                loaded: [...loaded.value.values()],
+            };
+        },
+        { immediate: true }
+    );
+    onBeforeUnmount(() => (link.grid.value = undefined));
+}
+const stale_cutoff = ref<number>();
 let pending: AbortController | undefined;
 let detail: AbortController | undefined;
 
 function reset_detail() {
+    stale_cutoff.value = undefined;
     detail?.abort();
     reading.value = false;
     history.value = undefined;
@@ -136,7 +146,12 @@ function failed(error: unknown) {
             : 'Direction unavailable. Refresh to check access and reload the evidence.';
 }
 
-async function refresh(saved?: number) {
+function refresh_grid() {
+    reread();
+    if (!loading.value) void refresh(undefined, stale_cutoff.value ?? page.value?.cutoff);
+}
+
+async function refresh(saved?: number, cutoff?: number) {
     accepted.value = saved;
     clear();
     message.value = '';
@@ -148,7 +163,7 @@ async function refresh(saved?: number) {
     pending = new AbortController();
     const { signal } = pending;
     try {
-        const result = await load_direction(project, days.value, signal);
+        const result = await load_direction(project, days.value, signal, cutoff);
         if (!signal.aborted && !document.hidden) page.value = result;
     } catch (error) {
         if (!signal.aborted) failed(error);
@@ -222,6 +237,7 @@ function escape(event: KeyboardEvent) {
 
 async function load_history() {
     if (!active.value || !page.value || reading.value) return;
+    const { cutoff } = page.value;
     detail = new AbortController();
     const { signal } = detail;
     reading.value = true;
@@ -234,11 +250,21 @@ async function load_history() {
     } catch (error) {
         if (!signal.aborted) {
             clear();
-            failed(error);
+            if (error instanceof MapFailure && error.code === 'stale_rev') {
+                stale_cutoff.value = cutoff;
+                message.value = 'Evidence changed while loading history.';
+            } else failed(error);
         }
     } finally {
         if (!signal.aborted) reading.value = false;
     }
+}
+
+// Restart at page one with the same time boundary. A further write leaves another explicit choice, never a retry loop.
+async function refresh_history() {
+    const row = selected.value;
+    await refresh(undefined, stale_cutoff.value);
+    if (row === selected.value && active.value) await load_history();
 }
 
 function when(at: number | null) {
@@ -286,7 +312,10 @@ const strips = computed(() => {
             <button v-if="page" @click="editing = true">Edit feature rules</button>
         </div>
         <p v-if="accepted !== undefined" role="status">Feature rules accepted · v{{ accepted }}</p>
-        <p v-if="!page" role="status">{{ message || (loading ? 'Reading evidence…' : 'Checking access…') }}</p>
+        <p v-if="!page" role="status">
+            {{ message || (loading ? 'Reading evidence…' : 'Checking access…') }}
+            <button v-if="stale_cutoff !== undefined" @click="refresh_history">Refresh direction and load history</button>
+        </p>
         <template v-else>
             <div class="periods">
                 <div v-for="period in windows" :key="period">
