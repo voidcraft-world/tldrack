@@ -4,10 +4,11 @@ import type { MapPreviewEraseReply } from '@tldrack/schemas/map-erase.ts';
 import { new_press } from '../utils/new-press.ts';
 import { is_map_lost } from './case-client.ts';
 import { MapFailure } from './client.ts';
-import { erase_text, preview_erase, type ErasePress } from './erase-client.ts';
-import { shown, type Choice } from './erase-page.ts';
+import { erase_text, older_texts, preview_erase, type ErasePress } from './erase-client.ts';
+import { FIELD_NAMES, is_marker } from './erase-fields.ts';
+import { shown, type Choice, type Subject } from './erase-page.ts';
 
-const props = defineProps<{ choices: Choice[] }>();
+const props = defineProps<{ subject: Subject }>();
 const emit = defineEmits<{
     close: [];
     uncertain: [project: string];
@@ -16,7 +17,15 @@ const emit = defineEmits<{
 }>();
 const dialog = ref<HTMLDialogElement>();
 const cancel = ref<HTMLButtonElement>();
-const index = ref(0);
+const picker = ref<HTMLSelectElement>();
+const older_note = ref<HTMLElement>();
+// What only an older version has: read when it is asked for, and gone with this dialog.
+const older = shallowRef<Choice[]>();
+const older_message = ref('');
+let reading_older = false;
+const choices = computed(() => [...props.subject.choices, ...(older.value ?? [])]);
+const index = ref(props.subject.choices.length ? 0 : -1);
+const chosen = computed<Choice | undefined>(() => choices.value[index.value]);
 const preview = shallowRef<MapPreviewEraseReply>();
 const others = ref<string[]>([]);
 const sending = ref(false);
@@ -34,7 +43,7 @@ const left = {
     sessions: 'Sessions and their instructions',
     git: 'Git and its host',
     backups: 'Backups',
-    parts: 'Isolated quotes and very short copies',
+    parts: 'Other wordings, isolated quotes and very short copies',
     guesses: 'Someone with the map file can still test a guess',
 };
 const later = (all: boolean) =>
@@ -63,10 +72,11 @@ function lost(error: unknown) {
 }
 
 async function read(changed = false) {
+    if (!chosen.value) return;
     pending?.abort();
     pending = new AbortController();
     const { signal } = pending;
-    const { target, words } = props.choices[index.value];
+    const { target, words } = chosen.value;
     preview.value = retry.value = undefined;
     checking.value = true;
     message.value = 'Checking all versions…';
@@ -76,9 +86,9 @@ async function read(changed = false) {
         preview.value = data;
         // Unlisted items also make everywhere false. Only then do we need the short-text
         // thresholds from erased.py to choose the defaults.
+        const bare = data.text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
         const long =
-            data.everywhere ||
-            (data.unlisted > 0 && ([...data.text.trim()].length >= 12 || (data.text.match(/[\p{L}\p{N}_]+/gu)?.length ?? 0) >= 3));
+            data.everywhere || (data.unlisted > 0 && ([...bare].length >= 12 || (bare.match(/[\p{L}\p{N}_]+/gu)?.length ?? 0) >= 3));
         others.value = long ? extra.value.map((item) => item.ref) : [];
         message.value = changed || words !== data.text ? 'Something changed. Check this new preview before erasing.' : '';
         shield.value = true;
@@ -104,10 +114,10 @@ async function confirm(event: MouseEvent) {
     if (sending.value || (event.detail && shield.value)) return;
     let press = retry.value;
     if (!press) {
-        if (!preview.value) return;
+        if (!preview.value || !chosen.value) return;
         press = {
             op: 'erase_text',
-            ...props.choices[index.value].target,
+            ...chosen.value.target,
             key: preview.value.key,
             press: new_press(),
             others: [...others.value],
@@ -129,13 +139,13 @@ async function confirm(event: MouseEvent) {
     } catch (error) {
         if (controller.signal.aborted || lost(error)) return;
         if (error instanceof MapFailure && error.code !== 'fault') {
-            if (error.code === 'stale_rev' && props.choices.length) return await read(true);
+            if (error.code === 'stale_rev' && chosen.value) return await read(true);
             if (retry.value) return emit('erased', press.project, 'The map changed. Open the text again to review it.');
             preview.value = undefined;
             message.value = error.code === 'full' ? 'This project has reached its erase limit.' : 'Erase refused. Review the text again.';
         } else {
             // A lost reply can mean the erase landed. Keep only the wordless press.
-            preview.value = undefined;
+            preview.value = older.value = undefined;
             retry.value = press;
             message.value = 'No reply. The text may be gone. Retry sends the same press.';
             emit('uncertain', press.project);
@@ -147,6 +157,42 @@ async function confirm(event: MouseEvent) {
     }
 }
 
+const KINDS: Record<string, string> = { edge: 'Link', case: 'Reading' };
+const PARTS: Record<string, string> = { case: 'Case', exclusion: 'Exclusion', outcome: 'Outcome' };
+
+async function read_older() {
+    const { project, refs, choices: newest } = props.subject;
+    if (!project || reading_older) return;
+    reading_older = true;
+    older_message.value = 'Reading older versions…';
+    try {
+        const { texts, more } = await older_texts(project, refs, controller.signal);
+        const listed = (ref: string, text: string) => newest.some((choice) => choice.target.ref === ref && choice.words === text);
+        older.value = texts
+            .filter(({ ref, text }) => !is_marker(text) && !listed(ref, text))
+            .map(({ ref, part, rev, at, field, text }) => {
+                const words = shown(text).replace(/\s+/g, ' ').trim();
+                const of = [ref === refs[0] ? '' : KINDS[ref.split('-')[0]], part && PARTS[part.split('-')[0]], FIELD_NAMES[field]];
+                return {
+                    target: { project, ref, part, rev, field },
+                    words: text,
+                    label: [
+                        ...of.filter(Boolean),
+                        new Date(at * 1000).toLocaleDateString(),
+                        words.length > 48 ? words.slice(0, 47) + '…' : words,
+                    ].join(' · '),
+                };
+            });
+        older_message.value = !older.value.length ? 'No older text.' : more ? 'The newest ' + texts.length + ' are listed.' : '';
+        await nextTick();
+        (older.value.length ? picker : older_note).value?.focus();
+    } catch (error) {
+        if (!controller.signal.aborted && !lost(error)) older_message.value = 'Could not read older versions.';
+    } finally {
+        reading_older = false;
+    }
+}
+
 function close() {
     if (!sending.value) emit('close');
 }
@@ -155,7 +201,7 @@ onMounted(() => {
     void read();
 });
 onBeforeUnmount(() => {
-    if (sending.value && props.choices.length) emit('erased', props.choices[index.value].target.project, '');
+    if (sending.value && chosen.value) emit('erased', chosen.value.target.project, '');
     pending?.abort();
     window.clearTimeout(timer);
     controller.abort();
@@ -169,12 +215,20 @@ onBeforeUnmount(() => {
             <h2 id="erase-heading">Erase text?</h2>
             <button ref="cancel" type="button" autofocus :disabled="sending" @click="close">{{ retry ? 'Close' : 'Cancel' }}</button>
         </div>
-        <label v-if="choices.length > 1"
+        <label v-if="choices.length > 1 || (choices.length && !chosen)"
             >Text to erase
-            <select v-model="index" :disabled="sending" @change="read()">
-                <option v-for="(choice, i) in choices" :key="i" :value="i">{{ choice.label }}</option>
+            <select ref="picker" v-model="index" :disabled="sending" @change="read()">
+                <option v-if="!chosen" :value="-1" disabled>Choose a text</option>
+                <option v-for="(choice, i) in subject.choices" :key="i" :value="i">{{ choice.label }}</option>
+                <optgroup v-if="older?.length" label="Older versions">
+                    <option v-for="(choice, i) in older" :key="i" :value="subject.choices.length + i">{{ choice.label }}</option>
+                </optgroup>
             </select>
         </label>
+        <template v-if="subject.project">
+            <button v-if="!older" class="older" type="button" :disabled="sending" @click="read_older">Older versions</button>
+            <p v-if="older_message" ref="older_note" role="status" tabindex="-1">{{ older_message }}</p>
+        </template>
         <p role="status">{{ message }}</p>
         <template v-if="preview">
             <blockquote>{{ preview.text }}</blockquote>
@@ -193,7 +247,7 @@ onBeforeUnmount(() => {
                         {{ thing.title || thing.ref }}
                     </label>
                     <b v-else>{{
-                        thing.title === preview.text && thing.ref === choices[index].target.ref
+                        thing.title === preview.text && thing.ref === chosen?.target.ref
                             ? 'This ' + thing.ref.split('-')[0]
                             : thing.title || thing.ref
                     }}</b>
@@ -217,13 +271,13 @@ onBeforeUnmount(() => {
             </details>
             <p v-if="preview.more">{{ preview.more }} more {{ preview.more === 1 ? 'place is' : 'places are' }} not shown.</p>
             <details>
-                <summary>What stays · plans, reports & more</summary>
+                <summary>What stays · other wordings, plans…</summary>
                 <div v-for="row in preview.left" :key="row.place">
                     {{ left[row.place] }}{{ row.has === null ? '' : row.has ? ' · contains these words' : ' · no match' }}
                 </div>
                 <p>Other tabs may show old words until they read the map again.</p>
             </details>
-            <p>{{ later(preview.everywhere && others.length === extra.length) }}</p>
+            <p>{{ later(preview.everywhere && extra.every((thing) => !thing.whole || others.includes(thing.ref))) }}</p>
             <p>No undo. This clears unsaved map drafts.</p>
             <button
                 type="button"
@@ -236,7 +290,7 @@ onBeforeUnmount(() => {
             </button>
         </template>
         <button v-else-if="retry" type="button" :disabled="sending" @click="confirm">Retry the same erase</button>
-        <button v-else-if="!checking" type="button" @click="read()">Check again</button>
+        <button v-else-if="chosen && !checking" type="button" @click="read()">Check again</button>
     </dialog>
 </template>
 
@@ -304,6 +358,13 @@ input {
 }
 dialog button {
     min-height: 44px;
+}
+.project-map dialog .older {
+    padding-inline: 0;
+    border-color: transparent;
+    background: transparent;
+    font-weight: 400;
+    color: var(--fui-accent);
 }
 dialog .confirm {
     margin-top: 8px;

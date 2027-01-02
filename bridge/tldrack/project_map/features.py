@@ -41,7 +41,7 @@ import hashlib
 import json
 import sqlite3
 from collections import Counter, defaultdict
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import Any, NamedTuple, TypedDict, cast
@@ -302,6 +302,16 @@ def rules_of(store: MapStore, project: str, version: int | None = None) -> tuple
         return _rules(conn, project, latest if version is None else version), latest
 
 
+def versions_of(store: MapStore, project: str) -> Iterator[FeatureRules]:
+    """Every version of a project's features, the newest first."""
+    with store.db.read() as conn:
+        rows = conn.execute(
+            "SELECT version, at, rules FROM map_feature_versions WHERE project = ? ORDER BY version DESC", (project,)
+        )
+        for row in rows:
+            yield _read(row["version"], row)
+
+
 def version_at(store: MapStore, project: str, at: int) -> int:
     """The version that was the newest at this time, or 0: there was none yet."""
     with store.db.read() as conn:
@@ -402,6 +412,10 @@ def _rules(conn: sqlite3.Connection, project: str, version: int) -> FeatureRules
     ).fetchone()
     if row is None:
         return FeatureRules()
+    return _read(version, row)
+
+
+def _read(version: int, row: sqlite3.Row) -> FeatureRules:
     held = json.loads(row["rules"])
     return FeatureRules(
         version, row["at"], tuple(_under(each, each.get("parent")) for each in held["features"]), tuple(held["overrides"])

@@ -50,6 +50,7 @@ Who owns what here:
   `followup_routes.py`: its op, for the operator alone, and the Python twin of `schemas/src/map-followup.ts`.
 - `erase.py`: what the operator erases for good, in every version, and what that does not reach. `erase_routes.py`: its ops, for the operator
   alone, and the Python twin of `schemas/src/map-erase.ts`. `erased.py`: how an erased text is known again without its words.
+  `older.py`: the texts that only an earlier version has, to choose one to erase. The Python twin of `schemas/src/map-older.ts`.
 - `ideas.py`: an idea that the operator or a session keeps, and each decision about it.
 - `ops.py`: what an op is. `enrollment.py`, `reads.py` and `idea_routes.py`: the ops there are.
 - `cards.py`: what a turn says came of its own work, and how that is kept. `card_routes.py`: who may say it, and how one is read. The

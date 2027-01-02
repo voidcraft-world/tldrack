@@ -87,7 +87,7 @@ class Replay(Rack):
         self.saved = self.report(
             "S1", f"{MARKERS['report']} The third boat sank.", "Fold a hull", lineage=LINEAGES[WORKER], session=WORKER
         )
-        self.ask("Which paper?", "S1", answer=MARKERS["answer"])
+        self.ask("Which paper now?", "S1", answer=MARKERS["answer"])
         project = self.begin()
         self.plan = self.plans.put(f"{self.rows[0]['path']}/{self.plan_file}", plan_with("1.1", "1.2"))["key"]
         said = {**sent(self.goal), "title": MARKERS["goal"], "plans": [{"plan": self.plan, "step": "1.1"}]}

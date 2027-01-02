@@ -80,7 +80,7 @@ onUnmounted(() => controller.abort());
                 <details v-if="each.says">
                     <summary>Approval details</summary>
                     <p>{{ each.says.question }}</p>
-                    <EraseButton :project="project" :item="{ ...each.says, id: each.proposal, rev: each.rev }" />
+                    <EraseButton :project="project" :item="{ ...each.says, id: each.proposal, rev: each.rev }" :version="each.version" />
                 </details>
                 <div class="map-bar">
                     <button
@@ -109,6 +109,7 @@ onUnmounted(() => controller.abort());
                     @failed="emit('failed', $event)"
                 />
             </template>
+            <EraseButton v-if="!each.says" :project="project" :item="{ id: each.proposal, rev: each.rev }" :version="each.version" />
         </article>
         <p v-if="reply?.more">{{ reply.more }} more are not listed.</p>
     </div>

@@ -42,10 +42,9 @@ Only you can erase, and **there is no undo**.
    For an approved text, open **Texts to hand on → Approval details**. From IDEAS, use **View on map**.
 2. Choose the field under **Text to erase** and read the words. If you edited them away, press **Older versions** to
    find them. The item loses the words in every version.
-   No page shows a feature that you removed. Put its name in the details of a new idea and erase it there.
 3. Check **Same words elsewhere**. Clear an item to keep it as it is. A long text starts with all of them chosen, a
    short one with none. An item can be there because it only says the first line or sentence of your text, such as
-   “All tests pass.”
+   “All tests pass.”, or begins the same and ends in an ellipsis.
 4. Open **What stays**, then press **Erase here**. This also clears unsaved map drafts of this project.
 
 If the reply is lost, **Retry the same erase** checks that press and erases nothing twice.
@@ -53,9 +52,9 @@ If the reply is lost, **Retry the same erase** checks that press and erases noth
 ### What the marker means
 
 **Erased · 2027-01-02** stands where the words were. Dates, links, decisions and approvals stay. IDEAS and sessions show
-`[erased 2027-01-02 14:05 UTC #3]`. `#3` is the third erase of this project, and `#3.17` a copy of 17 words and marks that
-was shortened, or had other capitals or other marks at its ends. In a full field, a lone **Erased** or `␡` stands there, so that no other
-word is lost.
+`[erased 2027-01-02 14:05 UTC #3]`. `#3` is the third erase of this project, and `#3.17` a copy of 17 words and marks
+that was shortened, or had other capitals or other marks at its ends. In a full field, a lone **Erased** or `␡` stands
+there, so that no other word is lost.
 
 From then on the map hides these words and refuses new text that has them. The refusal gives the time and number of
 the erase. Two cases are different:
@@ -68,6 +67,8 @@ the erase. Two cases are different:
 - **Nearly the same words.** Other quotation marks or formatting between the words, or accents left out, make another
   text. So do the dotted and dotless i of Turkish, a part quoted alone, or a copy cut in its first few words. Search for
   a name or a rare word afterwards and erase what is left.
+- **Words that no page shows**, such as the name of a feature that you removed: put them in the details of a new idea and
+  erase them there.
 - **Everything outside the map.** Project names, paths, rack records, reports, plans, playbooks, sessions and what they
   were told, Git and backups. Restoring an older copy of the rack's database brings the words back.
 - **Open windows.** IDEAS and other browsers show the old words until they read again. Reload them.

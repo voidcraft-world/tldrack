@@ -8,6 +8,7 @@ import calendar
 import copy
 import dataclasses
 import json
+import random
 import re
 import resource
 import sqlite3
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -68,7 +70,7 @@ KINDS = {
 WORDS = MARKERS | {
     "run": "Fold the boats",
     "step": "Fold a hull",
-    "asked": "Which paper?",
+    "asked": "Which paper now?",
     "case": "A boat stays dry",
     "test": "Glue one of two",
     "next": "What to fold next",
@@ -210,8 +212,8 @@ def bones(value, name=""):
 
 
 def standing(replay):  # noqa: F811
-    """What every op tells the operator but for the words. A search finds the words, so it is not asked."""
-    asked = [each for each in REPLAY["reads"] if each["op"] not in ("search", "recall", "near")]
+    """What every op tells the operator but for the words. A search finds the words and the older texts are words alone, so neither is asked."""
+    asked = [each for each in REPLAY["reads"] if each["op"] not in ("search", "recall", "near", "older_texts")]
     return [(each, bones(json.loads(replay.says(each, CALLERS["operator"])[1]))) for each in asked]
 
 
@@ -563,7 +565,7 @@ def test_each_field_and_version_is_erased_and_the_other_project_keeps_the_same_w
 
 #: Nearly the same words, which are another text. The guide says so: docs/PROJECT_MAP.md § What stays.
 NEARLY = {
-    "other capitals": ("Kestrel leaves the harbour on Friday", "kestrel leaves the harbour on friday"),
+    "accents left out": ("Zoë leaves the harbour on Friday", "Zoe leaves the harbour on Friday"),
     "other quotation marks": ("Kestrel's hull isn't dry", "Kestrel’s hull isn’t dry"),
     "formatting": ("Kestrel leaves the harbour", "**Kestrel** leaves the harbour"),
     "its second sentence": ("The wax is old. Kestrel leaves the harbour.", "Kestrel leaves the harbour."),
@@ -1146,7 +1148,7 @@ FIRST, SECOND = ("[erased 1970-01-01 00:00 UTC #1]", "[erased 1970-01-01 00:00 U
         ("Wax  the\nthird hull", FIRST),
         ("So: Wax the third hull, and dry it.", f"So: {FIRST}, and dry it."),
         ("Wax the third hull Wax the third hull", f"{FIRST} {FIRST}"),
-        ("wax the third hull", None),
+        ("wax the third hull", f"{FIRST[:-1]}.4]"),
         ("Wax the third hulls", None),
         ("Wax the third", None),
         ("", None),
@@ -1163,7 +1165,7 @@ def test_a_later_erase_may_have_the_marker_of_an_earlier_one_in_it():
 
 def test_a_marker_never_makes_a_field_too_long():
     made = cover("Wax", everywhere=True).text("Wax " + "a" * 195)
-    assert len(made) == 200 and made.startswith(FIRST) and made.endswith("…")
+    assert made == erased.MAP_ERASED_SHORT + " " + "a" * 195
 
 
 def test_an_answer_says_of_what_each_part_is():
@@ -1174,6 +1176,499 @@ def test_an_answer_says_of_what_each_part_is():
     assert [each["reason"] for each in reply["rows"]] == [FIRST, "Not now", "Not now"]
     assert reply["link"]["of"]["said"] == reply["said"] == "Not now"
     assert some.reply({"source": one, "excerpt": {"text": "Not now"}})["excerpt"]["text"] == FIRST
+
+
+# ── Near copies, and all the other words ──────────────────────────────────────────────────────────────────────────
+
+QUILL = "Marta Quill leaves on Friday"
+MARKED = [
+    (QUILL, f"{QUILL}."),
+    (f"{QUILL}.", QUILL),
+    (f"“{QUILL}”", f"({QUILL}?)"),
+    (f"- {QUILL}:", f"**{QUILL}** …"),
+    (f"_{QUILL}_", f"# {QUILL} —"),
+    (f"{QUILL}...", f"`{QUILL}`,"),
+    ("Jose\u0301 Quill leaves on Friday", "José Quill leaves on Friday."),
+    ("José Quill leaves on Friday", "- Jose\u0301 Quill leaves on Friday"),
+    (QUILL, "Marta\u00a0Quill\u2003leaves \u200bon\u3000Friday"),
+]
+
+
+@pytest.mark.parametrize(("text", "copy"), MARKED)
+def test_marks_at_its_ends_make_no_other_text(replay, text, copy):  # noqa: F811
+    """The same thing and another one have the copy, and a later one is refused."""
+    one, two = pinned(replay, 1, title=copy.strip(), detail=text), pinned(replay, 2, detail=f"So: {copy} and the boats stay")
+    seen = shown(replay, one["id"], None, "detail")
+    assert sorted((each["ref"], each["field"]) for each in seen["places"]) == sorted(
+        [(one["id"], "detail"), (one["id"], "title"), (two["id"], "detail")]
+    )
+    assert press(replay, one["id"], None, "detail", seen=seen)["everywhere"]
+    now = replay.map.store.read_as_of(replay.project).items([one["id"], two["id"]])
+    assert erased.is_erased(now[one["id"]]["title"]) and erased.is_erased(now[one["id"]]["detail"])
+    assert now[two["id"]]["detail"].startswith("So: ") and now[two["id"]]["detail"].endswith("and the boats stay")
+    assert "Quill" not in json.dumps(replay.stored(), default=str) and b"Quill" not in on_disk(replay)
+    for number, again in enumerate((text, copy.strip()), 3):
+        assert pinned(replay, number, title=again, status=400)["code"] == "invalid"
+    for name in ("title", "detail"):
+        of = chosen(replay, one["id"], None, name)
+        assert replay.map_op("preview_erase", **of, status=422)["code"] == "bad_transition", "and nothing is left to erase"
+
+
+@pytest.mark.parametrize("title", ["Kestrel wax keeps the third hull dry", "“Kestrel wax keeps the third hull dry!”"])
+@pytest.mark.parametrize("ends", [". And then it rains.", ": \nAnd then it rains.", "?” And then it rains."])
+def test_a_first_line_or_sentence_without_its_marks_is_a_copy(replay, title, ends):  # noqa: F811
+    one = pinned(replay, 1, title=title, detail=f"Kestrel wax keeps the third hull dry{ends}")
+    press(replay, one["id"], None, "detail")
+    assert "estrel" not in json.dumps(replay.stored(), default=str)
+    assert pinned(replay, 2, title=title, status=400)["code"] == "invalid"
+
+
+@pytest.mark.parametrize(
+    "cut", ["“Kestrel wax keeps the third hull dry, …”", "* Kestrel wax keeps the third hull dry [...]", "Kestrel wax ke…"]
+)
+def test_a_beginning_with_other_marks_is_a_copy(replay, cut):  # noqa: F811
+    one, two = pinned(replay, 1, detail=f"({WHOLE})"), pinned(replay, 2, title=cut)
+    press(replay, one["id"], None, "detail")
+    assert erased.is_erased(replay.map.store.read_as_of(replay.project).items([two["id"]])[two["id"]]["title"])
+
+
+ACCENTED = [
+    ("Trần Quỳnhviệt leaves on Friday", "Trần Quỳnhvie\u0323\u0302t leaves on Friday", "Trần Quỳnhviê\u0323t leaves on Friday"),
+    ("Kelvinstone leaves on Friday", "\u212aelvinstone leaves on Friday", "“\u212aelvinstone leaves on Friday”"),
+    ("Ångströmsen leaves on Friday", "\u212bngströmsen leaves on Friday", "A\u030angstro\u0308msen leaves on Friday."),
+    ("한국어 이름 하나", "\u1112\u1161\u11ab국어 이름 하나", "“한\u1100\u116e\u11a8어 이름 하나”"),
+    ("ガラスの 船 です", "カ\u3099ラスの 船 です", "“カ\u3099ラスの 船 です”"),
+    ("সম\u09df আজ রাতে", "সম\u09af\u09bc আজ রাতে", "“সম\u09af\u09bc আজ রাতে”"),
+    ("स\u095eर कल सुबह", "स\u092b\u093cर कल सुबह", "“स\u092b\u093cर कल सुबह”"),
+    ("\u0622خر يوم هنا", "\u0627\u0653خر يوم هنا", "“\u0627\u0653خر يوم هنا”"),
+]
+
+
+@pytest.mark.parametrize("ways", [(*each[at:], *each[:at]) for each in ACCENTED for at in range(3)])
+def test_each_way_to_write_an_accent_is_found(replay, ways):  # noqa: F811
+    """The file looks for a part of a word first, and that may leave no copy out, also one that is composed in part."""
+    first, *others = ways
+    one = pinned(replay, 1, detail=first)
+    rest = [pinned(replay, number, detail=f"So: {text} again") for number, text in enumerate(others, 2)]
+    assert press(replay, one["id"], None, "detail")["places"] == 3
+    now = replay.map.store.read_as_of(replay.project).items([each["id"] for each in rest])
+    assert all(erased.is_erased(each["detail"][4:-6]) for each in now.values())
+    assert [pinned(replay, number, title=text, status=400)["code"] for number, text in enumerate(ways, 4)] == ["invalid"] * 3
+
+
+@pytest.mark.parametrize(
+    "ways",
+    [
+        ("Marta Quill", "marta quill", "MARTA QUILL"),
+        ("Élodie Straße leaves", "e\u0301lodie strasse leaves", "ÉLODIE STRASSE LEAVES"),
+        ("Марта Йовкова уезжает", "марта йовкова уезжает", "МАРТА И\u0306ОВКОВА УЕЗЖАЕТ"),
+        ("Σοφία Ωμέγας φεύγει", "σοφία ωμέγας φεύγει", "ΣΟΦΊΑ \u2126ΜΈΓΑΣ ΦΕΎΓΕΙ"),
+        ("Kiss of ﬁre", "kiss of fire", "\u212aI\u017fS OF FIRE"),
+    ],
+)
+def test_other_capitals_make_no_other_text(replay, ways):  # noqa: F811
+    """Each way in turn is the erased one. The others are listed like any other copy, and have a marker of their own."""
+    for turn in range(3):
+        texts = [f"{text} {turn}" for text in (*ways[turn:], *ways[:turn])]
+        kept_ideas = [pinned(replay, 10 * turn + number, detail=text) for number, text in enumerate(texts)]
+        ids = [each["id"] for each in kept_ideas]
+        seen = shown(replay, ids[0], None, "detail")
+        assert {each["ref"]: each["whole"] for each in seen["things"]} == dict.fromkeys(ids, True)
+        marker = press(replay, ids[0], None, "detail", seen=seen, press=f"press-case-{turn}")["marker"]
+        now = replay.map.store.read_as_of(replay.project).items(ids)
+        count = len(texts[0].split())
+        assert [now[ref]["detail"] for ref in ids] == [marker, *[f"{marker[:-1]}.{count}]"] * 2]
+        for number, text in enumerate(texts, 5):
+            assert pinned(replay, 10 * turn + number, title=text, status=400)["code"] == "invalid"
+
+
+def test_a_text_that_begins_with_a_marker_can_be_erased(replay):  # noqa: F811
+    one = pinned(replay, 1, detail=QUILL)
+    marker = press(replay, one["id"], None, "detail")["marker"]
+    two = pinned(replay, 2, detail=f"{marker} And Pat Rowe stays")
+    press(replay, two["id"], None, "detail", press="press-erase-2")
+    assert "Rowe" not in json.dumps(replay.stored(), default=str)
+
+
+def test_a_copy_that_is_written_while_the_press_works_is_never_missed(replay, monkeypatch):  # noqa: F811
+    """The press reads only the rows that it just found, so what came after that has to stop it."""
+    one, renamed, said = pinned(replay, 1, detail=QUILL), erase.renamed, []
+    seen = shown(replay, one["id"], None, "detail")
+
+    def and_says_it(*args):
+        if not said:
+            said.append(pinned(replay, 2, detail=f"So: {QUILL.upper()}"))
+        return renamed(*args)
+
+    monkeypatch.setattr(erase, "renamed", and_says_it)
+    refused = press(replay, one["id"], None, "detail", seen=seen, status=409)
+    assert said and (refused["code"], refused["current"]["places"]) == ("stale_rev", 2)
+    assert QUILL in json.dumps(replay.stored(), default=str), "nothing is erased before the operator has seen that"
+    assert press(replay, one["id"], None, "detail", press="press-erase-2")["places"] == 2
+    assert "quill" not in json.dumps(replay.stored(), default=str).lower()
+
+
+def test_marks_alone_are_still_a_text():
+    marks = cover("?!", everywhere=True)
+    assert marks.text("So?!") == f"So{FIRST}" and marks.text("So? Yes!") == "So? Yes!"
+
+
+def test_two_texts_that_differ_in_marks_still_differ():
+    """A comparison of two versions comes out as before."""
+    texts = [QUILL, f"{QUILL}.", f"{QUILL}!", f"({QUILL})", f"{QUILL}…", f"{' '.join(QUILL.split()[:4])}…", f"{QUILL}. Or not"]
+    erasing = Cover([erasure_of(f"{QUILL}.", number=1, at=0, salt="salt")])
+    assert len({erasing.text(each) for each in texts}) == len(texts)
+
+
+def test_an_erase_of_before_goes_on_as_it_is():
+    """A row of an older bridge has the digest with the marks, and says nothing of the text without them."""
+    old = ["Marta", "Quill", "leaves", "on", "Friday", "."]
+    made = erased.Erasure(1, 0, "salt", erased._digest("salt", old), len(old), erased._opens("salt", old[:2]), True)
+    both = Cover([made, *(dataclasses.replace(each, number=2) for each in cover("_Wax the third hull_").erasures)])
+    assert both.text(f"So: {QUILL}. And") == f"So: {FIRST} And"
+    for other in (f"{QUILL}, and more", f"{QUILL.lower()}."):
+        assert both.text(other) == other
+    assert both.text("Wax the third hull").startswith(SECOND[:-1])
+    assert store._begins_of({"starts": [], "heads": [], "stem": None}) == erased.Begins()
+
+
+def sized(size, copies, where, text="Marta Quill"):
+    """So many copies in a text of exactly this size, and the words that are none of them."""
+    words, left = [], size - copies * (len(text) + 1)
+    while left > 1:
+        words.append(f"w{len(words)}"[: left - 1] if left < 8 else f"w{len(words)}")
+        left -= len(words[-1]) + 1
+    at = {"start": 0, "middle": len(words) // 2, "end": len(words)}[where]
+    made = " ".join([*words[:at], *[text] * copies, *words[at:]])
+    return made + "." * (size - len(made)), words
+
+
+@pytest.mark.parametrize("where", ["start", "middle", "end"])
+@pytest.mark.parametrize("limit", [200, 2000, 8000])
+def test_every_other_word_stays_and_the_field_fits(limit, where):
+    for size in (limit - 40, limit - 21, limit - 1, limit):
+        for copies in (1, 2, 7, (limit - 40) // 12):
+            text, words = sized(size, copies, where)
+            assert len(text) == size
+            made = cover("Marta Quill", everywhere=True).text(text)
+            assert len(made) <= limit and "Quill" not in made
+            marker = FIRST if FIRST in made else erased.MAP_ERASED_SHORT
+            assert made == text.replace("Marta Quill", marker), (size, copies)
+            assert cover("Marta Quill", "erased", "UTC", everywhere=True).text(made) == made, "no form is erased again"
+            assert erased._tokens(made.replace(marker, " ").rstrip("."))[:3] == words[:3]
+
+
+def test_a_full_field_keeps_its_last_words_in_every_version(replay):  # noqa: F811
+    full, _words = sized(191, 1, "start")
+    last, body = full[-30:], "x" * 1985
+    one = pinned(replay, 1, title=full, detail=f"{body} Marta Quill")
+    edit = {"idea": one["id"], "if_rev": one["rev"], "changes": {"title": f"{full} more"}}
+    replay.map_op("edit", press="press-fuller", **edit)
+    seen = shown(replay, one["id"], None, "title")
+    asked = pinned(replay, 2, title="Marta Quill")
+    seen = shown(replay, asked["id"], None, "title")
+    press(replay, asked["id"], None, "title", seen=seen, others=[one["id"]])
+    short = erased.MAP_ERASED_SHORT
+    for rev, title in ((one["rev"], full), (None, f"{full} more")):
+        item = replay.map.store.read_as_of(replay.project, rev=rev).items([one["id"]])[one["id"]]
+        assert item["title"] == title.replace("Marta Quill", short) and last in item["title"]
+        assert item["detail"] == f"{body} {short}"
+    replay.map_op("select", ref=one["id"], known_at=None)
+
+
+def test_a_marker_is_never_erased_again_or_taken_for_words(replay):  # noqa: F811
+    one, two = pinned(replay, 1, detail=QUILL), pinned(replay, 2, detail="2027")
+    marker = press(replay, one["id"], None, "detail")["marker"]
+    three = pinned(replay, 3, detail=f"UTC and {marker}")
+    for number, ref in enumerate((two["id"], three["id"])):
+        seen = shown(replay, ref, None, "detail")
+        press(replay, ref, None, "detail", seen=seen, press=f"press-again-{number}")
+    assert replay.map.store.read_as_of(replay.project).items([one["id"]])[one["id"]]["detail"] == marker
+    for text in (marker, erased.MAP_ERASED_SHORT, f"({erased.MAP_ERASED_SHORT}).", f"“{marker}”"):
+        assert erased.is_erased(text)
+    for text in ("", "...", "erased", f"{marker} boats", f"{erased.MAP_ERASED_SHORT} x"):
+        assert not erased.is_erased(text)
+
+
+def test_a_cut_text_takes_only_the_word_that_it_was_cut_in(replay):  # noqa: F811
+    one = pinned(replay, 1, title="Glue the hull now ple…", detail="Glue the hull now for good")
+    press(replay, one["id"], None, "title")
+    detail = replay.map.store.read_as_of(replay.project).items([one["id"]])[one["id"]]["detail"]
+    assert detail.endswith(" for good") and "Glue" not in detail
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Marta Ⓜ\ufe0f Arbat at nine",
+        "Ⓐ Ⓑ",
+        "ⓐ Ⓑ",
+        "شيئًا عن أحمد اليوم",
+        "أَحمد يغادر يوم الجمعة",
+        "1\ufe0f\u20e3 wax the hull",
+        "a \u2260 b and c",
+        "\u0149\u0327 \u00df\u0302",
+        "a =\u0338 b and c",
+    ],
+)
+def test_a_text_can_always_be_erased_itself(replay, text):  # noqa: F811
+    one = pinned(replay, 1, detail=text)
+    marker = press(replay, one["id"], None, "detail")["marker"]
+    assert replay.map.store.read_as_of(replay.project).items([one["id"]])[one["id"]]["detail"] == marker
+
+
+@pytest.mark.parametrize(
+    ("text", "other"),
+    [
+        ("सीता कल जाएगी", "सीता कल जाएगा और राम भी"),
+        ("राम", "रामायण"),
+        ("राम", "राम\u093e और"),
+        ("கமல", "கமலா வந்தாள்"),
+        ("மலர் கமலி", "மலர் கமலா வந்தாள்"),
+        ("มา", "ม\u0e35 นา"),
+        ("กา", "กา\u0e48 ดำ"),
+        ("کتاب", "کتاب\u200cها را"),
+        ("Har", "Har\u00adbour lights"),
+        ("e", "e\u0301 alone"),
+    ],
+)
+def test_a_marker_never_begins_or_ends_inside_a_word(replay, text, other):  # noqa: F811
+    one, two = pinned(replay, 1, detail=text), pinned(replay, 2, detail=other)
+    assert press(replay, one["id"], None, "detail")["places"] == 1
+    assert replay.map.store.read_as_of(replay.project).items([two["id"]])[two["id"]]["detail"] == other
+
+
+def test_every_combining_mark_belongs_to_its_word():
+    for char in map(chr, range(sys.maxunicode + 1)):
+        if unicodedata.category(char)[0] == "M":
+            assert erased._read(f"a{char}b c")[0][0].group() == f"a{char}b", hex(ord(char))
+        else:
+            assert not unicodedata.combining(char), hex(ord(char))
+
+
+SOLD = "Marta Quill leaves the harbour on Friday with the old ledger and two boats that Cy had sold to her in May last year"
+AFTER_A_CUT = [
+    ("Marta Quill leaves the harbour on Friday… Pay Pat Rowe…", " Pay Pat Rowe…"),
+    ("Marta Quill leaves the harbour on… Pay Pat Rowe… And Cy…", " Pay Pat Rowe… And Cy…"),
+    ("Marta Quill leaves the harbour on Fri... Pay Pat Rowe... And Cy...", " Pay Pat Rowe... And Cy..."),
+    (f"{SOLD[:90]}… Pay Pat Rowe… And Cy…", " Pay Pat Rowe… And Cy…"),
+    ("Marta Quill leaves the harbour on [...] Pay Pat Rowe [...]", "] Pay Pat Rowe [...]"),
+]
+
+
+@pytest.mark.parametrize(("copy", "rest"), AFTER_A_CUT)
+def test_the_words_after_a_cut_copy_stay(replay, copy, rest):  # noqa: F811
+    one, two = pinned(replay, 1, detail=SOLD), pinned(replay, 2, detail=copy)
+    press(replay, one["id"], None, "detail")
+    now = replay.map.store.read_as_of(replay.project).items([two["id"]])[two["id"]]["detail"]
+    assert now.endswith(rest) and erased.is_erased(now.removesuffix(rest))
+    later = cover(SOLD).text(copy)
+    assert later.endswith(rest) and erased.is_erased(later.removesuffix(rest)), "and with digests alone"
+
+
+@pytest.mark.parametrize("dots", ["…", "..."])
+@pytest.mark.parametrize(
+    "text", ["Marta Quill leaves the harbour on Friday", "Marta Quill leaves", "“Marta Quill leaves the harbour on Friday.”"]
+)
+def test_a_copy_that_was_cut_in_its_last_word_is_found(replay, text, dots):  # noqa: F811
+    bare = text.strip("“.”")
+    one, two = (
+        pinned(replay, 1, detail=text, title=f"{bare[:-3]}{dots}"),
+        pinned(replay, 2, detail=f"So: {bare[:-3]}{dots} Pay Pat Rowe{dots}"),
+    )
+    others = [pinned(replay, 3, detail=f"{bare[:-3]}{dots[:-1]} or not"), pinned(replay, 4, detail=f"Marta Quill left{dots}")]
+    assert press(replay, one["id"], None, "detail")["places"] == 3
+    now = replay.map.store.read_as_of(replay.project).items([each["id"] for each in (one, two, *others)])
+    assert erased.is_erased(now[one["id"]]["title"])
+    said = now[two["id"]]["detail"]
+    assert said.startswith("So: [erased") and said.endswith(f"] Pay Pat Rowe{dots}")
+    assert [now[each["id"]]["detail"] for each in others] == [each["detail"] for each in others]
+
+
+@pytest.mark.parametrize(
+    "marker", ["[erased 1970-01-01 00:00 UTC #3]", "[erased 1970-01-01 00:00 UTC #4.9]", erased.MAP_ERASED_SHORT]
+)
+def test_a_cut_copy_never_goes_over_a_marker_that_it_cannot_have(marker):
+    """What was erased is read again with the same erase, and the words around its marker are no copy of it. An earlier marker can be in one."""
+    made = erasure_of(SOLD, number=3, at=0, salt="salt")
+    for each in (made, made.later()):
+        text = f"Marta Quill leaves the harbour on Sunday {marker} Pay Pat Rowe… Then Cy…"
+        assert Cover([each]).text(text) == text
+    for earlier in (FIRST, erased.MAP_ERASED_SHORT):
+        had = erasure_of(SOLD.replace("Friday", earlier), number=3, at=0, salt="salt")
+        cut = f"Marta Quill leaves the harbour on {earlier} with the o…"
+        assert erased.is_erased(Cover([had]).text(cut))
+        assert erased.is_erased(Cover([had.later()]).text(cut)) == (earlier == FIRST), "the short one tells nobody whose it is"
+
+
+@pytest.mark.parametrize("whole", [SOLD, SOLD.replace("Friday", "Kestrel Wax")])
+def test_a_line_with_the_marker_of_an_earlier_erase_is_listed(replay, whole):  # noqa: F811
+    """The preview looks with the number that the erase will have, so it lists what the erase then reads as a copy."""
+    name = pinned(replay, 1, detail="Kestrel Wax")
+    one, cut = (
+        pinned(replay, 2, detail=whole),
+        pinned(replay, 3, detail="Marta Quill leaves the harbour on Kestrel Wax with the o…"),
+    )
+    things = [each["ref"] for each in shown(replay, name["id"], None, "detail")["things"] if each["ref"] != name["id"]]
+    assert press(replay, name["id"], None, "detail", others=things)["marker"].endswith("#1]")
+    seen = shown(replay, one["id"], None, "detail")
+    assert {each["ref"] for each in seen["things"]} == {one["id"], cut["id"]}
+    press(replay, one["id"], None, "detail", seen=seen, press="press-erase-2")
+    assert erased.is_erased(replay.map.store.read_as_of(replay.project).items([cut["id"]])[cut["id"]]["detail"])
+
+
+@pytest.mark.parametrize("digits", ["9" * 5000, "9" * 10, "3." + "9" * 10, "\u0669" * 5000, "\u0669"])
+def test_a_marker_that_somebody_made_up_stops_nothing(digits):
+    text = f"Marta Quill leaves the harbour on Sunday [erased 2027-01-02 10:00 UTC #{digits}] Pay Pat…"
+    made = erasure_of(SOLD, number=3, at=0, salt="salt")
+    assert Cover([made]).text(text) == Cover([made.later()]).text(text) == text
+    assert erased.forms_in(text, made) == (False, set())
+    assert not erased.is_erased(f"[erased 2027-01-02 10:00 UTC #{digits}]"), "the schema and the page know no such marker either"
+    assert erased.is_erased("[erased 2027-01-02 10:00 UTC #" + "9" * 9 + "." + "9" * 9 + "]")
+
+
+def test_a_row_that_is_longer_than_the_text_is_no_cut_of_it():
+    whole = ["marta", "quill", "leaves"]
+    assert erased._is_cut_from(["marta", "quill", "lea"], whole) and erased._is_cut_from([*whole, ",", "("], whole)
+    for more in ("on", "l"):
+        made = erasure_of("Marta Quill leaves", number=1, at=0, salt="salt")
+        assert Cover([made]).text(f"Marta Quill leaves {more}…") == f"{FIRST} {more}…"
+        assert Cover([made]).text(f"Marta Quill lea {more}…") == f"Marta Quill lea {more}…"
+
+
+def test_a_cut_copy_of_a_text_with_an_ellipsis_goes_to_its_own_end():
+    """Later only the digests are left, and then the first ellipsis that fits is its end: no other word goes."""
+    text = "Marta Quill leaves the harbour on… well, Friday with the old ledger and two boats"
+    copy = "Marta Quill leaves the harbour on… well, Friday with the o… Pay Pat Rowe…"
+    made = erasure_of(text, number=1, at=0, salt="salt")
+    assert Cover([made]).text(copy) == f"{FIRST[:-1]}.13] Pay Pat Rowe…"
+    assert Cover([made.later()]).text(copy) == f"{FIRST[:-1]}.6] well, Friday with the o… Pay Pat Rowe…"
+
+
+SCRIPTS = {
+    "latin": ((0x41, 0x17F), (0x300, 0x36F)),
+    "greek": ((0x386, 0x3FF), (0x1F00, 0x1FFC), (0x300, 0x345)),
+    "cyrillic": ((0x400, 0x52F), (0x300, 0x308)),
+    "hebrew": ((0x591, 0x5EA),),
+    "arabic": ((0x610, 0x6D3),),
+    "devanagari": ((0x900, 0x97F),),
+    "bengali": ((0x980, 0x9FE),),
+    "tamil": ((0xB82, 0xBD7),),
+    "sinhala": ((0xD81, 0xDF3),),
+    "thai": ((0xE01, 0xE4E),),
+    "tibetan": ((0xF40, 0xFBC),),
+    "burmese": ((0x1000, 0x109D),),
+    "khmer": ((0x1780, 0x17D3),),
+    "kana": ((0x3041, 0x30FF),),
+    "hangul": ((0xAC00, 0xAC40), (0x1100, 0x1112), (0x1161, 0x1175), (0x11A8, 0x11C2)),
+}
+
+
+def alike(word):
+    """Two words are one when this is the same, whatever the map does to find that."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", word).casefold())
+
+
+@pytest.mark.parametrize("script", SCRIPTS)
+def test_every_word_that_is_in_no_copy_stays_in_every_script(replay, script):  # noqa: F811
+    """The rule of an erase, with words that differ in one sign: a text is always found itself, in each way to write it, and nothing else goes."""
+    some, chars = random.Random(script), [chr(code) for a, b in SCRIPTS[script] for code in range(a, b + 1)]
+    letters, marks = ([c for c in chars if unicodedata.category(c)[0] == kind] for kind in "LM")
+    words = ["".join([some.choice(letters), *some.choices([*letters, *(marks * 4)], k=2)]) for _ in range(4)]
+    words += [f"{word}{some.choice(marks or letters)}" for word in words]
+    texts = [" ".join(some.choices(words, k=size)) for size in (1, 2, 2, 3, 4, 5)]
+    said = [*texts, *(unicodedata.normalize("NFD", f"{some.choice(words)} {text} {some.choice(words)}") for text in texts)]
+    ids = [pinned(replay, number, detail=text)["id"] for number, text in enumerate(said)]
+    for number, text in enumerate(texts):
+        before = {ref: item["detail"] for ref, item in replay.map.store.read_as_of(replay.project).items(ids).items()}
+        if "[erased" in before[ids[number]]:  # an earlier text was in it
+            continue
+        seen = shown(replay, ids[number], None, "detail")
+        press(replay, ids[number], None, "detail", seen=seen, press=f"press-script-{number}")
+        now = replay.map.store.read_as_of(replay.project).items(ids)
+        row, listed = [alike(word) for word in text.split()], {each["ref"] for each in seen["things"]}
+        for ref, old in before.items():
+            had, kept, at = old.split(), [], 0
+            while at < len(had):
+                copy = [alike(word) for word in had[at : at + len(row)]] == row
+                assert not copy or ref in listed, (text, old)
+                kept += [] if copy else [had[at]]
+                at += len(row) if copy else 1
+            left = re.sub(r"\[erased [^]]*\]|␡", " ", now[ref]["detail"]).split()
+            assert left == re.sub(r"\[erased [^]]*\]|␡", " ", " ".join(kept)).split(), (text, old)
+
+
+# ── A plain first sentence, and what is left out ──────────────────────────────────────────────────────────────────
+
+PLAIN = f"All tests pass. {WHOLE}"
+
+
+def test_a_plain_first_sentence_is_erased_where_it_is_listed_and_is_no_rule_for_later(replay):  # noqa: F811
+    one, two, three = pinned(replay, 1, detail=PLAIN), *(pinned(replay, each, title="All tests pass") for each in (2, 3))
+    seen = shown(replay, one["id"], None, "detail")
+    assert {each["ref"]: each["whole"] for each in seen["things"]} == {one["id"]: True, two["id"]: False, three["id"]: False}
+    receipt = press(replay, one["id"], None, "detail", seen=seen, others=[two["id"]])
+    assert seen["everywhere"] and receipt["everywhere"] and receipt["places"] == 2
+    assert pinned(replay, 4, title="All tests pass.")["title"] == "All tests pass."
+    now = replay.map.store.read_as_of(replay.project).items([two["id"], three["id"]])
+    assert erased.is_erased(now[two["id"]]["title"]) and now[three["id"]]["title"] == "All tests pass"
+    answer = replay.map_op("select", ref=three["id"], known_at=None)
+    assert "All tests pass" in [each["title"] for each in answer["records"]]
+    for number, again in enumerate((PLAIN, f"So: {PLAIN}", f"{PLAIN[:150]}…"), 5):
+        assert pinned(replay, number, detail=again, status=400)["code"] == "invalid", "the whole is never taken again"
+
+
+def test_a_cut_copy_that_was_left_out_keeps_only_its_own_beginning(replay):  # noqa: F811
+    words = WHOLE.split()
+    one, two = pinned(replay, 1, detail=WHOLE), pinned(replay, 2, title=f"{' '.join(words[:14])}…")
+    receipt = press(replay, one["id"], None, "detail", others=[])
+    assert receipt["everywhere"]
+    answer = replay.map_op("select", ref=two["id"], known_at=None)
+    assert two["title"] in [each["title"] for each in answer["records"]]
+    edit = {"idea": two["id"], "if_rev": two["rev"], "changes": {"detail": "Beside it"}}
+    replay.map_op("edit", press="press-beside-it", **edit)
+    assert pinned(replay, 3, title=f"{' '.join(words[:9])}…")
+    assert pinned(replay, 4, detail=f"{' '.join(words[:30])}…", status=400)["code"] == "invalid", "a longer one is known"
+    assert pinned(replay, 5, detail=WHOLE, status=400)["code"] == "invalid"
+
+
+def test_a_thing_with_the_whole_text_that_was_left_out_is_as_before(replay):  # noqa: F811
+    one, two = pinned(replay, 1, detail=PLAIN), pinned(replay, 2, title="All tests pass", detail=f"So: {PLAIN}")
+    seen = shown(replay, one["id"], None, "detail")
+    assert all(each["whole"] for each in seen["things"])
+    assert press(replay, one["id"], None, "detail", seen=seen, others=[])["everywhere"] is False
+    assert pinned(replay, 3, detail=PLAIN)["detail"] == PLAIN
+    now = replay.map.store.read_as_of(replay.project).items([two["id"]])[two["id"]]
+    assert (now["title"], now["detail"]) == (two["title"], two["detail"])
+
+
+def test_a_plan_step_with_a_plain_erased_title_is_still_the_one_in_the_plan(noted):  # noqa: F811
+    """The plan says it again, and nothing later is hidden because of it. What was erased from the map stays so."""
+    noted.report("S2", "Ten endings came within a second.", "Push to one phone", plan_step="1.1")
+    noted.clock.now += 60
+    noted.read(noted.project)
+    step = wire.source_id(noted.project, {"kind": "plan_step", "plan": noted.plan, "step": "1.1"})
+    title = noted.map.store.read_as_of(noted.project).items([step])[step]["title"]
+    assert erased._words_in(erased._tokens(title)) < erased.KEPT_HEAD_WORDS
+    idea_of_it = noted.map_op("pin", press="press-plain", **{**BLANK, "title": "Ask again", "detail": f"{title}. {WHOLE}"})[
+        "idea"
+    ]
+    marker = gone(noted, idea_of_it["id"], "detail", 1)["marker"]
+    loaded = hints._load(MapCall(noted.map, THE_OPERATOR, noted.map.store.opened(noted.project))).items
+    assert loaded[step]["title"].startswith(marker[:-1] + ".") and erased.is_erased(loaded[step]["title"])
+
+
+def test_the_refusal_names_the_erase_and_the_page_lets_it_through(replay):  # noqa: F811
+    """`ui/src/project-map/client.ts` shows that one sentence and no other text of the bridge."""
+    press(replay, *KINDS["pin"])
+    one = pinned(replay, 1, detail=QUILL)
+    marker = press(replay, one["id"], None, "detail", press="press-erase-2")["marker"]
+    refused = pinned(replay, 2, title=QUILL, status=400)["error"]
+    when, number = re.fullmatch(r"\[erased (.+) (#2)\]", marker).groups()
+    assert f"erased on {when} ({number})" in refused and "Quill" not in refused
+    client = (FIXTURE_PATH.parents[3] / "ui/src/project-map/client.ts").read_text(encoding="utf-8")
+    (allowed,) = re.findall(r"/(\^a text in this was erased .+\$)/", client)
+    assert re.fullmatch(allowed, refused) and not re.fullmatch(allowed, f"{refused} {QUILL}")
 
 
 # ── The exchange ──────────────────────────────────────────────────────────────────────────────────────────────────
