@@ -31,6 +31,7 @@ Pure: no file, no clock, no bridge. `plan_file.py` owns the file and its lock, `
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping
@@ -109,6 +110,7 @@ _STEP_KEYS = (
     "change",
     "test",
     "done_when",
+    "checks",
     "notes",
     "state",
     "claim",
@@ -253,6 +255,38 @@ def _format(value: object, path: str, problems: list[str]) -> None:
         problems.append(f'{path}: must be "{FORMAT}"')
 
 
+_CHECK_PATH = _matching(
+    re.compile(r"(?=.{1,300}\Z)(?!.*(?:^|/)\.{1,2}(?:/|$))[A-Za-z0-9_@.+-]+(?:/[A-Za-z0-9_@.+-]+)*"),
+    "a relative file path without . or .. components",
+)
+_CHECK_KINDS = {
+    "file": {"path": _CHECK_PATH},
+    "contains": {"path": _CHECK_PATH, "text": _text(1, 300)},
+    "github": {"name": _matching(re.compile(r"[ -~]{1,120}"), "a printable GitHub Actions check name")},
+}
+
+
+def _check_spec(value: object, path: str, problems: list[str]) -> None:
+    kind = value.get("kind") if isinstance(value, dict) else None
+    if not isinstance(kind, str) or kind not in _CHECK_KINDS:
+        problems.append(f"{path}.kind: must be one of {', '.join(_CHECK_KINDS)}")
+        return
+    _record({"kind": _one_of(kind), **_CHECK_KINDS[kind]}, {})(value, path, problems)
+
+
+def criteria_digest(step: Mapping) -> str:
+    """Keep the exact checks that passed tied to a tick, even if someone later edits the plan."""
+    return hashlib.sha256(json.dumps(step["checks"], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+_EVIDENCE = _record(
+    {
+        "revision": _matching(re.compile("[0-9a-f]{40}"), "a full git commit id"),
+        "criteria": _matching(re.compile("[0-9a-f]{64}"), "a check list digest"),
+        "runs": _listing(_matching(re.compile("[1-9][0-9]{0,19}"), "a check run id"), 0, 8, "check run ids"),
+    },
+    {},
+)
 _STEP = _record(
     {
         "id": _ID,
@@ -270,9 +304,10 @@ _STEP = _record(
         "change": _text(0, 6000),
         "test": _text(0, 6000),
         "done_when": _text(0, 2000),
+        "checks": _listing(_check_spec, 1, 8, "checks"),
         "notes": _text(0, MAX_NOTES),
         "claim": _or_null(_record({"by": _text(1, 120), "at": _text(0, 40)}, {})),
-        "done": _or_null(_record({"at": _text(0, 40), "note": _text(0, 400)}, {})),
+        "done": _or_null(_record({"at": _text(0, 40), "note": _text(0, 400)}, {"evidence": _EVIDENCE})),
     },
 )
 _PLAN = _record(
@@ -370,6 +405,16 @@ def validate(plan: object) -> list[str]:
                 problems.append(f'{at}.after: unknown step "{dep}"')
         if step["state"] == "done" and not step.get("done"):
             problems.append(f"{at}: a done step needs done: {{at, note}}")
+        if step.get("done"):
+            evidence = step["done"].get("evidence")
+            if step.get("checks"):
+                runs = sum(check["kind"] == "github" for check in step["checks"])
+                if not evidence or evidence["criteria"] != criteria_digest(step) or len(evidence["runs"]) != runs:
+                    problems.append(
+                        f"{at}.done: missing or stale check evidence. Restore the step and reopen before editing checks"
+                    )
+            elif evidence:
+                problems.append(f"{at}.done: evidence needs checks")
         if step["state"] != "done" and step.get("done"):
             problems.append(f"{at}.done: only a done step carries done")
     if problems:
@@ -486,7 +531,7 @@ def claim(plan: dict, step_id: str, by: str, at: str, *, force: bool = False) ->
     return True
 
 
-def mark_done(plan: dict, step_id: str, note: str, at: str) -> None:
+def mark_done(plan: dict, step_id: str, note: str, at: str, *, verify: Callable[[dict], dict] | None = None) -> None:
     """Mark a step done with its proof. Refuses a step whose `after` list is not settled: the order is the plan."""
     step = step_of(plan, step_id)
     if step["state"] == "done":
@@ -498,7 +543,12 @@ def mark_done(plan: dict, step_id: str, note: str, at: str) -> None:
         raise PlanError(f"{step_id} follows {', '.join(late)}, which is not done. Finish or drop that first")
     if step.get("gate") == "operator" and not note.strip():
         raise PlanError(f"{step_id} needs the operator's verdict")
-    step["state"], step["done"] = "done", {"at": at, "note": " ".join(note.split())[:400]}
+    done: dict = {"at": at, "note": " ".join(note.split())[:400]}
+    if step.get("checks"):
+        if verify is None:
+            raise PlanError(f"{step_id} needs verification at its delivered commit")
+        done["evidence"] = verify(step)
+    step["state"], step["done"] = "done", done
     step.pop("claim", None)
 
 
@@ -673,6 +723,8 @@ def brief_text(plan: Mapping, step_id: str, plan_path: str, *, led: bool = False
     for key, title in (("change", "Change"), ("test", "Test"), ("done_when", "Done when")):
         if step.get(key):
             lines += ["", f"{title}: {step[key]}"]
+    if step.get("checks"):
+        lines += ["", f"Required checks on the committed revision (tldrack plan verify {step_id}):", json.dumps(step["checks"])]
     if step.get("notes"):
         lines += ["", NOTES_LEAD + step["notes"]]
     if plan.get("rules") and rules:

@@ -327,7 +327,10 @@ def reconcile_plan() -> None:
         return
     try:
         loaded, page, said = plan_file.change(
-            Path(path), lambda plan: plan_link.reconcile(plan, run.get("steps") or [], now=now_utc(), today=today())
+            Path(path),
+            lambda plan: plan_link.reconcile(
+                plan, run.get("steps") or [], now=now_utc(), today=today(), directory=Path(path).parent
+            ),
         )
     except PlanError as err:
         click.echo(f"plan not reconciled: {err}", err=True)

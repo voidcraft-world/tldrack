@@ -18,13 +18,14 @@ from __future__ import annotations
 
 import datetime
 import getpass
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar
 
 import click
 
-from tldrack import checklists, plan_doc, plan_file, plan_page
+from tldrack import checklists, plan_checks, plan_doc, plan_file, plan_page
 from tldrack.lead.base import DEFAULT_BASE
 from tldrack.mission_cli import call as bridge_call
 from tldrack.mission_cli import own_session
@@ -342,6 +343,29 @@ def claim(step_id: str, name: str | None, plan_arg: str | None) -> None:
 
 @plan.command()
 @click.argument("step_id")
+@click.option("--revision", help="Full commit id to preview. Defaults to the current checkout's HEAD.")
+@click.option("--json", "as_json", is_flag=True, help="One result per check, in order.")
+@plan_option
+def verify(step_id: str, revision: str | None, as_json: bool, plan_arg: str | None) -> None:
+    """Check committed files and named CI runs without changing a step. Exit 1 unless every check passes."""
+    path = resolve(plan_arg)
+    try:
+        report = plan_checks.evaluate(path.parent, plan_doc.step_of(load(path), step_id), revision)
+    except PlanError as err:
+        raise fail(err) from err
+    if as_json:
+        click.echo(json.dumps(report))
+    else:
+        click.echo(f"{step_id} at {report['revision']}")
+        if report["recorded"] and report["recorded"] != report["revision"]:
+            click.echo(f"Previous evidence is for a different revision: {report['recorded']}")
+        click.echo("\n".join(plan_checks.lines(report)))
+    if not report["ok"]:
+        raise click.exceptions.Exit(1)
+
+
+@plan.command()
+@click.argument("step_id")
 @click.argument("note", default="")
 @plan_option
 def done(step_id: str, note: str, plan_arg: str | None) -> None:
@@ -352,9 +376,13 @@ def done(step_id: str, note: str, plan_arg: str | None) -> None:
     after the run step closes with proof, never because a PR merged.
     """
     path = resolve(plan_arg)
-    refuse_a_led_step(path, step_id)
+    revision = refuse_a_led_step(path, step_id)
     before = {step["id"] for step in plan_doc.ready_steps(load(path))}
-    after, _ = changed(path, lambda loaded: plan_doc.mark_done(loaded, step_id, note, today()))
+
+    def complete(loaded: dict) -> None:
+        plan_doc.mark_done(loaded, step_id, note, today(), verify=lambda step: plan_checks.require(path.parent, step, revision))
+
+    after, _ = changed(path, complete)
     opened = [step["id"] for step in plan_doc.ready_steps(after) if step["id"] not in before]
     click.echo(
         f"done {step_id}{f' · {note}' if note else ''} in {path}" + (f"\nnow ready: {', '.join(opened)}" if opened else "")
@@ -433,17 +461,23 @@ def reopen(step_id: str, plan_arg: str | None) -> None:
     click.echo(f"reopened {step_id} in {path}")
 
 
-def refuse_a_led_step(path: Path, step_id: str) -> None:
+def refuse_a_led_step(path: Path, step_id: str) -> str | None:
     """Ask the bridge whether the run still owes proof (lead/plan_link.py). A bridge that is down refuses nothing."""
     session = own_session()
     if session is None:
-        return
+        return None
     try:
         answer = bridge_call("/plan/led", {"session": session, "path": str(path), "step": step_id}, missing=MISSING)
     except click.ClickException:
-        return
+        return None
     if answer.get("led"):
         raise click.ClickException(
             f"{step_id} is step {answer.get('run_step')} of LEAD run {answer.get('run')}: the run step must close with proof "
             "first. Workers finish with `tldrack lead ready`."
         )
+    if "revision" in answer:
+        revision = answer["revision"]
+        if not isinstance(revision, str) or not revision:
+            raise click.ClickException(f"{step_id} needs one verified merged change for its checks")
+        return revision
+    return None
