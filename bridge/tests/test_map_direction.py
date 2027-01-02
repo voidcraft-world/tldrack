@@ -855,6 +855,31 @@ def test_runs_ideas_and_owners_of_a_rack_come_to_one_reading_and_nothing_is_kept
     assert ask(rack, pane=PANE_OF["rs-dev-a"], status=403)["code"] == "not_operator"
 
 
+def test_every_reading_of_the_features_takes_a_tree_and_counts_each_by_itself(rack):
+    sail, hull = accept(rack, Sail=["src/**"], Hull=["hull/**"])
+    commit = Repo(rack.rows[0]["path"]).merge("src/sail.py")
+    merged_step(rack, "S3", commit, by="lead merge")
+    rack.select(rack.project, rack.run_ref(rack.project))
+
+    def readings():
+        day_of = {"feature": hull, "cutoff": None, "known_at": None, "ref": None, "file": None}
+        ops = {"project_direction": {}, "feature_history": {"feature": hull}, "timeline_at": day_of}
+        found = {op: ask(rack, op, **more) for op, more in ops.items()}
+        for reply in found.values():
+            reply.pop("rules_version", None), reply.pop("version", None), reply.pop("latest", None)
+        return found
+
+    flat = readings()
+    assert by_name(flat["project_direction"])["sail"]["current"]["entries"]
+    tree = [
+        {"id": sail, "name": "Sail", "globs": ["src/**"], "parent": hull},
+        {"id": hull, "name": "Hull", "globs": ["hull/**"], "parent": None},
+    ]
+    ask(rack, "commit_features", press="press-0002", if_version=1, features=tree, overrides=[])
+    assert [each["parent"] for each in ask(rack, "features")["features"]] == [hull, None]
+    assert readings() == flat, "what is below a feature is not counted in it yet"
+
+
 def test_an_idea_is_a_decision_each_time_it_is_settled_and_a_question_while_it_is_open(rack):
     idea = rack.pin(rack.project)["idea"]
     assert {"reason": "unsettled", "entries": 2} in ask(rack)["exceptions"], "the idea, and a question of the run"

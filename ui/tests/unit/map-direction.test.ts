@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { DECISION_SECRET_HEADER } from '@tldrack/schemas/decision-secret.ts';
 import { map_direction_reply_schema, map_direction_counts, type MapDirectionReply, type MapEntry } from '@tldrack/schemas/map-direction.ts';
-import { map_preview_features_request_schema } from '@tldrack/schemas/map-features.ts';
+import { map_features_reply_schema, map_preview_features_request_schema } from '@tldrack/schemas/map-features.ts';
 import { set_bridge_origin } from '../../src/config/bridge-origin.ts';
 import { MapFailure } from '../../src/project-map/client.ts';
 import {
@@ -181,4 +181,17 @@ test('refuse a different project, rules that changed and invalid patterns before
         MapFailure
     );
     assert.equal(sent.length, 4);
+});
+
+test('the page takes a list with parents, its preview and its receipt', async (t) => {
+    const step = (note: string) => features.exchange.find((one) => one.note === note)!;
+    const [tried, saved] = [step('The list as a tree, under a feature that is new'), step('The tree is accepted')];
+    const tree = map_preview_features_request_schema.parse(tried.request);
+    const flat = map_features_reply_schema.parse(step('The flat list from before the tree').reply);
+    const [top, under] = flat.features;
+    serve(t, tried.reply, saved.reply, { ...flat, version: 3, latest: 3, features: [top, { ...under, parent: top.id }], overrides: [] });
+    const asked = { project, features: tree.features, overrides: tree.overrides, if_version: tree.if_version };
+    assert.equal((await preview_features(asked, signal)).features[2].parent, 'new-1');
+    assert.equal(await accept_features(asked, 'press-tree', signal), 3);
+    assert.equal((await load_features(project, 3, signal)).features[1].parent, top.id);
 });

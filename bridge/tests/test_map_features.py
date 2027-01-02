@@ -22,6 +22,7 @@ from tldrack.project_map import feature_routes, features, routes, wire
 from tldrack.project_map.access import Caller
 from tldrack.project_map.features import (
     MAP_DRAFT_MAX,
+    MAP_FEATURES_MAX,
     FeatureRules,
     commit_rules,
     draft_features,
@@ -48,6 +49,11 @@ def check_reply(op, status, reply):
     return feature_routes.OPS[op].check(reply) if status == 200 else feature_routes.check_features_error(reply)
 
 
+def chain_of(length, top=None):
+    """New features, each under the one before it."""
+    return [new(n, f"Fold {n}", parent=f"new-{n - 1}" if n > 1 else top) for n in range(1, length + 1)]
+
+
 def checked(case):
     step = EXCHANGE[case["step"]]
     root = {"it": copy.deepcopy(step[case["of"]])}
@@ -58,7 +64,7 @@ def checked(case):
     if case.get("absent"):
         del parent[last]
     else:
-        parent[last] = case["value"]
+        parent[last] = chain_of(**case["chain"]) if "chain" in case else case["value"]
     if case["of"] == "request":
         return feature_routes.check_feature_request(root["it"])
     return check_reply(step["request"]["op"], step["status"], root["it"])
@@ -145,13 +151,23 @@ def shop(tmp_path):
     return Shop(tmp_path)
 
 
-def new(number, name, *globs):
-    return {"id": f"new-{number}", "name": name, "globs": list(globs)}
+def new(number, name, *globs, parent=None):
+    return under({"id": f"new-{number}", "name": name, "globs": list(globs)}, parent)
+
+
+def under(feature, parent):
+    """The feature with this parent, or at the top, as a page that knows of parents sends it."""
+    return {**feature, "parent": parent}
+
+
+def unsaid(wanted):
+    """The list as a page sends it that does not know of parents."""
+    return [{name: said for name, said in each.items() if name != "parent"} for each in wanted]
 
 
 def sent(reply):
     """The features of a reply as they would be sent again."""
-    return [{name: each[name] for name in ("id", "name", "globs")} for each in reply["features"]]
+    return [{name: each[name] for name in ("id", "name", "globs", "parent")} for each in reply["features"]]
 
 
 def on(features, *, path=None, record=None):
@@ -378,6 +394,146 @@ def test_a_link_is_no_record_and_a_file_that_could_not_be_read_is_no_path(shop):
     assert seen.paths == ("a/1", "a/2")
 
 
+# ── A tree ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def parents(reply):
+    """The parent of each feature, by their names."""
+    names = {each["id"]: each["name"] for each in [*reply["features"], *reply.get("removed", ())]}
+    return {each["name"]: names[each["parent"]] if each["parent"] else None for each in reply["features"]}
+
+
+def boatyard(shop):
+    """Yard > Boats > Hulls > Keels, and Shop beside them."""
+    wanted = [new(1, "Yard"), new(2, "Boats", parent="new-1"), new(3, "Hulls", "folds/**", parent="new-2")]
+    return sent(shop.commit([*wanted, new(4, "Keels", "keels/**", parent="new-3"), new(5, "Shop", "shop/**")]))
+
+
+def test_a_feature_that_goes_under_another_keeps_its_id_its_place_and_what_it_has(shop):
+    fill(shop)
+    shop.commit([new(1, "Folds", "folds/**"), new(2, "Shop", "shop/**")])
+    flat, before = shop.list(), homes(shop)
+    folds, till = sent(flat)
+    asked = [under(folds, "new-1"), till, new(1, "Yard")]
+    previewed = shop.preview(asked)
+    assert parents(previewed) == {"Folds": "Yard", "Shop": None, "Yard": None}
+    assert [each["before"]["parent"] for each in previewed["features"][:2]] == [None, None]
+    assert (previewed["moved"], previewed["renamed"]) == (0, 0), "a parent says nothing of where a record belongs"
+    shop.commit(asked)
+    tree = shop.list()
+    assert parents(tree) == parents(previewed)
+    assert [(each["id"], each["slot"], each["holds"]) for each in tree["features"][:2]] == [
+        (each["id"], each["slot"], each["holds"]) for each in flat["features"]
+    ]
+    assert tree["features"][2]["holds"] == {"paths": 0, "records": 0}, "a parent does not take what its children have"
+    assert homes(shop) == before
+    shop.commit(sent(shop.list(version=1)))
+    assert shop.list()["features"] == flat["features"], "the older list, sent again, is flat as it was"
+    shop.commit(sent(shop.list(version=2)))
+    assert shop.list()["features"] == tree["features"], "and so is the tree brought back"
+
+
+def test_the_children_of_a_parent_that_leaves_go_up_to_what_stays_and_the_preview_says_so_first(shop):
+    yard, boats, hulls, keels, till = boatyard(shop)
+    for wanted, expected in (
+        ([yard, boats, keels, till], {"Yard": None, "Boats": "Yard", "Keels": "Boats", "Shop": None}),
+        ([keels, yard, till], {"Keels": "Yard", "Yard": None, "Shop": None}),
+        ([hulls, keels, till], {"Hulls": None, "Keels": "Hulls", "Shop": None}),
+        ([keels], {"Keels": None}),
+        ([yard, boats, under(keels, till["id"]), till], {"Yard": None, "Boats": "Yard", "Keels": "Shop", "Shop": None}),
+        ([yard, boats, under(keels, None), till], {"Yard": None, "Boats": "Yard", "Keels": None, "Shop": None}),
+    ):
+        reply = shop.preview(wanted)
+        assert parents(reply) == expected
+        gone = {each["id"] for each in reply["removed"]}
+        children = {each["name"]: each for each in reply["features"] if each["before"]["parent"] in gone}
+        assert children.keys() == {"Hulls"} if hulls in wanted else {"Keels"}
+        shop.commit(wanted)
+        assert parents(shop.list()) == expected, "what the preview said"
+        shop.commit([yard, boats, hulls, keels, till])
+
+
+def test_a_parent_that_cannot_be_is_refused_in_its_own_words_and_nothing_is_kept(shop):
+    yard, boats, hulls, keels, till = boatyard(shop)
+    shop.commit([yard, boats, hulls, keels])
+    before = shop.table("map_features"), shop.table("map_feature_versions")
+    said = {}
+    for why, wanted in {
+        "itself": [under(yard, yard["id"]), boats],
+        "a new one that is not there": [under(yard, "new-7")],
+        "one that left before": [under(yard, till["id"])],
+        "one that leaves, and was not the parent": [yard, under(keels, boats["id"])],
+        "one that was never there": [under(yard, "feature-" + "f" * 12)],
+        "one below it": [under(yard, keels["id"]), boats, hulls, keels],
+        "one that comes below it as a parent leaves": [under(boats, keels["id"]), keels],
+    }.items():
+        for refused in (shop.commit(wanted, status=400), shop.ask(asking(shop, wanted), status=400)):
+            assert refused["code"] == "invalid"
+            at, rule = refused["error"].split(" ", 1)
+            assert at == ("request.features.1.parent" if "was not" in why else "request.features.0.parent"), why
+            said[why] = rule
+    assert len(set(said.values())) == 3, "itself, not in the list, and a loop"
+    assert (shop.table("map_features"), shop.table("map_feature_versions")) == before
+
+
+def asking(shop, wanted):
+    latest = shop.list()["latest"]
+    return {"op": "preview_features", "project": shop.boats, "if_version": latest, "features": wanted, "overrides": []}
+
+
+def test_a_list_from_before_the_parent_left_is_stale_and_not_wrong(shop):
+    yard, boats, hulls, keels, till = boatyard(shop)
+    first = shop.commit([yard, boats, keels, till], press="press-gone")
+    assert shop.commit([yard, boats, keels, till], version=1, press="press-gone") == {**first, "replayed": True}
+    assert shop.commit([yard, boats, keels, till], version=1, status=409)["code"] == "stale_rev"
+    assert shop.commit(sent(first))["replayed"], "what it became is what there is"
+
+
+def test_a_chain_as_long_as_a_list_may_be_is_kept_and_goes_up_all_the_way(shop):
+    chain = sent(shop.commit(chain_of(MAP_FEATURES_MAX)))
+    assert [each["parent"] for each in chain] == [None, *(each["id"] for each in chain[:-1])]
+    assert parents(shop.preview([chain[0], chain[-1]])) == {"Fold 1": None, "Fold 100": "Fold 1"}
+    loop = shop.commit([under(chain[0], chain[-1]["id"]), *chain[1:]], status=400)
+    assert loop["error"].startswith("request.features.0.parent ")
+    assert shop.commit([under(each, None) for each in chain])["version"] == 2
+
+
+def test_a_page_that_does_not_know_of_parents_never_flattens_a_tree_in_silence(shop):
+    yard, boats, hulls, keels, till = tree = boatyard(shop)
+    shop.commit([under(each, None) for each in tree])
+    assert shop.commit(unsaid(tree))["replayed"], "without a parent anywhere it is the list that there is"
+    shop.commit([{**each, "name": f"{each['name']}s"} for each in unsaid(tree)])
+    assert set(parents(shop.list()).values()) == {None}, "and may change it, as it always could"
+    shop.commit(tree)
+    before = shop.table("map_features"), shop.table("map_feature_versions")
+    for wanted in (unsaid(tree), unsaid([till]), unsaid([*tree, new(1, "More")])):
+        for refused in (shop.commit(wanted, status=422), shop.ask(asking(shop, wanted), status=422)):
+            assert (refused["code"], refused["error"]) == ("bad_transition", features.NO_PARENTS)
+    for wanted in ([yard, *unsaid([boats])], [*unsaid([yard]), boats]):
+        refused = shop.commit(wanted, status=400)["error"]
+        assert refused.startswith(f"request.features.{int('parent' in wanted[0])}.parent "), "all of them, or none"
+    assert (shop.table("map_features"), shop.table("map_feature_versions")) == before
+    assert shop.commit(unsaid(tree), version=1, status=409)["code"] == "stale_rev", "an old list is late first"
+    shop.commit([])
+    assert shop.list()["features"] == [], "an empty list leaves no feature that could lose its parent"
+
+
+def test_a_list_from_before_there_were_parents_is_read_with_null_and_undoes_a_tree(shop):
+    shop.commit(unsaid([new(1, "Folds", "folds/**"), new(2, "Shop")]), [on([], path="tmp/x")])
+    folds, till = (each["id"] for each in shop.list()["features"])
+    (row,) = shop.table("map_feature_versions")
+    assert json.loads(row[-1]) == {
+        "features": [{"id": folds, "name": "Folds", "globs": ["folds/**"]}, {"id": till, "name": "Shop", "globs": []}],
+        "overrides": [{"path": "tmp/x", "record": None, "features": []}],
+    }, "the file holds a flat list as it did before there were any"
+    flat = shop.list()
+    assert [each["parent"] for each in flat["features"]] == [None, None]
+    shop.commit([under(sent(flat)[0], till), sent(flat)[1]], flat["overrides"])
+    older = shop.list(version=1)
+    shop.commit(sent(older), older["overrides"])
+    assert shop.list()["features"] == flat["features"]
+
+
 # ── Versions ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -413,7 +569,7 @@ def test_a_list_is_accepted_at_the_version_that_it_was_made_from_and_a_press_cou
 def test_all_of_a_list_is_kept_or_nothing(shop, monkeypatch):
     shop.commit([new(1, "Folds")])
     before = shop.table("map_features"), shop.table("map_feature_versions")
-    reply = shop.commit([new(1, "New"), {"id": "feature-" + "f" * 12, "name": "Never", "globs": []}], status=422)
+    reply = shop.commit([new(1, "New"), under({"id": "feature-" + "f" * 12, "name": "Never", "globs": []}, None)], status=422)
     assert reply["code"] == "unknown_ref"
     assert shop.commit([new(1, "New")], [on(["new-1"], record="result-" + "f" * 12)], status=422)["code"] == "unknown_ref"
     monkeypatch.setattr(features, "MAP_FEATURE_VERSIONS_MAX", 1)

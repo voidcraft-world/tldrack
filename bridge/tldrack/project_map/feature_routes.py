@@ -30,7 +30,6 @@ from tldrack.project_map.features import (
     Proposed,
     Tally,
     affected,
-    check_known,
     check_version,
     commit_rules,
     draft_features,
@@ -38,7 +37,9 @@ from tldrack.project_map.features import (
     override_key,
     place,
     rules_of,
+    settle,
     slots_of,
+    tree_fault,
 )
 from tldrack.project_map.ops import MapCall, Op, for_no_session
 from tldrack.project_map.store import MapRefused, MapStore
@@ -89,6 +90,7 @@ class Accepted(TypedDict):
     slot: int
     name: str
     globs: list[str]
+    parent: str | None
 
 
 class Feature(TypedDict):
@@ -96,6 +98,7 @@ class Feature(TypedDict):
     slot: int
     name: str
     globs: list[str]
+    parent: str | None
     holds: Tally
 
 
@@ -115,6 +118,7 @@ class FeaturesReply(TypedDict):
 
 class Before(TypedDict):
     name: str
+    parent: str | None
     holds: Tally
 
 
@@ -123,6 +127,7 @@ class Previewed(TypedDict):
     slot: int | None
     name: str
     globs: list[str]
+    parent: str | None
     before: Before | None
     holds: Tally
 
@@ -201,6 +206,17 @@ def _ids(at: str, value: object, *, new: bool) -> None:
     _CHECKS.distinct(at, cast("list[str]", value))
 
 
+def _parent(at: str, feature: Mapping[str, Any], *, new: bool) -> None:
+    if feature["parent"] is not None:
+        _id(f"{at}.parent", feature["parent"], new=new)
+
+
+def _tree(at: str, features: list[Mapping[str, Any]], *, whole: bool = True) -> None:
+    fault = tree_fault(features, whole=whole)
+    if fault is not None:
+        raise wire.MapInvalid(f"{at}.{fault[0]}.parent", fault[1])
+
+
 def _overrides(at: str, value: object, *, new: bool) -> None:
     of = []
     for each, item in _items(at, value, most=MAP_FEATURE_OVERRIDES_MAX):
@@ -218,13 +234,15 @@ def _overrides(at: str, value: object, *, new: bool) -> None:
 
 def _proposed(at: str, value: object, *, most: int = MAP_FEATURES_MAX, only_new: bool = False) -> None:
     for each, item in _items(at, value, most=most):
-        feature = _fields(each, item, Proposed)
+        feature = _fields(each, item, Proposed, optional=() if only_new else ("parent",))
         if only_new:
             _match(f"{each}.id", feature["id"], MAP_NEW_FEATURE_RE)
         else:
             _id(f"{each}.id", feature["id"], new=True)
         _name(f"{each}.name", feature["name"])
         _globs(f"{each}.globs", feature["globs"])
+        if "parent" in feature:
+            _parent(each, feature, new=True)
 
 
 def _accepted(at: str, value: object, shape: type) -> None:
@@ -234,6 +252,7 @@ def _accepted(at: str, value: object, shape: type) -> None:
         _rev(f"{each}.slot", feature["slot"])
         _name(f"{each}.name", feature["name"])
         _globs(f"{each}.globs", feature["globs"])
+        _parent(each, feature, new=False)
         if "holds" in feature:
             _tally(f"{each}.holds", feature["holds"])
 
@@ -244,14 +263,18 @@ def _tally(at: str, value: object) -> None:
     _count(f"{at}.records", tally["records"])
 
 
-def _list_together(at: str, said: Mapping[str, Any]) -> None:
-    """What the parts of a list may not say together."""
+def _list_together(at: str, said: Mapping[str, Any], *, kept: bool = True) -> None:
+    """What the parts of a list may not say together. One that is not `kept` yet may name a parent that it leaves out."""
     features, overrides = said["features"], said["overrides"]
     ids = {feature["id"] for feature in features}
     _CHECKS.distinct(f"{at}.features", [feature["id"] for feature in features])
     _CHECKS.distinct(f"{at}.features", [feature["name"] for feature in features])
     if sum(len(alternatives(glob)) for feature in features for glob in feature["globs"]) > MAP_FEATURE_PATTERNS_MAX:
         raise wire.MapInvalid(f"{at}.features", f"have at most {MAP_FEATURE_PATTERNS_MAX} alternatives in all globs together")
+    silent = [number for number, feature in enumerate(features) if "parent" not in feature]
+    if silent and len(silent) < len(features):
+        raise wire.MapInvalid(f"{at}.features.{silent[0]}.parent", "is there for every feature of a list, or for none")
+    _tree(f"{at}.features", features, whole=kept)
     for number, override in enumerate(overrides):
         if not ids.issuperset(override["features"]):
             raise wire.MapInvalid(f"{at}.overrides.{number}.features", "names features of this list")
@@ -287,7 +310,7 @@ def check_feature_request(value: object) -> Mapping[str, Any]:
         if name in asked:
             check(f"{at}.{name}", asked[name])
     if op != "features":
-        _list_together(at, asked)
+        _list_together(at, asked, kept=False)
     for name in ("after", "before"):
         if name in asked and ("rev" not in asked or (name == "before" and asked["before"] > asked["rev"])):
             raise wire.MapInvalid(f"{at}.{name}", "is of the revision of the first page")
@@ -325,6 +348,7 @@ def check_features_reply(value: object) -> FeaturesReply:
     if reply["next_after"] is not None and paths[-1:] != [reply["next_after"]]:
         raise wire.MapInvalid("reply.next_after", "is the last of the page")
     _CHECKS.distinct("reply.draft", [feature["id"] for feature in reply["draft"]])
+    _tree("reply.draft", reply["draft"])
     return cast(FeaturesReply, reply)
 
 
@@ -355,6 +379,12 @@ def check_preview_reply(value: object) -> PreviewReply:
     _slots_once("reply.features", [*features, *reply["removed"]])
     if len(set(removed)) != len(removed) or not after.isdisjoint(removed):
         raise wire.MapInvalid("reply.removed", "are not in the list")
+    _tree("reply.features", features)
+    parents = [(f"features.{n}.before", each["before"]) for n, each in enumerate(features) if each["before"] is not None]
+    parents += [(f"removed.{n}", each) for n, each in enumerate(reply["removed"])]
+    for at, each in parents:
+        if each["parent"] is not None and each["parent"] not in before:
+            raise wire.MapInvalid(f"reply.{at}.parent", "names a feature that there is")
     last = reply["rev"] + 1
     for at, row in rows:
         if row["rev"] >= last:
@@ -378,9 +408,11 @@ def _previewed(at: str, value: object) -> None:
     wire._maybe(f"{at}.slot", feature["slot"], _rev)
     _name(f"{at}.name", feature["name"])
     _globs(f"{at}.globs", feature["globs"])
+    _parent(at, feature, new=True)
     if feature["before"] is not None:
         before = _fields(f"{at}.before", feature["before"], Before)
         _name(f"{at}.before.name", before["name"])
+        _parent(f"{at}.before", before, new=False)
         _tally(f"{at}.before.holds", before["holds"])
     _tally(f"{at}.holds", feature["holds"])
     if (MAP_NEW_FEATURE_RE.fullmatch(feature["id"]) is not None) != (feature["slot"] is None):
@@ -452,8 +484,7 @@ def _preview_features(call: MapCall, asked: PreviewRequest) -> PreviewReply:
     now, latest = rules_of(store, project)
     check_version(latest, asked["if_version"])
     slots = slots_of(store, project)
-    then = _rules_asked(store, project, asked)
-    check_known(then, slots)
+    then = settle(_rules_asked(store, project, asked), now, slots)
     view = store.read_as_of(project, rev=asked.get("rev"))
     seen = observed(view)
     before, after = place(now, seen), place(then, seen)
@@ -472,7 +503,14 @@ def _preview_features(call: MapCall, asked: PreviewRequest) -> PreviewReply:
                 "slot": slots.get(each["id"]),
                 "name": each["name"],
                 "globs": each["globs"],
-                "before": {"name": was[each["id"]]["name"], "holds": before.tally(each["id"])} if each["id"] in was else None,
+                "parent": each.get("parent"),
+                "before": {
+                    "name": was[each["id"]]["name"],
+                    "parent": was[each["id"]].get("parent"),
+                    "holds": before.tally(each["id"]),
+                }
+                if each["id"] in was
+                else None,
                 "holds": after.tally(each["id"]),
             }
             for each in then.features
@@ -522,7 +560,13 @@ def _rules_asked(store: MapStore, project: str, asked: PreviewRequest | CommitRe
 
 
 def _with_slot(feature: Proposed, slots: Mapping[str, int]) -> Accepted:
-    return {"id": feature["id"], "slot": slots[feature["id"]], "name": feature["name"], "globs": feature["globs"]}
+    return {
+        "id": feature["id"],
+        "slot": slots[feature["id"]],
+        "name": feature["name"],
+        "globs": feature["globs"],
+        "parent": feature.get("parent"),
+    }
 
 
 _ANSWERS: Mapping[str, tuple[Callable[[MapCall, Any], object], Callable[[object], object]]] = MappingProxyType(
