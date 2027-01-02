@@ -515,7 +515,7 @@ The bridge itself runs in a tmux session on its own socket, so it is never a row
 `tmux -L tldrack-bridge-7682 attach` shows its output, and `bridge-7682.log` in the state
 directory keeps it.
 
-```
+```text
 http://localhost:7681/?arg=research          attach to "research", or create it
 http://localhost:7681/?arg=attach:research   attach only: never creates a session
 ```
