@@ -8,11 +8,14 @@ A VERSION is the whole list with its overrides, as the operator accepted it. Non
 one can be worked out again, and bringing back an older list is one more version. They are the operator's settings: no event of the
 project, no revision of it, and never a file in the repository. Version 0 is a project with no features yet.
 
-A FEATURE MAY HAVE ONE PARENT, another feature of the same list, and one with none is at the top. A version is then a tree, and a flat list
-is a tree of one level: it has no `parent` in it at all, so what was accepted before there were parents reads as it always did. To go
-under another is a change of the list like a new name, so the id and the slot stay. When a list leaves a parent out, each child that
-still names it goes up to the nearest feature above that stays, or to the top (`settle`). The sender can name another parent instead.
-A parent says nothing of where things belong: no glob goes up to it or down from it.
+A FEATURE MAY HAVE ONE PARENT, another feature of the same list, and one whose parent is None is at the top. A version is then a tree, and a
+flat list is a tree of one level. To go under another is a change of the list like a new name, so the id and the slot stay. When a list
+leaves a parent out, each child that still names it goes up to the nearest feature above that stays, or to the top (`settle`). The
+sender can name another parent instead. A parent says nothing of where things belong: no glob goes up to it or down from it.
+
+NO LIST FLATTENS A TREE IN SILENCE. A page from before there were parents sends none, and not even None. That is what it always was while no
+feature has a parent, and is refused once one has (`settle`). What is read has a parent for every feature, so an older flat list that
+is read and sent again does flatten it. In the file a feature at the top has no `parent`, as in every list from before.
 
 WHERE THINGS BELONG IS NEVER STORED. It is worked out of a version and of what the map holds at a revision (`place`), so the same two
 always give the same answer:
@@ -56,18 +59,21 @@ MAP_FEATURE_OVERRIDES_MAX = 300
 MAP_FEATURE_VERSIONS_MAX = 1000
 #: Features that one draft proposes.
 MAP_DRAFT_MAX = 12
+NO_PARENTS = (
+    "the features are a tree, and this list does not say where each of them is: reload the page, or read the features again"
+)
 #: What the id of a feature that is not accepted yet starts with. A version has none.
 NEW = "new-"
 
 
 class Proposed(TypedDict):
     """A feature as the operator sends it: one that there is by its id, a new one by a name such as `new-1`. Its parent the same way, and
-    without one it is at the top."""
+    None is the top. Only a list that was sent can have none at all, and then no feature of it has (`settle`)."""
 
     id: str
     name: str
     globs: list[str]
-    parent: NotRequired[str]
+    parent: NotRequired[str | None]
 
 
 class Override(TypedDict):
@@ -102,8 +108,9 @@ class FeatureRules:
         return {override_key(each): tuple(sorted(each["features"], key=order.__getitem__)) for each in self.overrides}
 
     def says(self) -> dict[str, Any]:
-        """What makes two versions the same."""
-        return {"features": list(self.features), "overrides": list(self.overrides)}
+        """What makes two versions the same, and what the file holds of one (module note)."""
+        features = [{name: said for name, said in each.items() if (name, said) != ("parent", None)} for each in self.features]
+        return {"features": features, "overrides": list(self.overrides)}
 
 
 def override_key(override: Override) -> str:
@@ -130,10 +137,12 @@ def tree_fault(features: Sequence[Mapping[str, Any]], *, whole: bool = True) -> 
 
 
 def settle(rules: FeatureRules, now: FeatureRules, slots: Collection[str]) -> FeatureRules:
-    """A list that was sent, as it would be kept after `now`: a child whose parent leaves goes up (module note). Refuses a feature that
-    the project never had, and what is no tree then. Only a child that has that parent now goes up: to go under one that is not in the
-    list is refused like any other."""
+    """A list that was sent, as it would be kept after `now`, with a parent or None for each: a child whose parent leaves goes up (module
+    note). Refuses a feature that the project never had, a list without parents after a tree, and what is no tree then. Only a child that
+    has that parent now goes up: to go under one that is not in the list is refused like any other."""
     check_known(rules, slots)
+    if any("parent" not in each for each in rules.features) and any(each.get("parent") for each in now.features):
+        raise MapRefused("bad_transition", NO_PARENTS)
     stays, above = {feature["id"] for feature in rules.features}, _above_each(now.features)
     features = []
     for feature in rules.features:
@@ -162,11 +171,7 @@ def _ancestors(above: Mapping[str, str | None], feature: str) -> list[str]:
 
 
 def _under(feature: Proposed, parent: str | None) -> Proposed:
-    """The feature with this parent, or at the top, which is no `parent` at all."""
-    placed: Proposed = {"id": feature["id"], "name": feature["name"], "globs": feature["globs"]}
-    if parent is not None:
-        placed["parent"] = parent
-    return placed
+    return {"id": feature["id"], "name": feature["name"], "globs": feature["globs"], "parent": parent}
 
 
 # ── Where things belong ───────────────────────────────────────────────────────────────────────────────────────────
@@ -335,7 +340,7 @@ def commit_rules(
             latest + 1,
             int(store.clock()),
             tuple(
-                _under({**feature, "id": ids[feature["id"]]}, ids[feature["parent"]] if "parent" in feature else None)
+                _under({**feature, "id": ids[feature["id"]]}, ids[parent] if (parent := feature.get("parent")) else None)
                 for feature in rules.features
             ),
             tuple({**each, "features": [ids[feature] for feature in each["features"]]} for each in rules.overrides),
@@ -389,7 +394,9 @@ def _rules(conn: sqlite3.Connection, project: str, version: int) -> FeatureRules
     if row is None:
         return FeatureRules()
     held = json.loads(row["rules"])
-    return FeatureRules(version, row["at"], tuple(held["features"]), tuple(held["overrides"]))
+    return FeatureRules(
+        version, row["at"], tuple(_under(each, each.get("parent")) for each in held["features"]), tuple(held["overrides"])
+    )
 
 
 # ── A draft ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -456,7 +463,7 @@ class _Draft:
             globs = [glob for glob in dict.fromkeys(globs) if len(glob) <= MAP_PATH_MAX]
             if globs:
                 name = directory if all_of_it else f"Files in {directory}" if directory else "Files at the top"
-                found.append({"id": f"{NEW}{len(found) + 1}", "name": self._name(name), "globs": globs})
+                found.append({"id": f"{NEW}{len(found) + 1}", "name": self._name(name), "globs": globs, "parent": None})
         return found
 
     def _is_wide(self, directory: str) -> bool:

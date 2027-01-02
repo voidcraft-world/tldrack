@@ -873,10 +873,10 @@ def test_every_reading_of_the_features_takes_a_tree_and_counts_each_by_itself(ra
     assert by_name(flat["project_direction"])["sail"]["current"]["entries"]
     tree = [
         {"id": sail, "name": "Sail", "globs": ["src/**"], "parent": hull},
-        {"id": hull, "name": "Hull", "globs": ["hull/**"]},
+        {"id": hull, "name": "Hull", "globs": ["hull/**"], "parent": None},
     ]
     ask(rack, "commit_features", press="press-0002", if_version=1, features=tree, overrides=[])
-    assert [each.get("parent") for each in ask(rack, "features")["features"]] == [hull, None]
+    assert [each["parent"] for each in ask(rack, "features")["features"]] == [hull, None]
     assert readings() == flat, "what is below a feature is not counted in it yet"
 
 

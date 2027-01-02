@@ -34,8 +34,7 @@ const reply_schema = ({ request, status }: Step): z.ZodType => (status === 200 ?
 /** New features, each under the one before it. */
 const chain_of = ({ length, top }: NonNullable<Case['chain']>) =>
   Array.from({ length }, (_, i) => {
-    const parent = i > 0 ? `new-${i}` : top;
-    return { id: `new-${i + 1}`, name: `Fold ${i + 1}`, globs: [], ...(parent && { parent }) };
+    return { id: `new-${i + 1}`, name: `Fold ${i + 1}`, globs: [], parent: i > 0 ? `new-${i}` : (top ?? null) };
   });
 
 /** Where a case is refused, or null. */
@@ -71,13 +70,13 @@ describe('the features of a project', () => {
   });
 
   it('says in its own words why a parent cannot be', () => {
-    const words = (parent: string, above?: string) => {
-      const list = [{ id: 'new-1', name: 'Hull', globs: [], parent }, { id: 'new-2', name: 'Sail', globs: [], ...(above && { parent: above }) }];
+    const words = (parent: string, above: string | null = null) => {
+      const list = [{ id: 'new-1', name: 'Hull', globs: [], parent }, { id: 'new-2', name: 'Sail', globs: [], ...(above !== 'unsaid' && { parent: above }) }];
       const asked = { op: 'preview_features', project: 'prj-0a0a0a0a0a0a', if_version: 0, features: list, overrides: [] };
       return features.map_feature_request_schema.safeParse(asked).error?.issues[0]?.message;
     };
     assert.equal(words('new-2'), undefined);
-    assert.equal(new Set([words('new-1'), words('new-9'), words('new-2', 'new-1')].map((said) => said ?? assert.fail('it is refused'))).size, 3);
+    assert.equal(new Set([words('new-1'), words('new-9'), words('new-2', 'new-1'), words('new-2', 'unsaid')].map((said) => said ?? assert.fail('it is refused'))).size, 4);
   });
 
   it('writes the braces of a glob out as the bridge does, and not at all when they are too many', () => {
