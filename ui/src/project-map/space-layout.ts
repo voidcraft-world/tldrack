@@ -268,6 +268,11 @@ export const ROOT_SPACING = 4;
 function family_cells(features: readonly NamedFeature[]) {
     const cells = new Map<string, Point>();
     const occupied = new Set<string>();
+    function cell_for(id: string) {
+        const point = cells.get(id);
+        if (!point) throw new Error('Feature missing from the scene layout');
+        return point;
+    }
     function claim(id: string, x: number, z: number) {
         const key = x + ',' + z;
         if (occupied.has(key)) return false;
@@ -287,7 +292,7 @@ function family_cells(features: readonly NamedFeature[]) {
         const index = children.findIndex((child) => cells.has(child.parent));
         if (index < 0) break;
         const [{ id, parent }] = children.splice(index, 1);
-        const { x, z } = cells.get(parent)!;
+        const { x, z } = cell_for(parent);
         rings: for (let r = 1; ; r++) {
             for (let i = 0; i < 2 * r; i++) {
                 const d = i % 2 ? (i + 1) / 2 : -i / 2;
@@ -295,14 +300,14 @@ function family_cells(features: readonly NamedFeature[]) {
             }
         }
     }
-    return cells;
+    return cell_for;
 }
 
 export function scene_places(places: SpacePlot['places'], features: readonly NamedFeature[] = places) {
     const nested = places.some((place) => place.branch);
-    const cells = family_cells(features);
+    const cell_for = family_cells(features);
     const points = places.map((place) => {
-        const { x, z } = cells.get(place.id)!;
+        const { x, z } = cell_for(place.id);
         return { ...place, x: (x * ROOT_SPACING) / 3, z: (z * ROOT_SPACING) / 3, size: nested ? 1.8 : 1 };
     });
     // Only neighbours sharing a tight space need smaller bases. Never zoom
