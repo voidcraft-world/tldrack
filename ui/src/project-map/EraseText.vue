@@ -34,7 +34,7 @@ const left = {
     sessions: 'Sessions and their instructions',
     git: 'Git and its host',
     backups: 'Backups',
-    parts: 'Isolated quotes, other capitals and very short copies',
+    parts: 'Isolated quotes and very short copies',
     guesses: 'Someone with the map file can still test a guess',
 };
 const later = (all: boolean) =>

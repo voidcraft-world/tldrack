@@ -18,7 +18,7 @@
  *   Leaving out a thing that is not `whole`, which only begins like the text, changes nothing but that its beginning is not looked for later.
  * - **A cut copy counts as a copy**: a title that was made of the first line of a detail, or a line that ends in an ellipsis. It is in `places` like any other, with a
  *   marker that says how many words and marks it had, `#3.17`. Other marks at the ends, such as
- *   a full stop, make no other text. A first line or sentence with fewer than 6 words is only looked for in the erase, and may be written again.
+ *   a full stop, or other capitals make no other text. A first line or sentence with fewer than 6 words is only looked for in the erase, and may be written again.
  * - **For a short text a page chooses no other thing by itself.** The first preview says `everywhere` false while nothing is left out, and then each of the other `things` starts
  *   unchosen: the same few words are in records that have nothing to do with this one. The page sends the chosen ones in `others`, never null.
  * - **`left` is what an erase does not reach**, each with an owner of its own. `has` null: nobody can say from here whether it has the words.
@@ -67,7 +67,7 @@ export const MAP_ERASE_FIELDS = [
 /**
  * What an erase does not reach: the project's own name, the paths and the path patterns of files, what the rack keeps of its runs, steps and decisions, the saved
  * reports, the plans, the playbooks, the sessions with all that they were told, git with its host, and the copies of the disk. `parts`: a part of the text
- * that stands alone, one with other capitals, or a copy that was cut in its first few words. Any longer cut copy is erased with the text. `guesses`: whoever has the
+ * that stands alone, or a copy that was cut in its first few words. Any longer cut copy is erased with the text. `guesses`: whoever has the
  * file of the map can test whether a guess is the text, and cannot read it there.
  */
 export const MAP_ERASE_LEFT = ['label', 'paths', 'runs', 'reports', 'plans', 'playbooks', 'sessions', 'git', 'backups', 'parts', 'guesses'] as const;

@@ -5,10 +5,11 @@ the words, and other parts of the rack still keep them. So each erase leaves a d
 compared with it.
 
 WORDS IN A ROW. A text is its words and the marks between them, and blanks do not count: one that was put on one line is the same text. An
-accent that is a character of its own is the same as one that is not. Capitals count. What is found is that whole row, also inside a longer
+accent that is a character of its own is the same as one that is not, and capitals do not count either. What is found is that whole row, also inside a longer
 text, where only the row is replaced. THE MARKS AT ITS ENDS make no other text (`Begins.core`): full stops, quotes, brackets, markup. A copy
-with other ones keeps those, and its marker says how many words and marks it had, `#3.5`. So two different texts never get the same
-marker, and the same text always does, and a comparison of two texts comes out as it did before, in every view of the past.
+with other ones keeps those. Only the very text has the plain marker. That of any other copy says how many words and marks it had, `#3.5`. So
+two different texts never get the same marker, and the same text always does, and a comparison of two texts comes out as it did before, in
+every view of the past. There is one exception: two copies that differ from each other only in capitals, and neither is the very text.
 
 NO OTHER WORD GOES. Where a field has no room for the full markers of an erase, `␡` stands in place of each copy. That is never longer than what
 it is put for. A marker of either form is one mark here (`_TOKEN`), which no later erase finds a word in.
@@ -42,11 +43,12 @@ from __future__ import annotations
 
 import hashlib
 import re
+import sys
 import time
 import unicodedata
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from functools import cached_property
+from functools import cache, cached_property
 from typing import Any, NamedTuple, TypeVar, cast
 
 #: A text with fewer words and fewer characters than these is a short one (module note).
@@ -74,12 +76,6 @@ _MARKER = re.compile(rf"\[erased \d{{4}}-\d\d-\d\d \d\d:\d\d UTC #\d+(?:\.\d+)?\
 #: A marker, a word with its accents, or a mark. A `_` at the end of a word is markup.
 _ACCENTS = "\u0300-\u036f"
 _TOKEN = re.compile(rf"{_MARKER.pattern}|[^\W_][{_ACCENTS}]*(?:[\w{_ACCENTS}]*[^\W_][{_ACCENTS}]*)?|_|[^\w\s]")
-#: Characters that are not composed, and that another one is the same as: a few signs, and old forms of ideographs. And the parts of Hangul.
-_OTHER_WAYS = frozenset(
-    unicodedata.normalize("NFC", chr(code))
-    for codes in ((0x037E, 0x1FEF, 0x2126, 0x212A), range(0x1100, 0x1200), range(0xF900, 0xFB00), range(0x2F800, 0x2FA20))
-    for code in codes
-)
 #: The same in an erase that has no `core`, which was made before there was one. Its digests are of these.
 _TOKEN_BEFORE = re.compile(r"\w+|[^\w\s]")
 _SENTENCE = re.compile(r"[.?!…][^\w\s]*\s")
@@ -162,9 +158,9 @@ class Erasure:
         return f"[erased {self.when} #{self.number}{'' if tokens is None else f'.{tokens}'}]"
 
     @cached_property
-    def opening(self) -> str:
-        """A part of a word that is in each cut copy, while it is being erased. The last word of the shortest may be half of one."""
-        return _steady(self.row[: DISTINCT_WORDS - 1])
+    def opening(self) -> Sequence[str]:
+        """The first two words, while it is being erased. Each copy has them whole, also one that was cut."""
+        return [unicodedata.normalize("NFD", _fold(each)) for each in self.row[: DISTINCT_WORDS - 1]]
 
     def reaches(self, refs: Refs) -> bool:
         """Whether it is looked for in what is said of `refs`: the thing itself first, then what that was read from."""
@@ -189,16 +185,17 @@ class Erasure:
 
 def erasure_of(text: str, *, number: int, at: int, salt: str) -> Erasure:
     """The erase of a text. `everywhere`: it is no short one."""
-    spans, found = _read(text)
+    spans, said = _read(text)
+    found = _folded(said)
     first, last = _core(found)
     core = found[first:last]
     bare = text[spans[first].start() : spans[last - 1].end()] if core else ""
     begins, rows = _begins(bare, core, salt, dots=_has_dots(found[last:]))
     brief = [(len(row), _digest(salt, row)) for row in rows if _words_in(row) < KEPT_HEAD_WORDS]
-    hints = frozenset(_steady(row) for row in (core, *rows) if row)
+    hints = frozenset(sought(row)[0] for row in (core, *rows) if row)
     begins = replace(begins, core=(first, len(core), _digest(salt, core)))
     return Erasure(
-        *(number, at, salt, _digest(salt, found), len(found), _opens(salt, core[:2]), _is_distinct(bare, core)),
+        *(number, at, salt, _digest(salt, said), len(said), _opens(salt, core[:2]), _is_distinct(bare, core)),
         begins=begins,
         hints=hints,
         row=core,
@@ -246,28 +243,61 @@ def _begins(text: str, core: list[str], salt: str, *, dots: bool) -> tuple[Begin
 
 
 def _tokens(text: str) -> list[str]:
-    return _read(text)[1]
+    return _folded(_read(text)[1])
+
+
+def _folded(found: Iterable[str]) -> list[str]:
+    """Words as they are compared, without their case. A marker is none."""
+    return [_fold(each) if _is_word(each) else each for each in found]
+
+
+def _fold(word: str) -> str:
+    if word.isascii():
+        return word.lower()
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", word).casefold())
 
 
 def _read(text: str, *, before: bool = False) -> tuple[list[re.Match[str]], list[str]]:
-    """The words and marks of a text: where each is, and as it is compared. What is not printed is a blank, as it is in a line of `near.py`.
-    `before`: for an erase with no `core`."""
+    """The words and marks of a text, where each is and which, with the case that they have. What is not printed is a blank, as it is in a line
+    of `near.py`. `before`: for an erase with no `core`."""
     spans = [each for each in (_TOKEN_BEFORE if before else _TOKEN).finditer(text) if each.group().isprintable()]
     found = [each.group() for each in spans]
     return spans, found if before or text.isascii() else [unicodedata.normalize("NFC", each) for each in found]
 
 
-def _steady(row: Sequence[str]) -> str:
-    """The longest part of a word of a row that each copy has in these very characters, however its accents are written. It finds the rows to
-    look at, so it may never leave one out: with no such part it is empty, which is in every text."""
-    runs, run = [""], ""
+@cache
+def _other_ways() -> Mapping[str, Sequence[str]]:
+    """What each character, or a few in a row such as the `ss` of a sharp s, is the same as beside an ASCII capital."""
+    ways: dict[str, list[str]] = {}
+    for char in map(chr, range(sys.maxunicode + 1)):
+        if not char.isascii() and _fold(char) != char:
+            ways.setdefault(_fold(char), []).append(char)
+    return ways
+
+
+def sought(row: Sequence[str]) -> tuple[str, str]:
+    """What finds the texts that can have these words: the longest part of one that each copy has in the same characters, but for ASCII capitals, and a
+    GLOB of the longest part in any case. They may leave no copy out. So each is empty, or matches all, where that cannot be told."""
+    parts, shapes = [""], [[]]
     for token in row:
-        for char, after in zip(token, (*token[1:], ""), strict=True):
-            other = char in _OTHER_WAYS or unicodedata.normalize("NFD", char) != char or unicodedata.combining(char)
-            run = "" if other or (after and unicodedata.combining(after)) else run + char
-            runs.append(run)
-        run = ""
-    return max(runs, key=len)
+        part, shape = "", []
+        several = [way for way in _other_ways() if len(way) > 1 and way in token]
+        apart = {
+            at + more for way in several for at in range(len(token)) if token.startswith(way, at) for more in range(len(way))
+        }
+        for at, char in enumerate(token):
+            loose = unicodedata.normalize("NFD", char) != char or "\u1100" <= char < "\u1200"  # it is composed, or composes
+            marked = any(map(unicodedata.combining, token[at : at + 2]))
+            ways = None if at in apart or loose or marked else _other_ways().get(char, [])
+            part = part + char if ways == [] else ""
+            shape = (
+                [*shape, f"[{char}{char.upper() if char.isascii() else ''}{''.join(ways)}]"]
+                if ways is not None and char.isalnum()
+                else []
+            )
+            parts.append(part)
+            shapes.append(shape)
+    return max(parts, key=len).lower(), "".join(["*", *max(shapes, key=len), "*"])
 
 
 def _dots_at_the_end(row: Sequence[str], end: int | None = None) -> int:
@@ -383,17 +413,15 @@ class Cover:
 
     def _has_one(self, text: str, refs: Refs) -> bool:
         """Most texts have none, and are read once here however many erases there are."""
-        if not any(
-            each.reaches(refs) and (not each.hints or any(hint in text for hint in (*each.hints, each.opening)))
-            for each in self.erasures
-        ):
+        bare = unicodedata.normalize("NFD", _fold(text)) if any(each.row for each in self.erasures) else ""
+        if not any(each.reaches(refs) and all(word in bare for word in each.opening) for each in self.erasures):
             return False
-        read = {before: _read(text, before=before)[1] for before, _at in self._openings}
+        read = {before: _read(text, before=True)[1] if before else _tokens(text) for before, _at in self._openings}
         for (before, at), first in self._openings.items():
             found = read[before]
             for start in range(len(found) - at + 1):
                 for each in first.get(self._bits_of(tuple(found[start : start + at])), ()):
-                    if each.reaches(refs) and _taken(found, start, each) is not None:
+                    if each.reaches(refs) and _taken(found, start, each, found) is not None:
                         return True
         return False
 
@@ -420,10 +448,12 @@ def _fitted(text: str, erasure: Erasure, upto: int, more: int = 0) -> tuple[str,
 
 def _without(text: str, erasure: Erasure, upto: int, *, short: bool = False) -> tuple[str, int]:
     """`text` with the marker in place of each copy, and where the place `upto` is then. A copy that begins before that is not behind it."""
-    spans, found = _read(text, before=erasure.begins.core is None)
+    before = erasure.begins.core is None
+    spans, said = _read(text, before=before)
+    found = said if before else _folded(said)
     kept, last, at, moved, since = [], 0, 0, upto, 0
     while at < len(found):
-        copy = _taken(found, at, erasure, since)
+        copy = _taken(found, at, erasure, said, since)
         if copy is None:
             at += 1
             continue
@@ -450,8 +480,9 @@ def _has(found: Sequence[str], at: int, row: Row, salt: str) -> bool:
     return 0 <= at <= len(found) - row[0] and _digest(salt, found[at : at + row[0]]) == row[1]
 
 
-def _taken(found: Sequence[str], at: int, erasure: Erasure, since: int = 0) -> _Copy | None:
-    """The copy of the erased text that begins with the word at `at` of a row of words (module note). `since`: where the last one ended."""
+def _taken(found: Sequence[str], at: int, erasure: Erasure, said: Sequence[str], since: int = 0) -> _Copy | None:
+    """The copy of the erased text that begins with the word at `at` of a row of words (module note). `said`: the same with their case. `since`:
+    where the last one ended."""
     left, begins, old = len(found) - at, erasure.begins, erasure.begins.core is None
     before, size, digest = begins.core or (0, erasure.tokens, erasure.digest)
 
@@ -460,7 +491,7 @@ def _taken(found: Sequence[str], at: int, erasure: Erasure, since: int = 0) -> _
 
     if has((size, digest)):
         first = at - before
-        if size == erasure.tokens or has((erasure.tokens, erasure.digest), first):
+        if first >= since and _has(said, first, (erasure.tokens, erasure.digest), erasure.salt):
             return _Copy(first, first + erasure.tokens, None)
         return _Copy(at, at + size, size)
     if begins.stem is not None and has(begins.stem):

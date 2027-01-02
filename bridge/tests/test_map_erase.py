@@ -1017,7 +1017,7 @@ FIRST, SECOND = ("[erased 1970-01-01 00:00 UTC #1]", "[erased 1970-01-01 00:00 U
         ("Wax  the\nthird hull", FIRST),
         ("So: Wax the third hull, and dry it.", f"So: {FIRST}, and dry it."),
         ("Wax the third hull Wax the third hull", f"{FIRST} {FIRST}"),
-        ("wax the third hull", None),
+        ("wax the third hull", f"{FIRST[:-1]}.4]"),
         ("Wax the third hulls", None),
         ("Wax the third", None),
         ("", None),
@@ -1121,8 +1121,59 @@ def test_each_way_to_write_an_accent_is_found(replay, ways):  # noqa: F811
     assert [pinned(replay, number, title=text, status=400)["code"] for number, text in enumerate(ways, 4)] == ["invalid"] * 3
 
 
-def test_other_capitals_make_another_text_and_marks_alone_are_still_one():
-    assert cover(QUILL).text(QUILL.lower()) == QUILL.lower()
+@pytest.mark.parametrize(
+    "ways",
+    [
+        ("Marta Quill", "marta quill", "MARTA QUILL"),
+        ("Élodie Straße leaves", "e\u0301lodie strasse leaves", "ÉLODIE STRASSE LEAVES"),
+        ("Марта Йовкова уезжает", "марта йовкова уезжает", "МАРТА И\u0306ОВКОВА УЕЗЖАЕТ"),
+        ("Σοφία Ωμέγας φεύγει", "σοφία ωμέγας φεύγει", "ΣΟΦΊΑ \u2126ΜΈΓΑΣ ΦΕΎΓΕΙ"),
+        ("Kiss of ﬁre", "kiss of fire", "\u212aI\u017fS OF FIRE"),
+    ],
+)
+def test_other_capitals_make_no_other_text(replay, ways):  # noqa: F811
+    """Each way in turn is the erased one. The others are listed like any other copy, and have a marker of their own."""
+    for turn in range(3):
+        texts = [f"{text} {turn}" for text in (*ways[turn:], *ways[:turn])]
+        kept_ideas = [pinned(replay, 10 * turn + number, detail=text) for number, text in enumerate(texts)]
+        ids = [each["id"] for each in kept_ideas]
+        seen = shown(replay, ids[0], None, "detail")
+        assert {each["ref"]: each["whole"] for each in seen["things"]} == dict.fromkeys(ids, True)
+        marker = press(replay, ids[0], None, "detail", seen=seen, press=f"press-case-{turn}")["marker"]
+        now = replay.map.store.read_as_of(replay.project).items(ids)
+        count = len(texts[0].split())
+        assert [now[ref]["detail"] for ref in ids] == [marker, *[f"{marker[:-1]}.{count}]"] * 2]
+        for number, text in enumerate(texts, 5):
+            assert pinned(replay, 10 * turn + number, title=text, status=400)["code"] == "invalid"
+
+
+def test_a_text_that_begins_with_a_marker_can_be_erased(replay):  # noqa: F811
+    one = pinned(replay, 1, detail=QUILL)
+    marker = press(replay, one["id"], None, "detail")["marker"]
+    two = pinned(replay, 2, detail=f"{marker} And Pat Rowe stays")
+    press(replay, two["id"], None, "detail", press="press-erase-2")
+    assert "Rowe" not in json.dumps(replay.stored(), default=str)
+
+
+def test_a_copy_that_is_written_while_the_press_works_is_never_missed(replay, monkeypatch):  # noqa: F811
+    """The press reads only the rows that it just found, so what came after that has to stop it."""
+    one, renamed, said = pinned(replay, 1, detail=QUILL), erase.renamed, []
+    seen = shown(replay, one["id"], None, "detail")
+
+    def and_says_it(*args):
+        if not said:
+            said.append(pinned(replay, 2, detail=f"So: {QUILL.upper()}"))
+        return renamed(*args)
+
+    monkeypatch.setattr(erase, "renamed", and_says_it)
+    refused = press(replay, one["id"], None, "detail", seen=seen, status=409)
+    assert said and (refused["code"], refused["current"]["places"]) == ("stale_rev", 2)
+    assert QUILL in json.dumps(replay.stored(), default=str), "nothing is erased before the operator has seen that"
+    assert press(replay, one["id"], None, "detail", press="press-erase-2")["places"] == 2
+    assert "quill" not in json.dumps(replay.stored(), default=str).lower()
+
+
+def test_marks_alone_are_still_a_text():
     marks = cover("?!", everywhere=True)
     assert marks.text("So?!") == f"So{FIRST}" and marks.text("So? Yes!") == "So? Yes!"
 
@@ -1140,7 +1191,8 @@ def test_an_erase_of_before_goes_on_as_it_is():
     made = erased.Erasure(1, 0, "salt", erased._digest("salt", old), len(old), erased._opens("salt", old[:2]), True)
     both = Cover([made, *(dataclasses.replace(each, number=2) for each in cover("_Wax the third hull_").erasures)])
     assert both.text(f"So: {QUILL}. And") == f"So: {FIRST} And"
-    assert both.text(f"{QUILL}, wax the third hull") == f"{QUILL}, wax the third hull"
+    for other in (f"{QUILL}, and more", f"{QUILL.lower()}."):
+        assert both.text(other) == other
     assert both.text("Wax the third hull").startswith(SECOND[:-1])
     assert store._begins_of({"starts": [], "heads": [], "stem": None}) == erased.Begins()
 

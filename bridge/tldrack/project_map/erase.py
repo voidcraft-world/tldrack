@@ -20,7 +20,7 @@ was only suggested because of the erased words has nothing to show for itself an
 WHAT IT DOES NOT REACH is said before the press (`left`). The map has copies: the rack's own rows of a run, a step and a decision, the
 saved reports, the plans and playbooks, the sessions and what they were given to read, git and each backup of the disk are their
 owners' to change. They cannot bring the text back to the map, but for a plain first line or sentence of it, which is no rule for later. A cut copy is found by how the text begins (`erased.py`), wherever it was cut. A PART
-that somebody quotes alone, or a copy that was cut in its first few words, is another text, as one with other capitals is, and so the preview says that one can be there. A path and a path pattern are the names of files, and the name of the project has its
+that somebody quotes alone, or a copy that was cut in its first few words, is another text, and so the preview says that one can be there. A path and a path pattern are the names of files, and the name of the project has its
 own setting. Whoever has the file of the map can also test whether a guess is the text, and cannot read it there.
 
 A PROJECT THAT IS OFF or that moved is not read at all, and a preview reads, so neither op answers then. A store that is full can erase.
@@ -317,7 +317,7 @@ def erase_text(call: MapCall, chosen: Chosen, others: Sequence[str] | None, *, k
         names = renamed(call, erasure, now.held)
         call.check_on()
         try:
-            return store.erase_text(project, erasure, press=press, asked=asked, state=now.held.state, renamed=names)
+            return store.erase_text(project, erasure, press=press, asked=asked, held=now.held, renamed=names)
         except MapMoved:
             continue
     raise _stale(None)

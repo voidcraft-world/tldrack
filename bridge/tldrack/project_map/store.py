@@ -88,7 +88,7 @@ from types import MappingProxyType
 from typing import Any, Protocol, TypeVar, cast
 
 from tldrack.findings import FINDING_SUBMISSION_ID_RE, compact_json, utf8_bytes
-from tldrack.project_map.erased import Begins, Change, Cover, Erasure, changes_in
+from tldrack.project_map.erased import Begins, Change, Cover, Erasure, changes_in, sought
 from tldrack.project_map.scope import Repository, ScopeRefused, Served, check_repository, repository_at
 from tldrack.project_map.wire import (
     MAP_ACYCLIC_RELATIONS,
@@ -562,7 +562,7 @@ class MapStore:
         *,
         press: str,
         asked: str,
-        state: tuple[int, int, int],
+        held: Erasable,
         renamed: Mapping[str, str],
     ) -> Erased:
         """Put the marker in place of a text in every row that has it and that `erasure` reaches, all of them or none (module note). `state`: what
@@ -574,12 +574,15 @@ class MapStore:
             before = _erased_by(conn, project, press, asked)
             if before is not None:
                 return before
-            if _state(conn, project) != state:
+            if (state := _state(conn, project)) != held.state:
                 raise MapMoved
             if state[2] >= MAP_ERASURES_MAX:
                 raise MapRefused("full", f"a project has at most {MAP_ERASURES_MAX} erases")
             conn.execute("PRAGMA secure_delete = ON")
-            number, rows = erasure.number, list(_having(conn, project, erasure))
+            number, rows = (
+                erasure.number,
+                list(_having(conn, project, erasure, [row.rev for row in held.found if not row.version])),
+            )
             places = sum(len(row.words.changes) for row in rows)
             conn.execute(
                 "INSERT INTO map_erasures (project, number, at, press, asked, salt, digest, tokens, opens, begins, everywhere, places)"
@@ -1261,21 +1264,26 @@ class _Erasing:
 
 #: Whether a text may have the erased one: a part of a word of each form of it, or of the first ones and an ellipsis.
 _HAS = (
-    "(EXISTS (SELECT 1 FROM json_each(:words) w WHERE instr({text}, w.value))"
-    " OR (instr({text}, :opening) AND (instr({text}, :dots) OR instr({text}, '...'))))"
+    "(instr(lower({text}), :first) AND instr(lower({text}), :second) AND {text} GLOB :shape"
+    " AND (EXISTS (SELECT 1 FROM json_each(:words) w WHERE instr(lower({text}), w.value))"
+    " OR instr({text}, :dots) OR instr({text}, '...')))"
 )
 
 
-def _having(conn: sqlite3.Connection, project: str, erasure: Erasure) -> Iterator[_Erasing]:
+def _having(conn: sqlite3.Connection, project: str, erasure: Erasure, revs: Collection[int] | None = None) -> Iterator[_Erasing]:
     """The rows that have the text or a cut copy of it where `erasure` reaches, with a word of each to find them by. A quote that is only hidden now
     has it too."""
     cover = Cover((erasure,))
     words = compact_json(sorted(compact_json(hint)[1:-1] for hint in erasure.hints))
-    like = {"project": project, "words": words, "opening": compact_json(erasure.opening)[1:-1], "dots": compact_json("…")[1:-1]}
+    first, second = (compact_json(sought(erasure.row[at : at + 1])[0])[1:-1] for at in (0, 1))
+    shape = "*" if first or second else sought(erasure.row[:2])[1]
+    like = {"project": project, "words": words, "first": first, "second": second, "shape": shape, "dots": "…"}
+    only = "" if revs is None else f" AND e.rev IN {_LISTED}".replace("?", ":revs")
+    like |= {} if revs is None else {"revs": compact_json(list(revs))}
     rows = conn.execute(
         "SELECT e.rev, e.observed_at AS at, e.subject, e.kind, e.producer, e.body, q.quotes FROM map_events e"
         " LEFT JOIN map_quotes q ON q.project = e.project AND q.rev = e.rev WHERE e.project = :project"
-        f" AND ({_HAS.format(text='e.body')} OR {_HAS.format(text='q.quotes')}) ORDER BY e.rev",
+        f" AND ({_HAS.format(text='e.body')} OR {_HAS.format(text='q.quotes')}){only} ORDER BY e.rev",
         like,
     ).fetchall()
     versions = conn.execute(

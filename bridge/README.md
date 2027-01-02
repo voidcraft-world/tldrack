@@ -657,9 +657,9 @@ has a button for them yet. **There is no undo.**
   order, links, decisions, corrections, dismissals and approvals stay. A suggested link that rested only on
   the erased words is no longer found, and a hand-on command copied before the erase no longer works.
 - **Copies that were cut go too**, such as a title made from a detail's first line, or a line that ends in an
-  ellipsis. Their marker also says how many words and marks they had, like `#3.17`. Other marks at the start or
-  end, such as a full stop or quotes, make no other text. A copy cut within its first six words, one with other
-  capitals, or a part quoted on its own, can stay. A line that only begins the same and ends in an
+  ellipsis. Their marker also says how many words and marks they had, like `#3.17`. Other capitals, and other
+  marks at the start or end, such as a full stop or quotes, make no other text. A copy cut within its first six
+  words, or a part quoted on its own, can stay. A line that only begins the same and ends in an
   ellipsis is listed as another thing, so check the list.
 - **The map does not take the words back.** Reading the source again gives the marker. A new pin, edit, draft or
   card with the words in it is refused, with the time and number of the erase. If the text is short (under three

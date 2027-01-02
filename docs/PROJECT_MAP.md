@@ -48,8 +48,8 @@ field is full. Other tabs can show the old text until they read again. If the re
 
 The preview says where later answers will hide the words. Unchecked and unlisted items keep them. A
 short first sentence, such as “All tests pass.”, can be written again. Project names, paths, rack
-records, reports, plans, playbooks, sessions, Git and backups stay as they were. Short fragments and
-copies with other capitals can remain. Someone with the map file can still test a guess.
+records, reports, plans, playbooks, sessions, Git and backups stay as they were. Short fragments can
+remain. Someone with the map file can still test a guess.
 
 ## Trace a result
 
