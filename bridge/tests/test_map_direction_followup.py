@@ -12,7 +12,7 @@ from test_map_followup import approved as approved, traced
 from test_map_proposals import OURS, rack as rack
 from test_map_routes import OPERATOR
 
-from tldrack.project_map import direction_routes, timeline
+from tldrack.project_map import direction, direction_routes, followup, history_sources, timeline
 from tldrack.project_map.direction import Approved, Mapped, Windows, body_of
 from tldrack.project_map.run_sources import record_id
 
@@ -205,7 +205,7 @@ def test_a_feature_of_the_question_itself_comes_before_those_of_its_goal(approve
     assert by_title(ask(rack))["Push to one phone"]["features"] == [{"feature": sale, "by": "linked"}]
 
 
-def test_without_the_note_on_the_step_or_later_work_nothing_is_proven(approved):
+def test_without_the_note_on_the_step_nothing_is_proven(approved):
     rack = approved
     rain, _sale = features(rack)
     linked(rack, rain)
@@ -222,3 +222,36 @@ def test_without_the_note_on_the_step_or_later_work_nothing_is_proven(approved):
     rack.plans.put(path, with_note)
     assert OURS in json.dumps(rack.plans.get(rack.plan)["plan"])
     assert asks(rack, by_title(ask(rack))["Push to one phone"]) == 2
+
+
+def test_work_of_the_step_from_before_the_approval_did_not_come_of_it(approved):
+    rack = approved
+    rain, _sale = features(rack)
+    linked(rack, rain)
+    now = rack.clock.now
+    rack.clock.now = rack.kept["at"] - 300
+    rack.report("S2", "Ten endings came within a second.", "Push to one phone", plan_step="1.1")
+    rack.clock.now = now + 60
+    assert traced(rack)["work"][0]["standing"] == "exact"
+    found = by_title(ask(rack))["Push to one phone"]
+    assert found["at"] < rack.kept["at"] and (found["features"], asks(rack, found)) == ([], None)
+
+
+def test_the_project_is_read_once_more_however_many_texts_were_approved(approved, monkeypatch):
+    """And not at all more while none was."""
+    rack = approved
+    read, reads = history_sources.history_records, []
+    monkeypatch.setattr(direction, "history_records", lambda *given: reads.append(1) or read(*given))
+    ask(rack)
+    assert len(reads) == 2
+    for place, text in enumerate(("Push to two phones.", "Push on a train."), 1):
+        asked = rack.request("preview_followup", target={"plan": rack.plan, "step": "1.1"})
+        seen = rack.map_op(**asked, text=text)
+        rack.map_op(**{**asked, "op": "approve_text", "press": f"press-more-{place}", "key": seen["key"], "text": text})
+    reads.clear()
+    ask(rack)
+    assert len(reads) == 2
+    monkeypatch.setattr(followup, "approvals_of", lambda _view: [])
+    reads.clear()
+    ask(rack)
+    assert len(reads) == 1

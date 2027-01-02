@@ -15,29 +15,48 @@ from typing import Any, cast
 
 from tldrack.project_map import coverage, followup, proposals, wire
 from tldrack.project_map.direction import Approved
+from tldrack.project_map.goals import roadmap_of
 from tldrack.project_map.ops import MapCall
 from tldrack.project_map.store import MapView
 
 
 def approved_checks(call: MapCall, view: MapView) -> Mapping[str, Sequence[Approved]]:
-    """By the map's record of a result, each approved check that it came of. Nothing more of the project is read while no text can prove anything."""
-    kept = followup.approvals_of(view)
+    """By the map's record of a result, each approved check that it came of. The versions of one proposal are one check."""
+    approvals = followup.approvals_of(view)
+    proven = exact_results(call, view, approvals) if approvals else {}
+    kept = {each["proposal"]: each for each in approvals if proven.get(each["proposal"])}
+    if not kept:
+        return {}
+    goals = roadmap_of(view.own("goals")).goals
+    asking = cast("dict[str, dict[str, Any]]", view.items([each["question"]["id"] for each in kept.values()]))
+    found: dict[str, list[Approved]] = defaultdict(list)
+    for name, each in kept.items():
+        ref, goal = each["question"]["id"], goals.get(each["goal"])
+        check = Approved((ref, *asking.get(ref, {}).get("evidence", ())), tuple(goal["features"]) if goal is not None else ())
+        for result in proven[name]:
+            found[result].append(check)
+    return found
+
+
+# ── A stand-in until `followup.exact_results` is there, with the same contract ────────────────────────────────────
+
+
+def exact_results(
+    call: MapCall, view: MapView, approvals: Sequence[proposals.Proposal] | None = None
+) -> Mapping[str, tuple[str, ...]]:
+    """By the id of a proposal, the results that the trail calls proven, in the order in which they came. It reads once for all and writes nothing."""
+    kept = followup.approvals_of(view) if approvals is None else approvals
     books = bool(kept) and followup._store_of(call) is not None
     now = [cast(proposals.Proposal, {**each, "there": proposals._there(call, each)}) for each in kept]
     sent = [each for each in now if each["there"] or books]
-    if not sent:
-        return {}
-    board = coverage.board_of(call)
-    asking = cast("dict[str, dict[str, Any]]", view.items([each["question"]["id"] for each in sent]))
-    found: dict[str, list[Approved]] = defaultdict(list)
-    for each in sent:
+    board = coverage.board_of(call) if sent else None
+    came: dict[str, dict[str, int]] = defaultdict(dict)
+    for each in sent if board is not None else ():
         call.check_on()
-        ref, goal = each["question"]["id"], board.roadmap.goals.get(each["goal"])
-        check = Approved((ref, *asking.get(ref, {}).get("evidence", ())), tuple(goal["features"]) if goal is not None else ())
-        for came in _Links(call, each, kept, board).results:
-            if came["by"] is not None and came["by"]["standing"] == "exact" and came["role"] != "apart":
-                found[came["ref"]].append(check)
-    return found
+        for result in _Links(call, each, kept, cast(coverage.Board, board)).results:
+            if result["by"] is not None and result["by"]["standing"] == "exact" and result["role"] != "apart":
+                came[each["proposal"]][result["ref"]] = result["at"] or 0
+    return {name: tuple(sorted(refs, key=lambda ref: (refs[ref], ref))) for name, refs in came.items()}
 
 
 class _Links(followup._Trace):
