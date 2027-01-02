@@ -1372,6 +1372,30 @@ def test_a_cut_copy_never_goes_over_a_marker_that_it_cannot_have(marker):
         assert erased.is_erased(Cover([had.later()]).text(cut)) == (earlier == FIRST), "the short one tells nobody whose it is"
 
 
+@pytest.mark.parametrize("whole", [SOLD, SOLD.replace("Friday", "Kestrel Wax")])
+def test_a_line_with_the_marker_of_an_earlier_erase_is_listed(replay, whole):  # noqa: F811
+    """The preview looks with the number that the erase will have, so it lists what the erase then reads as a copy."""
+    name = pinned(replay, 1, detail="Kestrel Wax")
+    one, cut = (
+        pinned(replay, 2, detail=whole),
+        pinned(replay, 3, detail="Marta Quill leaves the harbour on Kestrel Wax with the o…"),
+    )
+    things = [each["ref"] for each in shown(replay, name["id"], None, "detail")["things"] if each["ref"] != name["id"]]
+    assert press(replay, name["id"], None, "detail", others=things)["marker"].endswith("#1]")
+    seen = shown(replay, one["id"], None, "detail")
+    assert {each["ref"] for each in seen["things"]} == {one["id"], cut["id"]}
+    press(replay, one["id"], None, "detail", seen=seen, press="press-erase-2")
+    assert erased.is_erased(replay.map.store.read_as_of(replay.project).items([cut["id"]])[cut["id"]]["detail"])
+
+
+@pytest.mark.parametrize("digits", ["9" * 5000, "9" * 20, "\u0669" * 5000])
+def test_a_marker_that_somebody_made_up_stops_nothing(digits):
+    text = f"Marta Quill leaves the harbour on Sunday [erased 2027-01-02 10:00 UTC #{digits}] Pay Pat…"
+    made = erasure_of(SOLD, number=3, at=0, salt="salt")
+    assert Cover([made]).text(text) == Cover([made.later()]).text(text) == text
+    assert erased.forms_in(text, made) == (False, set())
+
+
 def test_a_row_that_is_longer_than_the_text_is_no_cut_of_it():
     whole = ["marta", "quill", "leaves"]
     assert erased._is_cut_from(["marta", "quill", "lea"], whole) and erased._is_cut_from([*whole, ",", "("], whole)

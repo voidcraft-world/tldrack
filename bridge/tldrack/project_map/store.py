@@ -545,10 +545,12 @@ class MapStore:
         return row["salt"] if row is not None else secrets.token_hex(16)
 
     def having(self, project: str, erasure: Erasure) -> Erasable:
-        """Every row of a project that has the text of `erasure`, in order. It is read at one moment."""
+        """Every row of a project that has the text of `erasure`, in order. It is read at one moment, with the number that the erase has then."""
         with self.db.read() as conn:
             conn.execute("BEGIN")
-            return Erasable(_state(conn, project), tuple(row.words for row in _having(conn, project, erasure)))
+            state = _state(conn, project)
+            erasure = replace(erasure, number=state[2] + 1)
+            return Erasable(state, tuple(row.words for row in _having(conn, project, erasure)))
 
     def erased_by(self, project: str, press: str, asked: str) -> Erased | None:
         """What a press erased before, or None: it is a new one."""

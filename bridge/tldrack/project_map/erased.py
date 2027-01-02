@@ -81,6 +81,8 @@ _MARKER = re.compile(rf"\[erased \d{{4}}-\d\d-\d\d \d\d:\d\d UTC #\d+(?:\.\d+)?\
 _JOINERS = "\u00ad\u200c\u200d\u2060"
 #: Where the signs of rare scripts are, which make the pattern slow (`_token`).
 _RARE = re.compile("[\U00010000-\U0001efff\U000e0100-\U000e01ef]")
+#: The most digits of the number of an erase. Anybody can write a marker, and a very long number cannot be read.
+_DIGITS = 18
 #: The same in an erase that has no `core`, which was made before there was one. Its digests are of these.
 _TOKEN_BEFORE = re.compile(r"\w+|[^\w\s]")
 
@@ -586,7 +588,7 @@ def _never_had(token: str, erasure: Erasure) -> bool:
     if token in erasure.row or not _MARKER.fullmatch(token):
         return False
     number = re.search(r"#(\d+)", token)
-    return number is None or int(number[1]) >= erasure.number
+    return number is None or len(number[1]) > _DIGITS or int(number[1]) >= erasure.number
 
 
 def _begun(found: Sequence[str], at: int, words: int, erasure: Erasure) -> list[Row]:
