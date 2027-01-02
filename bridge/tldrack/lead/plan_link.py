@@ -233,11 +233,9 @@ def delivered_heads(run_steps: Sequence[Mapping], plan: Mapping, step_id: str) -
 
 def check_hold(run_step: Mapping, plan: Mapping) -> str | None:
     """A run dependency can settle before its checked plan step passes. Keep NEXT and spawn in agreement."""
-    linked = plan_step_of(run_step, plan)
-    if linked:
-        waiting = [
-            dep for dep in plan_doc.waits_on(plan, plan_doc.step_of(plan, linked)) if plan_doc.step_of(plan, dep).get("checks")
-        ]
+    pending = {s["id"] for s in plan["steps"] if s.get("checks") and s["state"] not in plan_doc.SETTLED}
+    if pending and (linked := plan_step_of(run_step, plan)):
+        waiting = [dep for dep in plan_doc.step_of(plan, linked)["after"] if dep in pending]
         if waiting:
             return f"{run_step['step_id']} waits for verified completion of {', '.join(waiting)}"
     return None
