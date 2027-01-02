@@ -43,7 +43,6 @@ from tldrack.project_map.run_sources import (
     RunRead,
     area_of,
     record_id,
-    run_records,
     shown_line,
     shown_words,
 )
@@ -161,6 +160,7 @@ class _Reader:
         self.call, self.rack, self.owners = call, call.rack, owners
         self.project, self.repository = call.project.id, repository
         self.now = int(self.rack.store.clock())
+        self.cover = self.rack.store.cover_of(self.project)
         self.rows: dict[str, Traced] = {}
         self.gaps: dict[str, wire.Coverage] = {}
         self.audience = history_audience(call.caller, self.on)
@@ -209,12 +209,14 @@ class _Reader:
     ) -> str:
         key = repo or self.repository.key
         ref = ref or record_id(kind, self.project, key, compact_json(locator))
+        refs = (ref, *more.get("about", ()))
+        more["detail"] = self.cover.line(more.get("detail"), refs)
         row = HistoryRecord(
             id=ref,
             kind=kind,
             repo=key,
             locator=locator,
-            title=shown_line(title, kind),
+            title=self.cover.text(shown_line(title, kind), refs),
             state=state,
             effective_at=at,
             observed_at=self.now,
@@ -227,9 +229,7 @@ class _Reader:
     def read(self) -> None:
         for run in self.rack.index.runs_of(self.project):
             self.call.check_on()
-            read = run_records(
-                self.rack.runs, self.rack.plans, project=self.project, repo=run.repo, run_id=run.id, clock=self.rack.store.clock
-            )
+            read = self.rack.read_run(self.project, run.repo, run.id)
             if read is None or read.run is None:
                 self.gaps["run"] = REMOVED
                 continue

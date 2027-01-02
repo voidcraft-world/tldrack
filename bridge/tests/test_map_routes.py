@@ -23,7 +23,7 @@ from tldrack.decision_secret import SECRET_HEADER
 from tldrack.features import PROJECT_MAP
 from tldrack.lead.runs import LeadRuns
 from tldrack.plans import PlanStore, plan_key
-from tldrack.project_map import reads, routes, store, wire
+from tldrack.project_map import ops, reads, routes, store, wire
 from tldrack.project_map.links import exact_links, to_store
 from tldrack.project_map.ops import Op
 from tldrack.project_map.run_sources import run_records
@@ -259,7 +259,7 @@ def test_the_whole_project_opens_no_run_and_does_not_say_that_it_saw_all(world, 
     assert world.select(boats, None)["records"] == []
     world.fill()
     world.select(boats, world.run_ref(boats))
-    monkeypatch.setattr(reads, "run_records", None)
+    monkeypatch.setattr(ops, "run_records", None)
     page = world.select(boats, None)
     assert len(page["records"]) == 4
     looked = {area["kind"]: (area["state"], area["reason"]) for area in page["coverage"]}
@@ -291,7 +291,7 @@ def test_a_view_of_the_past_reads_no_run(world, boats, monkeypatch):
     known_at = int(world.clock.now)
     world.clock.now += 60
     world.ask("One more?")
-    monkeypatch.setattr(reads, "run_records", None)
+    monkeypatch.setattr(ops, "run_records", None)
     past = world.select(boats, ref, known_at=known_at)
     assert [each["id"] for each in past["records"]] == [each["id"] for each in first["records"]]
     world.refused("unknown_ref", {"op": "select", "project": boats, "ref": ref, "known_at": known_at - 3600})
@@ -553,6 +553,11 @@ def test_while_it_is_off_nothing_is_opened_for_any_op(world, boats, monkeypatch)
         {"op": "timeline_at", "project": boats, "feature": None, "cutoff": None, "known_at": None, "ref": None, "file": None},
         {"op": "commit_features", "press": "press-01", "project": boats, "if_version": 0, "features": [], "overrides": []},
         *GOAL_REQUESTS,
+        {
+            "op": "preview_erase",
+            **(words := {"project": boats, "ref": "idea-" + "1" * 12, "part": None, "rev": None, "field": "title"}),
+        },
+        {"op": "erase_text", "press": "press-01", **words, "key": "sha256:" + "1" * 64, "others": None},
         {"op": "playbook_choices", "project": boats},
         {
             "op": "prepare_playbook_draft",
@@ -611,7 +616,7 @@ def test_a_switch_that_goes_off_while_a_run_is_read_stops_it_there(world, boats,
         world.rack.switches.save({"set": {PROJECT_MAP: False}})
         return found
 
-    monkeypatch.setattr(reads, "run_records", read_and_off)
+    monkeypatch.setattr(ops, "run_records", read_and_off)
     world.refused("off", {"op": "select", "project": boats, "ref": world.run_ref(boats), "known_at": None})
     assert world.events() == 0, "and nothing of it is kept"
 
@@ -678,7 +683,7 @@ def test_a_fault_says_nothing_of_what_was_read_and_neither_does_the_log(world, b
     def broken(*_args, **_named):
         raise ValueError(SECRET_WORDS)
 
-    monkeypatch.setattr(reads, "run_records", broken)
+    monkeypatch.setattr(ops, "run_records", broken)
     reply = world.ask_map({"op": "select", "project": boats, "ref": world.run_ref(boats), "known_at": None}, status=500)
     assert reply == {"ok": False, "error": routes.FAULT}
     logged = capsys.readouterr()

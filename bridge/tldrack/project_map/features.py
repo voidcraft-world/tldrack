@@ -48,7 +48,7 @@ from typing import Any, NamedTuple, TypedDict, cast
 
 from tldrack.findings import compact_json
 from tldrack.path_globs import GlobSet
-from tldrack.project_map.store import MapRefused, MapStore, MapView, switched_on_in, writing
+from tldrack.project_map.store import MapRefused, MapStore, MapView, cover_in, refuse_erased, switched_on_in, writing
 from tldrack.project_map.wire import MAP_LINE_MAX, MAP_PATH_MAX
 from tldrack.wire_checks import NotRequired
 
@@ -334,6 +334,9 @@ def commit_rules(
             return _rules(conn, project, pressed["version"]), True
         latest = _latest(conn, project)
         now = _rules(conn, project, latest)
+        cover = cover_in(conn, project)  # an old tab can still have a name that was erased
+        for feature in rules.features:
+            refuse_erased(cover, feature, feature["id"])
         if now.says() == rules.says():
             return now, True
         check_version(latest, if_version)

@@ -130,7 +130,8 @@ def _match(first: near.Row, second: near.Row, common: set[str]) -> tuple[str, st
     return "shared_terms", "Shared words can refer to different work."
 
 
-def _links(loaded: near.Loaded, record: str) -> Iterator[Link]:
+def _links(loaded: near.Loaded, record: str, titled: Mapping[str, near.Row] | None = None) -> Iterator[Link]:
+    """The links of a record. `titled`: the same items with other words, for the names that the same links have once those are erased."""
     items = loaded.items
     if record not in loaded.terms:
         raise MapRefused("unknown_ref", NO_REF)
@@ -151,7 +152,7 @@ def _links(loaded: near.Loaded, record: str) -> Iterator[Link]:
         edge: str | None = None,
     ) -> Link:
         versions = [
-            (ref, items[ref].get("rev"), items[ref].get("revision"), items[ref]["title"])
+            (ref, items[ref].get("rev"), items[ref].get("revision"), (titled or items)[ref]["title"])
             for ref in sorted({start, end, *sources})
         ]
         return Link(

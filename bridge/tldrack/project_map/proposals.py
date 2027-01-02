@@ -45,6 +45,7 @@ from tldrack.lessons.wire import Known
 from tldrack.pane_typist import RACK_TAGS
 from tldrack.plan_doc import MAX_NOTES, SETTLED, note_lines
 from tldrack.project_map import coverage, near, question_routes, wire
+from tldrack.project_map.erased import Cover
 from tldrack.project_map.goals import Goal
 from tldrack.project_map.ops import MapCall, _texts
 from tldrack.project_map.questions import next_questions, rests_on
@@ -716,7 +717,7 @@ def approve_text(call: MapCall, asked: Mapping[str, Any]) -> Changed:
         before = store.read_as_of(project).own(KIND)
         if now.key != asked["key"]:
             raise _stale(before, now.id)
-        said = _approval(now)
+        said = _approval(now, store.cover_of(project))
 
         def change(held: list[Own], said: dict[str, Any] = said) -> Mapping[str, Any] | None:
             last = _last(held, said["proposal"])
@@ -733,9 +734,10 @@ def approve_text(call: MapCall, asked: Mapping[str, Any]) -> Changed:
     raise _stale(store.read_as_of(project).own(KIND), proposal_id(project, asked["goal"], asked["question"], asked["target"]))
 
 
-def _approval(now: Previewed) -> dict[str, Any]:
+def _approval(now: Previewed, cover: Cover) -> dict[str, Any]:
     basis, said = now.basis, now.basis.said
     target = basis.target
+    says = {"question": said["question"], "check": said["check"]["text"], "outcomes": said["outcomes"], "stop": said["stop"]}
     return {
         "proposal": now.id,
         "act": "approve",
@@ -748,12 +750,9 @@ def _approval(now: Previewed) -> dict[str, Any]:
         "key": now.key,
         "cites": sorted(now.seen.held),
         "says": {
-            "question": said["question"],
-            "check": said["check"]["text"],
-            "outcomes": said["outcomes"],
-            "stop": said["stop"],
+            **cover.item(says, (now.id,)),
             "text": now.text,
-        },
+        },  # the map made `says` of what is read, the operator has the text
     }
 
 
@@ -856,8 +855,13 @@ def rechecked(call: MapCall, kept: Sequence[Proposal]) -> list[tuple[Proposal, B
 
 
 def _there(call: MapCall, kept: Proposal) -> bool:
+    """Whether the plan step has the text as a note. A text that was erased from the map is still in the plan, and is the same one."""
     found = kept_step(call, kept) if kept["says"] is not None else None
-    return found is not None and kept["says"] is not None and one_line(kept["says"]["text"]) in note_lines(found[2].get("notes"))
+    if found is None or kept["says"] is None:
+        return False
+    cover = call.rack.store.cover_of(call.project.id)
+    text = one_line(kept["says"]["text"])
+    return any(cover.text(line, (kept["proposal"],)) == text for line in note_lines(found[2].get("notes")))
 
 
 def _read_runs(call: MapCall, refs: Collection[str]) -> None:

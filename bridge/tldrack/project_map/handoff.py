@@ -41,6 +41,7 @@ from tldrack.plan_ask import PATH_MAX, path_for_prompt
 from tldrack.plan_doc import PlanError
 from tldrack.project_map import proposal_routes, proposals, wire
 from tldrack.project_map.access import NOT_ENROLLED, Caller, own_project
+from tldrack.project_map.erased import is_erased
 from tldrack.project_map.ops import MapCall, Op, for_no_session
 from tldrack.project_map.run_sources import shown_line
 from tldrack.project_map.store import MapRefused
@@ -215,7 +216,7 @@ def _take(call: MapCall, asked: TakeRequest) -> TakeReply:
         "step": target["step"],
         "revision": cast(str, target["revision"]),
         "line": line_digest(says["text"]) if says is not None else None,
-        "text": says["text"] if says is not None and not kept["broken"] else None,
+        "text": says["text"] if says is not None and not kept["broken"] and not is_erased(says["text"]) else None,
     }
 
 

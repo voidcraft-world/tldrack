@@ -1336,7 +1336,7 @@ CREATE UNIQUE INDEX settings_requests_one_open ON settings_requests(lineage) WHE
 """
 
 #: The project map: owned by project_map/store.py — see the note there. What was said (`map_projects`, `map_bindings`,
-#: `map_events`) is kept for good, and the triggers hold that. `map_quotes` is what an event quotes of its source, and may be
+#: `map_events`) is kept for good, and the triggers hold that, but for the words that an erase takes (V54). `map_quotes` is what an event quotes of its source, and may be
 #: removed. The three `map_index…` tables are made of the events and may be made again: nothing is only there. A `kind` of
 #: event names no words here: they are the wire's, and a new one needs no rung. `map_index` has a rowid on purpose: SQLite takes a
 #: project for ten rows, and WITHOUT ROWID it then reads all of them rather than ask the index on `subject`.
@@ -1848,6 +1848,73 @@ CREATE TABLE lead_shadow_counts (
 );
 """
 
+#: What the operator erased from the map: owned by project_map/store.py (`erase_text`) — see the note there. `map_erasures` has no word
+#: of what it was, only a digest to know it again by. THE ONE EXCEPTION TO "NEVER EDITED" IS IN THE FILE: a row of `map_erasing` is there
+#: only inside the transaction of an erase, and with it the words of a row may change. Its place, its time, who said it and the press
+#: that made it may not, with or without.
+_SCHEMA_V54 = """
+CREATE TABLE map_erasures (
+    project TEXT NOT NULL REFERENCES map_projects(id),
+    number INTEGER NOT NULL CHECK (number > 0),
+    at INTEGER NOT NULL,
+    press TEXT NOT NULL,
+    asked TEXT NOT NULL,
+    salt TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    tokens INTEGER NOT NULL CHECK (tokens > 0),
+    opens INTEGER NOT NULL,
+    everywhere INTEGER NOT NULL CHECK (everywhere IN (0, 1)),
+    places INTEGER NOT NULL CHECK (places > 0),
+    cleaned INTEGER NOT NULL DEFAULT 0 CHECK (cleaned IN (0, 1)),
+    PRIMARY KEY (project, number),
+    UNIQUE (project, press)
+) WITHOUT ROWID;
+CREATE INDEX map_erasures_owed ON map_erasures(cleaned) WHERE cleaned = 0;
+CREATE TRIGGER map_erasures_never_removed BEFORE DELETE ON map_erasures
+BEGIN SELECT RAISE(ABORT, 'an erase is never undone'); END;
+CREATE TRIGGER map_erasures_never_edited BEFORE UPDATE ON map_erasures
+WHEN NEW.project <> OLD.project OR NEW.number <> OLD.number OR NEW.at <> OLD.at OR NEW.press <> OLD.press OR NEW.asked <> OLD.asked
+    OR NEW.salt <> OLD.salt OR NEW.digest <> OLD.digest OR NEW.tokens <> OLD.tokens OR NEW.opens <> OLD.opens
+    OR NEW.everywhere <> OLD.everywhere
+    OR NEW.places <> OLD.places OR NEW.cleaned < OLD.cleaned
+BEGIN SELECT RAISE(ABORT, 'an erase is never edited'); END;
+CREATE TABLE map_erased_refs (
+    project TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    ref TEXT NOT NULL,
+    spared INTEGER NOT NULL CHECK (spared IN (0, 1)),
+    PRIMARY KEY (project, number, ref),
+    FOREIGN KEY (project, number) REFERENCES map_erasures(project, number)
+) WITHOUT ROWID;
+CREATE TABLE map_erasing (
+    project TEXT PRIMARY KEY,
+    number INTEGER NOT NULL
+) WITHOUT ROWID;
+DROP TRIGGER map_events_never_edited;
+CREATE TRIGGER map_events_never_edited BEFORE UPDATE ON map_events
+WHEN NOT EXISTS (SELECT 1 FROM map_erasing WHERE project = OLD.project)
+    OR NEW.project <> OLD.project OR NEW.rev <> OLD.rev OR NEW.subject <> OLD.subject OR NEW.kind <> OLD.kind
+    OR NEW.observed_at <> OLD.observed_at OR NEW.producer <> OLD.producer OR NEW.press IS NOT OLD.press
+    OR NEW.asked IS NOT OLD.asked OR NEW.said <> OLD.said
+BEGIN SELECT RAISE(ABORT, 'an event of the map is never edited'); END;
+DROP TRIGGER map_quotes_never_edited;
+CREATE TRIGGER map_quotes_never_edited BEFORE UPDATE ON map_quotes
+WHEN NOT EXISTS (SELECT 1 FROM map_erasing WHERE project = OLD.project) OR NEW.project <> OLD.project OR NEW.rev <> OLD.rev
+BEGIN SELECT RAISE(ABORT, 'a quote is removed, never edited'); END;
+DROP TRIGGER map_feature_versions_never_edited;
+CREATE TRIGGER map_feature_versions_never_edited BEFORE UPDATE ON map_feature_versions
+WHEN NOT EXISTS (SELECT 1 FROM map_erasing WHERE project = OLD.project)
+    OR NEW.project <> OLD.project OR NEW.version <> OLD.version OR NEW.at <> OLD.at OR NEW.press <> OLD.press OR NEW.asked <> OLD.asked
+BEGIN SELECT RAISE(ABORT, 'a version of the features is never edited'); END;
+DROP TRIGGER map_link_preserve;
+CREATE TRIGGER map_link_preserve BEFORE UPDATE ON map_link_events
+WHEN NOT EXISTS (SELECT 1 FROM map_erasing WHERE project = OLD.project)
+    OR NEW.project <> OLD.project OR NEW.event <> OLD.event OR NEW.at <> OLD.at OR NEW.press <> OLD.press OR NEW.asked <> OLD.asked
+    OR NEW.from_id <> OLD.from_id OR NEW.to_id <> OLD.to_id OR NEW.basis <> OLD.basis OR NEW.map_rev <> OLD.map_rev
+    OR NEW.previous <> OLD.previous OR NEW.action <> OLD.action
+BEGIN SELECT RAISE(ABORT, 'a link correction is never edited'); END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1902,6 +1969,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V51,
     _SCHEMA_V52,
     _SCHEMA_V53,
+    _SCHEMA_V54,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
@@ -1913,6 +1981,8 @@ def resolve_rack_db_path() -> Path:
 
 #: Seconds a connection waits on another one's lock before it is refused.
 BUSY_TIMEOUT = 5.0
+#: And how long `compact` waits for another program, in seconds.
+COMPACT_WAIT = 0.25
 
 #: Connections kept between operations. More operations than this at once open their own and close them.
 KEPT_MAX = 8
@@ -2120,6 +2190,20 @@ class RackDb:
     def read(self) -> Iterator[sqlite3.Connection]:
         with self._connection() as conn:
             yield conn
+
+    def compact(self) -> None:
+        """Make the file again with only what its tables hold, and empty the write-ahead log. Afterwards no byte of what was removed or
+        changed before is in either. It copies the whole file, needs as much room again, and nobody writes meanwhile. Raises
+        `sqlite3.OperationalError` when another connection is in the way or the disk is full. The file is whole then, and not clean. It waits
+        for the other one no longer than COMPACT_WAIT, because every writer waits for it."""
+        with self._lock, self._connection() as conn:
+            conn.execute(f"PRAGMA busy_timeout = {int(COMPACT_WAIT * 1000)}")
+            try:
+                conn.execute("VACUUM")
+                if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+                    raise sqlite3.OperationalError("database is locked")
+            finally:
+                conn.execute(f"PRAGMA busy_timeout = {int(BUSY_TIMEOUT * 1000)}")
 
     def watch(self, triggers: Callable[[str], Iterable[str]], changed: Callable[[], None]) -> None:
         """Call `changed` after each commit that ran one of `triggers` (module note, § WATCHED WRITES), with no lock of this

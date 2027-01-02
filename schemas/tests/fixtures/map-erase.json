@@ -1,0 +1,674 @@
+{
+  "about": [
+    "The one exchange of an erase. schemas/tests/map-erase.test.ts and bridge/tests/test_map_erase.py both replay all of it, and the second holds it to what a store answers. Every name, id and number is invented.",
+    "exchange: a request, its status and the reply. A 200 is read as the reply to its op, anything else as a refusal.",
+    "refused: the request or the reply of a step (`of`) with the value at `at` set to `value`. `refused_at` is the place that both sides name."
+  ],
+  "exchange": [
+    {
+      "note": "A text that another idea has as well",
+      "request": {
+        "op": "preview_erase",
+        "project": "prj-0a0a0a0a0a0a",
+        "ref": "idea-000000000001",
+        "part": null,
+        "rev": null,
+        "field": "reason"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "read_at": 1798898700,
+        "text": "Nobody in the shop has asked for this yet",
+        "everywhere": true,
+        "things": [
+          {
+            "ref": "idea-000000000001",
+            "title": "Would wax help?",
+            "own": true,
+            "places": 1
+          },
+          {
+            "ref": "idea-000000000002",
+            "title": "Would tape help?",
+            "own": false,
+            "places": 1
+          }
+        ],
+        "unlisted": 0,
+        "places": [
+          {
+            "ref": "idea-000000000001",
+            "rev": 1,
+            "at": 1798898700,
+            "field": "reason",
+            "features": false
+          },
+          {
+            "ref": "idea-000000000002",
+            "rev": 2,
+            "at": 1798898700,
+            "field": "detail",
+            "features": false
+          }
+        ],
+        "more": 0,
+        "left": [
+          {
+            "place": "label",
+            "has": false
+          },
+          {
+            "place": "paths",
+            "has": false
+          },
+          {
+            "place": "runs",
+            "has": false
+          },
+          {
+            "place": "reports",
+            "has": null
+          },
+          {
+            "place": "plans",
+            "has": null
+          },
+          {
+            "place": "playbooks",
+            "has": null
+          },
+          {
+            "place": "sessions",
+            "has": null
+          },
+          {
+            "place": "git",
+            "has": null
+          },
+          {
+            "place": "backups",
+            "has": null
+          },
+          {
+            "place": "guesses",
+            "has": null
+          }
+        ],
+        "key": "sha256:00c830c29d4786d8d9a0e17d78d452d37dd4137dab29d9fc7ed718fa195bdba4"
+      }
+    },
+    {
+      "note": "Something more has it since",
+      "request": {
+        "op": "erase_text",
+        "press": "press-erase-1",
+        "project": "prj-0a0a0a0a0a0a",
+        "ref": "idea-000000000001",
+        "part": null,
+        "rev": null,
+        "field": "reason",
+        "key": "sha256:00c830c29d4786d8d9a0e17d78d452d37dd4137dab29d9fc7ed718fa195bdba4",
+        "others": null
+      },
+      "status": 409,
+      "reply": {
+        "ok": false,
+        "code": "stale_rev",
+        "error": "the map changed since that preview: read it again before you erase",
+        "current": {
+          "kind": "erase",
+          "places": 3
+        }
+      }
+    },
+    {
+      "note": "The preview again",
+      "request": {
+        "op": "preview_erase",
+        "project": "prj-0a0a0a0a0a0a",
+        "ref": "idea-000000000001",
+        "part": null,
+        "rev": null,
+        "field": "reason"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "read_at": 1798898700,
+        "text": "Nobody in the shop has asked for this yet",
+        "everywhere": true,
+        "things": [
+          {
+            "ref": "idea-000000000001",
+            "title": "Would wax help?",
+            "own": true,
+            "places": 1
+          },
+          {
+            "ref": "idea-000000000003",
+            "title": "Would glue help?",
+            "own": false,
+            "places": 1
+          },
+          {
+            "ref": "idea-000000000002",
+            "title": "Would tape help?",
+            "own": false,
+            "places": 1
+          }
+        ],
+        "unlisted": 0,
+        "places": [
+          {
+            "ref": "idea-000000000001",
+            "rev": 1,
+            "at": 1798898700,
+            "field": "reason",
+            "features": false
+          },
+          {
+            "ref": "idea-000000000002",
+            "rev": 2,
+            "at": 1798898700,
+            "field": "detail",
+            "features": false
+          },
+          {
+            "ref": "idea-000000000003",
+            "rev": 3,
+            "at": 1798898700,
+            "field": "detail",
+            "features": false
+          }
+        ],
+        "more": 0,
+        "left": [
+          {
+            "place": "label",
+            "has": false
+          },
+          {
+            "place": "paths",
+            "has": false
+          },
+          {
+            "place": "runs",
+            "has": false
+          },
+          {
+            "place": "reports",
+            "has": null
+          },
+          {
+            "place": "plans",
+            "has": null
+          },
+          {
+            "place": "playbooks",
+            "has": null
+          },
+          {
+            "place": "sessions",
+            "has": null
+          },
+          {
+            "place": "git",
+            "has": null
+          },
+          {
+            "place": "backups",
+            "has": null
+          },
+          {
+            "place": "guesses",
+            "has": null
+          }
+        ],
+        "key": "sha256:6e308b7b7ab819a5ef04e7c99c95d5ee98d984de737a0a36e86eecbe5f917938"
+      }
+    },
+    {
+      "note": "One of the two others goes too",
+      "request": {
+        "op": "erase_text",
+        "press": "press-erase-2",
+        "project": "prj-0a0a0a0a0a0a",
+        "ref": "idea-000000000001",
+        "part": null,
+        "rev": null,
+        "field": "reason",
+        "key": "sha256:6e308b7b7ab819a5ef04e7c99c95d5ee98d984de737a0a36e86eecbe5f917938",
+        "others": [
+          "idea-000000000003"
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "project": "prj-0a0a0a0a0a0a",
+        "at": 1798898700,
+        "marker": "[erased 2027-01-02 14:05 UTC #1]",
+        "places": 2,
+        "everywhere": false,
+        "file": "clean",
+        "replayed": false
+      }
+    },
+    {
+      "note": "The same press again",
+      "request": {
+        "op": "erase_text",
+        "press": "press-erase-2",
+        "project": "prj-0a0a0a0a0a0a",
+        "ref": "idea-000000000001",
+        "part": null,
+        "rev": null,
+        "field": "reason",
+        "key": "sha256:6e308b7b7ab819a5ef04e7c99c95d5ee98d984de737a0a36e86eecbe5f917938",
+        "others": [
+          "idea-000000000003"
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "project": "prj-0a0a0a0a0a0a",
+        "at": 1798898700,
+        "marker": "[erased 2027-01-02 14:05 UTC #1]",
+        "places": 2,
+        "everywhere": false,
+        "file": "clean",
+        "replayed": true
+      }
+    },
+    {
+      "note": "It is erased already",
+      "request": {
+        "op": "preview_erase",
+        "project": "prj-0a0a0a0a0a0a",
+        "ref": "idea-000000000001",
+        "part": null,
+        "rev": null,
+        "field": "reason"
+      },
+      "status": 422,
+      "reply": {
+        "ok": false,
+        "code": "bad_transition",
+        "error": "that is erased already"
+      }
+    },
+    {
+      "note": "Another tab is late",
+      "request": {
+        "op": "erase_text",
+        "press": "press-erase-3",
+        "project": "prj-0a0a0a0a0a0a",
+        "ref": "idea-000000000001",
+        "part": null,
+        "rev": null,
+        "field": "reason",
+        "key": "sha256:6e308b7b7ab819a5ef04e7c99c95d5ee98d984de737a0a36e86eecbe5f917938",
+        "others": [
+          "idea-000000000003"
+        ]
+      },
+      "status": 409,
+      "reply": {
+        "ok": false,
+        "code": "stale_rev",
+        "error": "the map changed since that preview: read it again before you erase",
+        "current": {
+          "kind": "erase",
+          "places": 0
+        }
+      }
+    },
+    {
+      "note": "All that has a title",
+      "request": {
+        "op": "preview_erase",
+        "project": "prj-0a0a0a0a0a0a",
+        "ref": "idea-000000000001",
+        "part": null,
+        "rev": null,
+        "field": "title"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "read_at": 1798898700,
+        "text": "Would wax help?",
+        "everywhere": true,
+        "things": [
+          {
+            "ref": "idea-000000000001",
+            "title": "Would wax help?",
+            "own": true,
+            "places": 1
+          }
+        ],
+        "unlisted": 0,
+        "places": [
+          {
+            "ref": "idea-000000000001",
+            "rev": 1,
+            "at": 1798898700,
+            "field": "title",
+            "features": false
+          }
+        ],
+        "more": 0,
+        "left": [
+          {
+            "place": "label",
+            "has": false
+          },
+          {
+            "place": "paths",
+            "has": false
+          },
+          {
+            "place": "runs",
+            "has": false
+          },
+          {
+            "place": "reports",
+            "has": null
+          },
+          {
+            "place": "plans",
+            "has": null
+          },
+          {
+            "place": "playbooks",
+            "has": null
+          },
+          {
+            "place": "sessions",
+            "has": null
+          },
+          {
+            "place": "git",
+            "has": null
+          },
+          {
+            "place": "backups",
+            "has": null
+          },
+          {
+            "place": "guesses",
+            "has": null
+          }
+        ],
+        "key": "sha256:fd819f72f3be4dfb959972bb7156c17e59e390b9c651e112b531c21a928ff92d"
+      }
+    },
+    {
+      "note": "Everywhere from now on",
+      "request": {
+        "op": "erase_text",
+        "project": "prj-0a0a0a0a0a0a",
+        "ref": "idea-000000000001",
+        "part": null,
+        "rev": null,
+        "field": "title",
+        "press": "press-erase-4",
+        "key": "sha256:fd819f72f3be4dfb959972bb7156c17e59e390b9c651e112b531c21a928ff92d",
+        "others": null
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "project": "prj-0a0a0a0a0a0a",
+        "at": 1798898700,
+        "marker": "[erased 2027-01-02 14:05 UTC #2]",
+        "places": 1,
+        "everywhere": true,
+        "file": "clean",
+        "replayed": false
+      }
+    },
+    {
+      "note": "Nothing is written there",
+      "request": {
+        "op": "preview_erase",
+        "project": "prj-0a0a0a0a0a0a",
+        "ref": "idea-000000000001",
+        "part": null,
+        "rev": null,
+        "field": "detail"
+      },
+      "status": 422,
+      "reply": {
+        "ok": false,
+        "code": "unknown_ref",
+        "error": "nothing is written there"
+      }
+    },
+    {
+      "note": "A session asks",
+      "request": {
+        "op": "preview_erase",
+        "project": "prj-0a0a0a0a0a0a",
+        "ref": "idea-000000000003",
+        "part": null,
+        "rev": null,
+        "field": "title"
+      },
+      "status": 403,
+      "reply": {
+        "ok": false,
+        "code": "not_operator",
+        "error": "this needs the operator"
+      }
+    }
+  ],
+  "refused": [
+    {
+      "why": "a thing that has no text",
+      "step": "A text that another idea has as well",
+      "of": "request",
+      "at": [
+        "ref"
+      ],
+      "value": "prj-0a0a0a0a0a0a",
+      "refused_at": "request.ref"
+    },
+    {
+      "why": "a part that is none",
+      "step": "A text that another idea has as well",
+      "of": "request",
+      "at": [
+        "part"
+      ],
+      "value": "case-7",
+      "refused_at": "request.part"
+    },
+    {
+      "why": "a revision before the first",
+      "step": "A text that another idea has as well",
+      "of": "request",
+      "at": [
+        "rev"
+      ],
+      "value": 0,
+      "refused_at": "request.rev"
+    },
+    {
+      "why": "a field that has no words",
+      "step": "A text that another idea has as well",
+      "of": "request",
+      "at": [
+        "field"
+      ],
+      "value": "state",
+      "refused_at": "request.field"
+    },
+    {
+      "why": "a key that is no digest",
+      "step": "One of the two others goes too",
+      "of": "request",
+      "at": [
+        "key"
+      ],
+      "value": "5a17",
+      "refused_at": "request.key"
+    },
+    {
+      "why": "a press that is too short",
+      "step": "One of the two others goes too",
+      "of": "request",
+      "at": [
+        "press"
+      ],
+      "value": "p",
+      "refused_at": "request.press"
+    },
+    {
+      "why": "another thing that is none",
+      "step": "One of the two others goes too",
+      "of": "request",
+      "at": [
+        "others"
+      ],
+      "value": [
+        "boats"
+      ],
+      "refused_at": "request.others.0"
+    },
+    {
+      "why": "a thing that is taken twice",
+      "step": "One of the two others goes too",
+      "of": "request",
+      "at": [
+        "others"
+      ],
+      "value": [
+        "idea-000000000003",
+        "idea-000000000003"
+      ],
+      "refused_at": "request.others"
+    },
+    {
+      "why": "no place at all",
+      "step": "A text that another idea has as well",
+      "of": "reply",
+      "at": [
+        "places"
+      ],
+      "value": [],
+      "refused_at": "reply.places"
+    },
+    {
+      "why": "a place with no thing",
+      "step": "A text that another idea has as well",
+      "of": "reply",
+      "at": [
+        "places",
+        0,
+        "ref"
+      ],
+      "value": null,
+      "refused_at": "reply.places.0.ref"
+    },
+    {
+      "why": "a thing that is listed twice",
+      "step": "A text that another idea has as well",
+      "of": "reply",
+      "at": [
+        "things",
+        1,
+        "ref"
+      ],
+      "value": "idea-000000000001",
+      "refused_at": "reply.things"
+    },
+    {
+      "why": "a thing with no place",
+      "step": "A text that another idea has as well",
+      "of": "reply",
+      "at": [
+        "things",
+        0,
+        "places"
+      ],
+      "value": 0,
+      "refused_at": "reply.things.0.places"
+    },
+    {
+      "why": "a place that is left out of what stays",
+      "step": "A text that another idea has as well",
+      "of": "reply",
+      "at": [
+        "left"
+      ],
+      "value": [],
+      "refused_at": "reply.left"
+    },
+    {
+      "why": "one that is there twice",
+      "step": "A text that another idea has as well",
+      "of": "reply",
+      "at": [
+        "left",
+        1,
+        "place"
+      ],
+      "value": "label",
+      "refused_at": "reply.left"
+    },
+    {
+      "why": "a marker that is a word",
+      "step": "One of the two others goes too",
+      "of": "reply",
+      "at": [
+        "marker"
+      ],
+      "value": "gone",
+      "refused_at": "reply.marker"
+    },
+    {
+      "why": "an erase that took nothing",
+      "step": "One of the two others goes too",
+      "of": "reply",
+      "at": [
+        "places"
+      ],
+      "value": 0,
+      "refused_at": "reply.places"
+    },
+    {
+      "why": "a file in a state that there is none of",
+      "step": "One of the two others goes too",
+      "of": "reply",
+      "at": [
+        "file"
+      ],
+      "value": "maybe",
+      "refused_at": "reply.file"
+    },
+    {
+      "why": "a stale erase that does not say what there is now",
+      "step": "Another tab is late",
+      "of": "reply",
+      "at": [
+        "current"
+      ],
+      "value": {
+        "kind": "erase"
+      },
+      "refused_at": "reply.current.places"
+    }
+  ]
+}

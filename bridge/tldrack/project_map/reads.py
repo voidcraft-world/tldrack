@@ -42,7 +42,6 @@ from tldrack.project_map.run_sources import (
     area_of,
     cleaned,
     report_bytes,
-    run_records,
 )
 from tldrack.project_map.store import MapRefused, MapView, in_batches, what_was_read
 
@@ -80,7 +79,7 @@ def read_indexed(call: MapCall, run: IndexedRun) -> Opened | None:
     """Open one run already located in this project's index. Caller holds rack.reading."""
     rack, project = call.rack, call.project.id
     call.check_on()
-    read = run_records(rack.runs, rack.plans, project=project, repo=run.repo, run_id=run.id, clock=rack.store.clock)
+    read = rack.run_to_store(project, run.repo, run.id)
     if read is None:
         return None
     call.check_on()

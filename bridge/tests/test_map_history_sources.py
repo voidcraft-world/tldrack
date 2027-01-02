@@ -16,7 +16,7 @@ from tldrack.findings import FindingDecision, FindingLink
 from tldrack.fixes.finishes import FixFinishes
 from tldrack.fixes.store import Asked, FixStore
 from tldrack.playbooks.store import PlaybookStore
-from tldrack.project_map import history_sources, merge_scope
+from tldrack.project_map import history_sources, merge_scope, ops
 from tldrack.project_map.access import Caller
 from tldrack.project_map.history_sources import HistoryOwners, history_records
 from tldrack.project_map.ops import MapCall
@@ -350,7 +350,7 @@ def test_unavailable_owners_leave_a_gap_and_do_not_substitute_the_latest_version
 
 
 def test_no_fallback_from_another_project_when_the_run_vanishes(rack, monkeypatch):
-    monkeypatch.setattr(history_sources, "run_records", lambda *a, **k: None)
+    monkeypatch.setattr(ops, "run_records", lambda *a, **k: None)
     result = history_records(rack.call)
     assert result.records == () and result.coverage["run"] == REMOVED
     stale = replace(rack.call, opened=replace(rack.call.project, repository=None))

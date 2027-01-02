@@ -636,15 +636,43 @@ including quotes in cards, drafts and approved texts. An open page updates on it
 If the map sees the report return before permanent removal, the quotes reappear and the wait resets.
 The first read that still finds it deleted **at least 24 hours after the map recorded its absence**
 removes those quotes permanently. There is no timer. A full map can hide the quotes without recording
-their removal. SQLite may retain bytes in free pages.
+their removal. SQLite may retain bytes in free pages until the next erase, which rewrites the file.
 
 If the file is unreadable or the runs folder is missing, the map leaves quote visibility unchanged.
 Neither counts as deletion.
 Editing a report keeps its quotes. Text already copied to a plan note or playbook draft stays there.
 
-No page or command can erase titles, reasons, answers or what you wrote in pins, goals, cases and
-features. Editing leaves earlier versions in the history. Sessions in the project can read an idea's
-history. Quotes from a step removed from its plan, a forgotten plan or an expired transcript also remain.
+Editing leaves earlier versions in the history, and sessions in the project can read an idea's history.
+Quotes from a step removed from its plan, a forgotten plan or an expired transcript also remain.
+
+Only the operator can **erase** a title, a reason, an answer or what somebody wrote in a pin, draft, card,
+goal, case, feature or approved text. The bridge answers `preview_erase` and `erase_text` on `/map`; no page
+has a button for them yet. **There is no undo.**
+
+- **The preview comes first.** It lists every version and every other thing in the project with the same words.
+  The chosen thing goes with its copies. You can leave out any other thing, and it keeps every byte. If
+  the list changes before the erase, nothing is erased and you preview again.
+- **A marker with the time takes the place of the words**, such as `[erased 2027-01-02 14:05 UTC #3]`. Dates,
+  order, links, decisions, corrections, dismissals and approvals stay. A suggested link that rested only on
+  the erased words is no longer found, and a hand-on command copied before the erase no longer works.
+- **The map does not take the words back.** Reading the source again gives the marker. A new pin, edit, draft or
+  card with the words in it is refused, with the time of the erase. If the text is short (under three words
+  and 12 characters) or you left something out, this holds only for the things it was erased from.
+- **The file is rewritten** so the old bytes are gone. Saving anything in the rack waits meanwhile: about a third of
+  a second for one full project, a little over a second when the whole map is full. The press itself can take
+  several seconds on a very large project with approved texts, and the rack keeps working. If another program
+  has the file open, the reply says `owed`. Then the same press, the next erase or the next start does it.
+
+An erase changes the map only. The same words stay in:
+
+- the rack's own list of runs, steps and decisions, saved reports, plans and playbooks
+- sessions, their transcripts and everything already handed to one or open on a page
+- git and the repository's host
+- file paths, path patterns and the project's name
+- backups and other copies of the disk
+
+The map keeps a salted digest of an erased text to recognize it. Somebody who has the file can test a
+guess against it, but cannot read the words from it.
 
 ### Individual path overrides
 

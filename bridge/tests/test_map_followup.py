@@ -875,7 +875,7 @@ def test_a_run_that_was_over_before_the_approval_is_not_read_for_it(approved, mo
     rack = approved  # noqa: F811
     with rack.runs.db.write() as conn:
         conn.execute("UPDATE lead_runs SET ended_at = ? WHERE id = ?", (rack.kept["at"] - 1, rack.run_id))
-    monkeypatch.setattr(followup, "run_records", lambda *_a, **_k: pytest.fail("it ended before anything was approved"))
+    monkeypatch.setattr(followup.links, "exact_links", lambda *_a, **_k: pytest.fail("it ended before anything was approved"))
     assert traced(rack)["work"] == []
 
 

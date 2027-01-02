@@ -509,17 +509,32 @@ def test_a_reused_name_is_another_session(replay):
     assert told <= {"foreign_title", "foreign_report"}
 
 
-# ── What the operator cannot take back ────────────────────────────────────────────────────────────────────────────
+# ── What the operator can take back ───────────────────────────────────────────────────────────────────────────────
 
 
-def test_what_is_written_as_a_title_a_reason_or_an_answer_stays(replay):
-    """A LIMIT, and no promise: a title, a reason and an answer are of the events, which are never removed, so the operator has no op that
-    takes a private word out of one. A new title is what everybody sees from then on, and the first is in the history."""
+def erases(replay, ref, name, part=None):
+    """The preview and the press of it, as a page sends them."""
+    chosen = {"ref": ref, "part": part, "rev": None, "field": name}
+    seen = replay.map_op("preview_erase", **chosen)
+    return replay.map_op("erase_text", press=f"press-erase-{name}-{ref[-6:]}", **chosen, key=seen["key"], others=None)
+
+
+def test_what_is_written_as_a_title_a_reason_or_an_answer_stays_until_the_operator_erases_it(replay):
+    """A title, a reason and an answer are of the events, so no purge and no deleted report takes one. Only an erase does, and then the word is
+    gone for every caller and from every row of the map (the whole of it: test_map_erase.py)."""
     project, draft = replay.names["$project"], replay.names["$draft"]
     idea = replay.map.store.read_as_of(project).items([draft])[draft]
     why = {"reason": "Not now.", "scope": None, "revisit": None, "evidence": []}
     replay.map_op("decide", press="press-decline", idea=draft, if_rev=idea["rev"], decision="decline", **why)
     replay.saved.unlink()
     replay.map.store.purge_quotes(project)
-    assert {"draft_title", "parked", "answer"} <= replay.told(CALLERS["worker"])
-    assert not [name for name in routes.OPS if re.search("purge|delete|erase|redact", name)], "say so here when there is one"
+    texts = {
+        "draft_title": (draft, "title"),
+        "parked": (replay.names["$parked"], "reason"),
+        "answer": (replay.names["$decision"], "answer"),
+    }
+    assert texts.keys() <= replay.told(CALLERS["worker"])
+    for name, (ref, field) in texts.items():
+        assert erases(replay, ref, field)["file"] == "clean"
+        assert name not in replay.kept_words() and not any(name in replay.told(caller) for caller in CALLERS.values()), name
+    assert {name for name in routes.OPS if re.search("purge|delete|erase|redact", name)} == {"preview_erase", "erase_text"}

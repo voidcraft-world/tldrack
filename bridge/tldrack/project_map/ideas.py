@@ -4,7 +4,7 @@
 - `propose_idea` is a session's draft. It waits, `proposed`, until the operator accepts it, parks it or declines it.
 - `decide_idea` is the operator's decision, at the revision that was read. Undoing one is another, `reopen`.
 
-Each is one event of the store, and nothing edits an event. So the versions of an idea are its history: who made it what it was then,
+Each is one event of the store, and only an erase (`erase.py`) edits the words of one. So the versions of an idea are its history: who made it what it was then,
 when, and why. A reason is of the decision that gave it, and the next one does not take it over.
 
 NOTHING BUT `settle` SETTLES ONE. A merge, a report that answers it and a link that says so are reasons to ask the operator, who then

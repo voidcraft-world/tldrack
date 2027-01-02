@@ -4,8 +4,8 @@ FOUR KINDS OF ROWS, KEPT APART (rack_db.py V40):
 
 - `map_projects` and `map_bindings` are the operator's private settings: the label, the switch, and which repository a project
   is and was. They have a revision of their own.
-- `map_events` is what was said: one row for each version of a source, a record, an edge or a run cursor. Nothing edits or removes one. What
-  the operator said is an event like any other, that only the operator can follow with another.
+- `map_events` is what was said: one row for each version of a source, a record, an edge or a run cursor. Nothing removes one, and nothing
+  but an erase edits one (§ AN ERASE). What the operator said is an event like any other, that only the operator can follow with another.
 - `map_quotes` is the part of an event that only quotes its source (QUOTED, DRAFTED). `purge_quotes` removes it, and the event stands
   with that field null. No rule of the wire rests on a quoted field, so nothing else changes. When a saved
   report is deleted, what quotes it goes too (§ A DELETED REPORT).
@@ -22,9 +22,24 @@ project looks first (`_looked_at`), and says as an event of the source that it i
 Only a report that is proved deleted counts. One that cannot be read, or whose folder of runs is away, hides nothing, shows nothing that
 was hidden and removes nothing. What the operator wrote, each title and each reason stay.
 
+AN ERASE IS THE ONE EDIT. `erase_text` puts a marker in place of some words in every row of a project that has them, and it is the only
+function that changes a row of `map_events`, `map_quotes`, `map_feature_versions` or `map_link_events`. The file holds that too: without the
+mark that only this function sets, inside its own transaction, each of these tables refuses an edit (rack_db.py V54), and with it a row
+still keeps its revision, its time, who said it and its press. No row is added or removed, so a view of a revision has the same things in
+the same order as before. What is known of an erased text afterwards, and how: `erased.py`.
+
+WHAT IS SAID LATER is compared with that first. What the bridge reads from a source gets the marker, and `said` stays the digest of what the
+source said, so a source that did not change is still nothing new. Nobody else's words are changed: what the operator or a session
+writes with an erased text in it is refused (`refuse_erased`), so an old tab and a card that is sent again bring nothing back.
+
+THE FILE still has the old bytes after that, in pages that nothing uses, in the free part of others and in the write-ahead log.
+`clean_erased` makes the file again without them. That it is owed is in the same transaction as the erase, so a bridge that stops in between
+does it at its next start.
+
 A REVISION is of the project. An event takes the next one, and nothing removes an event, so the newest event's is the
 project's. `observed_at` never goes back, whatever the clock does: a time and a revision then cut the history at one place, and
-`read_as_of` turns either into a revision. A view of a revision is the same for good, but for quotes that were purged.
+`read_as_of` turns either into a revision. A view of a revision is the same for good, but for quotes that were purged and words that were
+erased.
 
 WHAT HOLDS AT ONE REVISION HOLDS IN EVERY VIEW. An append checks an item alone (`wire.py`) and then beside what is there:
 what it names is in this project, nothing goes round that may not, and what closes a branch can close one. So no page of a view
@@ -61,16 +76,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import secrets
 import sqlite3
+import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any, Protocol, TypeVar, cast
 
 from tldrack.findings import FINDING_SUBMISSION_ID_RE, compact_json, utf8_bytes
+from tldrack.project_map.erased import Change, Cover, Erasure, changes_in
 from tldrack.project_map.scope import Repository, ScopeRefused, Served, check_repository, repository_at
 from tldrack.project_map.wire import (
     MAP_ACYCLIC_RELATIONS,
@@ -107,6 +125,9 @@ MAP_OPERATOR_BYTES = 8 * 1024 * 1024
 MAP_SESSION_EVENTS_MAX = 500
 #: Events in one transaction.
 MAP_BATCH_MAX = 500
+
+#: Erases of one project. Each is compared with all that is said later.
+MAP_ERASURES_MAX = 500
 
 #: What an index is made like. A bridge that makes it otherwise takes the next number, and each project's is made again when it
 #: is next asked for.
@@ -211,6 +232,37 @@ class Own:
     said: Mapping[str, Any]
 
 
+@dataclass(frozen=True)
+class Words:
+    """One row that has the words of an erase: where it is, and each field of it. `version`: it is one of the features, and no event. `rests`:
+    what the bridge read it from."""
+
+    rev: int
+    at: int
+    subject: str
+    changes: tuple[Change, ...]
+    version: bool = False
+    rests: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Erasable:
+    """Each row of a project that has a text, and the state that it was read in: the newest revision, version of the features, and erase."""
+
+    state: tuple[int, int, int]
+    found: tuple[Words, ...]
+
+
+@dataclass(frozen=True)
+class Erased:
+    number: int
+    at: int
+    places: int
+    marker: str
+    everywhere: bool
+    replayed: bool
+
+
 def _new_id(prefix: str) -> str:
     return f"{prefix}-{secrets.token_hex(6)}"
 
@@ -237,6 +289,8 @@ class MapStore:
         self.served = served
         self.saved = saved
         self.clock = clock
+        self._pending = Cover()
+        self._covers = _Covers()
         self.new_id = new_id
 
     # ── Projects ──
@@ -378,7 +432,9 @@ class MapStore:
             append = _Append(conn, project, self._now(), self.new_id, _hidden(conn, project, gone))
             kept = [append.event(event) for event in events]
             append.finish()
-            return kept
+        if append.found_more:
+            self._covers.forget()
+        return kept
 
     def observe_run(self, project: str, source: str, cursor: Mapping[str, Any]) -> None:
         """Pin a run's history to a project revision. Only catch_up.py supplies these internal cursors. They take space like any
@@ -446,6 +502,7 @@ class MapStore:
             said = change(held)
             if said is None:
                 return held, True
+            refuse_erased(append.cover, said, _named_by(kind, said))
             quoted = _OWN_QUOTED.get(kind)
             words = {quoted: said[quoted]} if quoted is not None and said[quoted] is not None else None
             body = said if words is None else {**said, **dict.fromkeys(words)}
@@ -469,6 +526,110 @@ class MapStore:
             return conn.execute(
                 f"DELETE FROM map_quotes WHERE project = :project AND rev IN ({_RESTING})", _of(project, [source])
             ).rowcount
+
+    # ── An erase ──
+
+    def cover_of(self, project: str) -> Cover:
+        """What was erased from a project, for whatever is answered off the other stores of the rack. It is read once (`_Covers`), so
+        an answer of a project with no erase costs nothing more."""
+        return self._covers.of(project, lambda: self._cover(project))
+
+    def _cover(self, project: str) -> Cover:
+        with self.db.read() as conn:
+            return cover_in(conn, project)
+
+    def salt_of(self, project: str) -> str:
+        """One for all the erases of a project, so that a text is compared with all of them at once."""
+        with self.db.read() as conn:
+            row = conn.execute("SELECT salt FROM map_erasures WHERE project = ? LIMIT 1", (project,)).fetchone()
+        return row["salt"] if row is not None else secrets.token_hex(16)
+
+    def having(self, project: str, erasure: Erasure) -> Erasable:
+        """Every row of a project that has the text of `erasure`, in order. It is read at one moment."""
+        with self.db.read() as conn:
+            conn.execute("BEGIN")
+            return Erasable(_state(conn, project), tuple(row.words for row in _having(conn, project, erasure)))
+
+    def erased_by(self, project: str, press: str, asked: str) -> Erased | None:
+        """What a press erased before, or None: it is a new one."""
+        with self.db.read() as conn:
+            return _erased_by(conn, project, press, asked)
+
+    def erase_text(
+        self,
+        project: str,
+        erasure: Erasure,
+        *,
+        press: str,
+        asked: str,
+        state: tuple[int, int, int],
+        renamed: Mapping[str, str],
+    ) -> Erased:
+        """Put the marker in place of a text in every row that has it and that `erasure` reaches, all of them or none (module note). `state`: what
+        the preview of it was made in, and `MapMoved` when something was said since. `renamed`: each digest that was made of the words, with the one that
+        the marker gives, so that what the operator made of a link or a notice still is of it. It takes no event and no room, so a full
+        store can do it. Who may: the route asks."""
+        with self._writing() as conn:
+            _switched_on(_known(conn, project))
+            before = _erased_by(conn, project, press, asked)
+            if before is not None:
+                return before
+            if _state(conn, project) != state:
+                raise MapMoved
+            if state[2] >= MAP_ERASURES_MAX:
+                raise MapRefused("full", f"a project has at most {MAP_ERASURES_MAX} erases")
+            conn.execute("PRAGMA secure_delete = ON")
+            number, rows = erasure.number, list(_having(conn, project, erasure))
+            places = sum(len(row.words.changes) for row in rows)
+            conn.execute(
+                "INSERT INTO map_erasures (project, number, at, press, asked, salt, digest, tokens, opens, everywhere, places)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    project,
+                    number,
+                    erasure.at,
+                    press,
+                    asked,
+                    erasure.salt,
+                    erasure.digest,
+                    erasure.tokens,
+                    erasure.opens,
+                    erasure.everywhere,
+                    places,
+                ),
+            )
+            if not erasure.everywhere:
+                _keep_refs(conn, project, number, erasure.refs)
+                _keep_refs(conn, project, number, erasure.spared, spared=True)
+            conn.execute("INSERT INTO map_erasing (project, number) VALUES (?, ?)", (project, number))
+            for row in rows:
+                row.write(conn, project)
+            _rename(conn, project, renamed)
+            conn.execute("DELETE FROM map_erasing WHERE project = ?", (project,))
+        self._covers.forget()
+        return Erased(number, erasure.at, places, erasure.marker, erasure.everywhere, replayed=False)
+
+    def clean_erased(self) -> bool:
+        """Make the file again when an erase still owes that (module note). False: another program reads it now, or the disk has no room, and it
+        stays owed."""
+        with self.db.read() as conn:
+            owed = conn.execute("SELECT project, number FROM map_erasures WHERE cleaned = 0").fetchall()
+        if not owed:
+            return True
+        try:
+            self.db.compact()
+            with self.db.write() as conn:
+                conn.executemany(
+                    "UPDATE map_erasures SET cleaned = 1 WHERE project = ? AND number = ?",
+                    [(row["project"], row["number"]) for row in owed],
+                )
+        except sqlite3.OperationalError:
+            return False
+        return True
+
+    def as_if(self, erasure: Erasure) -> MapStore:
+        """This store as it reads once `erasure` is done. It keeps nothing of what is read through it."""
+        return _AsIf(self, erasure)
 
     def _looked_at(self, project: str) -> _Looked:
         """A project that may be read now, with its index whole, and the reports that are gone (module note). Whatever answers with words
@@ -552,7 +713,7 @@ class MapStore:
                     (project, known_at),
                 ).fetchone()
                 seen = min(seen, then["rev"] if then is not None else 0)
-        return MapView(self.db, looked.project.wire(), seen, known_at, read_at, hidden)
+        return MapView(self.db, looked.project.wire(), seen, known_at, read_at, hidden, self._pending)
 
     def rebuild_index(self, project: str) -> int:
         """Make a project's index again from its events, all or nothing: one that is interrupted leaves the index before it. The
@@ -573,6 +734,18 @@ class MapStore:
 
     def _writing(self) -> AbstractContextManager[sqlite3.Connection]:
         return writing(self.db)
+
+
+class _AsIf(MapStore):
+    def __init__(self, store: MapStore, erasure: Erasure) -> None:
+        self.__dict__.update(store.__dict__)
+        self._pending = Cover((erasure,))
+
+    def cover_of(self, project: str) -> Cover:
+        return Cover((*super().cover_of(project).erasures, *self._pending.erasures))
+
+    def append_events(self, project: str, events: Sequence[MapEvent]) -> list[Kept]:
+        return []  # it would keep the marker of an erase that is not done
 
 
 def project_of_record_in(conn: sqlite3.Connection, repo_key: str | None, at: int) -> str | None:
@@ -624,6 +797,12 @@ class MapView:
     read_at: int
     #: The revisions whose quotes nobody is shown now: a report that they rest on is gone.
     hidden: frozenset[int] = field(default=frozenset(), repr=False)
+    #: An erase that is only looked at (`MapStore.as_if`). What was erased is not in the rows any more.
+    pending: Cover = field(default=Cover(), repr=False)
+
+    def _item(self, row: sqlite3.Row) -> Item:
+        item = _item(row, self.hidden)
+        return self.pending.item(item, (item["id"],)) if self.pending.erasures else item
 
     def observations(self) -> Iterator[tuple[int, str, dict[str, Any]]]:
         """Every version in this view, including run cursors, with only the quotes still held."""
@@ -635,12 +814,17 @@ class MapView:
                 (self.project["id"], self.rev, compact_json(OWN_KINDS)),
             )
             for row in rows:
-                yield row["rev"], row["kind"], cast("dict[str, Any]", _item(row, self.hidden))
+                yield row["rev"], row["kind"], cast("dict[str, Any]", self._item(row))
 
     def own(self, kind: str) -> list[Own]:
         """What the operator said of a kind of OWN_KINDS up to this revision, the first thing first. For the operator alone."""
         with self.db.read() as conn:
-            return _own(conn, self.project["id"], kind, self.rev, self.hidden)
+            said = _own(conn, self.project["id"], kind, self.rev, self.hidden)
+        return (
+            [replace(each, said=self.pending.item(each.said, (_named_by(kind, each.said),))) for each in said]
+            if self.pending.erasures
+            else said
+        )
 
     def current(self) -> Iterator[dict[str, Any]]:
         """Each current source, record and link, newest first. No page cut before an audience has been applied."""
@@ -650,7 +834,7 @@ class MapView:
                 (self.project["id"], self.rev, self.rev),
             )
             for row in rows:
-                yield cast("dict[str, Any]", _item(row, self.hidden))
+                yield cast("dict[str, Any]", self._item(row))
 
     def records(self, *, limit: int = MAP_PAGE_DEFAULT, before: int | None = None) -> tuple[list[Record], int | None]:
         """Its records, newest first, and the cursor of the next page."""
@@ -672,7 +856,7 @@ class MapView:
                 f"{_ITEMS} WHERE i.project = ? AND +i.rev <= ? AND i.subject IN {_LISTED} AND i.kind <> 'edge' AND {_SEEN}",
                 (self.project["id"], self.rev, _listed(ids), self.rev),
             ).fetchall()
-        return {row["subject"]: cast("SourceRef | Record", _item(row, self.hidden)) for row in rows}
+        return {row["subject"]: cast("SourceRef | Record", self._item(row)) for row in rows}
 
     def version(self, ref: str) -> int | None:
         """The project's revision at which this source or record became what the view shows of it, or None: it is not in it. A
@@ -697,7 +881,7 @@ class MapView:
                 f"{_ITEMS} WHERE i.project = ? AND i.rev <= ? AND i.rev IN ({joined}) AND {_SEEN} ORDER BY i.rev DESC LIMIT ?",
                 (project, self.rev, listed, project, listed, project, self.rev, MAP_REPLY_MAX + 1),
             ).fetchall()
-        return [cast(Edge, _item(row, self.hidden)) for row in rows[:MAP_REPLY_MAX]], len(rows) > MAP_REPLY_MAX
+        return [cast(Edge, self._item(row)) for row in rows[:MAP_REPLY_MAX]], len(rows) > MAP_REPLY_MAX
 
     def citing(self, ref: str, *, limit: int = MAP_PAGE_DEFAULT, before: int | None = None) -> tuple[list[Record], int | None]:
         """The records whose evidence or origin is `ref`, newest first."""
@@ -743,7 +927,7 @@ class MapView:
                 f"{_ITEMS} WHERE i.project = ? AND i.rev <= ? AND {among} ORDER BY i.rev DESC LIMIT ?",
                 (self.project["id"], last, *args, limit + 1),
             ).fetchall()
-        records = [cast(Record, _item(row, self.hidden)) for row in rows[:limit]]
+        records = [cast(Record, self._item(row)) for row in rows[:limit]]
         return records, records[-1]["rev"] if len(rows) > limit else None
 
 
@@ -948,6 +1132,183 @@ def _newest(conn: sqlite3.Connection, project: str) -> tuple[int, int]:
     return (row["rev"], row["observed_at"]) if row is not None else (0, 0)
 
 
+# ── What was erased ───────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def cover_in(conn: sqlite3.Connection, project: str) -> Cover:
+    """`MapStore.cover_of` inside a transaction."""
+    rows = conn.execute("SELECT * FROM map_erasures WHERE project = ? ORDER BY number", (project,)).fetchall()
+    if not rows:
+        return Cover()
+    refs: dict[tuple[int, int], set[str]] = {}
+    for row in conn.execute("SELECT number, spared, ref FROM map_erased_refs WHERE project = ?", (project,)):
+        refs.setdefault((row["number"], row["spared"]), set()).add(row["ref"])
+    return Cover(
+        tuple(
+            Erasure(
+                row["number"],
+                row["at"],
+                row["salt"],
+                row["digest"],
+                row["tokens"],
+                row["opens"],
+                bool(row["everywhere"]),
+                frozenset(refs.get((row["number"], 0), ())),
+                frozenset(refs.get((row["number"], 1), ())),
+            )
+            for row in rows
+        )
+    )
+
+
+class _Covers:
+    """What was erased from each project, kept in memory: the bridge is the one program that erases. Whoever changes it says so
+    (`forget`), and what was read before that is not kept."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._held: dict[str, Cover] = {}
+        self._times = 0
+
+    def of(self, project: str, read: Callable[[], Cover]) -> Cover:
+        held = self._held.get(project)
+        if held is not None:
+            return held
+        times = self._times
+        cover = read()
+        with self._lock:
+            if times == self._times:
+                self._held[project] = cover
+        return cover
+
+    def forget(self) -> None:
+        with self._lock:
+            self._times += 1
+            self._held.clear()
+
+
+def refuse_erased(cover: Cover, said: object, ref: str) -> None:
+    """Refuse what somebody writes with an erased text in it, with the time of that erase and no word (module note). `ref`: what it is of."""
+    for each in cover.erasures:
+        if Cover((each,)).item(said, (ref,)) != said:
+            raise MapRefused(
+                "invalid", f"a text in this was erased on {each.when}, so the map does not take it: say it without that"
+            )
+
+
+def _keep_refs(conn: sqlite3.Connection, project: str, number: int, refs: Iterable[str], *, spared: bool = False) -> None:
+    conn.executemany(
+        "INSERT OR IGNORE INTO map_erased_refs (project, number, ref, spared) VALUES (?, ?, ?, ?)",
+        [(project, number, ref, spared) for ref in sorted(refs)],
+    )
+
+
+def _erased_by(conn: sqlite3.Connection, project: str, press: str, asked: str) -> Erased | None:
+    row = conn.execute("SELECT * FROM map_erasures WHERE project = ? AND press = ?", (project, press)).fetchone()
+    if row is None:
+        return None
+    if row["asked"] != asked:
+        raise MapRefused("press_conflict", "this press was used for something else")
+    (made,) = (each for each in cover_in(conn, project).erasures if each.number == row["number"])
+    return Erased(made.number, made.at, row["places"], made.marker, made.everywhere, replayed=True)
+
+
+def _state(conn: sqlite3.Connection, project: str) -> tuple[int, int, int]:
+    row = conn.execute(
+        "SELECT (SELECT COALESCE(MAX(rev), 0) FROM map_events WHERE project = :project),"
+        " (SELECT COALESCE(MAX(version), 0) FROM map_feature_versions WHERE project = :project),"
+        " (SELECT COALESCE(MAX(number), 0) FROM map_erasures WHERE project = :project)",
+        {"project": project},
+    ).fetchone()
+    return row[0], row[1], row[2]
+
+
+@dataclass(frozen=True)
+class _Erasing:
+    """A row with the words of an erase, and each of its columns without them."""
+
+    words: Words
+    body: str
+    quotes: str | None
+
+    def write(self, conn: sqlite3.Connection, project: str) -> None:
+        if self.words.version:
+            conn.execute(
+                "UPDATE map_feature_versions SET rules = ? WHERE project = ? AND version = ?",
+                (self.body, project, self.words.rev),
+            )
+            return
+        conn.execute(
+            "UPDATE map_events SET body = ?, bytes = ? WHERE project = ? AND rev = ?",
+            (self.body, utf8_bytes(self.body), project, self.words.rev),
+        )
+        if self.quotes is not None:
+            conn.execute(
+                "UPDATE map_quotes SET quotes = ?, bytes = ? WHERE project = ? AND rev = ?",
+                (self.quotes, utf8_bytes(self.quotes), project, self.words.rev),
+            )
+
+
+def _having(conn: sqlite3.Connection, project: str, erasure: Erasure) -> Iterator[_Erasing]:
+    """The rows that have the text where `erasure` reaches, with one word of it to find them by. A quote that is only hidden now has it too."""
+    cover = Cover((erasure,))
+    like = {"project": project, "word": compact_json(erasure.hint or "")[1:-1]}
+    rows = conn.execute(
+        "SELECT e.rev, e.observed_at AS at, e.subject, e.kind, e.producer, e.body, q.quotes FROM map_events e"
+        " LEFT JOIN map_quotes q ON q.project = e.project AND q.rev = e.rev WHERE e.project = :project"
+        " AND (instr(e.body, :word) OR instr(q.quotes, :word)) ORDER BY e.rev",
+        like,
+    ).fetchall()
+    versions = conn.execute(
+        "SELECT version AS rev, at, 'features' AS subject, 'features' AS kind, '' AS producer, rules AS body, NULL AS quotes FROM map_feature_versions"
+        " WHERE project = :project AND instr(rules, :word) ORDER BY version",
+        like,
+    ).fetchall()
+    for row in (*rows, *versions):
+        body = json.loads(row["body"])
+        ref = row["subject"] if row["kind"] not in _NOT_INDEXED else _named_by(row["kind"], body)
+        rests = tuple(body.get("evidence", ())) if row["producer"] == _BRIDGE else ()
+        changes: list[Change] = []
+        made = []
+        for text in (row["body"], row["quotes"]):
+            before = json.loads(text) if text is not None else None
+            after = cover.item(before, (ref,))
+            found = list(changes_in(before, after, ref))
+            changes += found
+            made.append(compact_json(after) if found else text)
+        if changes:
+            yield _Erasing(
+                Words(row["rev"], row["at"], row["subject"], tuple(changes), row["kind"] == "features", rests), made[0], made[1]
+            )
+
+
+def _named_by(kind: str, said: Mapping[str, Any]) -> str:
+    """What a thing that the operator said is of. The reason of a change of the goals is of the first goal that it touched."""
+    goals = said.get("goals") or ()
+    return cast(
+        str,
+        said.get("proposal")
+        or said.get("case")
+        or next((goal["id"] for goal in goals), None)
+        or (said.get("order") or [kind])[0],
+    )
+
+
+def _rename(conn: sqlite3.Connection, project: str, renamed: Mapping[str, str]) -> None:
+    for before, after in renamed.items():
+        conn.execute("UPDATE map_link_events SET link = ? WHERE project = ? AND link = ?", (after, project, before))
+        conn.execute("UPDATE map_digest_receipts SET outcome = ? WHERE project = ? AND outcome = ?", (after, project, before))
+    for row in conn.execute(
+        f"SELECT rev, body FROM map_events WHERE project = ? AND subject IN {_LISTED}",
+        (project, compact_json(["revisits", "proposals"])),
+    ).fetchall():
+        made = row["body"]
+        for before in re.findall(r"[0-9a-f]{64}", row["body"]) if renamed else ():
+            made = made.replace(before, renamed.get(before, before))
+        if made != row["body"]:
+            conn.execute("UPDATE map_events SET body = ? WHERE project = ? AND rev = ?", (made, project, row["rev"]))
+
+
 # ── The index ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -1026,6 +1387,8 @@ class _Append:
         self.bytes = self._sum(" WHERE project = ?", project)
         self.all_bytes = self._sum("")
         self.sent: dict[str, int] = {}
+        self.cover = cover_in(conn, project)
+        self.found_more = False  # a thing that an erase did not know yet has its text
 
     def finish(self) -> None:
         if self.rev > self.first:
@@ -1054,7 +1417,24 @@ class _Append:
             raise MapRefused("not_operator", "only the operator changes what somebody else said")
         if current is not None and producer == _BRIDGE and event.press is None and current["said"] == digest:
             return Kept(_item(current, self.hidden), current["rev"], replayed=True)
-        return self._keep(event, producer, asked, digest, self._stamped(event.kind, item), current)
+        return self._keep(
+            event, producer, asked, digest, self._stamped(event.kind, self._without_erased(event, producer, item)), current
+        )
+
+    def _without_erased(self, event: MapEvent, producer: str, item: dict[str, Any]) -> dict[str, Any]:
+        """The item, or the refusal of it, when there is an erased text in it (module note). What the bridge read is also of the sources that
+        it was read from. What it only changes was looked at when it was said."""
+        if producer != _BRIDGE:
+            refuse_erased(self.cover, item, item["id"])
+        if producer != _BRIDGE or callable(event.said):
+            return item
+        made = item
+        for each in self.cover.erasures:
+            before, made = made, Cover((each,)).item(made, (item["id"], *item.get("evidence", ())))
+            if before != made and not each.everywhere and item["id"] not in each.refs:
+                _keep_refs(self.conn, self.project, each.number, [item["id"]])
+                self.found_more = True
+        return made
 
     # ── What there is ──
 

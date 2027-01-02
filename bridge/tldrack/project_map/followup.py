@@ -44,7 +44,7 @@ from tldrack.project_map.history_sources import HistoryRecord
 from tldrack.project_map.ops import MapCall
 from tldrack.project_map.questions import MAP_CAME_BACK_MAX, MAP_CASE_READS_MAX, CameBack, CameResult, CaseRead, Found
 from tldrack.project_map.run_index import IndexedRun
-from tldrack.project_map.run_sources import record_id, run_records, shown_line
+from tldrack.project_map.run_sources import record_id, shown_line
 from tldrack.project_map.store import MapRefused, MapView
 
 #: Approved versions that one look lists, and what one trail shows of each kind.
@@ -319,9 +319,7 @@ def _runs_of(call: MapCall, step: str, since: int) -> Iterator[IndexedRun]:
         if run.ended_at is not None and run.ended_at < since:
             continue
         call.check_on()
-        read = run_records(
-            call.rack.runs, call.rack.plans, project=call.project.id, repo=run.repo, run_id=run.id, clock=call.rack.store.clock
-        )
+        read = call.rack.read_run(call.project.id, run.repo, run.id)
         if read is not None and any(edge["to_id"] == step for edge in links.exact_links(read).edges):
             yield run
 
@@ -334,21 +332,26 @@ class _Books:
     sessions: Mapping[str, CameBy]
 
 
-def _books_with(call: MapCall, text: str, since: int, standing: str) -> _Books | None:
-    """Each draft and playbook of this project with a step that says exactly `text`. None: PLAYBOOKS is off. A playbook with a step in another
-    project is not opened."""
+def _books_with(call: MapCall, text: str, proposal: str, since: int, standing: str) -> _Books | None:
+    """Each draft and playbook of this project with a step that says exactly `text`, which is the one of `proposal`. None: PLAYBOOKS is off. A
+    playbook with a step in another project is not opened. What was erased from that text is still in the playbook, and is the same."""
     store = _store_of(call)
     if store is None:
         return None
     rows: list[Book] = []
     sessions: dict[str, CameBy] = {}
+    cover = call.rack.store.cover_of(call.project.id)
 
     def ours(body: Mapping[str, Any]) -> bool:
         homes = [call.rack.store.project_at(step["directory"]) for step in body["steps"] if step["kind"] == "agent"]
         return bool(homes) and all(home is not None and home.id == call.project.id for home in homes)
 
     def saying(body: Mapping[str, Any]) -> list[str]:
-        return [step["id"] for step in body["steps"] if step.get("instruction") == text] if ours(body) else []
+        return (
+            [step["id"] for step in body["steps"] if cover.line(step.get("instruction"), (proposal,)) == text]
+            if ours(body)
+            else []
+        )
 
     listing = store.listing({"show": "live"})
     for row in listing["drafts"]:
@@ -545,7 +548,7 @@ class _Sent:
             and each["says"]["text"] == text
             and question_id(self.project, each["question"]) != self.question
         ]
-        return _books_with(self.call, text, self.since, "suggested" if same else "exact")
+        return _books_with(self.call, text, self.kept["proposal"], self.since, "suggested" if same else "exact")
 
     # ── The results ──
 

@@ -48,6 +48,8 @@ Who owns what here:
   The Python twin of `schemas/src/map-handoff.ts`.
 - `followup.py`: what came of an approved text, beside the question that it was for, and what is still open. It keeps nothing.
   `followup_routes.py`: its op, for the operator alone, and the Python twin of `schemas/src/map-followup.ts`.
+- `erase.py`: what the operator erases for good, in every version, and what that does not reach. `erase_routes.py`: its ops, for the operator
+  alone, and the Python twin of `schemas/src/map-erase.ts`. `erased.py`: how an erased text is known again without its words.
 - `ideas.py`: an idea that the operator or a session keeps, and each decision about it.
 - `ops.py`: what an op is. `enrollment.py`, `reads.py` and `idea_routes.py`: the ops there are.
 - `cards.py`: what a turn says came of its own work, and how that is kept. `card_routes.py`: who may say it, and how one is read. The

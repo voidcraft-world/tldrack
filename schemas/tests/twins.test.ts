@@ -31,6 +31,7 @@ import * as map_cases from '../src/map-cases.ts';
 import * as map_goals from '../src/map-goals.ts';
 import * as idea_links from '../src/map-idea-links.ts';
 import * as map_links from '../src/map-links.ts';
+import * as map_erase from '../src/map-erase.ts';
 import * as map_near from '../src/map-near.ts';
 import * as map_followup from '../src/map-followup.ts';
 import * as map_handoff from '../src/map-handoff.ts';
@@ -745,6 +746,27 @@ describe('the Python twins', () => {
     assert.deepEqual(fields(wire, 'NearRequest'), Object.keys(map_near.map_near_request_schema.shape));
     assert.deepEqual(fields(wire, 'NearReply'), Object.keys(map_near.map_near_reply_schema.shape));
     assert.deepEqual(fields(rules, 'NearRow'), Object.keys(map_near.map_near_row_schema.shape));
+  });
+
+  it('an erase names a text, its places and what it does not reach in the same words', () => {
+    const rules = python('bridge/tldrack/project_map/erase.py');
+    const wire = python('bridge/tldrack/project_map/erase_routes.py');
+    assert.deepEqual(table(wire, 'MAP_ERASE_OPS'), map_erase.MAP_ERASE_OPS);
+    for (const name of ['MAP_ERASE_PLACES_MAX', 'MAP_ERASE_THINGS_MAX'] as const) assert.equal(integer(rules, name), map_erase[name], name);
+    assert.deepEqual(tuple(rules, 'MAP_ERASE_LEFT'), [...map_erase.MAP_ERASE_LEFT]);
+    for (const name of ['MAP_ERASE_FIELDS', 'MAP_ERASE_FILE'] as const) assert.deepEqual(tuple(wire, name), [...map_erase[name]], name);
+    for (const name of ['MAP_ERASE_REF_RE', 'MAP_ERASE_PART_RE'] as const) assert.equal(pattern(wire, name), map_erase[name].source, name);
+    assert.deepEqual(fields(rules, 'Place'), Object.keys(map_erase.map_erase_place_schema.shape));
+    assert.deepEqual(fields(rules, 'Thing'), Object.keys(map_erase.map_erase_thing_schema.shape));
+    assert.deepEqual(fields(rules, 'Left'), Object.keys(map_erase.map_erase_left_schema.shape));
+    const shapes = {
+      PreviewRequest: map_erase.map_preview_erase_request_schema,
+      EraseRequest: map_erase.map_erase_text_request_schema,
+      PreviewReply: map_erase.map_preview_erase_reply_schema,
+      Receipt: map_erase.map_erase_receipt_schema,
+      StaleErase: map_erase.map_erase_current_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
   });
 
   it('the worker text lookup agrees on its op and fields', () => {

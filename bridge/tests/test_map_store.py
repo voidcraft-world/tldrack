@@ -808,10 +808,12 @@ def test_a_populated_file_from_before_gains_the_tables_and_loses_nothing(world, 
         "UPDATE map_bindings SET left_at = NULL",
         "DELETE FROM map_events",
         "UPDATE map_events SET observed_at = 0",
+        "UPDATE map_events SET body = '{}'",
         "UPDATE map_quotes SET quotes = '{}'",
     ],
 )
 def test_the_file_itself_keeps_what_was_said(world, store, boats, change):
+    """Nothing edits it but an erase, which says so in the file first (`MapStore.erase_text`, test_map_erase.py)."""
     a_line_of_work(world, store, boats)
     before = whole(world.path)
     with pytest.raises(sqlite3.IntegrityError, match="never"), RackDb(world.path).write() as conn:
@@ -863,6 +865,7 @@ def test_no_statement_walks_a_whole_project(world, store, boats, monkeypatch):
         for step in steps
         if "map_projects" not in step
         and "map_index_state" not in step
+        and "map_eras" not in step  # a project has MAP_ERASURES_MAX of them at the most
         and "SUM(bytes)" not in sql
         and "ORDER BY rev DESC LIMIT 1" not in sql
         and "MAX(rev)" not in sql
