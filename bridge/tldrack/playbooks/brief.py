@@ -54,8 +54,9 @@ ASK_SHOWN = (
 ASK_FIRST = "- ASK FIRST is on: show what you are about to do, and wait for a yes before you do it."
 DIRECTORY_RULES = "- This directory's own instructions still apply."
 LIST_PARTS = (
-    "- If this step has more than one part, list each one before you start, and move it by the number you get:"
-    f" `tldrack playbook sub 3 --doing`, then `--done`.\n{_on_stdin('sub', '<one part, in one line>')}"
+    "- For more than one part, use your live task list if available. "
+    "Optional persistent fallback: `tldrack playbook sub 3 --doing`, then `--done`.\n"
+    f"{_on_stdin('sub', '<one part, in one line>')}"
 )
 SAY_CAVEAT = (
     "- Record a caveat only when it changed what you did, with `--again` after `caveat` if the next run will meet it too."

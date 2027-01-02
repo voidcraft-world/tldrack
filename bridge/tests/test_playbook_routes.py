@@ -803,3 +803,25 @@ def test_a_store_that_fails_says_that_nobody_knows(bridge, monkeypatch):
     monkeypatch.setattr(PlaybookStore, "start_run", fails)
     for status, reply in (bridge.read(), bridge.act(action="run", id="P-0000dead", if_rev=1)):
         assert status == 500 and "code" not in reply and MARK not in reply["error"]
+
+
+def test_observed_task_progress_stays_live_and_never_delivers_a_step(bridge):
+    tide = bridge.directory("tide")
+    bridge.saves(tide)
+    run = bridge.run(bridge.saved(agent("t", tide), you("look", "t")))["id"]
+    bridge.engine.advance()
+    step = bridge.step(run, "t")
+    name = step["session"]["name"]
+    assert "observed_tasks" not in step
+    for event, count in (("TaskCreated", 0), ("TaskCompleted", 1)):
+        response, _ = bridge.rack.call(
+            "POST", f"/hook?session={name}&event={event}", {"task_id": "1", "task_subject": "private task"}
+        )
+        assert response.status == 200
+        seen = bridge.step(run, "t")
+        assert seen.pop("observed_tasks") == {"done": count, "total": 1}
+        assert (seen["rev"], seen["state"], seen["sub_steps"]) == (step["rev"], "running", [])
+        assert "private task" not in json.dumps(seen)
+    assert bridge.step(run, "look")["state"] == "waiting"
+    assert bridge.press("done", run, "t")[0] == 200
+    assert "observed_tasks" not in bridge.step(run, "t")

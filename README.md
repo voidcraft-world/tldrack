@@ -230,6 +230,10 @@ an earlier one, and set the most rounds. If the result is not good yet, its agen
 last round came to. The arrow and the card show the round, and a step's panel lists its earlier ones. If the last
 round still is not green, the loop ends, and the next step starts and is told so. **RUN** says how many rounds it approves.
 
+On a running step, **tasks** counts the live agent’s own checklist when available. The count can change
+or disappear as the agent works. Even a full checklist leaves the step open until someone settles it.
+Sub-steps recorded with `tldrack playbook sub` stay in the run history.
+
 **RUN approves only what the steps say.** **ASK FIRST** tells the agent to show its plan and wait for a yes.
 ASK FIRST and the other rules in the brief are instructions to the agent. The rack does not enforce them.
 The agent's actual permissions depend on its CLI, permission mode and account. **STOP** prevents further

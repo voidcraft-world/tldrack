@@ -651,6 +651,8 @@ const delivery_schema = z.object({
 
 export const playbook_run_step_schema = z
   .object({
+    /** Live counts from the current attempt. Only an explicit result settles the step. */
+    observed_tasks: z.object({ done: z.int().nonnegative(), total: z.int().positive() }).refine((t) => t.done <= t.total).optional(),
     step: step_id_schema,
     delivery: delivery_schema.optional(),
     state: z.enum(PLAYBOOK_STEP_STATES),
@@ -680,6 +682,7 @@ export const playbook_run_step_schema = z
     const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
     const settled = is_settled(step.state);
     const at_work = step.state === 'starting' || step.state === 'running';
+    if (step.observed_tasks && (step.state !== 'running' || !step.session?.name)) issue('observed_tasks', 'requires a live running step');
     if (settled !== (step.ended_at !== null)) issue('ended_at', 'a step has an end exactly when it is settled');
     if (settled !== (step.by !== null)) issue('by', 'somebody settled a settled step');
     if (step.state === 'skipped' && step.by === 'agent') issue('by', 'only the operator skips');

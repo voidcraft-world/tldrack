@@ -91,6 +91,9 @@ const caveats = computed(() => props.progress?.caveats.length ?? 0);
                 <span class="path" :title="step.directory">{{ step.directory }}</span>
                 <span v-if="marked" class="your-pane">Your pane</span>
                 <span v-if="caveats" class="caveats">⚠ {{ caveats }} {{ caveats === 1 ? 'caveat' : 'caveats' }}</span>
+                <span v-if="progress?.observed_tasks" title="From the live agent’s task list">
+                    {{ progress.observed_tasks.done }}/{{ progress.observed_tasks.total }} tasks
+                </span>
                 <span v-if="!room && subs.length">{{ subs.length }} sub-steps</span>
             </span>
             <LoopMark v-if="loop" :readout="loop" />

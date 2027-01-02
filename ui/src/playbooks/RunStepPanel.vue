@@ -45,6 +45,9 @@ function act(action: StepPress) {
     <aside aria-label="Step details">
         <h2>{{ step.kind }} step</h2>
         <h3>{{ step.title }}</h3>
+        <p v-if="progress.observed_tasks">
+            Live task list · {{ progress.observed_tasks.done }} of {{ progress.observed_tasks.total }} complete
+        </p>
         <p class="state">{{ progress.needs ?? progress.state }} {{ going_for(progress, now) }}</p>
         <template v-if="step.kind === 'agent' && step.artifact">
             <ArtifactCard :label="step.artifact" :progress="progress" />

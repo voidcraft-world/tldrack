@@ -459,6 +459,8 @@ class PlaybookEngine(SessionEngine):
                 bool(row.get("prompted")),
                 bool(row.get("exited")),
                 row.get("auto_name"),
+                (row.get("tasks") or {}).get("done"),
+                (row.get("tasks") or {}).get("total"),
                 self.questions.of(stamp["id"]),
             )
             for row in live
