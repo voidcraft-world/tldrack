@@ -220,6 +220,7 @@
       "/lead/models",
       "/lead/status",
       "/lead/advance",
+      "/lead/shadow",
       "/lead/start",
       "/lead/step",
       "/lead/spawn",

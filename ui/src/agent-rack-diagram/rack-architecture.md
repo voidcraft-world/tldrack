@@ -474,6 +474,7 @@ flowchart TD
     secret["GET /decision-secret<br/>browser fetch only"]
     fork --> launch --> lead
     lead -->|"tldrack lead …"| store
+    lead -->|"POST /lead/shadow · optional aggregate counts"| store
     lead -->|"lead spawn"| worker --> group
     worker -->|"lead ask"| store
     group --> watcher

@@ -28,35 +28,35 @@ def preview(run: Mapping, view: Mapping, news: Sequence[Mapping]) -> dict:
     follows_plan = bool(run["plan_waves"] or plan or any(s.get("plan_step") for s in rows.values()))
     result = {"ok": True, "run": run["id"], "plan": follows_plan}
 
-    def stop(reason: str) -> dict:
-        return {**result, "actions": [], "reason": reason}
+    def stop(code: str, reason: str) -> dict:
+        return {**result, "actions": [], "stop_code": code, "reason": reason}
 
     if run["hold"] or not run["scope"]:
-        return stop("held or missing scope")
+        return stop("held_or_unscoped", "held or missing scope")
     if follows_plan and plan is None:
-        return stop("missing plan mirror")
+        return stop("missing_plan", "missing plan mirror")
     if view["decisions"] or view["questions"]:
-        return stop("open decision or question")
+        return stop("decision_or_question", "open decision or question")
     if any(e["kind"] != "merged" for e in news):
-        return stop("unread worker or operator news")
+        return stop("other_news", "unread worker or operator news")
     if any(q["kind"] == TELL_KIND for q in view["queued"]):
-        return stop("queued tell")
+        return stop("queued_tell", "queued tell")
 
     starts, closes = [], []
     for action in view["next"]:
         sid, verb = action["step"], action["verb"]
         if verb not in ("spawn", "close"):
-            return stop(f"NEXT needs the lead ({verb})")
+            return stop("manual_next", f"NEXT needs the lead ({verb})")
         step = rows[sid]
         if step.get("outside_plan") or sid in view["outside"]:
-            return stop(f"{sid} is outside the plan")
+            return stop("outside_plan", f"{sid} is outside the plan")
         if plan:
             linked = plan_link.plan_step_of(step, plan)
             if not linked or linked != step["plan_step"]:
-                return stop(f"{sid} needs an explicit plan step")
+                return stop("missing_link", f"{sid} needs an explicit plan step")
             target = plan_doc.step_of(plan, linked)
             if target.get("gate") == "operator" or target["state"] in ("dropped", "done"):
-                return stop(f"{sid} needs a lead to check the plan")
+                return stop("plan_gate", f"{sid} needs a lead to check the plan")
         if verb == "close":
             worker = view["workers"].get(step["branch"], {})
             if (
@@ -65,11 +65,11 @@ def preview(run: Mapping, view: Mapping, news: Sequence[Mapping]) -> dict:
                 or worker.get("pr_state") != "merged"
                 or LeadReviews.chosen(run, step)
             ):
-                return stop(f"{sid} needs review before close")
+                return stop("review", f"{sid} needs review before close")
             closes.append({"verb": "close", "step": sid})
         else:
             if step["state"] != "pending" or step["attempts"]:
-                return stop(f"{sid} needs a lead to start")
+                return stop("retry", f"{sid} needs a lead to start")
             starts.append({"verb": "spawn", "step": sid})
 
     if closes:
@@ -77,7 +77,7 @@ def preview(run: Mapping, view: Mapping, news: Sequence[Mapping]) -> dict:
     for event in news:
         merged = rows.get(event["step_id"])
         if not merged or merged["state"] != "closed" or not merge_proof(merged):
-            return stop("merge needs verification")
+            return stop("unverified_merge", "merge needs verification")
     if plan and news:
         # The worker may already be closed: its PR has just earned the proof for its plan tick.
         result["reconcile"] = True
@@ -87,12 +87,12 @@ def preview(run: Mapping, view: Mapping, news: Sequence[Mapping]) -> dict:
         for dep in step["after"]:
             before = rows[dep]
             if before["state"] != "closed" or not plan_link.proof_of(before):
-                return stop(f"{sid} needs proof of {dep}")
+                return stop("dependency", f"{sid} needs proof of {dep}")
         if plan:
             if plan_doc.step_status(plan, plan_doc.step_of(plan, step["plan_step"])) != "ready":
-                return stop(f"{sid} is not ready in the plan")
+                return stop("plan_wait", f"{sid} is not ready in the plan")
     if starts:
         return {**result, "actions": starts}
     if view["worker_live"]:
-        return stop("working")
-    return stop("no routine action")
+        return stop("working", "working")
+    return stop("no_action", "no routine action")
