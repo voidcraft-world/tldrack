@@ -240,9 +240,13 @@ test('the grid, tapped stack, date and keyboard list follow one selection', asyn
     await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
     await grid.locator('.chosen', { hasText: 'Sail' }).waitFor();
     const area = (await canvas.boundingBox())!;
-    const x = area.x + area.width / 2,
-        y = area.y + area.height / 2;
-    await page.mouse.move(x - 60, y);
+    await pane.locator('.stage .selected', { hasText: 'Sail' }).waitFor();
+    const top = await pane.locator('.leaders line').first().evaluate((line) => ({
+        x: Number(line.getAttribute('x1')),
+        y: Number(line.getAttribute('y1')),
+    }));
+    const x = area.x + top.x, y = area.y + top.y;
+    await page.mouse.move(x + (top.x < 60 ? 60 : -60), y);
     await page.mouse.down();
     await page.mouse.move(x, y, { steps: 6 });
     await page.mouse.up();

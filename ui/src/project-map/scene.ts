@@ -25,7 +25,7 @@ import { OfficeFrames } from '../agent-office/office-frames.ts';
 import { office_pixel_ratio } from '../agent-office/office-render-quality.ts';
 import { STILL } from '../engine/terminal/scene-motion.ts';
 import { PITCH, scene_camera, scene_labels, stack_pitch, stack_top } from './scene-camera.ts';
-import { parent_line, scene_places, type SpaceMark, type SpacePlot } from './space-layout.ts';
+import { parent_line, ROOT_SPACING, scene_places, type SpaceMark, type SpacePlot } from './space-layout.ts';
 
 export const TREE_STACK_SIDE = 0.67;
 export const INK = {
@@ -46,9 +46,17 @@ export type SceneState = 'ready' | 'lost' | 'unavailable';
 function evidence(plot: SpacePlot) {
     const world = new Scene();
     const places = scene_places(plot.places);
+    const nested = places.some((place) => place.branch);
+    // A flat plot can fill the lanes reserved for children at the same bearing.
+    if (!nested) {
+        for (const place of places) {
+            place.x /= ROOT_SPACING;
+            place.z /= ROOT_SPACING;
+        }
+    }
     const by_id = new Map(places.map((place) => [place.id, place]));
     const pitch = stack_pitch(places);
-    const stack_side = places.some((place) => place.branch) ? TREE_STACK_SIDE : 0.53;
+    const stack_side = nested ? TREE_STACK_SIDE : 0.53;
     const count = plot.places.reduce(
         (n, place) => n + 1 + place.marks.length + place.marks.filter((mark) => mark.kind === 'refuted').length,
         0

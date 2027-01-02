@@ -214,7 +214,7 @@ test('an empty preview distinguishes older work outside the windows from unknown
 });
 
 test('slot addresses survive new and moved branches, with a clear route to each parent', async () => {
-    const trees = fc.array(fc.nat(), { minLength: 4, maxLength: 100 });
+    const trees = fc.array(fc.nat(), { minLength: 3, maxLength: 100 });
     await fc.assert(fc.property(trees, (choices) => {
         const features = choices.map((choice, i) => ({
             ...flag, id: String(i), slot: i * 3 + 1,
@@ -228,6 +228,7 @@ test('slot addresses survive new and moved branches, with a clear route to each 
         const places = render(features);
         const centers = (rows: typeof places) => rows.map(({slot,x,z}) => [slot,x,z]).sort((a,b) => a[0] - b[0]);
         assert.deepEqual(centers(render(features.slice(0, -1))), centers(places).slice(0, -1));
+        assert.deepEqual(centers(render(features.slice(0, 2))), centers(places).slice(0, 2));
         const branch = new Set(['2']);
         for (const [i, row] of features.entries()) {
             if (row.parent && branch.has(row.parent)) branch.add(row.id);
