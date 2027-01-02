@@ -655,6 +655,10 @@ has a button for them yet. **There is no undo.**
 - **A marker with the time takes the place of the words**, such as `[erased 2027-01-02 14:05 UTC #3]`. Dates,
   order, links, decisions, corrections, dismissals and approvals stay. A suggested link that rested only on
   the erased words is no longer found, and a hand-on command copied before the erase no longer works.
+- **Copies that were cut go too**, such as a title made from a detail's first line, or a line that ends in an
+  ellipsis. Their marker also says how many words and marks they had, like `#3.17`. A copy cut within its
+  first six words, or a part quoted on its own, can stay. A line that only begins the same and ends in an
+  ellipsis is listed as another thing, so check the list.
 - **The map does not take the words back.** Reading the source again gives the marker. A new pin, edit, draft or
   card with the words in it is refused, with the time of the erase. If the text is short (under three words
   and 12 characters) or you left something out, this holds only for the things it was erased from.
@@ -673,9 +677,10 @@ An erase changes the map only. The same words stay in:
 - file paths, path patterns and the project's name
 - backups and other copies of the disk
 
-To recognize an erased text, the map keeps a salted digest of it and 12 bits of a second digest, of its first two words.
-Somebody who has the file can test a guess against these but cannot read the words, and a refused write tells
-its writer that the words match an erased text.
+To recognize an erased text, the map keeps salted digests of it and of how it begins: its first 6, 12, 24 and so on
+words and marks, its first line and sentence, and 12 bits for its first two words. Each event also keeps plain
+digests of what was said and asked when it was written. Somebody who has the file can test a guess against all of
+these but cannot read the words, and a refused write tells its writer that the words match an erased text.
 
 ### Individual path overrides
 

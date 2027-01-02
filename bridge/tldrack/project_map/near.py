@@ -141,7 +141,7 @@ def _steps(call: MapCall) -> dict[str, Row]:
         steps = {
             wire.source_id(project, {"kind": "step", "run": row["run_id"], "step": row["step_id"]}): dict(row) for row in rows
         }
-    return {ref: {**step, "title": cover.text(step["title"] or "", (ref,))} for ref, step in steps.items()}
+    return {ref: {**step, "title": cover.text(shown_line(step["title"], step["step_id"]), (ref,))} for ref, step in steps.items()}
 
 
 def _report_held(item: Row, steps: Mapping[str, Row]) -> bool:
@@ -167,7 +167,7 @@ def _evidence(view: MapView, of_runs: set[str], steps: Mapping[str, Row]) -> Ite
             item = {
                 "id": ref,
                 "locator": {"kind": "step"},
-                "title": shown_line(step["title"], step["step_id"]),
+                "title": step["title"],
                 "assignment": worker or "worker unknown",
             }
             yield traced(item, "source")

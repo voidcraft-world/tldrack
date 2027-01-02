@@ -838,7 +838,7 @@ class _Trace(_Sent):
             "goal": {"id": goal["id"], "rev": goal["rev"], "title": goal["title"], "state": goal["state"]}
             if goal is not None
             else None,
-            "step": handoff._step_as_it_is(*place) if place is not None else None,
+            "step": handoff._step_as_it_is(self.call, *place) if place is not None else None,
             "record": self._record(),
             "before": self._before(),
             "work": self.work,

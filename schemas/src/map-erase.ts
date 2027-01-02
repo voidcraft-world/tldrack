@@ -15,6 +15,10 @@
  * - **`everywhere` is what happens later.** True: the map takes these words nowhere any more and answers with them nowhere. What somebody writes with
  *   them in it is refused as `invalid`, with the time of the erase. False: the text is short, or something was left out, so that is only so for what it was
  *   erased from and what is read live from the same source. The preview says it for when everything listed goes. The receipt says how it came out.
+ * - **A cut copy counts as a copy**: a title that was made of the first line of a detail, or a line that ends in an ellipsis. It is in `places` like any other, with a
+ *   marker that says how many words and marks it had, `#3.17`.
+ * - **For a short text a page chooses no other thing by itself.** The first preview says `everywhere` false while nothing is left out, and then each of the other `things` starts
+ *   unchosen: the same few words are in records that have nothing to do with this one. The page sends the chosen ones in `others`, never null.
  * - **`left` is what an erase does not reach**, each with an owner of its own. `has` null: nobody can say from here whether it has the words.
  * - **They are the operator's alone**: no session asks either.
  *
@@ -60,10 +64,11 @@ export const MAP_ERASE_FIELDS = [
 ] as const;
 /**
  * What an erase does not reach: the project's own name, the paths and the path patterns of files, what the rack keeps of its runs, steps and decisions, the saved
- * reports, the plans, the playbooks, the sessions with all that they were told, git with its host, and the copies of the disk. `guesses`: whoever has the
+ * reports, the plans, the playbooks, the sessions with all that they were told, git with its host, and the copies of the disk. `parts`: a part of the text
+ * that stands alone, or a copy that was cut in its first few words. Any longer cut copy is erased with the text. `guesses`: whoever has the
  * file of the map can test whether a guess is the text, and cannot read it there.
  */
-export const MAP_ERASE_LEFT = ['label', 'paths', 'runs', 'reports', 'plans', 'playbooks', 'sessions', 'git', 'backups', 'guesses'] as const;
+export const MAP_ERASE_LEFT = ['label', 'paths', 'runs', 'reports', 'plans', 'playbooks', 'sessions', 'git', 'backups', 'parts', 'guesses'] as const;
 /**
  * Whether the old bytes are out of the file. `owed`: something was using it, and the same press again, the next erase or
  * the next start of the bridge does it. Nothing answers with them either way. */
@@ -133,7 +138,7 @@ export const map_preview_erase_reply_schema = z.strictObject({
 export type MapPreviewEraseReply = z.infer<typeof map_preview_erase_reply_schema>;
 
 /** What stands where the words were. */
-export const MAP_ERASED_RE = /^\[erased \d{4}-\d\d-\d\d \d\d:\d\d UTC #\d+\]$/;
+export const MAP_ERASED_RE = /^\[erased \d{4}-\d\d-\d\d \d\d:\d\d UTC #\d+(?:\.\d+)?\]$/;
 /** 200 for `erase_text`. `places`: how many fields had the words. */
 export const map_erase_receipt_schema = z.strictObject({
   ok: z.literal(true),

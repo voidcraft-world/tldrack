@@ -60,6 +60,7 @@ def _digest(value: object) -> str:
 def _load(call: MapCall) -> near.Loaded:
     plans: dict[str, dict[str, str]] = {}
     heads: dict[str, dict[str, str]] = {}
+    cover = call.rack.store.cover_of(call.project.id)
 
     def current(item: near.Row) -> bool:
         if "assignment" in item or item.get("latest") not in (None, item.get("revision")):
@@ -72,7 +73,8 @@ def _load(call: MapCall) -> near.Loaded:
                 mirror = call.rack.plans.get(key)
                 steps = mirror["plan"]["steps"] if mirror else []
                 plans[key] = {step["id"]: shown_line(step["title"], f"Plan step {step['id']}") for step in steps}
-            return plans[key].get(loc["step"]) == item["title"]
+            title = plans[key].get(loc["step"])
+            return title is not None and cover.text(title, (item["id"],)) == item["title"]
         if loc.get("kind") != "merge":
             return True
         run = loc["run"]

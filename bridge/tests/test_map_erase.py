@@ -19,7 +19,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 import pytest
-from test_map_boundaries import BLANK, CALLERS, FORGED, MARKERS, REPLAY, WORKER, markers_in, replay, untaught  # noqa: F401
+from test_map_boundaries import BLANK, CALLERS, FORGED, MARKERS, REPLAY, WORKER, Replay, markers_in, replay, untaught  # noqa: F401
 from test_map_followup import approved as noted  # noqa: F401
 from test_map_followup import board, drafted  # noqa: F401
 from test_map_goals import OPERATORS_PAGE, Shop, sent
@@ -29,12 +29,12 @@ from test_map_questions import COLD
 from test_map_recovery import THE_OPERATOR, Stopped, at_once, restarted, restored, saved, stops_at
 from test_map_revisit import world as shop  # noqa: F401
 from test_map_store import idea, pin
-from test_memory_routes import PANE_OF
+from test_memory_routes import LINEAGES, PANE_OF
 
 from tldrack import rack_db
 from tldrack.features import PROJECT_MAP
 from tldrack.lead.runs import LeadRuns
-from tldrack.project_map import erase, erase_routes, erased, recall, store, wire
+from tldrack.project_map import erase, erase_routes, erased, hints, recall, store, wire
 from tldrack.project_map.access import Caller
 from tldrack.project_map.coverage import KIND as READINGS
 from tldrack.project_map.erased import Cover, erasure_of
@@ -74,10 +74,70 @@ WORDS = MARKERS | {
     "next": "What to fold next",
     "feature": "Hulls and their wax",
 }
+#: Each of them as it is written. The long ones have the same word in each part of them, and begin with it.
+TEXTS = dict(WORDS)
+#: How long a long one is: all that its field takes, or more where the source has more room than the map.
+LENGTHS = dict.fromkeys(KINDS, 2000) | dict.fromkeys(("draft_title", "goal", "case", "feature", "reading"), 200)
+LENGTHS |= {"run": 700, "step": 700, "asked": 700, "answer": 5000, "approved": 1500}
 #: What the rack keeps in tables of its own as well, in the same file.
 KEPT_BY_THE_RACK = {"answer", "run", "step", "asked"}
 #: The ways that `recall` can be asked. One that a later version has is a line more.
 RECALLS = ({},)
+
+
+def long_text(name):
+    """A word that is in no other text, as often as there is room, and behind the first ones of a run, a step and a decision a secret."""
+    parts = [f"{WORDS[name]}{number}" for number in range(LENGTHS[name])]
+    if name in ("run", "step", "asked"):
+        parts[2:2] = ["gh" + "p_" + "a1B2" * 9, "keel"]  # and a word of a path, which `near` finds it by
+    return " ".join(parts)[: LENGTHS[name]].rstrip()
+
+
+class Long(Replay):
+    """The same two projects with a long form of each text. What the rack's own stores have is longer than the map has room for."""
+
+    def begin(self):
+        """A second step of the same name is being worked on, which `near` tells straight from the rack's row."""
+        self.step("S9", "Fold on", session=WORKER, lineage=LINEAGES[WORKER])
+        with self.runs.db.write() as conn:
+            conn.execute("UPDATE lead_runs SET title = ? WHERE id = ?", (TEXTS["run"], self.run_id))
+            conn.execute("UPDATE lead_steps SET title = ? WHERE run_id = ?", (TEXTS["step"], self.run_id))
+            conn.execute("UPDATE decisions SET title = ? WHERE run_id = ?", (TEXTS["asked"], self.run_id))
+        project = super().begin()
+        self.goal["cases"][0]["title"] = TEXTS["case"]
+        return project
+
+    def keep(self, *args, **more):
+        return super().keep(*args, **(more | ({"test": TEXTS["test"]} if "test" in more else {})))
+
+    def write(self, *args, **more):
+        if "card" in more:
+            more["card"]["next"]["decision"] = TEXTS["next"]
+        return super().write(*args, **more)
+
+
+@pytest.fixture(params=["short", "long"])
+def either(request, tmp_path, monkeypatch):
+    """The replay with the texts that it has, and with long ones."""
+    if request.param == "short":
+        yield request.getfixturevalue("replay")
+        return
+    for name in KINDS:
+        monkeypatch.setitem(WORDS, name, f"zq{name.replace('_', '')}x")
+        monkeypatch.setitem(TEXTS, name, long_text(name))
+        if name in MARKERS:
+            monkeypatch.setitem(MARKERS, name, TEXTS[name])
+    by_a_word = {"op": "near", "path": "src/keel.py"}
+    monkeypatch.setitem(REPLAY, "reads", [*REPLAY["reads"], by_a_word])
+    built = Long(tmp_path, monkeypatch)
+    try:
+        built.set_out(monkeypatch, tmp_path)
+        built.lesson(built.names["$finding"])
+        assert WORDS["step"] in built.says(by_a_word, CALLERS["worker"])[1].decode("utf-8")
+        yield built
+    finally:
+        built.httpd.shutdown()
+        built.httpd.server_close()
 
 
 def chosen(replay, ref, part, name, rev=None):  # noqa: F811
@@ -156,7 +216,7 @@ def standing(replay):  # noqa: F811
 
 
 def with_a_feature(replay):  # noqa: F811
-    asked = {"features": [{"id": "new-1", "name": WORDS["feature"], "globs": ["src/**"]}], "overrides": []}
+    asked = {"features": [{"id": "new-1", "name": TEXTS["feature"], "globs": ["src/**"]}], "overrides": []}
     kept = replay.map_op("commit_features", press="press-feature", if_version=0, **asked)
     replay.names |= {"$feature": kept["features"][0]["id"], "$question": replay.names["$question"]}
     return replay
@@ -165,9 +225,10 @@ def with_a_feature(replay):  # noqa: F811
 # ── Each kind of text ─────────────────────────────────────────────────────────────────────────────────────────────
 
 
-def test_an_erased_text_is_in_no_answer_no_log_and_no_file(replay, capsys):  # noqa: F811
+def test_an_erased_text_is_in_no_answer_no_log_and_no_file(either, capsys):
     """Each kind in turn, and then one look at all of them: by every caller, at every earlier moment, after a restart, with a new index and
     with the run read again."""
+    replay = either
     with_a_feature(replay)
     replay.names["$question"] = replay.names["$question"]["id"]
     first, owners, ids = told(replay), replay.owners(), [row[:3] for row in replay.ids()]
@@ -229,8 +290,10 @@ COMMON = "Nobody in the shop has asked for this yet"
 
 
 def pinned(replay, number, **more):  # noqa: F811
+    status = more.pop("status", 200)
     said = {**BLANK, "title": f"Idea number {number} of the shop", **more}
-    return replay.map_op("pin", press=f"press-pinned-{number}", **said)["idea"]
+    reply = replay.map_op("pin", press=f"press-pinned-{number}", **said, status=status)
+    return reply["idea"] if status == 200 else reply
 
 
 def row_of(replay, ref):  # noqa: F811
@@ -292,6 +355,109 @@ def test_the_rest_of_a_long_list_is_counted_and_stays(replay, monkeypatch):  # n
     )
     assert press(replay, one["id"], None, "detail", seen=seen)["places"] == 2
     assert COMMON in json.dumps(row_of(replay, two["id"])), "nothing that nobody was shown is erased"
+
+
+# ── A copy that was cut ───────────────────────────────────────────────────────────────────────────────────────────
+
+WHOLE = "Kestrel wax keeps the third hull dry for a day. " + " ".join(f"kestrel{number}" for number in range(60))
+LINES = f"{WHOLE}\nAnd a second line, kestrel after kestrel."
+CUTS = {
+    "the map cut it": WHOLE[:199] + "…",
+    "something else cut it": WHOLE[:90] + "...",
+    "it is the first line": "Kestrel wax keeps the third hull dry for a day",
+    "it is the first sentence": "Kestrel wax keeps the third hull dry for a day.",
+    "it is inside of another": f"So: {WHOLE[:120]}… and more",
+}
+
+
+@pytest.mark.parametrize("cut", CUTS)
+@pytest.mark.parametrize("where", ["the same thing", "another thing"])
+def test_a_cut_copy_goes_with_its_text(replay, cut, where):  # noqa: F811
+    detail = LINES if cut != "it is the first line" else LINES.replace("for a day. ", "for a day\n", 1)
+    if where == "the same thing":
+        one = two = pinned(replay, 1, title=CUTS[cut], detail=detail)
+    else:
+        one, two = pinned(replay, 1, detail=detail), pinned(replay, 2, title=CUTS[cut])
+    seen = shown(replay, one["id"], None, "detail")
+    assert {(each["ref"], each["own"]) for each in seen["things"]} == {(one["id"], True), (two["id"], one is two)}
+    assert sorted(each["field"] for each in seen["places"]) == ["detail", "title"]
+    marker = press(replay, one["id"], None, "detail", seen=seen)["marker"]
+    now = replay.map.store.read_as_of(replay.project).items([one["id"], two["id"]])
+    assert now[one["id"]]["detail"] == marker
+    title = now[two["id"]]["title"]
+    assert marker[:-1] + "." in title and "estrel" not in title, (
+        "it has a marker of its own, so the two are not taken for one text"
+    )
+    assert "estrel" not in json.dumps(replay.stored(), default=str) and b"estrel" not in on_disk(replay)
+    assert pinned(replay, 3, title=CUTS[cut], status=400)["code"] == "invalid"
+
+
+def test_a_copy_that_was_cut_in_its_first_words_can_stay_and_the_preview_says_so(replay):  # noqa: F811
+    one, two = pinned(replay, 1, detail=WHOLE), pinned(replay, 2, title="Kestrel wax…")
+    seen = shown(replay, one["id"], None, "detail")
+    assert [each["ref"] for each in seen["things"]] == [one["id"]] and {"place": "parts", "has": None} in seen["left"]
+    press(replay, one["id"], None, "detail", seen=seen)
+    assert replay.map.store.read_as_of(replay.project).items([two["id"]])[two["id"]]["title"] == two["title"]
+
+
+def test_what_begins_alike_is_another_thing_and_can_be_left_out(replay):  # noqa: F811
+    """With an ellipsis it may be a copy, so it is shown. Without one it is none."""
+    one = pinned(replay, 1, detail=WHOLE)
+    alike = pinned(replay, 2, title=f"{' '.join(WHOLE.split()[:20])} and something else…")
+    pinned(replay, 3, title="Kestrel wax keeps the third hull dry for a day in a row, or so")
+    pinned(replay, 4, title="Kestrel wax keeps a third hull dry…")
+    seen = shown(replay, one["id"], None, "detail")
+    assert [(each["ref"], each["own"]) for each in seen["things"]] == [(one["id"], True), (alike["id"], False)]
+    press(replay, one["id"], None, "detail", seen=seen, others=[])
+    answer = replay.map_op("select", ref=alike["id"], known_at=None)
+    assert alike["title"] in [each["title"] for each in answer["records"]]
+
+
+def test_a_text_that_was_cut_is_found_in_the_whole_one(replay):  # noqa: F811
+    """The title is what is erased, and the detail has all of it and goes on."""
+    one = pinned(replay, 1, title=CUTS["the map cut it"], detail=WHOLE)
+    last = WHOLE.split()[len(CUTS["the map cut it"].split()) - 1]
+    marker = press(replay, one["id"], None, "title")["marker"]
+    now = replay.map.store.read_as_of(replay.project).items([one["id"]])[one["id"]]
+    assert now["title"] == marker and now["detail"].startswith(marker[:-1] + ".")
+    assert "wax" not in now["detail"] and last not in now["detail"].split(), "nor the word that it was cut in"
+    assert pinned(replay, 2, detail=WHOLE, status=400)["code"] == "invalid"
+
+
+@pytest.mark.parametrize("known", [False, True])
+def test_a_text_that_goes_on_behind_the_cut_of_a_source(replay, known):  # noqa: F811
+    """The rack's row has it after so many other words that the map shows only its first three. It is known before, or comes later."""
+    one = pinned(replay, 1, detail=WHOLE)
+
+    def renamed():
+        with replay.runs.db.write() as conn:
+            conn.execute("UPDATE lead_runs SET title = ? WHERE id = ?", ("boats " * 30 + WHOLE, replay.run_id))
+            conn.execute("UPDATE decisions SET answer = ? WHERE run_id = ?", ("boats " * 330 + WHOLE, replay.run_id))
+        replay.clock.now += 60
+        replay.ask_map({"op": "select", "project": replay.project, "ref": replay.names["$run"], "known_at": None})
+
+    if known:
+        renamed()
+    press(replay, one["id"], None, "detail")
+    if not known:
+        renamed()
+    for caller in CALLERS.values():
+        assert "estrel" not in replay.heard(caller)[0]
+    (now,) = replay.map.store.read_as_of(replay.project).items([replay.names["$run"]]).values()
+    assert now["title"].startswith("boats boats") and "estrel" not in now["title"]
+
+
+def test_an_excerpt_that_ends_in_an_erased_text(replay):  # noqa: F811
+    """A report is no part of the map, and what an answer has of it is cut without a mark."""
+    text = "boats " * ((wire.MAP_EXCERPT_MAX - 20) // 6) + WHOLE
+    replay.report("S8", text, "Look again", lineage=LINEAGES[WORKER], session=WORKER)
+    replay.ask_map({"op": "select", "project": replay.project, "ref": replay.names["$run"], "known_at": None})
+    asked = {"op": "source", "project": replay.project, "source": replay.ref(replay.project, "report", "S8")}
+    assert "Kestrel" in replay.ask_map(asked)["excerpt"]["text"]
+    one = pinned(replay, 1, detail=WHOLE)
+    press(replay, one["id"], None, "detail")
+    excerpt = replay.ask_map(asked)["excerpt"]
+    assert "estrel" not in excerpt["text"] and excerpt["cut"] and excerpt["text"].startswith("boats boats")
 
 
 # ── What is said later ────────────────────────────────────────────────────────────────────────────────────────────
@@ -440,7 +606,7 @@ def test_an_erase_that_a_restart_cut_is_whole_or_was_never_there(replay, tmp_pat
     def rows():
         """Every row of the map, but for the digest and its salt, which are another at each try."""
         held = replay.stored()
-        return held | {"map_erasures": [(*row[:5], *row[9:]) for row in held["map_erasures"]]}
+        return held | {"map_erasures": [(*row[:5], *row[10:]) for row in held["map_erasures"]]}
 
     first = rows()
     assert restarted(replay).answer(asked, lambda: THE_OPERATOR)[0] == 200
@@ -648,12 +814,13 @@ def test_the_preview_says_what_keeps_the_words(replay):  # noqa: F811
 
 @pytest.mark.parametrize("more", RECALLS)
 @pytest.mark.parametrize("when", ["before", "while it scores"])
-def test_recall_has_none_of_an_erased_text(replay, monkeypatch, more, when):  # noqa: F811
+def test_recall_has_none_of_an_erased_text(either, monkeypatch, more, when):
     """A pane asks by the title. An erase that lands while the answer is made is in the answer as well."""
+    replay = either
     asked = {"op": "recall", "text": "second card folded again", "kind": "all", "related": True, **more}
     session = CALLERS["worker"]
     status, text = replay.says(asked, session)
-    assert status == 200 and MARKERS["second_card"] in text.decode("utf-8")
+    assert status == 200 and WORDS["second_card"] in text.decode("utf-8")
     if when == "before":
         press(replay, *KINDS["second_card"])
     else:
@@ -668,7 +835,7 @@ def test_recall_has_none_of_an_erased_text(replay, monkeypatch, more, when):  # 
     status, text = replay.says(asked, session)
     assert (
         status == 200
-        and MARKERS["second_card"] not in text.decode("utf-8")
+        and WORDS["second_card"] not in text.decode("utf-8")
         and replay.names["$second_card"] in text.decode("utf-8")
     )
 
@@ -762,6 +929,23 @@ def test_an_erased_approval_is_still_followed(noted):  # noqa: F811
     assert held["says"]["text"] == marker and bones(held) == bones(was)
 
 
+def test_a_plan_step_with_an_erased_title_is_still_the_one_in_the_plan(noted):  # noqa: F811
+    """Suggested links look whether the plan still has the step as it was read, and the plan has the words."""
+    noted.report("S2", "Ten endings came within a second.", "Push to one phone", plan_step="1.1")
+    noted.clock.now += 60
+    noted.read(noted.project)
+    step = wire.source_id(noted.project, {"kind": "plan_step", "plan": noted.plan, "step": "1.1"})
+
+    def loaded():
+        call = MapCall(noted.map, THE_OPERATOR, noted.map.store.opened(noted.project))
+        return hints._load(call).items
+
+    before = loaded()
+    marker = gone(noted, step, "title", 1)["marker"]
+    after = loaded()
+    assert step in before and after.keys() == before.keys() and after[step]["title"] == marker
+
+
 def test_an_erased_approval_is_never_handed_on(rack):  # noqa: F811
     """It still holds, but what is left of it is no text to give a worker."""
 
@@ -820,7 +1004,7 @@ def test_a_project_with_nothing_erased_asks_the_file_nothing_more(replay, monkey
 
 def cover(*texts, **more):
     made = [erasure_of(text, number=number, at=0, salt="salt") for number, text in enumerate(texts, 1)]
-    return Cover([dataclasses.replace(each, hint=None, **more) for each in made])
+    return Cover([dataclasses.replace(each, hints=frozenset(), row=(), **more) for each in made])
 
 
 FIRST, SECOND = ("[erased 1970-01-01 00:00 UTC #1]", "[erased 1970-01-01 00:00 UTC #2]")

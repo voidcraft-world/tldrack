@@ -83,12 +83,12 @@ import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from types import MappingProxyType
 from typing import Any, Protocol, TypeVar, cast
 
 from tldrack.findings import FINDING_SUBMISSION_ID_RE, compact_json, utf8_bytes
-from tldrack.project_map.erased import Change, Cover, Erasure, changes_in
+from tldrack.project_map.erased import Begins, Change, Cover, Erasure, changes_in
 from tldrack.project_map.scope import Repository, ScopeRefused, Served, check_repository, repository_at
 from tldrack.project_map.wire import (
     MAP_ACYCLIC_RELATIONS,
@@ -582,8 +582,8 @@ class MapStore:
             number, rows = erasure.number, list(_having(conn, project, erasure))
             places = sum(len(row.words.changes) for row in rows)
             conn.execute(
-                "INSERT INTO map_erasures (project, number, at, press, asked, salt, digest, tokens, opens, everywhere, places)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO map_erasures (project, number, at, press, asked, salt, digest, tokens, opens, begins, everywhere, places)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     project,
                     number,
@@ -594,6 +594,7 @@ class MapStore:
                     erasure.digest,
                     erasure.tokens,
                     erasure.opens,
+                    compact_json(asdict(erasure.begins)),
                     erasure.everywhere,
                     places,
                 ),
@@ -1155,10 +1156,16 @@ def cover_in(conn: sqlite3.Connection, project: str) -> Cover:
                 bool(row["everywhere"]),
                 frozenset(refs.get((row["number"], 0), ())),
                 frozenset(refs.get((row["number"], 1), ())),
+                _begins_of(json.loads(row["begins"])),
             )
             for row in rows
         )
     )
+
+
+def _begins_of(kept: Mapping[str, Any]) -> Begins:
+    starts, heads = (tuple((tokens, digest) for tokens, digest in kept[name]) for name in ("starts", "heads"))
+    return Begins(starts, heads, tuple(kept["stem"]) if kept["stem"] is not None else None)
 
 
 class _Covers:
@@ -1249,19 +1256,28 @@ class _Erasing:
             )
 
 
+#: Whether a text may have the erased one: a word of each form of it, or the first ones and an ellipsis.
+_HAS = (
+    "(EXISTS (SELECT 1 FROM json_each(:words) w WHERE instr({text}, w.value))"
+    " OR (instr({text}, :opening) AND (instr({text}, :dots) OR instr({text}, '...'))))"
+)
+
+
 def _having(conn: sqlite3.Connection, project: str, erasure: Erasure) -> Iterator[_Erasing]:
-    """The rows that have the text where `erasure` reaches, with one word of it to find them by. A quote that is only hidden now has it too."""
+    """The rows that have the text or a cut copy of it where `erasure` reaches, with a word of each to find them by. A quote that is only hidden now
+    has it too."""
     cover = Cover((erasure,))
-    like = {"project": project, "word": compact_json(erasure.hint or "")[1:-1]}
+    words = compact_json(sorted(compact_json(hint)[1:-1] for hint in erasure.hints))
+    like = {"project": project, "words": words, "opening": compact_json(erasure.opening)[1:-1], "dots": compact_json("…")[1:-1]}
     rows = conn.execute(
         "SELECT e.rev, e.observed_at AS at, e.subject, e.kind, e.producer, e.body, q.quotes FROM map_events e"
         " LEFT JOIN map_quotes q ON q.project = e.project AND q.rev = e.rev WHERE e.project = :project"
-        " AND (instr(e.body, :word) OR instr(q.quotes, :word)) ORDER BY e.rev",
+        f" AND ({_HAS.format(text='e.body')} OR {_HAS.format(text='q.quotes')}) ORDER BY e.rev",
         like,
     ).fetchall()
     versions = conn.execute(
         "SELECT version AS rev, at, 'features' AS subject, 'features' AS kind, '' AS producer, rules AS body, NULL AS quotes FROM map_feature_versions"
-        " WHERE project = :project AND instr(rules, :word) ORDER BY version",
+        f" WHERE project = :project AND {_HAS.format(text='rules')} ORDER BY version",
         like,
     ).fetchall()
     for row in (*rows, *versions):
@@ -1428,13 +1444,12 @@ class _Append:
             refuse_erased(self.cover, item, item["id"])
         if producer != _BRIDGE or callable(event.said):
             return item
-        made = item
+        refs = (item["id"], *item.get("evidence", ()))
         for each in self.cover.erasures:
-            before, made = made, Cover((each,)).item(made, (item["id"], *item.get("evidence", ())))
-            if before != made and not each.everywhere and item["id"] not in each.refs:
+            if not each.everywhere and item["id"] not in each.refs and Cover((each,)).item(item, refs) != item:
                 _keep_refs(self.conn, self.project, each.number, [item["id"]])
                 self.found_more = True
-        return made
+        return self.cover.item(item, refs)
 
     # ── What there is ──
 

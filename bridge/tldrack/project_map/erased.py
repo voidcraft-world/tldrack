@@ -8,6 +8,17 @@ WORDS IN A ROW. A text is its words and its marks, and blanks do not count: one 
 count. What is found is that whole row, also inside a longer text, where only the row is replaced. Two different texts never get the same
 marker, and the same text always does. So a comparison of two texts comes out as it did before, in every view of the past.
 
+A LINE THAT WAS CUT is another row of words, and it still tells how the text begins. Two things keep that from being told:
+- THE ORDER. First the line as the map shows it, then this, then any shorter cut. What is cut before it gets here knows the whole that it was cut
+  from (`Cut`), so a text that goes on behind the cut is found too.
+- HOW A LONG TEXT BEGINS (`Begins`) is known by digests of its own: its first 6 words and marks, its first 12, 24 and so on. What
+  starts like that and ends in an ellipsis is a cut copy, whoever cut it and where. The steps are wide on purpose: with one for each word
+  a text could be guessed a word at a time. So a line that goes another way between two of them is taken for a copy too. The preview shows it as
+  the other thing that it is, to be left out. Its first line and its first sentence are known
+  when they stand alone, as a title does that was made of a detail. And a text that was cut itself is known inside the longer one. A copy has a
+  marker of its own, `#3.17`: how many words and marks it had. While a text is erased its words are still there (`row`), so a copy of 3 words is found in the map then. In
+  another store or later it takes the 6, and the preview says that such a copy can be there.
+
 THE DIGEST has a salt of its own project, so that it is nobody's but this map's. WHOEVER HAS THE FILE CAN TEST A GUESS with it, and
 cannot read the words. Nothing that knows a text again could do better without a secret that is kept elsewhere. `opens` is 12 bits of
 a digest of the first two words. Without it a long answer would be digested once for each length that an erased text has.
@@ -33,6 +44,9 @@ from typing import Any, NamedTuple, TypeVar, cast
 #: A text with fewer words and fewer characters than these is a short one (module note).
 DISTINCT_WORDS = 3
 DISTINCT_CHARACTERS = 12
+#: The words and marks of the shortest beginning that is known, and each next one is twice as long (module note). With fewer, a guess at
+#: how a long text begins would be a short list to try.
+FIRST_BEGINS = 6
 #: The fields of a stored item that have words of somebody, whatever it is an item of. Any other is an id, a path, a time or a state.
 TEXT_FIELDS = frozenset(
     (
@@ -45,6 +59,7 @@ _NO_WORDS = frozenset(("actor", "author", "maker", "locator", "proof", "coverage
 #: The most that a field takes, as the wire has them. What a marker makes longer is cut to the one that it was under.
 _LIMITS = (200, 2000, 8000)
 _TOKEN = re.compile(r"\w+|[^\w\s]")
+_SENTENCE = re.compile(r"(?<=[.?!])\s")
 #: What a field that is not known to have words may hold instead: a state, an id, a path, an address.
 _A_NAME = re.compile(r"[a-z]+(?:_[a-z]+)*|[a-z]+-[0-9a-f]{8,}|\S*[/:]\S*")
 #: The id of a thing of the map, and where an item has its own. An answer names what a part of it is of in more ways.
@@ -55,11 +70,39 @@ _OF_A_PART = (*_ITS_OWN, "ref", "record", "source", "case", "feature", "goal")
 _OPENINGS_KEPT = 50_000
 _Said = TypeVar("_Said")
 Refs = Sequence[str]
+#: A digest, and how many words and marks it is of.
+Row = tuple[int, str]
+
+
+class Cut(str):
+    """A text that was cut, with the `whole` that it was cut from. It is the shown text to everybody but a `Cover`. What was made for
+    the map is made for it here too: no secret, and nothing that the wire refuses."""
+
+    whole: str
+
+    @classmethod
+    def of(cls, shown: str, whole: str) -> str:
+        if shown == whole:
+            return shown
+        cut = cls(shown)
+        cut.whole = whole[: len(shown) + _LIMITS[-1]]  # no erased text is longer
+        return cut
+
+
+@dataclass(frozen=True)
+class Begins:
+    """How a long text begins (module note). `starts`: of its first words, the shortest first. `heads`: of its first line and its first
+    sentence. `stem`: of all but the last word of a text that was cut itself."""
+
+    starts: Sequence[Row] = ()
+    heads: Sequence[Row] = ()
+    stem: Row | None = None
 
 
 @dataclass(frozen=True)
 class Erasure:
-    """One erase. `tokens`: how many words and marks the text had. `hint`, a word of it, is there only while it is being erased."""
+    """One erase. `tokens`: how many words and marks the text had. Its words (`row`), and those of them that find each form of it (`hints`), are
+    there only while it is being erased."""
 
     number: int
     at: int
@@ -70,7 +113,9 @@ class Erasure:
     everywhere: bool
     refs: frozenset[str] = frozenset()
     spared: frozenset[str] = frozenset()
-    hint: str | None = field(default=None, repr=False)
+    begins: Begins = Begins()
+    hints: frozenset[str] = field(default=frozenset(), repr=False)
+    row: Sequence[str] = field(default=(), repr=False)
 
     @cached_property
     def when(self) -> str:
@@ -78,7 +123,16 @@ class Erasure:
 
     @cached_property
     def marker(self) -> str:
-        return f"[erased {self.when} #{self.number}]"
+        return self.marker_of()
+
+    def marker_of(self, tokens: int | None = None) -> str:
+        """The one of a copy that was cut to so many."""
+        return f"[erased {self.when} #{self.number}{'' if tokens is None else f'.{tokens}'}]"
+
+    @cached_property
+    def opening(self) -> str:
+        """A word that is in each cut copy, while it is being erased."""
+        return max(self.row[:DISTINCT_WORDS], key=len, default="")
 
     def reaches(self, refs: Refs) -> bool:
         """Whether it is looked for in what is said of `refs`: the thing itself first, then what that was read from."""
@@ -92,16 +146,67 @@ class Erasure:
 
 def erasure_of(text: str, *, number: int, at: int, salt: str) -> Erasure:
     """The erase of a text. `everywhere`: it is no short one."""
-    found = _TOKEN.findall(text)
-    words = [each for each in found if each[0].isalnum() or each[0] == "_"]
-    distinct = len(words) >= DISTINCT_WORDS or len(text.strip()) >= DISTINCT_CHARACTERS
-    hint = max(found, key=len, default="")
-    return Erasure(number, at, salt, _digest(salt, found), len(found), _opens(salt, found[:2]), distinct, hint=hint)
+    found = _tokens(text)
+    begins, rows = _begins(text, found, salt)
+    hints = frozenset(max(row, key=len) for row in (found, *rows) if row)
+    return Erasure(
+        *(number, at, salt, _digest(salt, found), len(found), _opens(salt, found[:2]), _is_distinct(text, found)),
+        begins=begins,
+        hints=hints,
+        row=found,
+    )
+
+
+def _words_in(row: Sequence[str]) -> int:
+    return sum(each[0].isalnum() or each[0] == "_" for each in row)
+
+
+def _is_distinct(text: str, found: Sequence[str]) -> bool:
+    return _words_in(found) >= DISTINCT_WORDS or len(text.strip()) >= DISTINCT_CHARACTERS
+
+
+def _begins(text: str, found: list[str], salt: str) -> tuple[Begins, list[list[str]]]:
+    """How a text begins, and the rows of words that this is known by."""
+    dots = _dots_at_the_end(found)
+    body = found[: -dots - 1] if dots else found
+    sizes = [size for power in range(len(found).bit_length()) if (size := FIRST_BEGINS << power) < len(found) - dots]
+    sizes = [size for size in sizes if _words_in(found[:size]) >= DISTINCT_WORDS]  # a rule or a table begins with marks alone
+    line = text.strip().splitlines()[0] if text.strip() else ""
+    heads = {
+        tuple(row): None
+        for head in (line, _SENTENCE.split(line, maxsplit=1)[0])
+        if 1 < len(row := _tokens(head)) < len(found) and _is_distinct(head, row)
+    }
+    stem = body if dots and len(body) > 1 and _is_distinct(" ".join(body), body) else None
+    rows = [found[: sizes[0]]] if sizes else []
+    begins = Begins(
+        tuple((size, _digest(salt, found[:size])) for size in sizes),
+        tuple((len(row), _digest(salt, row)) for row in heads),
+        (len(stem), _digest(salt, stem)) if stem else None,
+    )
+    return begins, [*rows, *map(list, heads), *([stem] if stem else [])]
+
+
+def _tokens(text: str) -> list[str]:
+    return [each.group() for each in _spans(text)]
+
+
+def _spans(text: str) -> list[re.Match[str]]:
+    """The words and marks of a text. What is not printed is a blank, as it is in a line of `near.py`."""
+    return [each for each in _TOKEN.finditer(text) if each.group().isprintable()]
+
+
+def _dots_at_the_end(row: Sequence[str], end: int | None = None) -> int:
+    """How many marks the ellipsis has that a row ends in, or that there is before `end` of it."""
+    end = len(row) if end is None else end
+    if end and row[end - 1] == "…":
+        return 1
+    return 3 if end > 2 and row[end - 1] == row[end - 2] == row[end - 3] == "." else 0
 
 
 def is_erased(text: str) -> bool:
     """Whether nothing is left of a text but one marker."""
-    return re.fullmatch(r"\[erased \d{4}-\d\d-\d\d \d\d:\d\d UTC #\d+\]", text.strip()) is not None
+    return re.fullmatch(r"\[erased \d{4}-\d\d-\d\d \d\d:\d\d UTC #\d+(?:\.\d+)?\]", text.strip()) is not None
 
 
 def _digest(salt: str, tokens: Iterable[str]) -> str:
@@ -120,11 +225,30 @@ class Cover:
 
     def text(self, text: str, refs: Refs = ()) -> str:
         """`text` with a marker for each erased text in it. `refs`: what it is said of (`Erasure.reaches`)."""
-        if self._has_one(text, refs):
-            for each in self.erasures:
-                if each.reaches(refs):
-                    text = _without(text, each)
+        if not self.erasures:
+            return text
+        made = self._covered(text, refs)
+        if isinstance(text, Cut) and (made == text or _dots_at_the_end(_tokens(made)) or not _dots_at_the_end(_tokens(text))):
+            made = self._cut_again(text, made, refs)
+        most = next((limit for limit in _LIMITS if len(text) <= limit), len(text))
+        return made if len(made) <= most else made[: most - 1] + "…"
+
+    def _covered(self, text: str, refs: Refs) -> str:
+        for each in self.erasures if self._has_one(text, refs) else ():
+            if each.reaches(refs):
+                text = _without(text, each, len(text))[0]
         return text
+
+    def _cut_again(self, text: Cut, made: str, refs: Refs) -> str:
+        """`made` of the shown text, or what the whole comes to when an erased text goes on behind the cut. Nothing behind it is told."""
+        dots = "…" if text.endswith("…") and not text.whole.startswith(text) else ""
+        whole, upto = text.whole, len(text) - len(dots)
+        if not self._has_one(whole, refs):
+            return made
+        for each in self.erasures:
+            if each.reaches(refs):
+                whole, upto = _without(whole, each, upto)
+        return whole[:upto] + dots if whole != text.whole else made
 
     def line(self, text: str | None, refs: Refs = ()) -> str | None:
         return self.text(text, refs) if text is not None else None
@@ -179,15 +303,17 @@ class Cover:
 
     def _has_one(self, text: str, refs: Refs) -> bool:
         """Most texts have none, and are read once here however many erases there are."""
-        if not any(each.reaches(refs) and (each.hint is None or each.hint in text) for each in self.erasures):
+        if not any(
+            each.reaches(refs) and (not each.hints or any(hint in text for hint in (*each.hints, each.opening)))
+            for each in self.erasures
+        ):
             return False
-        found = _TOKEN.findall(text)
+        found = _tokens(text)
         pairs, alone = self._openings
         for first, at in ((alone, 1), (pairs, 2)):
             for start in range(len(found) - at + 1) if first else ():
                 for each in first.get(self._bits_of(tuple(found[start : start + at])), ()):
-                    row = found[start : start + each.tokens]
-                    if len(row) == each.tokens and each.reaches(refs) and _digest(each.salt, row) == each.digest:
+                    if each.reaches(refs) and _taken(found, start, each) is not None:
                         return True
         return False
 
@@ -205,21 +331,60 @@ def _named(value: Mapping[Any, Any], ways: Sequence[str], refs: Refs) -> Refs:
     return refs
 
 
-def _without(text: str, erasure: Erasure) -> str:
-    found = list(_TOKEN.finditer(text))
-    size, kept, upto, at = erasure.tokens, [], 0, 0
-    while at + size <= len(found):
-        row = found[at : at + size]
-        if _digest(erasure.salt, [each.group() for each in row]) != erasure.digest:
+def _without(text: str, erasure: Erasure, upto: int) -> tuple[str, int]:
+    """`text` with the marker in place of each copy, and where the place `upto` is then. A copy that begins before that is not behind it."""
+    spans = _spans(text)
+    found = [each.group() for each in spans]
+    kept, last, at, moved = [], 0, 0, upto
+    while at < len(found):
+        taken = _taken(found, at, erasure)
+        if taken is None:
             at += 1
             continue
-        kept += [text[upto : row[0].start()], erasure.marker]
-        upto, at = row[-1].end(), at + size
-    if not kept:
-        return text
-    made = "".join([*kept, text[upto:]])
-    most = next((limit for limit in _LIMITS if len(text) <= limit), len(text))
-    return made if len(made) <= most else made[: most - 1] + "…"
+        (size, marker), start = taken, spans[at].start()
+        end = spans[at + size - 1].end()
+        if start < upto < end:  # as if it had been cut there first
+            marker = erasure.marker_of(sum(each.start() < upto for each in spans[at : at + size]))
+        kept += [text[last:start], marker]
+        if start < upto:
+            moved += len(marker) - (min(end, upto) - start)
+        last, at = end, at + size
+    return "".join([*kept, text[last:]]), moved
+
+
+def _taken(found: Sequence[str], at: int, erasure: Erasure) -> tuple[int, str] | None:
+    """How much of a row of words is a copy of the erased text that begins at `at`, and its marker (module note)."""
+    left, begins = len(found) - at, erasure.begins
+
+    def has(row: Row) -> bool:
+        return row[0] <= left and _digest(erasure.salt, found[at : at + row[0]]) == row[1]
+
+    if has((erasure.tokens, erasure.digest)):
+        return erasure.tokens, erasure.marker
+    if begins.stem is not None and has(begins.stem):
+        size = min(begins.stem[0] + 1, left)  # the word that it was cut in
+        return size, erasure.marker_of(size)
+    for head in begins.heads:
+        if at == 0 and head[0] == left and has(head):
+            return left, erasure.marker_of(left)
+    fewest = begins.starts[0][0] + 1 if begins.starts and has(begins.starts[0]) else None
+    if erasure.row and found[at] == erasure.row[0]:
+        fewest = DISTINCT_WORDS
+    for size in range(min(left, erasure.tokens + 2), fewest or left, -1):
+        dots = _dots_at_the_end(found, at + size)
+        words = size - dots  # the last of them may be half a word
+        if not dots or words >= erasure.tokens:
+            continue
+        like = [row for row in begins.starts if row[0] < words]
+        if like and all(has(row) for row in like):
+            return size, erasure.marker_of(words)
+        if erasure.row and words >= DISTINCT_WORDS and _is_cut_from(found[at : at + words], erasure.row):
+            return size, erasure.marker_of(words)
+    return None
+
+
+def _is_cut_from(row: Sequence[str], whole: Sequence[str]) -> bool:
+    return list(row[:-1]) == list(whole[: len(row) - 1]) and whole[len(row) - 1].startswith(row[-1])
 
 
 class Change(NamedTuple):

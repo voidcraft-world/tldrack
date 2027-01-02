@@ -550,12 +550,13 @@ def _open_steps(call: MapCall, goal: Goal) -> Iterable[tuple[str, Row, Row]]:
 
 
 def targets_of(call: MapCall, goal: Goal) -> list[TargetOption]:
-    found = [option_of(*each) for each in _open_steps(call, goal)]
+    found = [option_of(call, *each) for each in _open_steps(call, goal)]
     return found[:MAP_TARGETS_MAX]
 
 
-def option_of(key: str, plan: Row, step: Row) -> TargetOption:
-    title = shown_line(step.get("title"), step["id"])
+def option_of(call: MapCall, key: str, plan: Row, step: Row) -> TargetOption:
+    source = wire.source_id(call.project.id, {"kind": "plan_step", "plan": key, "step": step["id"]})
+    title = call.rack.store.cover_of(call.project.id).text(shown_line(step.get("title"), step["id"]), (source,))
     return {"plan": key, "step": step["id"], "plan_title": shown_line(plan.get("title"), key), "title": title}
 
 
@@ -579,7 +580,7 @@ def target_of(call: MapCall, goal: Goal, named: TargetRef | None) -> Target | No
     for key, plan, step in _open_steps(call, goal):
         if (key, step["id"]) == (named["plan"], named["step"]):
             return {
-                **option_of(key, plan, step),
+                **option_of(call, key, plan, step),
                 "state": step["state"],
                 "notes": step.get("notes") or None,
                 "revision": step_revision(key, step),

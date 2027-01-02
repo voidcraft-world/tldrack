@@ -19,7 +19,8 @@ was only suggested because of the erased words has nothing to show for itself an
 
 WHAT IT DOES NOT REACH is said before the press (`left`). The map has copies: the rack's own rows of a run, a step and a decision, the
 saved reports, the plans and playbooks, the sessions and what they were given to read, git and each backup of the disk are their
-owners' to change. They cannot bring a word back to the map. A path and a path pattern are the names of files, and the name of the project has its
+owners' to change. They cannot bring a word back to the map. A cut copy is found by how the text begins (`erased.py`), wherever it was cut. A PART
+that somebody quotes alone, or a copy that was cut in its first few words, is another text, and so the preview says that one can be there. A path and a path pattern are the names of files, and the name of the project has its
 own setting. Whoever has the file of the map can also test whether a guess is the text, and cannot read it there.
 
 A PROJECT THAT IS OFF or that moved is not read at all, and a preview reads, so neither op answers then. A store that is full can erase.
@@ -40,14 +41,14 @@ from tldrack.project_map.erased import TEXT_FIELDS, Cover, Erasure, erasure_of, 
 from tldrack.project_map.features import rules_of
 from tldrack.project_map.goals import roadmap_of
 from tldrack.project_map.ops import MapCall
-from tldrack.project_map.run_sources import shown_line
+from tldrack.project_map.run_sources import cleaned, shown_line
 from tldrack.project_map.store import Erasable, Erased, MapMoved, MapRefused, MapView, in_batches
 
 #: Places that one preview lists, and other things. `more` counts the rest of the places. A thing that is not listed is not erased.
 MAP_ERASE_PLACES_MAX = 500
 MAP_ERASE_THINGS_MAX = 200
 #: What the erase does not reach. Whether the first three have the words is looked up. Nobody can say it of the others.
-MAP_ERASE_LEFT = ("label", "paths", "runs", "reports", "plans", "playbooks", "sessions", "git", "backups", "guesses")
+MAP_ERASE_LEFT = ("label", "paths", "runs", "reports", "plans", "playbooks", "sessions", "git", "backups", "parts", "guesses")
 KIND = "erase"
 NO_TEXT = "nothing is written there"
 IS_ERASED = "that is erased already"
@@ -246,7 +247,8 @@ def left_by(call: MapCall, erasure: Erasure) -> list[Left]:
     cover = Cover((replace(erasure, everywhere=True),))
 
     def has(texts: Iterable[str | None]) -> bool:
-        return any(text is not None and cover.text(text) != text for text in texts)
+        said = (cleaned(text) for text in texts if text is not None)  # as the map has it, with no secret
+        return any(cover.text(text) != text for text in said)
 
     known: dict[str, Callable[[], bool]] = {
         "label": lambda: has([call.project.label]),

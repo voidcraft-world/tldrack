@@ -183,12 +183,12 @@ def _show(call: MapCall, asked: ShowRequest) -> ShowReply:
         "read_at": view.read_at,
         "proposal": proposal,
         "evidence": basis.evidence if basis is not None else [],
-        "step": _step_as_it_is(*found) if found is not None else None,
+        "step": _step_as_it_is(call, *found) if found is not None else None,
     }
 
 
-def _step_as_it_is(key: str, plan: dict[str, Any], step: dict[str, Any]) -> NoteStep:
-    named = proposals.option_of(key, plan, step)
+def _step_as_it_is(call: MapCall, key: str, plan: dict[str, Any], step: dict[str, Any]) -> NoteStep:
+    named = proposals.option_of(call, key, plan, step)
     return {"plan_title": named["plan_title"], "title": named["title"], "state": shown_line(step["state"], "unknown")}
 
 

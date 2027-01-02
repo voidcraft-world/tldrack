@@ -28,6 +28,7 @@ from typing import Any, cast
 
 from tldrack.project_map import wire
 from tldrack.project_map.access import NO_REF, Visible, visible_records
+from tldrack.project_map.erased import Cut
 from tldrack.project_map.links import Links, areas, exact_links, to_store
 from tldrack.project_map.merge_scope import with_merge_scopes
 from tldrack.project_map.ops import MapCall, wire_ops
@@ -219,7 +220,7 @@ def _source(call: MapCall, asked: wire.SourceRequest) -> wire.SourceReply:
         source, text = _run_words(source, opened)
     shown = cleaned(text) if source["coverage"]["state"] in ("covered", "partial") else ""
     most = wire.MAP_EXCERPT_MAX
-    excerpt: wire.Excerpt | None = {"text": shown[:most], "cut": len(shown) > most} if shown else None
+    excerpt: wire.Excerpt | None = {"text": Cut.of(shown[:most], shown), "cut": len(shown) > most} if shown else None
     return {"project": view.project, "source": source, "excerpt": excerpt}
 
 

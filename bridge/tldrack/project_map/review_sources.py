@@ -35,6 +35,7 @@ from typing import Any, cast
 from tldrack.findings import FINDING_TRANSITIONS, FindingDetail, FindingDetailRead, FindingPageRead, FindingProblems
 from tldrack.lessons.evidence import select
 from tldrack.project_map import wire
+from tldrack.project_map.erased import Cut
 from tldrack.project_map.ops import MapCall, TriedStores
 from tldrack.project_map.run_index import IndexedRun
 from tldrack.project_map.reads import LIMITED
@@ -430,7 +431,7 @@ def _citation(
     return {
         "source": source,
         "label": shown_line(label, "Evidence"),
-        "text": shown or None,
+        "text": Cut.of(shown, words) or None,
         "cut": cut or len(words) > MAP_TRIED_EXCERPT_MAX,
         "link": link,
     }

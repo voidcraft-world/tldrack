@@ -1849,9 +1849,9 @@ CREATE TABLE lead_shadow_counts (
 """
 
 #: What the operator erased from the map: owned by project_map/store.py (`erase_text`) — see the note there. `map_erasures` has no word
-#: of what it was, only a digest to know it again by. THE ONE EXCEPTION TO "NEVER EDITED" IS IN THE FILE: a row of `map_erasing` is there
-#: only inside the transaction of an erase, and with it the words of a row may change. Its place, its time, who said it and the press
-#: that made it may not, with or without.
+#: of what it was, only digests to know it again by: `digest` of all of it and `begins` of how it begins (erased.py). THE ONE EXCEPTION
+#: TO "NEVER EDITED" IS IN THE FILE: a row of `map_erasing` is there only inside the transaction of an erase, and with it the words of a
+#: row may change. Its place, its time, who said it and the press that made it may not, with or without.
 _SCHEMA_V54 = """
 CREATE TABLE map_erasures (
     project TEXT NOT NULL REFERENCES map_projects(id),
@@ -1863,6 +1863,7 @@ CREATE TABLE map_erasures (
     digest TEXT NOT NULL,
     tokens INTEGER NOT NULL CHECK (tokens > 0),
     opens INTEGER NOT NULL,
+    begins TEXT NOT NULL,
     everywhere INTEGER NOT NULL CHECK (everywhere IN (0, 1)),
     places INTEGER NOT NULL CHECK (places > 0),
     cleaned INTEGER NOT NULL DEFAULT 0 CHECK (cleaned IN (0, 1)),
@@ -1875,6 +1876,7 @@ BEGIN SELECT RAISE(ABORT, 'an erase is never undone'); END;
 CREATE TRIGGER map_erasures_never_edited BEFORE UPDATE ON map_erasures
 WHEN NEW.project <> OLD.project OR NEW.number <> OLD.number OR NEW.at <> OLD.at OR NEW.press <> OLD.press OR NEW.asked <> OLD.asked
     OR NEW.salt <> OLD.salt OR NEW.digest <> OLD.digest OR NEW.tokens <> OLD.tokens OR NEW.opens <> OLD.opens
+    OR NEW.begins <> OLD.begins
     OR NEW.everywhere <> OLD.everywhere
     OR NEW.places <> OLD.places OR NEW.cleaned < OLD.cleaned
 BEGIN SELECT RAISE(ABORT, 'an erase is never edited'); END;
