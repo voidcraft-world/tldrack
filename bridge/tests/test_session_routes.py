@@ -792,7 +792,7 @@ def test_print_hooks_is_unchanged_by_the_codex_table():
     # A Claude settings.json must not grow events Claude does not have.
     # (PermissionRequest IS Claude's too, since 2.0.45; these two are Codex-only.)
     hooks = main_module.build_hooks_settings(7682)["hooks"]
-    assert list(hooks) == [*main_module.HOOK_STATES, *main_module.CLAUDE_MATCHED_HOOKS]
+    assert list(hooks) == [*main_module.HOOK_STATES, *main_module.CLAUDE_MATCHED_HOOKS, "InstructionsLoaded"]
     assert "Interrupt" not in hooks
     # PostToolUse IS Claude's, but relayed for AskUserQuestion only (decisions.py): never every tool call.
     (group,) = hooks["PostToolUse"]
@@ -2157,3 +2157,14 @@ def test_a_first_prompt_gets_a_topic_label_unique_against_the_rack(tmp_path, mon
     assert cls.topics.drain() == 1
     assert asked == [("Fix the voice lines in the docs", ["docs-voice"], ["tldrack"])]
     assert names.get_all()["vc-2"] == "docs-voice-lines"
+
+
+def test_instruction_hook_does_not_move_the_session_or_read_a_path(spawner, monkeypatch):
+    calls = []
+    monkeypatch.setattr(main_module.instruction_context.Loads, "note", lambda _, data: calls.append(data["load_reason"]))
+    data = {"session_id": "test", "load_reason": "session_start", "file_path": "private"}
+    assert _http_hook(spawner, "InstructionsLoaded", data, "%7").status == 200
+    assert _http_hook(spawner, "InstructionsLoaded", {**data, "agent_id": "worker"}, "%7").status == 200
+    assert _hook(spawner, "InstructionsLoaded", data) == 200
+    assert calls == ["session_start"]
+    assert spawner.store.get("vc-2")["state"] == "unknown"

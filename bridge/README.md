@@ -712,3 +712,20 @@ cd bridge && uv run pytest
 
 Every test gets its own empty config, state and data directories (`tests/conftest.py`).
 `CLAUDE.md` has the design and security notes.
+
+## Inspect instruction context
+
+Run `tldrack context` at the project root. It estimates project instructions at launch and on demand, then lists project
+skills by description length and invocation mode. Use `--json` for automation and `--check` to fail on warnings.
+The default assumes a 200K window. Choose `--window 1m` for newer models or `1m-4.6` for Opus and Sonnet 4.6.
+[Claude’s on-demand limits](https://code.claude.com/docs/en/memory#claude-ignores-the-end-of-my-subdirectory-claude-md)
+apply to individual files, including scoped rules. Move long reference sections behind ordinary links.
+
+The estimate excludes personal configuration, imports, plugins and nested skills. It counts project skill names and
+descriptions available before path matches. It uses the project's fixed character budget or listing fraction (default 1%)
+and applies the [skill visibility and description settings](https://code.claude.com/docs/en/skills).
+Use `--budget N` to match another configuration. Claude's `/context` and `/doctor` show its actual listing.
+
+After upgrading the bridge, install the current hooks from Profiles. Open a live session's **Inspect** dialog or run
+`tldrack inspect SESSION`. Instruction context counts Claude's observed loads by reason. Counts include reloads,
+can miss earlier activity and reset at bridge restart or when the session inspector is switched off.

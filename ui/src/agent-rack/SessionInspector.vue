@@ -130,6 +130,20 @@ onBeforeUnmount(() => {
                         <strong class="state">{{ data.state }}</strong> {{ data.reason }}
                     </p>
                 </section>
+                <section v-if="!selected && data.instructions">
+                    <h2>Instruction context</h2>
+                    <template v-if="data.instructions.length">
+                        <small>Claude loads observed since bridge start, including repeats</small>
+                        <dl>
+                            <template v-for="item in data.instructions" :key="item.reason">
+                                <dt>{{ item.reason }}</dt>
+                                <dd>{{ item.count }}</dd>
+                            </template>
+                        </dl>
+                    </template>
+                    <p v-else>No loads observed. Requires Claude’s InstructionsLoaded hook.</p>
+                    <small>Run <code>tldrack context</code> in the checkout for file sizes and skill limits.</small>
+                </section>
                 <section v-if="data.frames.length">
                     <h2>Execution stack</h2>
                     <ol>

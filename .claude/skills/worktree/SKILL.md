@@ -1,6 +1,6 @@
 ---
 name: worktree
-description: Create a rack-managed git worktree for this session, a parallel agent or an isolated subagent. Use for a repository change, “work in a worktree”, “parallelize this”, “spin up an agent on a branch” or “/worktree <name>”. Keep the rack’s configured root so PR and CLEAN work. Skip for plain branch switching.
+description: Create and verify a rack-managed worktree for a change or parallel session. Keep the configured root for PR and CLEAN.
 ---
 
 # Worktree

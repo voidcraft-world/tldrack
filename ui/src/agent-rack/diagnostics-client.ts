@@ -8,6 +8,10 @@ const diagnostics = z.object({
     reason: text,
     frames: z.array(z.object({ label: text, detail: z.string().max(2048) })).max(128),
     evidence: z.array(z.object({ label: text, value: text })).max(128),
+    instructions: z
+        .array(z.object({ reason: text, count: z.number().int().positive() }))
+        .max(5)
+        .optional(),
     recording: z.boolean(),
     incidents: z.array(z.object({ id: text, at: z.number().nonnegative().max(8.64e12), kind: text })).max(128),
     recent_sessions: z.array(text).max(128).optional(),

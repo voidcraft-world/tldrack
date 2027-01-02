@@ -17,7 +17,7 @@ NAMES. A skill answers to its frontmatter `name` and to its folder's. The first 
 NOT SEEN: the CLI's built-in skills, which are no files, `.claude/commands`, and the skills of a parent directory. A step that
 names one of those works, and RUN still says that it was not found: a warning, never a refusal.
 
-Ported from the `claude-skills` plugin, the part that is needed: `frontmatter.py` (two keys, not all) and `scan.py` (the
+Ported from the `claude-skills` plugin, the part that is needed: `frontmatter.py` (discovery keys only) and `scan.py` (the
 places). The plugin scans one project and may not be mounted, and a plugin and the bridge never import each other.
 """
 
@@ -215,12 +215,12 @@ def _json(path: Path, within: Sequence[str] | None = None) -> dict:
 
 # ── The header ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-_KEY = re.compile(r"(name|description):[ \t]*(.*)")
+_KEY = re.compile(r"(name|description|paths|disable-model-invocation|when_to_use):[ \t]*(.*)")
 _BLOCK = re.compile(r"[>|][0-9+-]*")
 
 
 def header(text: str) -> dict[str, str]:
-    """`name` and `description` of a SKILL.md, on one line, over several, or in a `>` or `|` block, whose lines are joined.
+    """Discovery fields of a SKILL.md, on one line, over several, or in a `>` or `|` block, whose lines are joined.
     Nothing when the header is missing or never ends: such a skill still works, under its folder's name."""
     lines = text.removeprefix("\ufeff").strip().splitlines()
     end = next((at for at, line in enumerate(lines) if at and line.strip() in ("---", "...")), None)

@@ -92,6 +92,9 @@ def test_a_subagent_hook_leaves_the_row_in_a_row_state(stored):
 def test_every_event_a_table_holds_maps_to_a_known_state(pair, payload):
     """`/hook` reads each kind's events through its own table: agy's through its module, the rest through main."""
     kind, event = pair
+    if event == main.instruction_context.EVENT:
+        assert event not in main.HOOK_STATES
+        return
     if kind == antigravity_hooks.KIND:
         state = antigravity_hooks.hook_state(event, antigravity_hooks.normalize_payload(payload))
     else:
