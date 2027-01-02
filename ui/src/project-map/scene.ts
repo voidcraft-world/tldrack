@@ -45,7 +45,7 @@ export type SceneState = 'ready' | 'lost' | 'unavailable';
 
 function evidence(plot: SpacePlot) {
     const world = new Scene();
-    const places = scene_places(plot.places);
+    const places = scene_places(plot.places, plot.features);
     const nested = places.some((place) => place.branch);
     // A flat plot can fill the lanes reserved for children at the same bearing.
     if (!nested) {

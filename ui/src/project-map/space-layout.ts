@@ -247,47 +247,63 @@ export function plotted_history(
     const paths = [...runs]
         .filter(([, stops]) => stops.some(({ mark }) => mark.feature !== stops[0].mark.feature))
         .map(([run, stops]) => ({ run, stops }));
-    return { project: direction.project.id, cutoff, places, owners, paths, coverage, partial };
+    return { project: direction.project.id, cutoff, places, owners, paths, coverage, partial, features: direction.features };
 }
 
 export type SpacePlot = ReturnType<typeof plotted_history>;
 
 // Pack roots by their own slot order. Folding never removes a root, so the
 // same centres survive even when most slots belong to hidden descendants.
-// Leave a lane on each side for children, with later generations fanning out
-// in the direction of their incoming edge.
 function root_point(slot: number) {
     const ring = Math.ceil(Math.sqrt(slot)) - 1;
     const offset = slot - ring * ring - 1;
     return offset < ring ? { x: ring, z: offset } : { x: 2 * ring - offset, z: ring };
 }
 
-function child_step(slot: number, incoming: Point) {
-    if (!incoming.x && !incoming.z) {
-        const angle = ((slot - 1) * 3 * Math.PI) / 8;
-        return { x: Math.round(Math.sin(angle)), z: -Math.round(Math.cos(angle)) };
-    }
-    const side = (slot % 3) - 1;
-    return { x: Math.sign(incoming.x - side * incoming.z), z: Math.sign(incoming.z + side * incoming.x) };
-}
-
 export const ROOT_SPACING = 4;
 
-export function scene_places(places: SpacePlot['places']) {
+// Reserve roots, then take the nearest free square around each parent in
+// sibling order. Work on integer cells across the whole tree so a fold cannot
+// move another family into the vacated cells. Only visible cells affect fit.
+function family_cells(features: readonly NamedFeature[]) {
+    const cells = new Map<string, Point>();
+    const occupied = new Set<string>();
+    function claim(id: string, x: number, z: number) {
+        const key = x + ',' + z;
+        if (occupied.has(key)) return false;
+        occupied.add(key);
+        cells.set(id, { x, z });
+        return true;
+    }
+    const children = [];
+    for (const feature of [...features].sort((a, b) => a.slot - b.slot)) {
+        if (feature.parent) children.push({ id: feature.id, parent: feature.parent });
+        else {
+            const root = root_point(cells.size + 1);
+            claim(feature.id, root.x * 3, root.z * 3);
+        }
+    }
+    while (children.length) {
+        const index = children.findIndex((child) => cells.has(child.parent));
+        if (index < 0) break;
+        const [{ id, parent }] = children.splice(index, 1);
+        const { x, z } = cells.get(parent)!;
+        rings: for (let r = 1; ; r++) {
+            for (let i = 0; i < 2 * r; i++) {
+                const d = i % 2 ? (i + 1) / 2 : -i / 2;
+                if (claim(id, x + d, z - r) || claim(id, x - d, z + r) || claim(id, x - r, z - d) || claim(id, x + r, z + d)) break rings;
+            }
+        }
+    }
+    return cells;
+}
+
+export function scene_places(places: SpacePlot['places'], features: readonly NamedFeature[] = places) {
     const nested = places.some((place) => place.branch);
-    let roots = 0;
-    const positions = new Map<string, Point & { step: Point }>();
+    const cells = family_cells(features);
     const points = places.map((place) => {
-        const parent = place.parent && positions.get(place.parent);
-        const step = parent ? child_step(place.slot, parent.step) : { x: 0, z: 0 };
-        const root = parent || root_point(++roots);
-        const x = parent ? parent.x + 1.25 * step.x : ROOT_SPACING * root.x;
-        const z = parent ? parent.z + 1.25 * step.z : ROOT_SPACING * root.z;
-        positions.set(place.id, { x, z, step });
-        // Keep the fractional address inside the cell, so even two branches
-        // reaching the same cell have distinct centres.
-        const inset = (value: number) => (value - Math.round(value)) * 0.2;
-        return { ...place, x: x + inset(place.x), z: z + inset(place.z), size: nested ? 1.8 : 1 };
+        const { x, z } = cells.get(place.id)!;
+        return { ...place, x: (x * ROOT_SPACING) / 3, z: (z * ROOT_SPACING) / 3, size: nested ? 1.8 : 1 };
     });
     // Only neighbours sharing a tight space need smaller bases. Never zoom
     // the whole project out because two distant descendants are close.

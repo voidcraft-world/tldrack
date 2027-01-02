@@ -235,8 +235,9 @@ test('slot addresses survive new and moved branches, with a clear route to each 
             if (branch.has(row.id)) assert.notDeepEqual(moved[i], before[i]);
             else assert.deepEqual(moved[i], before[i]);
         }
-        const outside = (rows: typeof places) => centers(rows.filter(p => !branch.has(p.id)));
-        assert.deepEqual(outside(render(changed)), outside(places));
+        const folded = plotted_history({ ...direction, features, entries: [] }, { open_branches: new Set(['0', '1']) });
+        const visible = new Set(folded.places.map(p => p.id));
+        assert.deepEqual(centers(scene_places(folded.places, folded.features)), centers(places.filter(p => visible.has(p.id))));
         for (const child of places) {
             assert.ok(child.size > 0);
             for (const other of places) {
@@ -376,9 +377,36 @@ test('a parent and five children all get labels in the column', () => {
     const features = ['Ferry', 'Booking', 'Boats', 'Routes', 'Payments', 'Dock'].map((name, i) => ({
         ...flag, name, id: name, slot: i + 1, parent: i ? 'Ferry' : null,
     }));
-    const places = scene_places(plotted_history({ ...direction, features, entries: [] }).places);
+    const counts = [3, 1, 5, 1, 1, 3];
+    const entries = Array.from({ length: 5 }, (_, i) => ({
+        ...report, id: 'item-' + i, features: features.flatMap(({ id }, j) =>
+            i < counts[j] ? [{ feature: id, by: 'path' as const }] : []),
+    }));
+    const places = scene_places(plotted_history({ ...direction, features, entries }).places);
     const pitch = stack_pitch(places);
     const camera = scene_camera(places, pitch, 288 / 432, Math.PI / 8, null)!;
     const labels = scene_labels(camera, places, pitch, 288, 432);
     assert.deepEqual(new Set(labels.map(box => box.name)), new Set(features.map(f => f.name)));
+});
+
+test('one to twenty siblings keep clear bases around a root or a child, even with gaps in slots', () => {
+    for (const stride of [1, 8]) for (const deep of [false, true]) for (let count = 1; count <= 20; count++) {
+        const names = ['Ferry', 'Quay', ...(deep ? ['Tickets'] : [])];
+        const parent = deep ? 'Tickets' : 'Ferry';
+        const features = [...names, ...Array.from({ length: count }, (_, i) => 'Gate ' + i)].map((id, i) => ({
+            ...flag, id, name: id, slot: i * stride + 1, parent: i < 2 ? null : i < names.length ? 'Ferry' : parent,
+        }));
+        const places = scene_places(plotted_history({ ...direction, features, entries: [] }).places);
+        const sizes = places.filter(p => p.parent === parent).map(p => p.size);
+        assert.equal(sizes.length, count);
+        assert.ok(Math.min(...sizes) >= Math.max(...sizes) / 2, JSON.stringify({ stride, deep, count, sizes }));
+        for (const [i, a] of places.entries()) for (const b of places.slice(i + 1)) {
+            assert.ok(Math.max(Math.abs(a.x - b.x), Math.abs(a.z - b.z)) > 0.41 * (a.size + b.size));
+        }
+        if (count === 12) {
+            const pitch = stack_pitch(places);
+            const camera = scene_camera(places, pitch, 288 / 432, Math.PI / 8, null)!;
+            for (const place of places) assert.ok(stack_width(place, camera, pitch) >= 14, place.name);
+        }
+    }
 });
