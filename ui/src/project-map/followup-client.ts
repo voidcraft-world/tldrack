@@ -23,7 +23,8 @@ export async function trace_followup(project: string, follow: MapTrailName | und
     const reply = map_followup_reply_schema.safeParse(await send_map(request.data, true, signal));
     if (!reply.success || reply.data.project.id !== project) throw new MapFailure('fault');
     const { trail } = reply.data;
-    if (follow && (!trail || trail_key({ ...trail.approval, question: trail.question }) !== trail_key(follow))) throw new MapFailure('fault');
+    if (follow && (!trail || trail_key({ ...trail.approval, question: trail.question }) !== trail_key(follow)))
+        throw new MapFailure('fault');
     return reply.data;
 }
 
@@ -37,7 +38,7 @@ const ANSWERS: Record<MapTrailState, [title: string, why: string]> = {
     untested: ['Work arrived, and nothing tested this', 'A merge or a result about something else is no answer.'],
     under_way: ['Work is under way', 'No result yet.'],
     no_result: ['Work ended without a result', 'The question is as open as it was.'],
-    not_run: ['Nobody ran this yet', 'An approved text starts nothing.'],
+    not_run: ['No run of this is known yet', 'An approved text starts nothing.'],
 };
 /** Where the question stands, and why. One side only says which side. */
 export function answer_words({ answer, results }: Pick<MapTrail, 'answer' | 'results'>): [title: string, why: string] {
@@ -61,7 +62,7 @@ export const ROLE_WORDS: Record<MapCame['role'], string> = {
     unread: 'Not read yet',
     delivery: 'Delivered, measured nothing',
     elsewhere: 'Does not cover this case',
-    apart: 'From before this check',
+    apart: 'Not known to come after your approval',
     lost: 'Cannot be read now',
 };
 export const STANDING_WORDS: Record<MapTrailStanding, string> = {

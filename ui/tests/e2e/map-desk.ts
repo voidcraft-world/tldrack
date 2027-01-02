@@ -1,6 +1,9 @@
 /** What several journeys of the map begin with: a project that is on, a request of the operator, and a turn that leaves a result. */
-import type { Page } from 'playwright';
-import { agent_session, bridge_json, current_rack, origin_repository, post_from_pane, set_feature, snapshot, spawn_shell } from './harness.ts';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Locator, Page } from 'playwright';
+import { agent_session, bridge_json, current_rack, origin_repository, post_from_pane, run_in_pane, set_feature, snapshot, spawn_shell } from './harness.ts';
 
 /** One request of the operator to the map, as the page itself sends it. */
 export function ask_map(map: Page, request: object): Promise<any> {
@@ -134,3 +137,33 @@ export async function around_the_map() {
         plans: plans.plans.map((each: any) => each.plan),
     };
 }
+
+/** In both themes nothing of `part` runs out of a narrow screen, and every control is big enough for a thumb. */
+export async function fits_a_phone(page: Page, part: Locator): Promise<void> {
+    for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme });
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        assert.ok(await part.evaluate((node) => node.scrollWidth <= node.clientWidth));
+        for (const button of await part.getByRole('button').all()) assert.ok((await button.boundingBox())!.height >= 44);
+    }
+}
+
+const PLAN_VECTORS = new URL('../../../schemas/tests/fixtures/plan-vectors.json', import.meta.url);
+const ISLAND = /(<script type="application\/json" id="tldrack-plan">)[\s\S]*?(<\/script>)/;
+
+/** The plan that the fixture has, in a file of its own that the rack was told of. */
+export async function plan_file(session: string): Promise<{ path: string; key: string }> {
+    const path = join(current_rack().root, 'docs/plans/endings.html');
+    const made = await run_in_pane(session, ['plan', 'new', path, '--title', 'Endings']);
+    assert.equal(made.status, 0, made.stderr);
+    writeFileSync(path, readFileSync(path, 'utf8').replace(ISLAND, (_, open, close) => open + JSON.stringify(JSON.parse(readFileSync(PLAN_VECTORS, 'utf8')).base) + close));
+    const told = await run_in_pane(session, ['plan', 'draw', '--plan', path]);
+    assert.equal(told.status, 0, told.stderr);
+    const { plans } = await bridge_json<{ plans: { key: string }[] }>('/plans');
+    assert.equal(plans.length, 1);
+    return { path, key: plans[0]!.key };
+}
+/** The steps of a plan as its file has them. */
+export const steps_of = (path: string) => JSON.parse(ISLAND.exec(readFileSync(path, 'utf8'))![0].replace(/^<[^>]*>|<\/script>$/g, '')).steps as any[];
+/** A step of it that nobody did yet. */
+export const open_step = (path: string): string => steps_of(path).find(({ state }) => state === 'todo').id;

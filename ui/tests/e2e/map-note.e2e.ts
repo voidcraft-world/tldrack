@@ -5,44 +5,22 @@
  * Planted break: have `add_approved` skip its look for the line, and the second run is refused instead of finding the note.
  */
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import type { Page } from 'playwright';
 import { MAP_PAGE } from '../../src/config/pages.ts';
-import { UI_TIMEOUT_MS, bridge_json, current_rack, open_page, run_in_pane, set_feature, start_rack, stop_rack, watch } from './harness.ts';
-import { around_the_map, ask_map, bell_question, enroll_project, measuring_session, serve_map } from './map-desk.ts';
+import { UI_TIMEOUT_MS, open_page, run_in_pane, set_feature, start_rack, stop_rack, watch } from './harness.ts';
+import { around_the_map, ask_map, bell_question, enroll_project, fits_a_phone, measuring_session, open_step, plan_file, serve_map, steps_of } from './map-desk.ts';
 
-const { base } = JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/plan-vectors.json', import.meta.url), 'utf8'));
 const NOTE = 'Ring the bell once with one queued.\nStop when one ring takes longer than a second.';
 const BRIEF = 'Plan a shorter queue.\nIt has to ring in time on a phone.';
-const ISLAND = /(<script type="application\/json" id="tldrack-plan">)[\s\S]*?(<\/script>)/;
 
 before(() => start_rack({ reviewer: 'double' }));
 after(() => stop_rack());
 
-/** The plan that the fixture has, in a file of its own that the rack was told of. */
-async function plan_file(session: string): Promise<{ path: string; key: string }> {
-    const path = join(current_rack().root, 'docs/plans/endings.html');
-    const made = await run_in_pane(session, ['plan', 'new', path, '--title', 'Endings']);
-    assert.equal(made.status, 0, made.stderr);
-    writeFileSync(path, readFileSync(path, 'utf8').replace(ISLAND, (_, open, close) => open + JSON.stringify(base) + close));
-    const told = await run_in_pane(session, ['plan', 'draw', '--plan', path]);
-    assert.equal(told.status, 0, told.stderr);
-    const { plans } = await bridge_json<{ plans: { key: string }[] }>('/plans');
-    assert.equal(plans.length, 1);
-    return { path, key: plans[0]!.key };
-}
-const steps_of = (path: string) => JSON.parse(ISLAND.exec(readFileSync(path, 'utf8'))![0].replace(/^<[^>]*>|<\/script>$/g, '')).steps as any[];
-
 async function fits(page: Page) {
     const section = page.getByRole('region', { name: 'Hand this text on' });
-    for (const colorScheme of ['light', 'dark'] as const) {
-        await page.emulateMedia({ colorScheme });
-        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-        assert.ok(await section.evaluate((node) => node.scrollWidth <= node.clientWidth));
-        for (const button of await section.getByRole('button').all()) assert.ok((await button.boundingBox())!.height >= 44);
-    }
+    await fits_a_phone(page, section);
     return section;
 }
 
@@ -56,7 +34,7 @@ test('an approved note reaches its step once, by the operator’s own command, a
     const project = (await ask_map(page, { op: 'projects' })).projects[0].id;
     await measuring_session('scribe');
     const { path, key: plan } = await plan_file('scribe');
-    const step = base.steps.find((each: { state: string }) => each.state === 'todo').id as string;
+    const step = open_step(path);
     const { goal } = await bell_question(page, project, plan, step);
     const { questions } = await ask_map(page, { op: 'next_questions', project, goal: goal.id });
     const question = { id: questions[0].id, kind: questions[0].kind, ref: questions[0].at_stake.ref };

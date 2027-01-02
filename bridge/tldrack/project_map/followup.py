@@ -520,7 +520,9 @@ class _Trace:
         same = [
             each
             for each in self.others
-            if each["says"] is not None and each["says"]["text"] == text and question_id(self.project, each["question"]) != self.question
+            if each["says"] is not None
+            and each["says"]["text"] == text
+            and question_id(self.project, each["question"]) != self.question
         ]
         return _books_with(self.call, text, self.since, "suggested" if same else "exact")
 
@@ -569,7 +571,7 @@ class _Trace:
             "title": item.title,
             "said": item.said,
             "limits": item.limits,
-            "conditions": (item.scope or {}).get("conditions"),
+            "conditions": item.scope["conditions"] if item.scope else None,
             "maker": proposals._maker(item.actor),
             "at": item.effective_at,
             "standing": item.standing,
@@ -581,7 +583,9 @@ class _Trace:
         }
 
     def _answer(self) -> Answer:
-        fresh = [each for each in self.results if each["role"] == "answer" and not cast(coverage.Reading, each["reading"])["stale"]]
+        fresh = [
+            each for each in self.results if each["role"] == "answer" and not cast(coverage.Reading, each["reading"])["stale"]
+        ]
         lineages = {proposals._lineage(self.board.item(each["ref"]).actor) for each in fresh}
         return {"state": self._state(fresh), "sessions": len(lineages - {None})}
 
@@ -590,14 +594,20 @@ class _Trace:
         roles = {each["role"] for each in self.results}
         if verdicts:
             return "contested" if len(verdicts) > 1 else "answered"
-        told = any(each["reading"] is not None and each["reading"]["verdict"] in _TELLING for each in self.results if each["role"] == "lost")
+        told = any(
+            each["reading"] is not None and each["reading"]["verdict"] in _TELLING
+            for each in self.results
+            if each["role"] == "lost"
+        )
         if "answer" in roles or told:
             return "lapsed"
         if "unread" in roles:
             return "unread"
         if roles & {"delivery", "elsewhere"}:
             return "untested"
-        started = [each["state"] not in _OVER for each in self.work if each["standing"] in _SURE and each["state"] not in _NOT_STARTED]
+        started = [
+            each["state"] not in _OVER for each in self.work if each["standing"] in _SURE and each["state"] not in _NOT_STARTED
+        ]
         runs = [run for book in (self.books.rows if self.books is not None else []) for run in book["runs"]]
         started += [run["state"] == "open" for run in runs if run["step"] in _ASKED]
         if not started:
@@ -663,7 +673,9 @@ class _Trace:
     def _record(self) -> AskedRecord | None:
         ref = self.kept["question"]["id"]
         held = cast("dict[str, Row]", self.board.view.items([ref])).get(ref)
-        return {"ref": ref, "kind": held["kind"], "title": held["title"], "state": held.get("state")} if held is not None else None
+        return (
+            {"ref": ref, "kind": held["kind"], "title": held["title"], "state": held.get("state")} if held is not None else None
+        )
 
     def _nearby(self) -> int:
         known = {each["ref"] for each in self.results}
@@ -677,7 +689,9 @@ class _Trace:
         return {
             "question": self.question,
             "approval": self.kept,
-            "goal": {"id": goal["id"], "rev": goal["rev"], "title": goal["title"], "state": goal["state"]} if goal is not None else None,
+            "goal": {"id": goal["id"], "rev": goal["rev"], "title": goal["title"], "state": goal["state"]}
+            if goal is not None
+            else None,
             "step": handoff._step_as_it_is(*place) if place is not None else None,
             "record": self._record(),
             "before": self._before(),

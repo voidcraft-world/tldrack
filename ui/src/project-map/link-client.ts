@@ -19,7 +19,13 @@ export async function inspect_links(project: string, record: string, dismissed: 
     return reply.data;
 }
 
-export async function correct_link(project: string, record: string, row: Pick<MapLink, 'link' | 'event'>, action: MapCorrection['action'], signal: AbortSignal) {
+export async function correct_link(
+    project: string,
+    record: string,
+    row: Pick<MapLink, 'link' | 'event'>,
+    action: MapCorrection['action'],
+    signal: AbortSignal
+) {
     const request = map_correction_schema.safeParse({
         op: 'correct_link',
         project,

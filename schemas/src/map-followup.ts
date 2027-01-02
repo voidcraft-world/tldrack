@@ -48,13 +48,13 @@ export const MAP_BOOK_STATES = ['draft', 'saved', 'superseded', 'archived'] as c
 export type MapBookState = (typeof MAP_BOOK_STATES)[number];
 /**
  * What a result is to the question, in the order that they come: the operator read it for the case or against it, nobody read it yet, a merge that
- * says nothing of what was measured, the operator read it as of something else, it was there before the approval, or it cannot be read now.
+ * says nothing of what was measured, the operator read it as of something else, it is not known to come after the approval, or it cannot be read now.
  */
 export const MAP_TRAIL_ROLES = ['answer', 'unread', 'delivery', 'elsewhere', 'apart', 'lost'] as const;
 export type MapTrailRole = (typeof MAP_TRAIL_ROLES)[number];
 /**
  * Where the question stands: results speak for it and against it, one side only, an answer does not hold as it was read (`lapsed`), a result waits to be
- * read, work is merged or read and nothing of it tested this, work is under way, it ended with nothing, or nobody ran it.
+ * read, work is merged or read and nothing of it tested this, work is under way, it ended with nothing, or no run of it is known.
  */
 export const MAP_TRAIL_STATES = ['contested', 'answered', 'lapsed', 'unread', 'untested', 'under_way', 'no_result', 'not_run'] as const;
 export type MapTrailState = (typeof MAP_TRAIL_STATES)[number];

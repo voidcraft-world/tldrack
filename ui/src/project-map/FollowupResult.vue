@@ -41,16 +41,23 @@ const { signal } = controller;
 
 const trail = computed(() => reply.value?.trail);
 const said = computed(() => trail.value?.approval.says);
+/** What each way that it can go leads to. */
+const outcomes = computed(() =>
+    said.value?.outcomes.map(({ leads_to, text }) => [OUTCOMES[leads_to], text].filter(Boolean).join(': ')).join(' / ')
+);
 const answer = computed(() => trail.value && answer_words(trail.value));
 const shown = computed(() => trail.value && trail_key({ ...trail.value.approval, question: trail.value.question }));
-const unsure = computed(() => trail.value?.work.some(({ standing }) => standing === 'suggested'));
+/** There is a link that is the operator's to say, or that they said. */
+const judged = computed(() => trail.value?.work.some(({ standing }) => standing !== 'exact'));
 const when = (at: number) => new Date(at * 1000).toLocaleString();
 const place = (target: { step: string } | null) => (target ? 'step ' + target.step : 'a new plan');
 
 /** What a reference of the trail is called. What cannot be read has no name any more. */
 const titles = computed(() => {
     const { before = [], work = [], results = [] } = trail.value ?? {};
-    return new Map<string, string | null>([...before, ...results].map(({ ref: id, title }) => [id, title] as const).concat(work.map((each) => [each.source, each.title])));
+    return new Map<string, string | null>(
+        [...before, ...results].map(({ ref: id, title }) => [id, title] as const).concat(work.map((each) => [each.source, each.title]))
+    );
 });
 /** One of them by name, with its door where the map or the findings page has one. */
 function Named({ of }: { of: string }) {
@@ -58,7 +65,9 @@ function Named({ of }: { of: string }) {
     if (!title) return h('span', titles.value.has(of) ? 'a record that cannot be read now' : 'another result you read');
     const page = came_page(of);
     if (page) return h('a', { href: page }, title);
-    return of.startsWith('review-') ? h('b', title) : h('button', { onClick: (event: MouseEvent) => emit('open', of, event) }, title);
+    return of.startsWith('review-')
+        ? h('b', title)
+        : h('button', { class: 'name', onClick: (event: MouseEvent) => emit('open', of, event) }, title);
 }
 
 async function read(change?: { work: MapWork; action: MapCorrection['action'] }) {
@@ -127,10 +136,7 @@ onUnmounted(() => controller.abort());
                     </p>
                     <template v-if="said">
                         <p><b>What to observe</b> · {{ said.check ?? 'Not specified' }}</p>
-                        <p v-for="each in said.outcomes" :key="each.leads_to">
-                            <b>{{ OUTCOMES[each.leads_to] }}</b
-                            ><template v-if="each.text"> · {{ each.text }}</template>
-                        </p>
+                        <p><b>It decides</b> · {{ outcomes }}</p>
                         <p><b>Stop when</b> · {{ said.stop ?? 'Not specified' }}</p>
                     </template>
                     <details>
@@ -143,7 +149,7 @@ onUnmounted(() => controller.abort());
                     </details>
                 </div>
                 <div>
-                    <h4>What answered it</h4>
+                    <h4>What came back</h4>
                     <p :class="['state', trail.answer.state]" :data-state="trail.answer.state">
                         <b>{{ answer[0] }}</b>
                     </p>
@@ -156,12 +162,16 @@ onUnmounted(() => controller.abort());
                     <article v-for="each in trail.results" :key="each.ref" :data-shown="each.ref" :class="each.role">
                         <small
                             >{{ ROLE_WORDS[each.role]
-                            }}<template v-if="each.role === 'answer' && each.reading"> · {{ GROUP_WORDS[each.reading.verdict] }}</template></small
+                            }}<template v-if="each.role === 'answer' && each.reading">
+                                · {{ GROUP_WORDS[each.reading.verdict] }}</template
+                            ></small
                         >
                         <template v-if="each.title">
                             <Named :of="each.ref" />
-                            <p v-if="each.said">{{ each.said }}</p>
+                            <p>{{ each.said ?? 'It has no summary of its own.' }}</p>
                             <p v-if="each.limits">Limits · {{ each.limits }}</p>
+                            <button v-if="each.source" @click="emit('open', each.source, $event)">Read its source</button>
+                            <a v-if="each.link" :href="each.link" target="_blank" rel="noreferrer">Pull request</a>
                         </template>
                         <template v-if="each.reading">
                             <p>Your reading · {{ each.reading.reason }}</p>
@@ -172,14 +182,19 @@ onUnmounted(() => controller.abort());
                                 <template v-if="each.conditions">{{ each.conditions }} · </template
                                 ><template v-if="each.maker">{{ each.maker }} · </template
                                 ><template v-if="each.at !== null">{{ when(each.at) }} · </template
-                                >{{ each.by ? 'Came of this text: ' + STANDING_WORDS[each.by.standing].toLowerCase() : 'No id ties it to this text' }}
+                                >{{
+                                    each.by
+                                        ? 'Came of this text: ' + STANDING_WORDS[each.by.standing].toLowerCase()
+                                        : 'No id ties it to this text'
+                                }}
                             </small>
                         </p>
                     </article>
                     <p v-if="trail.more">{{ trail.more }} more results are not listed.</p>
                     <p v-if="trail.nearby">
                         {{ trail.nearby }} later {{ trail.nearby === 1 ? 'result' : 'results' }} beside this case
-                        {{ trail.nearby === 1 ? 'is' : 'are' }} unread, and nothing ties {{ trail.nearby === 1 ? 'it' : 'them' }} to this text.
+                        {{ trail.nearby === 1 ? 'is' : 'are' }} unread, and nothing ties {{ trail.nearby === 1 ? 'it' : 'them' }} to this
+                        text.
                     </p>
                 </div>
             </div>
@@ -191,7 +206,7 @@ onUnmounted(() => controller.abort());
             <p v-else>The case is not in the goal any more.</p>
             <p v-if="trail.record">
                 Saved {{ trail.record.kind }} ·
-                <button @click="emit('open', trail.record.ref, $event)">{{ trail.record.title }}</button>
+                <button class="name" @click="emit('open', trail.record.ref, $event)">{{ trail.record.title }}</button>
                 <template v-if="trail.record.state"> · still {{ trail.record.state }}</template
                 >. Only you settle it.
             </p>
@@ -222,12 +237,14 @@ onUnmounted(() => controller.abort());
             <p v-else>{{ trail.stop ? 'Nothing of this goal is left to check.' : 'Nothing known justifies another check.' }}</p>
             <button v-if="show_goal && trail.goal" @click="show_goal($event, trail.goal.id)">Open the goal and its cases</button>
 
-            <details v-if="trail.work.length || trail.books?.length || trail.approval.target || trail.books === null" :open="unsure">
+            <details v-if="trail.work.length || trail.books?.length || trail.approval.target || trail.books === null" :open="judged">
                 <summary>Where the text went</summary>
                 <p v-if="trail.approval.target && !trail.work.length">No LEAD run delivers its step yet.</p>
                 <div v-for="each in trail.work" :key="each.source" class="work">
                     <p>
-                        <button @click="emit('open', each.source, $event)">{{ each.run }} · {{ each.step }} · {{ each.title }}</button>
+                        <button class="name" @click="emit('open', each.source, $event)">
+                            {{ each.run }} · {{ each.step }} · {{ each.title }}
+                        </button>
                         {{ each.state }} · {{ STANDING_WORDS[each.standing] }}
                     </p>
                     <div v-if="each.link" class="map-bar">
@@ -239,7 +256,9 @@ onUnmounted(() => controller.abort());
                     </div>
                     <p v-else-if="each.standing === 'suggested'">
                         <small>{{
-                            trail.approval.there ? 'You can confirm it once it has a result.' : 'The step does not have this text, so nothing proves it.'
+                            trail.approval.there
+                                ? 'You can confirm it once it has a result.'
+                                : 'The step does not have this text, so nothing proves it.'
                         }}</small>
                     </p>
                 </div>
@@ -250,7 +269,8 @@ onUnmounted(() => controller.abort());
                             :target="PLAYBOOKS_WINDOW"
                             >{{ each.title }}</a
                         >
-                        {{ BOOK_WORDS[each.state] }}<template v-if="each.standing === 'suggested'"> · approved for another question too</template>
+                        {{ BOOK_WORDS[each.state]
+                        }}<template v-if="each.standing === 'suggested'"> · approved for another question too</template>
                     </p>
                     <p v-for="run in each.runs" :key="run.run">
                         <a :href="PLAYBOOKS_PAGE + '#run=' + run.run" :target="PLAYBOOKS_WINDOW">{{ run.run }}</a>
@@ -327,6 +347,14 @@ summary {
     max-width: 100%;
     text-align: start;
     overflow-wrap: anywhere;
+}
+/* A record is read as its title, and not as one more thing to press. */
+.name {
+    padding-inline: 0;
+    border-color: transparent;
+    background: none;
+    color: var(--fui-accent);
+    text-decoration: underline;
 }
 select {
     display: block;

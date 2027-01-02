@@ -257,6 +257,34 @@ def test_a_result_of_something_else_answers_nothing(trail):
     assert roles(found) == {ref: "elsewhere"} and found["answer"]["state"] == "untested"
 
 
+def test_a_problem_that_somebody_reported_since_can_answer_too(trail):
+    trail.approves()
+    ref = trail.desk.finding("A push came twice", at=trail.desk.tick())
+    trail.desk.tick()
+    trail.reads(ref, "contradicts", "Twice is not once.")
+    found = trail.follow()
+    assert roles(found) == {ref: "answer"} and found["answer"] == {"state": "answered", "sessions": 0}
+
+
+def test_an_answer_outlives_the_case_that_it_was_read_against(trail):
+    trail.note()
+    trail.starts("S5")
+    trail.reads(trail.reports("S5", "Ten pushes", "All ten in time."))
+    desk = trail.desk
+    desk.goal = desk.revise(desk.goal, cases=[each for n, each in enumerate(desk.goal["cases"]) if n != PHONE])
+    found = trail.follow()
+    assert found["case"] is None and found["approval"]["says"]["text"] == OURS, "the case is gone, and not what was asked"
+    assert [each["title"] for each in found["results"]] == ["Ten pushes"] and found["answer"]["state"] == "unread"
+
+
+def test_work_of_the_step_that_was_done_before_did_not_come_of_it(trail):
+    trail.starts("S5")
+    old = trail.reports("S5", "Ten pushes, last week", "All ten in time.")
+    trail.note()
+    found = trail.follow()
+    assert old not in roles(found) and found["answer"]["state"] in ("not_run", "under_way", "no_result")
+
+
 # ── Which work it is ──────────────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -310,10 +338,17 @@ def test_the_question_keeps_its_id_and_a_trail_its_version(trail):
     assert len({each["question"] for each in reply["followed"]}) == 1
     assert reply["trail"]["approval"]["proposal"] == again["proposal"]
     found = trail.follow(first)
-    assert "superseded" in found["approval"]["broken"] and found["approval"]["says"]["text"] == OURS, "a decline takes no history away"
+    assert "superseded" in found["approval"]["broken"] and found["approval"]["says"]["text"] == OURS, (
+        "a decline takes no history away"
+    )
     other = {**first, "question": {**first["question"], "id": trail.desk.chosen}}
     assert trail.follow(other, status=422)["code"] == "unknown_ref"
     assert trail.follow({**first, "version": 9}, status=422)["code"] == "unknown_ref"
+
+
+def test_the_id_of_a_question_never_travels(trail):
+    seen = trail.bench.preview(target=STEP, text="Answer question-0123456789ab first.")
+    assert (seen["text"]["blocked"], seen["key"]) == ("tracking", None)
 
 
 def test_removed_words_leave_the_trail_and_say_nothing(trail):
@@ -413,18 +448,26 @@ def test_a_superseded_playbook_keeps_the_run_that_asked_it(board):
     assert trail.follow()["answer"] == {"state": "answered", "sessions": 1}
 
 
-def test_an_edited_text_and_a_playbook_of_another_project_prove_nothing(board):
+def test_a_finished_run_answers_nothing_and_an_edited_text_proves_nothing(board):
     trail, store = board.trail, board.store
     draft = store.draft(drafted(board))
+    store.discard({"draft": draft["id"]})
+    save(store, board.book, 1, draft["body"])
+    done = store.start_run({"id": board.book, "if_rev": 2}, board.saved).run
+    checked_by(board, done["id"])
+    store.stop({"run": done["id"], "if_rev": store.run(done["id"])["rev"]})
+    (book,) = (found := trail.follow())["books"]
+    assert [each["ended_at"] is not None for each in book["runs"]] == [True] and found["answer"]["state"] == "no_result"
     edited = copy.deepcopy(draft["body"])
     edited["steps"][-1]["instruction"] += " Use two phones."
-    store.discard({"draft": draft["id"]})
-    save(store, board.book, 1, edited)
-    assert trail.follow()["books"] == []
+    save(store, board.book, 2, edited)
+    (book,) = trail.follow()["books"]
+    assert (book["state"], book["rev"]) == ("superseded", 2), "what it was edited to is another text"
     abroad = copy.deepcopy(draft["body"])
     abroad["steps"][0]["directory"] = board.saved[1]
-    save(store, board.book, 2, abroad)
-    assert trail.follow()["books"] == []
+    save(store, board.book, 3, abroad)
+    (book,) = trail.follow()["books"]
+    assert (book["state"], book["rev"]) == ("superseded", 2), "and a playbook that works elsewhere too is not opened"
 
 
 # ── The exchange ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -479,7 +522,9 @@ def checked(case):
     for key in path:
         parent = parent[int(key)] if isinstance(parent, list) else parent[key]
     parent[int(last) if isinstance(parent, list) else last] = case["value"]
-    return followup_routes.check_followup_request(root["it"]) if case["of"] == "request" else check_reply(step["status"], root["it"])
+    return (
+        followup_routes.check_followup_request(root["it"]) if case["of"] == "request" else check_reply(step["status"], root["it"])
+    )
 
 
 def test_refuses_where_the_browser_does():

@@ -56,7 +56,7 @@ test('nothing is drawn while nothing was approved', async () => {
 test('the question, what was to be observed and that nobody ran it are together', async () => {
     const { view, show_goal } = await show(looked(waiting));
     const { says } = waiting.trail.approval;
-    for (const words of [says.question, says.check, 'Nobody ran this yet', 'An approved text starts nothing.', 'The same one, still', 'No LEAD run delivers its step yet', 'PLAYBOOKS is off'])
+    for (const words of [says.question, says.check, 'No run of this is known yet', 'An approved text starts nothing.', 'The same one, still', 'No LEAD run delivers its step yet', 'PLAYBOOKS is off'])
         expect(view.text()).toContain(words);
     expect(view.get('pre').text()).toBe(says.text);
     expect(view.findAll('article')).toHaveLength(0);
@@ -72,7 +72,8 @@ test('work, a merge and an unread result are never called an answer', async () =
     expect(view.text()).not.toContain('The answer supports');
     expect(view.findAll('article').every((each) => each.attributes('data-shown'))).toBe(true);
     await view.get('article button').trigger('click');
-    expect(view.emitted('open')![0]![0]).toBe(two.trail.results[0].ref);
+    await button(view, 'Read its source').trigger('click');
+    expect(view.emitted('open')!.map(([id]) => id)).toEqual([two.trail.results[0].ref, two.trail.results[0].source]);
     view.unmount();
 });
 
