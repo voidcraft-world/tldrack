@@ -188,6 +188,7 @@ PARSED_KEYS: dict[str, str | None] = {
     "tool_response": None,  # main.py, decisions.py
     "tool_use_id": "str",  # permission_ledger.py
     "agent_id": "str",  # main.py `is_subagent_hook`
+    "load_reason": "str",  # instruction_context.py: why Claude loaded instructions
     "task_id": "str",  # tasks.py
     "task_subject": "str",  # tasks.py
     "task_description": "str",  # tasks.py
@@ -408,6 +409,14 @@ def check(seen: Seen, known: Known) -> list[str]:
                 want = known.parsed[key]
                 if want is not None and kind != want:
                     problems.append(f"DRIFT ({who}): {name} key {key!r} is {kind}; the bridge reads it as {want}")
+            elif name == "InstructionsLoaded" and key in (
+                "file_path",
+                "memory_type",
+                "globs",
+                "trigger_file_path",
+                "parent_file_path",
+            ):
+                continue  # https://code.claude.com/docs/en/hooks#instructionsloaded — diagnostic counts omit paths and scope
             elif key not in known.extras:
                 problems.append(f"DRIFT ({who}): {name} key {key!r} ({kind}) is neither parsed nor a known extra")
     for event in known.expected:

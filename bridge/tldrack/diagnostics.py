@@ -420,6 +420,8 @@ def print_view(query: dict, as_json: bool) -> None:
     for group, key in (("frames", "detail"), ("evidence", "value")):
         for item in result[group]:
             click.echo(f"  {item['label']}  {item[key]}")
+    for item in result.get("instructions", []):
+        click.echo(f"  Instruction loads · {item['reason']}  {item['count']}")
     for incident in result["incidents"]:
         click.echo(f"  {incident['kind']}  tldrack replay {incident['id']}")
     if replay := result.get("replay"):

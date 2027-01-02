@@ -1,6 +1,6 @@
 ---
 name: rack-script
-description: Use the rack's script runner (`tldrack run`) — EXPERIMENTAL and off by default — to make several rack calls in one Node script and get back only what they add up to. Use only when your prompt carries the line "Script runner (experimental, on for this session)", for a fan-out over sessions, workers or memory whose raw outputs you would otherwise read one by one. Skip it in every other session: there the runner refuses and prints nothing.
+description: Batch rack reads with tldrack run only when the prompt says "Script runner (experimental, on for this session)".
 ---
 
 # Rack scripts — many rack calls, one small answer
@@ -15,7 +15,7 @@ description: Use the rack's script runner (`tldrack run`) — EXPERIMENTAL and o
 Both are read at every call, so neither can be assumed from an earlier turn. Your prompt says so when
 both hold. Without that line, do not try the runner: it refuses with exit 3 and prints nothing.
 Design and every limit's why: `bridge/tldrack/rack_script/` (the package docstring maps it) and
-`bridge/CLAUDE.md` § `/snapshot`, `/events`, `/activity`.
+`bridge/guides/sessions.md`.
 
 ## Why it exists
 

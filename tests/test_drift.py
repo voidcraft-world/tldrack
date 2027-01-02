@@ -790,3 +790,16 @@ def test_the_home_listing_reads_names_and_sizes_only(tmp_path):
     (tmp_path / "dir-link").symlink_to(tmp_path / "a")
     listing = drift.home_files(tmp_path)
     assert set(listing) == {"a/f.txt", "file-link"} and listing["a/f.txt"][0] == 4  # a linked folder is not walked
+
+
+def test_instruction_metadata_is_specific_to_the_observer():
+    known = drift.Known(events=KNOWN.events | {"InstructionsLoaded"}, expected=KNOWN.expected)
+    events = [
+        hook("SessionStart"),
+        hook("InstructionsLoaded", file_path="str", memory_type="str", load_reason="str"),
+        hook("Stop"),
+    ]
+    assert drift.check(seen(hooks=events), known) == []
+    events[1]["keys"]["load_reason"] = "list"
+    events[2]["keys"]["file_path"] = "str"
+    assert len(drift.check(seen(hooks=events), known)) == 2

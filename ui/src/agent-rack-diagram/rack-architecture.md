@@ -62,7 +62,7 @@ the arbiter and the public CLI catch what they miss.
 
 ```mermaid
 flowchart TD
-    hooks["Claude hooks<br/>UserPromptSubmit · PreToolUse · PermissionRequest<br/>Notification · Stop · StopFailure<br/>SessionStart · SessionEnd · TaskCreated · TaskCompleted"]
+    hooks["Claude hooks<br/>UserPromptSubmit · PreToolUse · PermissionRequest<br/>Notification · Stop · StopFailure<br/>SessionStart · SessionEnd · TaskCreated · TaskCompleted<br/>InstructionsLoaded (counts in live inspection only)"]
     chooks["Codex hooks<br/>UserPromptSubmit · PreToolUse · PostToolUse · PermissionRequest<br/>Stop · Interrupt · SessionStart · SessionEnd"]
     ahooks["Antigravity hooks (agy)<br/>SessionStart · PreInvocation · PostToolUse · Stop<br/>never PreToolUse: empty stdout denies"]
     relay["Claude: http hook, X-VC-Pane = TMUX_PANE<br/>Codex + agy: curl relay<br/>2 s timeout · no decision"]

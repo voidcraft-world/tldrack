@@ -63,7 +63,7 @@ test('inspection switches between a live session, a replay and a failed read wit
     HTMLDialogElement.prototype.close = vi.fn();
     HTMLElement.prototype.scrollTo = vi.fn();
     const reading = {
-        session: 'first', state: 'busy', reason: 'Working', recording: true,
+        session: 'first', state: 'busy', reason: 'Working', recording: true, instructions: [{ reason: 'Path match', count: 2 }],
         frames: [{ label: 'Worker', detail: 'First' }], evidence: [{ label: 'Index', value: 'idle' }],
         incidents: [{ id: 'old', at: 30, kind: 'Delayed' }], recent_sessions: ['archived'],
     };
@@ -76,10 +76,12 @@ test('inspection switches between a live session, a replay and a failed read wit
         origin: 'https://rack.example', initial: 'first', sessions: [{ session: 'first', live: true, state: 'busy' }], ended: ['ended'],
     } });
     await flushPromises();
+    expect(view.text()).toContain('Path match');
     expect(view.get('select').text()).toContain('archived (ended)');
     await view.get('.incident').trigger('click');
     await flushPromises();
     expect(String(request.mock.calls[1][0])).toContain('incident=old');
+    expect(view.text()).not.toContain('Path match');
     expect(view.get('.replay [role=status]').text()).toBe('Decisions differ');
     await view.get('select').setValue('ended');
     await flushPromises();

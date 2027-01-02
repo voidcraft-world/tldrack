@@ -52,7 +52,7 @@ from urllib.parse import parse_qs, urlencode, urlparse, urlsplit
 
 import click
 
-from tldrack import antigravity_hooks
+from tldrack import antigravity_hooks, instruction_context
 from tldrack import asks
 from tldrack import own_page
 from tldrack.own_python import restart_argv
@@ -590,7 +590,7 @@ CLAUDE_MATCHED_HOOKS = dict([ANSWER_HOOK])
 #: Which events a profile kind's hooks file must relay (profiles.hooks_status).
 #: Antigravity's table, and why it never relays PreToolUse: antigravity_hooks.py.
 HOOK_EVENTS_BY_KIND = {
-    "claude": (*HOOK_STATES, *CLAUDE_MATCHED_HOOKS),
+    "claude": (*HOOK_STATES, *CLAUDE_MATCHED_HOOKS, instruction_context.EVENT),
     "codex": tuple(CODEX_HOOK_STATES),
     antigravity_hooks.KIND: tuple(antigravity_hooks.HOOK_STATES),
 }
@@ -2353,9 +2353,14 @@ def build_status_handler(
         on_settled=refresh_turn_over_transcripts,
     )
 
+    loads = instruction_context.Loads()
+
     def inspection(rows: list[dict], row: dict, live_read: bool) -> dict:
         session = row["session"]
-        return describe(rows, row, store.state_report(session), arbiter, transcripts.open_agents(session), live_read=live_read)
+        view = describe(rows, row, store.state_report(session), arbiter, transcripts.open_agents(session), live_read=live_read)
+        if live_read and row.get("live"):
+            view["instructions"] = loads.read(hooked_conversation(session))
+        return view
 
     diagnostics = Diagnostics(switches, inspection, arbiter, store.state_report)
 
@@ -3207,6 +3212,8 @@ def build_status_handler(
     def save_features(body: object) -> dict:
         view = switches.save(body)
         diagnostics.clear_if_off()
+        if not switches.on(SESSION_INSPECTOR):
+            loads.clear()
         if review_service is not None and not switches.on(ADVERSARIAL_REVIEW):
             review_service.switched_off()
         if auto_reviews is not None:
@@ -6920,6 +6927,12 @@ def build_status_handler(
             if antigravity and event not in antigravity_hooks.HOOK_STATES:
                 self._send_json(400, {"error": "event must be one of: " + ", ".join(antigravity_hooks.HOOK_STATES)})
                 return
+            if event == instruction_context.EVENT:
+                data = json_object(body) if body else None
+                if pane_resolved and data and switches.on(SESSION_INSPECTOR) and not is_subagent_hook(data):
+                    loads.note(data)
+                self._send_json(200, {"ok": True})
+                return
             if not antigravity and event not in HOOK_STATES and event not in CODEX_HOOK_STATES:
                 known = list(dict.fromkeys([*HOOK_STATES, *CODEX_HOOK_STATES]))
                 self._send_json(400, {"error": f"event must be one of: {', '.join(known)}"})
@@ -7948,7 +7961,7 @@ def build_hooks_settings(status_port: int, events: tuple[str, ...] | None = None
         matcher = CLAUDE_MATCHED_HOOKS.get(event) if kind == "claude" else None
         return {"matcher": matcher, "hooks": [entry(event)]} if matcher else {"hooks": [entry(event)]}
 
-    chosen = (*HOOK_STATES, *CLAUDE_MATCHED_HOOKS) if events is None else events
+    chosen = HOOK_EVENTS_BY_KIND[kind] if events is None else events
     return {"hooks": {event: [group(event)] for event in chosen}}
 
 
@@ -8992,6 +9005,7 @@ def decisions_status() -> None:
 
 
 main.add_command(inspect_command)
+main.add_command(instruction_context.context_command)
 main.add_command(replay_command)
 main.add_command(mission_group)
 main.add_command(memory_group)

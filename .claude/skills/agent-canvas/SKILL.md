@@ -1,6 +1,6 @@
 ---
 name: agent-canvas
-description: Create or update user-facing file previews in TLDRack (HTML proposals, reports, images, PDFs), or fix a missing preview; artifact delivery does not require an assigned canvas path. Also draw structured diagrams, comparisons and questions when SessionStart supplies an Agent canvas path, the operator requests a canvas, or a canvas hook prompts you. Skip routine chat and application source edits without a user-facing deliverable.
+description: Deliver user-facing files through the rack artifact shelf, repair missing previews, or draw diagrams and questions on a supplied agent canvas. Skip routine code edits.
 ---
 
 # Agent canvas
