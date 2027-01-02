@@ -1,11 +1,13 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { map_followup_reply_schema } from '@tldrack/schemas/map-followup.ts';
+import { map_questions_reply_schema } from '@tldrack/schemas/map-questions.ts';
 import catch_up from '../../../schemas/tests/fixtures/map-catch-up.json';
 import fixture from '../../../schemas/tests/fixtures/map-followup.json';
 import questions from '../../../schemas/tests/fixtures/map-questions.json';
 import points from '../../../schemas/tests/fixtures/map-return.json';
 import FollowupResult from '../../src/project-map/FollowupResult.vue';
+import NextQuestions from '../../src/project-map/NextQuestions.vue';
 import ProjectReturn from '../../src/project-map/ProjectReturn.vue';
 import { SHOW_GOAL } from '../../src/project-map/selection.ts';
 
@@ -13,6 +15,8 @@ const reply_of = (note: string) => structuredClone(fixture.exchange.find((step) 
 const [nothing, waiting, two, read, disputed, gone] = [
     'Nothing was approved', 'Nobody ran it', 'Two workers and a merge, and nobody read them', 'One was read', 'They contradict each other', 'One is stale and one is gone',
 ].map(reply_of);
+const another = reply_of('It was read against another case');
+const came_back = () => map_questions_reply_schema.parse(structuredClone(questions.exchange.find((step) => step.note === 'An approved check came back')!.reply));
 const project = nothing.project.id;
 
 let sent: any[];
@@ -142,7 +146,7 @@ test('the end of a goal, its playbooks and a cited result of another case read a
         books: [book, { ...book, id: null, draft: 'DRAFT-1', state: 'draft', standing: 'suggested', runs: [] }] });
     const { view } = await show(looked(over));
     for (const words of ['Nothing of this goal is left to check.', 'The case is not in the goal any more.', 'a later version is without it', 'approved for another question too',
-        '1 later result beside this case is unread', '2 more results are not listed', 'Some of this could not be read now.'])
+        '1 later result beside this case was not read against it', '2 more results are not listed', 'Some of this could not be read now.'])
         expect(view.text()).toContain(words);
     expect(view.findAll('.work a').map((each) => each.attributes('href'))).toEqual(['playbooks.html#playbook=PB-1', 'playbooks.html#run=RUN-1', 'playbooks.html#draft=DRAFT-1']);
     view.unmount();
@@ -203,4 +207,72 @@ test('the morning view follows it for the operator at work, and a measured readi
         }
         view.unmount();
     }
+});
+
+test('a result that was read against another case says which case and how, and is no answer', async () => {
+    const { view } = await show(looked(another));
+    expect(view.get('[data-state]').text()).toBe('You read it against another case');
+    const row = view.get('article.other_case');
+    expect(row.get('small').text()).toBe('Read against another case');
+    expect(row.text()).toContain('Supports “Confirm the ending · Queued input” · One queued was timed.');
+    expect(view.text()).toContain('Still contradicted');
+    for (const words of ['A result waits for you', 'Not read yet', 'The answer', 'of another goal']) expect(view.text()).not.toContain(words);
+    expect(view.text()).toContain('Check that came back · ' + another.trail.next.asks.check);
+    view.unmount();
+    const moved = structuredClone(another);
+    moved.trail.results[0].others[0].goal = 'goal-' + 'f'.repeat(12);
+    moved.trail.results[0].others[0].reading.stale = ['case'];
+    const other = (await show(looked(moved))).view;
+    expect(other.get('article.other_case').text()).toContain('Queued input” of another goal');
+    expect(other.get('article.other_case').text()).toContain('The case was reworded after this was read.');
+    other.unmount();
+});
+
+test('the recap says that the check came back and what was read, and recommends it no more', async () => {
+    const reply = came_back();
+    const view = mount(NextQuestions, { props: { reply } });
+    const first = view.get('article');
+    expect(first.get('small').text()).toBe('First choice · Open idea · its check came back');
+    for (const words of ['The check you approved came back', 'Supports “Confirm the ending · Queued input” · One queued was timed.', 'nothing to run again', 'Check that came back · ' + reply.questions[0]!.check.text])
+        expect(first.text()).toContain(words);
+    expect(first.text()).not.toContain('Check once, then stop.');
+    expect(first.findAll('button').map((each) => each.text()), 'the idea is as open as it was').toContain('Settle');
+    await first.get('.back button').trigger('click');
+    expect(view.emitted('open')![0]![0]).toBe(reply.questions[0]!.came_back!.results[0]!.ref);
+    view.unmount();
+});
+
+test('a result that waits is to be read first, and one that went stale leaves the check open', () => {
+    const waits = came_back();
+    waits.questions[0]!.came_back!.results[0]!.readings = [];
+    const unread = mount(NextQuestions, { props: { reply: waits } });
+    expect(unread.get('.back').text()).toContain('Not read yet');
+    expect(unread.get('.back').text()).toContain('Read it against a case before you run the check again.');
+    expect(unread.text()).toContain('Check that came back');
+    unread.unmount();
+    const old = came_back();
+    old.questions[0]!.came_back!.results[0]!.readings[0]!.reading.stale = ['record'];
+    const open = mount(NextQuestions, { props: { reply: old } });
+    expect(open.get('.back').text()).toContain('the check is still open');
+    expect(open.text()).not.toContain('Check that came back');
+    expect(open.text()).toContain('Check once, then stop.');
+    open.unmount();
+});
+
+test('a result that came back is not listed as newer too, and a measured reading has nothing new', () => {
+    const reply = came_back();
+    const [question] = reply.questions;
+    const { ref } = question!.came_back!.results[0]!;
+    question!.newer = { count: 1, results: [{ ref, by: 'session' }] };
+    const working = mount(NextQuestions, { props: { reply } });
+    expect(working.text()).not.toContain('newer result');
+    working.unmount();
+    const measured = mount(NextQuestions, { props: { reply, reading: true } });
+    const before = structuredClone(reply);
+    delete before.questions[0]!.came_back;
+    const plain = mount(NextQuestions, { props: { reply: before, reading: true } });
+    expect(measured.html()).toBe(plain.html());
+    expect(measured.text()).toContain('1 newer result');
+    measured.unmount();
+    plain.unmount();
 });

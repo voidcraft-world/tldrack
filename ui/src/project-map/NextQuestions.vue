@@ -8,7 +8,7 @@ import { MAP_LINE_MAX, type MapRecord, type SourceRef } from '@tldrack/schemas/p
 import IdeaActions from './IdeaActions.vue';
 import RevisitList from './RevisitList.vue';
 import RevisitNotice from './RevisitNotice.vue';
-import { CHECKS, OUTCOMES } from './question-words.ts';
+import { CHECKS, OUTCOMES, came_back_words, read_words } from './question-words.ts';
 import { record_words } from './record-words.ts';
 
 const ProposalPreview = defineAsyncComponent(() => import('./ProposalPreview.vue'));
@@ -38,7 +38,7 @@ const options = computed(
             const target = props.goal?.cases.find((row) => row.id === item.case);
             const related = item.question === null ? undefined : props.reply.questions[item.question];
             const cites = [item.basis, item.against].filter((cite) => cite !== null);
-            return { ...item, title: target && case_words(target), related, cites };
+            return { ...item, title: target && case_words(target), related, cites, back: related && came_back(related) };
         }) ?? []
 );
 /** The option whose question is being made a text to hand on. An earlier moment has none: what is approved is how things are now. */
@@ -92,9 +92,26 @@ function label(id: string) {
         : [record_words(item), item.title, 'r' + item.rev].join(' · ');
 }
 
+/** What came back of the check that the operator approved for a question. A measured reading has none of it. */
+function came_back(question: MapQuestion) {
+    const words = props.reading ? undefined : came_back_words(question);
+    if (!words) return undefined;
+    const { count, results } = words;
+    const rows = results.map(({ ref: id, readings }) => ({
+        id,
+        title: items.value.get(id)?.title ?? 'A result',
+        reads: readings.map((read) => ({ case: read.case, said: read_words(read, props.goal?.id), reason: read.reading.reason })),
+    }));
+    return { ...words, rows, more: count - results.length };
+}
+
 /** What came after the question, in words that only say so: owned by bridge/tldrack/project_map/questions.py, see the note there. */
-function newer_results({ newer }: MapQuestion) {
-    if (!newer) return undefined;
+function newer_results({ newer: all, came_back: back }: MapQuestion) {
+    // What came back of its own check is said above, by more than its time.
+    const told = new Set(props.reading ? [] : back?.results.map((result) => result.ref));
+    const named = all?.results.filter((result) => !told.has(result.ref)) ?? [];
+    const newer = all && { results: named, count: all.count - all.results.length + named.length };
+    if (!newer?.count) return undefined;
     const rows = newer.results.flatMap(({ ref: id }) => {
         const item = items.value.get(id);
         return item && 'outcome' in item ? [{ id, title: item.title, outcome: item.outcome ?? item.limits ?? 'No outcome recorded' }] : [];
@@ -133,7 +150,16 @@ const choices = computed(() =>
             const origin = record?.evidence.find((id) => props.reply.sources.some((source) => source.id === id));
             const refs = new Set([q.id, q.at_stake.ref, q.why_now.ref, ...q.evidence, ...q.also]);
             refs.delete(q.check.ref);
-            return { q, key, index, record, origin, newer: newer_results(q), evidence: [...refs].filter((id) => id !== null) };
+            return {
+                q,
+                key,
+                index,
+                record,
+                origin,
+                back: came_back(q),
+                newer: newer_results(q),
+                evidence: [...refs].filter((id) => id !== null),
+            };
         })
         .filter(({ key }) => !dismissed.value.has(key))
 );
@@ -173,9 +199,18 @@ function suggestion(q: MapQuestion) {
                     <p v-if="item.related">
                         Related question · {{ item.related.question }}
                         <template v-if="item.related.check.text"
-                            ><br />{{ CHECKS[item.related.check.kind] }} · {{ item.related.check.text }}</template
+                            ><br />{{
+                                item.back && item.back.state !== 'open' ? 'Check that came back' : CHECKS[item.related.check.kind]
+                            }}
+                            · {{ item.related.check.text }}</template
                         >
                     </p>
+                    <template v-if="item.back">
+                        <p v-for="row in item.back.rows" :key="row.id" class="back">
+                            <b>{{ row.title }}</b> · {{ row.reads.map((read) => read.said).join(' · ') || 'Not read yet' }}
+                        </p>
+                        <p>{{ item.back.said }}</p>
+                    </template>
                     <p>Cost · {{ item.related?.order.cost === 'read' ? 'Review existing evidence' : 'Unknown' }}</p>
                     <p v-if="item.basis?.case !== item.case && !item.against">No current evidence for or against this case.</p>
                     <button
@@ -236,10 +271,10 @@ function suggestion(q: MapQuestion) {
             No next question yet. Older runs may have no recorded next decision.
             <template v-if="!reading">Explore the run index or search all turn cards below.</template>
         </p>
-        <article v-for="({ q, key, index, record, origin, newer, evidence }, position) in choices" :key="key" :data-shown="q.id">
+        <article v-for="({ q, key, index, record, origin, back, newer, evidence }, position) in choices" :key="key" :data-shown="q.id">
             <small>
-                {{ index ? 'Alternative ' + index : 'First choice' }} · {{ kinds[q.kind]
-                }}<span v-if="newer && position && !expanded.has(key)"> · {{ newer.said }}</span>
+                {{ index ? 'Alternative ' + index : 'First choice' }} · {{ kinds[q.kind] }}<span v-if="back"> · its check came back</span
+                ><span v-if="newer && position && !expanded.has(key)"> · {{ newer.said }}</span>
             </small>
             <h2 v-if="!position">{{ q.question }}</h2>
             <h2 v-else>
@@ -252,6 +287,18 @@ function suggestion(q: MapQuestion) {
                 </button>
             </h2>
             <div v-show="!position || expanded.has(key)">
+                <div v-if="back" class="newer back">
+                    <b>The check you approved came back</b>
+                    <template v-for="row in back.rows" :key="row.id">
+                        <button :data-shown="row.id" @click="$emit('open', row.id, $event)">
+                            <b>{{ row.title }}</b>
+                            <span>{{ row.reads.length ? 'You read it' : 'Not read yet' }}</span>
+                        </button>
+                        <p v-for="read in row.reads" :key="read.case">{{ read.said }} · {{ read.reason }}</p>
+                    </template>
+                    <p v-if="back.more">{{ back.more }} more not listed here.</p>
+                    <p>{{ back.said }}</p>
+                </div>
                 <div v-if="newer" class="newer">
                     <b>{{ newer.said }}</b> · {{ newer.whose }}{{ newer.rows.length > 1 ? ', oldest first' : '' }}
                     <template v-for="(row, place) in listed.has(key) ? newer.rows : newer.in_sight" :key="row.id">
@@ -288,7 +335,8 @@ function suggestion(q: MapQuestion) {
                     <p v-if="q.at_stake.text !== q.question && q.kind !== 'next_decision'"><b>At stake</b> · {{ q.at_stake.text }}</p>
                     <p v-if="q.why_now.text"><b>Why now</b> · {{ q.why_now.text }}</p>
                     <p>
-                        <b>{{ CHECKS[q.check.kind] }}</b> · {{ q.check.text ?? 'Not specified' }}
+                        <b>{{ back && back.state !== 'open' ? 'Check that came back' : CHECKS[q.check.kind] }}</b> ·
+                        {{ q.check.text ?? 'Not specified' }}
                     </p>
                     <div class="outcomes">
                         <p v-for="outcome in q.outcomes" :key="outcome.leads_to">
@@ -296,7 +344,9 @@ function suggestion(q: MapQuestion) {
                             <span v-if="outcome.text"> · {{ outcome.text }}</span>
                         </p>
                     </div>
-                    <p v-if="!q.stop">No stop specified. Check once, then stop.</p>
+                    <template v-if="!q.stop">
+                        <p v-if="!back || back.state === 'open'">No stop specified. Check once, then stop.</p>
+                    </template>
                     <p v-else-if="!q.outcomes.some((item) => item.text === q.stop)"><b>Stop if</b> · {{ q.stop }}</p>
                     <button class="check" :data-shown="q.check.ref" @click="$emit('open', q.check.ref, $event)">
                         Inspect check · {{ label(q.check.ref) }} →

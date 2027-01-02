@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Any, NotRequired, TypedDict, cast
 
-from tldrack.project_map import case_routes, followup, goal_routes, handoff, proposal_routes, proposals, wire
+from tldrack.project_map import case_routes, followup, goal_routes, handoff, proposal_routes, proposals, question_routes, wire
 from tldrack.project_map.coverage import MAP_CASE_STATES
 from tldrack.project_map.direction_routes import MAP_EVIDENCE_STANDINGS
 from tldrack.project_map.followup import (
@@ -226,6 +226,9 @@ def _came(at: str, value: object) -> dict[str, Any]:
     if said["link"] is not None and not case_routes.is_link(said["link"]):
         raise wire.MapInvalid(f"{at}.link", "is a plain https link")
     _maybe(f"{at}.reading", said["reading"], case_routes._reading)
+    others = question_routes.check_case_reads(f"{at}.others", said["others"])
+    if any(each["reading"]["verdict"] == "elsewhere" for each in others):
+        raise wire.MapInvalid(f"{at}.others", "are for a case or against it")
     if said["by"] is not None:
         by = _fields(f"{at}.by", said["by"], followup.CameBy)
         _line(f"{at}.by.ref", by["ref"])
@@ -234,7 +237,9 @@ def _came(at: str, value: object) -> dict[str, Any]:
         raise wire.MapInvalid(f"{at}.title", "is there when it can be read, and not when it cannot")
     if role == "lost" and any(said[name] is not None for name in ("said", "limits", "conditions", "maker", "at", "link")):
         raise wire.MapInvalid(f"{at}.title", "goes with all that the record said")
-    if role != "lost" and (said["reading"] is None) != (role in ("unread", "delivery")):
+    if role in ("unread", "other_case", "delivery") and bool(others) != (role == "other_case"):
+        raise wire.MapInvalid(f"{at}.role", "is what the operator made of it")
+    if role != "lost" and (said["reading"] is None) != (role in ("unread", "other_case", "delivery")):
         raise wire.MapInvalid(f"{at}.reading", "is what makes a result an answer")
     if role != "lost" and said["reading"] is not None and (said["reading"]["verdict"] == "elsewhere") != (role == "elsewhere"):
         raise wire.MapInvalid(f"{at}.role", "is what the operator made of it")
@@ -266,6 +271,7 @@ def _next(at: str, value: object) -> None:
         _words(f"{at}.asks.text", asks["text"])
         for name in ("check", "stop"):
             _maybe(f"{at}.asks.{name}", asks[name], _words)
+        _boolean(f"{at}.asks.came_back", asks["came_back"])
     elif said["same"]:
         raise wire.MapInvalid(f"{at}.same", "is of a question")
     for place, ref in _items(f"{at}.cites", said["cites"], least=1, most=2):

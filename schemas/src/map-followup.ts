@@ -5,7 +5,8 @@
  * note there.
  *
  * - **Only a result that the operator read against the case answers** (`role: 'answer'`). A note that was added, a draft that was accepted, a run
- *   that ended and a merge are `work`, `books` or a `delivery`, and a page never calls one an answer.
+ *   that ended and a merge are `work`, `books` or a `delivery`, and a page never calls one an answer. One that the operator read against another
+ *   case (`other_case`) waits for nobody and is no answer either: `others` has the case and the reading.
  * - **An answer settles nothing.** `record` is the saved idea or decision as it stands. Only the operator closes it, where it always was.
  * - **`standing` says what proves a link**: an id (`exact`), the operator (`confirmed`, `rejected`) or nothing yet (`suggested`), and then the page
  *   asks. `link` is what `correct_link` of `map-links.ts` takes for it.
@@ -29,7 +30,7 @@ import {
   map_question_ref_schema,
   map_target_ref_schema,
 } from './map-proposals.ts';
-import { MAP_GOAL_CHECKS } from './map-questions.ts';
+import { MAP_GOAL_CHECKS, map_case_reads_schema } from './map-questions.ts';
 import { MAP_NODE_KINDS, map_coverage_schema, map_project_id_schema, map_project_schema, map_record_id_schema, map_ref_schema, map_source_id_schema } from './project-map.ts';
 
 /** Approved versions of one reply. It says how many more there are. */
@@ -47,16 +48,18 @@ export type MapTrailStanding = (typeof MAP_TRAIL_STANDINGS)[number];
 export const MAP_BOOK_STATES = ['draft', 'saved', 'superseded', 'archived'] as const;
 export type MapBookState = (typeof MAP_BOOK_STATES)[number];
 /**
- * What a result is to the question, in the order that they come: the operator read it for the case or against it, nobody read it yet, a merge that
- * says nothing of what was measured, the operator read it as of something else, it is not known to come after the approval, or it cannot be read now.
+ * What a result is to the question, in the order that they come: the operator read it for the case or against it, nobody read it yet, the operator
+ * read it only against another case or under another goal, a merge that says nothing of what was measured, the operator read it as of something else,
+ * it is not known to come after the approval, or it cannot be read now.
  */
-export const MAP_TRAIL_ROLES = ['answer', 'unread', 'delivery', 'elsewhere', 'apart', 'lost'] as const;
+export const MAP_TRAIL_ROLES = ['answer', 'unread', 'other_case', 'delivery', 'elsewhere', 'apart', 'lost'] as const;
 export type MapTrailRole = (typeof MAP_TRAIL_ROLES)[number];
 /**
  * Where the question stands: results speak for it and against it, one side only, an answer does not hold as it was read (`lapsed`), a result waits to be
- * read, work is merged or read and nothing of it tested this, work is under way, it ended with nothing, or no run of it is known.
+ * read, what was read is of another case, work is merged or read and nothing of it tested this, work is under way, it ended with nothing, or no run
+ * of it is known.
  */
-export const MAP_TRAIL_STATES = ['contested', 'answered', 'lapsed', 'unread', 'untested', 'under_way', 'no_result', 'not_run'] as const;
+export const MAP_TRAIL_STATES = ['contested', 'answered', 'lapsed', 'unread', 'other_case', 'untested', 'under_way', 'no_result', 'not_run'] as const;
 export type MapTrailState = (typeof MAP_TRAIL_STATES)[number];
 /** What is uncertain still: a link to say, a result to read, what speaks against the case, an answer that went stale or was lost, a merge that tested nothing. */
 export const MAP_TRAIL_LEFT = ['link', 'unread', 'contrary', 'stale', 'lost', 'delivery'] as const;
@@ -126,7 +129,7 @@ export type MapBook = z.infer<typeof map_book_schema>;
 
 const SAID = ['said', 'limits', 'conditions', 'maker', 'at', 'link'] as const;
 const evidence = map_case_evidence_schema.shape;
-/** One result. `by`: the work that it came of, null when no id says so. `reading`: what the operator made of it. */
+/** One result. `by`: the work that it came of, null when no id says so. `reading`: what the operator made of it. `others`: the same for or against any other case. */
 export const map_came_schema = z
   .strictObject({
     ref: map_case_ref_schema,
@@ -142,15 +145,18 @@ export const map_came_schema = z
     source: evidence.source,
     link: evidence.link,
     reading: map_case_reading_schema.nullable(),
+    others: map_case_reads_schema.refine((others) => others.every(({ reading }) => reading.verdict !== 'elsewhere'), 'are for a case or against it'),
     by: z.strictObject({ ref: line_schema, standing: z.enum(MAP_TRAIL_STANDINGS).exclude(['rejected']) }).nullable(),
   })
   .superRefine((said, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
-    const { role, title, reading } = said;
+    const { role, title, reading, others } = said;
     const lost = role === 'lost';
     if ((title === null) !== lost) return issue('title', 'is there when it can be read, and not when it cannot');
     if (lost) return SAID.some((name) => said[name] !== null) ? issue('title', 'goes with all that the record said') : undefined;
-    if ((reading === null) !== (role === 'unread' || role === 'delivery')) return issue('reading', 'is what makes a result an answer');
+    const unread = role === 'unread' || role === 'other_case' || role === 'delivery';
+    if (unread && others.length > 0 !== (role === 'other_case')) return issue('role', 'is what the operator made of it');
+    if ((reading === null) !== unread) return issue('reading', 'is what makes a result an answer');
     if (reading && (reading.verdict === 'elsewhere') !== (role === 'elsewhere')) issue('role', 'is what the operator made of it');
   });
 export type MapCame = z.infer<typeof map_came_schema>;
@@ -159,8 +165,8 @@ const case_words = { title: line_schema, conditions: line_schema.nullable() };
 /** The case that the question is of. `was`: what it came to when the text was approved, null when nobody can say. */
 export const map_case_then_schema = z.strictObject({ id: map_case_id_schema, ...case_words, was: z.enum(MAP_CASE_STATES).nullable(), now: z.enum(MAP_CASE_STATES) });
 export const map_left_schema = z.strictObject({ why: z.enum(MAP_TRAIL_LEFT), ref: ref_schema });
-export const map_next_ask_schema = z.strictObject({ question: map_question_ref_schema, text: words_schema.unwrap(), check: words_schema, stop: words_schema });
-/** The check that the goal asks next, and what it follows from. `asks`: the question that is about it, if one is. `same`: it is this one still. */
+export const map_next_ask_schema = z.strictObject({ question: map_question_ref_schema, text: words_schema.unwrap(), check: words_schema, stop: words_schema, came_back: z.boolean() });
+/** The check that the goal asks next, and what it follows from. `asks`: the question that is about it, if one is. `same`: it is this one still. `came_back`: a check that was approved for it did. */
 export const map_next_check_schema = z
   .strictObject({
     case: map_case_id_schema,
@@ -177,7 +183,7 @@ export const map_trail_answer_schema = z.strictObject({ state: z.enum(MAP_TRAIL_
 
 /**
  * `approval`: the version as it was approved, its words included. `step`: the plan step as it is now. `books` null: PLAYBOOKS is off, or cannot be read.
- * `more`: results that did not fit. `nearby`: later results beside the case that nobody read and no id ties to this. `stop`: nothing of the goal is left to
+ * `more`: results that did not fit. `nearby`: later results beside the case that nobody read against it and no id ties to this. `stop`: nothing of the goal is left to
  * check. `next` null without it: nothing justified is known.
  */
 export const map_trail_schema = z

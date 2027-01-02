@@ -176,7 +176,8 @@
               },
               "text": "Would a push notice confirm it sooner?",
               "check": "Push ten endings to a phone",
-              "stop": null
+              "stop": null,
+              "came_back": false
             },
             "cites": [
               "result-1b572b1c9f69"
@@ -339,7 +340,8 @@
               },
               "text": "Would a push notice confirm it sooner?",
               "check": "Push ten endings to a phone",
-              "stop": null
+              "stop": null,
+              "came_back": false
             },
             "cites": [
               "result-1b572b1c9f69"
@@ -502,7 +504,8 @@
               },
               "text": "Would a push notice confirm it sooner?",
               "check": "Push ten endings to a phone",
-              "stop": null
+              "stop": null,
+              "came_back": false
             },
             "cites": [
               "result-1b572b1c9f69"
@@ -704,6 +707,7 @@
               "source": "src-e82aa2cca4d30051",
               "link": null,
               "reading": null,
+              "others": [],
               "by": {
                 "ref": "src-af239cf13f8e0265",
                 "standing": "suggested"
@@ -726,6 +730,7 @@
               "source": "src-7eb63c966f5adfed",
               "link": null,
               "reading": null,
+              "others": [],
               "by": {
                 "ref": "src-e230910bfc4631ba",
                 "standing": "exact"
@@ -748,6 +753,7 @@
               "source": "src-cdfa210218f22c1b",
               "link": null,
               "reading": null,
+              "others": [],
               "by": {
                 "ref": "src-a180de420879b960",
                 "standing": "exact"
@@ -799,7 +805,8 @@
               },
               "text": "Would a push notice confirm it sooner?",
               "check": "Push ten endings to a phone",
-              "stop": null
+              "stop": null,
+              "came_back": true
             },
             "cites": [
               "result-1b572b1c9f69"
@@ -995,6 +1002,7 @@
                 },
                 "stale": []
               },
+              "others": [],
               "by": {
                 "ref": "src-e230910bfc4631ba",
                 "standing": "exact"
@@ -1017,6 +1025,7 @@
               "source": "src-e82aa2cca4d30051",
               "link": null,
               "reading": null,
+              "others": [],
               "by": {
                 "ref": "src-af239cf13f8e0265",
                 "standing": "suggested"
@@ -1039,6 +1048,7 @@
               "source": "src-cdfa210218f22c1b",
               "link": null,
               "reading": null,
+              "others": [],
               "by": {
                 "ref": "src-a180de420879b960",
                 "standing": "exact"
@@ -1090,7 +1100,8 @@
               },
               "text": "Would a push notice confirm it sooner?",
               "check": "Push ten endings to a phone",
-              "stop": null
+              "stop": null,
+              "came_back": true
             },
             "cites": [
               "result-1b572b1c9f69",
@@ -1292,6 +1303,7 @@
                 },
                 "stale": []
               },
+              "others": [],
               "by": {
                 "ref": "src-af239cf13f8e0265",
                 "standing": "confirmed"
@@ -1325,6 +1337,7 @@
                 },
                 "stale": []
               },
+              "others": [],
               "by": {
                 "ref": "src-e230910bfc4631ba",
                 "standing": "exact"
@@ -1347,6 +1360,7 @@
               "source": "src-cdfa210218f22c1b",
               "link": null,
               "reading": null,
+              "others": [],
               "by": {
                 "ref": "src-a180de420879b960",
                 "standing": "exact"
@@ -1394,7 +1408,8 @@
               },
               "text": "Would a push notice confirm it sooner?",
               "check": "Push ten endings to a phone",
-              "stop": null
+              "stop": null,
+              "came_back": true
             },
             "cites": [
               "result-e80e7613f26e",
@@ -1593,6 +1608,7 @@
                   "record"
                 ]
               },
+              "others": [],
               "by": {
                 "ref": "src-e230910bfc4631ba",
                 "standing": "exact"
@@ -1615,6 +1631,7 @@
               "source": "src-cdfa210218f22c1b",
               "link": null,
               "reading": null,
+              "others": [],
               "by": {
                 "ref": "src-a180de420879b960",
                 "standing": "exact"
@@ -1648,6 +1665,7 @@
                 },
                 "stale": []
               },
+              "others": [],
               "by": {
                 "ref": "src-af239cf13f8e0265",
                 "standing": "confirmed"
@@ -1699,11 +1717,227 @@
               },
               "text": "Would a push notice confirm it sooner?",
               "check": "Push ten endings to a phone",
-              "stop": null
+              "stop": null,
+              "came_back": true
             },
             "cites": [
               "result-1b572b1c9f69",
               "result-5745668fb0c5"
+            ]
+          },
+          "stop": false,
+          "gap": false
+        }
+      }
+    },
+    {
+      "note": "It was read against another case",
+      "request": {
+        "op": "trace_followup",
+        "project": "prj-0a0a0a0a0a0a"
+      },
+      "status": 200,
+      "reply": {
+        "project": {
+          "id": "prj-0a0a0a0a0a0a",
+          "label": "Paper boats"
+        },
+        "rev": 17,
+        "read_at": 8640600,
+        "followed": [
+          {
+            "question": "question-a13a5165f3fd",
+            "proposal": "proposal-6099b5fea08f",
+            "version": 1,
+            "at": 8640360,
+            "asks": "Would a push notice confirm it sooner?",
+            "goal": "goal-00000000000a",
+            "target": {
+              "plan": "0123456789abcdef",
+              "step": "1.1"
+            }
+          }
+        ],
+        "more": 0,
+        "trail": {
+          "question": "question-a13a5165f3fd",
+          "approval": {
+            "proposal": "proposal-6099b5fea08f",
+            "act": "approve",
+            "goal": "goal-00000000000a",
+            "goal_rev": 5,
+            "case": "case-00000000000c",
+            "question": {
+              "id": "idea-00000000000e",
+              "kind": "idea",
+              "ref": "idea-00000000000e"
+            },
+            "target": {
+              "plan": "0123456789abcdef",
+              "step": "1.1",
+              "revision": "sha256:cf98aa746725a48e8c3bee1ad9d57a6ba2e7d75f1fd4247e300f05ea731646ee"
+            },
+            "evidence": [
+              {
+                "ref": "result-1b572b1c9f69",
+                "side": "against",
+                "travels": true,
+                "place": "report of step S2, run R1231-00aa",
+                "rev": 7,
+                "revision": "sha256:0000000000000000000000000000000000000000000000000000000000000002",
+                "digest": "sha256:2a1f51122fe7685e8163a4d52df5835a36d941db6a5478713d0a672d01968a13"
+              },
+              {
+                "ref": "idea-00000000000e",
+                "side": "asks",
+                "travels": true,
+                "place": null,
+                "rev": 10,
+                "revision": null,
+                "digest": "sha256:2fcdcdc692ad9bea9fa96b59b2143a6c7500733b8b5bc89d3588f45f0c6c93aa"
+              }
+            ],
+            "key": "sha256:e1fd30678f60afa7cdf77144e8b3f6a4546c3bb79bf477efde30a824d5cb0b6a",
+            "says": {
+              "question": "Would a push notice confirm it sooner?",
+              "check": "Push ten endings to a phone",
+              "outcomes": [
+                {
+                  "leads_to": "settle",
+                  "text": null
+                },
+                {
+                  "leads_to": "decline",
+                  "text": null
+                }
+              ],
+              "stop": null,
+              "text": "Try a push notice on one phone. Stop when ten endings in a row came within a second."
+            },
+            "version": 1,
+            "rev": 11,
+            "at": 8640360,
+            "broken": [
+              "target"
+            ],
+            "there": true
+          },
+          "goal": {
+            "id": "goal-00000000000a",
+            "rev": 5,
+            "title": "Confirm quickly",
+            "state": "active"
+          },
+          "step": {
+            "plan_title": "Confirm endings",
+            "title": "Show the receipt",
+            "state": "todo"
+          },
+          "record": {
+            "ref": "idea-00000000000e",
+            "kind": "idea",
+            "title": "Would a push notice confirm it sooner?",
+            "state": "open"
+          },
+          "before": [
+            {
+              "ref": "result-1b572b1c9f69",
+              "side": "against",
+              "title": "Late on the phone"
+            },
+            {
+              "ref": "idea-00000000000e",
+              "side": "asks",
+              "title": "Would a push notice confirm it sooner?"
+            }
+          ],
+          "work": [
+            {
+              "source": "src-e230910bfc4631ba",
+              "run": "R1231-00aa",
+              "step": "S5",
+              "title": "Step S5",
+              "state": "closed",
+              "standing": "exact",
+              "link": null
+            }
+          ],
+          "books": null,
+          "results": [
+            {
+              "ref": "result-5745668fb0c5",
+              "role": "other_case",
+              "title": "Ten pushes with one queued",
+              "said": "All ten within a second.",
+              "limits": null,
+              "conditions": null,
+              "maker": "boats-2",
+              "at": 8640480,
+              "standing": "unknown",
+              "coverage": {
+                "state": "covered",
+                "reason": null
+              },
+              "source": "src-7eb63c966f5adfed",
+              "link": null,
+              "reading": null,
+              "others": [
+                {
+                  "goal": "goal-00000000000a",
+                  "case": "case-00000000000d",
+                  "reading": {
+                    "rev": 17,
+                    "at": 8640540,
+                    "verdict": "supports",
+                    "reason": "One queued was timed.",
+                    "conditions": "One queued",
+                    "case": {
+                      "title": "Confirm the ending",
+                      "conditions": "Queued input"
+                    },
+                    "stale": []
+                  }
+                }
+              ],
+              "by": {
+                "ref": "src-e230910bfc4631ba",
+                "standing": "exact"
+              }
+            }
+          ],
+          "more": 0,
+          "nearby": 0,
+          "answer": {
+            "state": "other_case",
+            "sessions": 0
+          },
+          "case": {
+            "id": "case-00000000000c",
+            "title": "Show the receipt",
+            "conditions": "Phone",
+            "was": "contradicted",
+            "now": "contradicted"
+          },
+          "left": [],
+          "next": {
+            "case": "case-00000000000c",
+            "title": "Show the receipt",
+            "conditions": "Phone",
+            "kind": "conflict",
+            "same": true,
+            "asks": {
+              "question": {
+                "id": "idea-00000000000e",
+                "kind": "idea",
+                "ref": "idea-00000000000e"
+              },
+              "text": "Would a push notice confirm it sooner?",
+              "check": "Push ten endings to a phone",
+              "stop": null,
+              "came_back": true
+            },
+            "cites": [
+              "result-1b572b1c9f69"
             ]
           },
           "stop": false,
@@ -1940,6 +2174,7 @@
             },
             "stale": []
           },
+          "others": [],
           "by": {
             "ref": "src-e230910bfc4631ba",
             "standing": "exact"
@@ -1973,6 +2208,7 @@
             },
             "stale": []
           },
+          "others": [],
           "by": {
             "ref": "src-e230910bfc4631ba",
             "standing": "exact"
@@ -2007,6 +2243,7 @@
           "source": "src-e82aa2cca4d30051",
           "link": null,
           "reading": null,
+          "others": [],
           "by": {
             "ref": "src-af239cf13f8e0265",
             "standing": "suggested"
@@ -2040,6 +2277,7 @@
             },
             "stale": []
           },
+          "others": [],
           "by": {
             "ref": "src-e230910bfc4631ba",
             "standing": "exact"
@@ -2318,6 +2556,60 @@
       ],
       "value": "goal-1",
       "refused_at": "reply.trail.goal.id"
+    },
+    {
+      "why": "a result that waits though it was read against another case",
+      "step": "It was read against another case",
+      "of": "reply",
+      "at": [
+        "trail",
+        "results",
+        "0",
+        "role"
+      ],
+      "value": "unread",
+      "refused_at": "reply.trail.results.0.role"
+    },
+    {
+      "why": "another case that it says nothing of",
+      "step": "It was read against another case",
+      "of": "reply",
+      "at": [
+        "trail",
+        "results",
+        "0",
+        "others",
+        "0",
+        "reading",
+        "verdict"
+      ],
+      "value": "elsewhere",
+      "refused_at": "reply.trail.results.0.others"
+    },
+    {
+      "why": "a result of another case with no such case",
+      "step": "It was read against another case",
+      "of": "reply",
+      "at": [
+        "trail",
+        "results",
+        "0",
+        "others"
+      ],
+      "value": [],
+      "refused_at": "reply.trail.results.0.role"
+    },
+    {
+      "why": "an answer from a reading of another case",
+      "step": "It was read against another case",
+      "of": "reply",
+      "at": [
+        "trail",
+        "answer",
+        "state"
+      ],
+      "value": "answered",
+      "refused_at": "reply.trail.answer.state"
     }
   ]
 }

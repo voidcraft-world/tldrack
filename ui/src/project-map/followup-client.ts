@@ -35,6 +35,7 @@ const ANSWERS: Record<MapTrailState, [title: string, why: string]> = {
     answered: ['You read a result', 'It answers the check you approved.'],
     lapsed: ['The answer no longer holds', 'What you read has changed since, or cannot be read now.'],
     unread: ['A result waits for you', 'Until you read it against the case, it answers nothing.'],
+    other_case: ['You read it against another case', 'That is no answer to the case you approved this check for.'],
     untested: ['Work arrived, and nothing tested this', 'A merge or a result about something else is no answer.'],
     under_way: ['Work is under way', 'No result yet.'],
     no_result: ['Work ended without a result', 'The question is as open as it was.'],
@@ -60,6 +61,7 @@ export function change_words({ was, now }: NonNullable<MapTrail['case']>): strin
 export const ROLE_WORDS: Record<MapCame['role'], string> = {
     answer: 'You read it',
     unread: 'Not read yet',
+    other_case: 'Read against another case',
     delivery: 'Delivered, measured nothing',
     elsewhere: 'Does not cover this case',
     apart: 'Not known to come after your approval',
