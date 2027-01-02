@@ -112,12 +112,13 @@ for a different cutoff and **Only what the map knew by this time** to exclude ev
 ### Follow a feature in 3D
 
 Under **Search, tools & 3D**, choose **+ 3D**. Open or close a branch in the tree or the 3D list and both
-views follow. A closed branch has one stack for the work below it. **Create feature tree** in an empty
+views follow. Folding keeps the other stacks in place. Adding or removing a top feature can move later
+ones. A closed branch has one stack for the work below it. **Create feature tree** in an empty
 column opens the same editor as **Start a feature tree**. If **3D · No run or record** appears, add a
 feature or choose a project with an indexed run. Historical observations use the dated map alone.
 
-1. Choose **Jump to features**, move with ↑ and ↓ and press Enter to select a feature. With more than
-   four stacks, the numbers on the stacks match the numbers in the list.
+1. Choose **Jump to features**, move with ↑ and ↓ and press Enter to select a feature. Numbers beside
+   names count plotted entries. The list shows full names even when labels are shortened or hidden.
 2. Use **Show stack** beside the selected feature to return to the picture. Each stack starts with the
    oldest dated evidence. Open a shared run to see a line between its stops. Distance carries no meaning.
 3. To return to the selected row in **Direction**, use **Show grid row** below the picture or **Go to grid**

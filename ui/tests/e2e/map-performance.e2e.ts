@@ -203,6 +203,8 @@ test('a busy map rests between inputs and leaves the terminal alone', async () =
     const canvas = pane.locator('canvas');
     await canvas.scrollIntoViewIfNeeded();
     await pane.locator('.stage span').first().waitFor();
+    const names = await pane.locator('.stage span').allInnerTexts();
+    assert.ok(names.length && names.every(name => name.includes('Fold ')));
     const drawn = await sample('split');
     assert.ok(drawn.frames > 0);
     assert.deepEqual(drawn.reads, []);

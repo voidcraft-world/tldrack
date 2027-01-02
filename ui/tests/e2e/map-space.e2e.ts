@@ -424,6 +424,9 @@ test('a branch folds to one stack and a shared layer still opens its own evidenc
     const expand = pane.getByRole('button', { name: 'Expand Boat' });
     await expand.waitFor();
     await pane.locator('.stage span').first().waitFor();
+    const stage = pane.locator('.stage');
+    assert.ok((await stage.boundingBox())!.height >= 400);
+    assert.ok((await stage.boundingBox())!.y < (await pane.getByRole('button', { name: 'Zoom in' }).boundingBox())!.y);
     assert.equal(await boat.getAttribute('aria-expanded'), 'false');
     assert.equal(await rows.count(), 1);
     if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, 'folded-1440.png'), scale: 'css' });
@@ -432,6 +435,11 @@ test('a branch folds to one stack and a shared layer still opens its own evidenc
     await pane.getByRole('button', { name: 'Expand Sail' }).tap();
     await pane.getByRole('button', { name: 'Expand Flag', exact: true }).tap();
     await grid.getByRole('treeitem', { name: /Flags/ }).waitFor();
+    await stage.locator('span', { hasText: 'Sail' }).waitFor();
+    assert.ok(await pane.locator('.controls button').evaluateAll(buttons => buttons.every(button => {
+        const rect = button.getBoundingClientRect();
+        return rect.width >= 44 && rect.height >= 44;
+    })));
     assert.deepEqual(await rows.evaluateAll(els => els.map(el => el.getAttribute('aria-level'))), ['1', '2', '2', '3', '4']);
     await boat.press('ArrowLeft');
     await expand.waitFor();
