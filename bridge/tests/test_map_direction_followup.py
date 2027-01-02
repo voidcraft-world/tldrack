@@ -7,10 +7,13 @@ import copy
 from dataclasses import replace
 import json
 
+import pytest
 from test_map_direction import NOW, Book, counts, day, feature, override, rules_for
 from test_map_followup import approved as approved, traced
+from test_map_merge_scope import Repo
 from test_map_proposals import OURS, rack as rack
 from test_map_routes import OPERATOR
+from test_map_run_sources import MERGED
 
 from tldrack.project_map import direction, direction_routes, followup, history_sources, timeline
 from tldrack.project_map.direction import Approved, Mapped, Windows, body_of
@@ -235,6 +238,36 @@ def test_work_of_the_step_from_before_the_approval_did_not_come_of_it(approved):
     assert traced(rack)["work"][0]["standing"] == "exact"
     found = by_title(ask(rack))["Push to one phone"]
     assert found["at"] < rack.kept["at"] and (found["features"], asks(rack, found)) == ([], None)
+
+
+@pytest.mark.parametrize("path", ["sale/bell.md", "elsewhere/bell.md"])
+def test_a_merge_that_the_trail_proves_adds_no_check_and_no_further_change(approved, monkeypatch, path):
+    """By hand: it is one change where its path is, or in no feature, just as with no approved text. It says that something is there. Neither it
+    nor a step that only claims to be done is a check of the question, and the features of the goal get nothing of them."""
+    rack = approved
+    rain, sale = features(rack)
+    linked(rack, rain)
+    for step, close in (("S2", {**MERGED, "commit": Repo(rack.rows[0]["path"]).merge(path), "by": "lead merge"}), ("S3", None)):
+        rack.step(step, f"Ring {step}", plan_step="1.1")
+        rack.close(step, close)
+    rack.clock.now += 60
+    assert {(each["title"], each["role"], each["by"]["standing"]) for each in traced(rack)["results"]} >= {
+        ("Ring S2", "delivery", "exact")
+    }
+    given, ask_trail = [], followup.exact_results
+    monkeypatch.setattr(followup, "exact_results", lambda *asked: given.append(ask_trail(*asked)) or given[-1])
+    reply, others = ask(rack), {each: seen(rack, each) for each in (rain, sale, None)}
+    (refs,) = given[0].values()
+    assert record_id("result", rack.project, rack.run_id, "S2") in refs, "the trail has it"
+    change = by_title(reply)["Ring S2"]
+    at_sale = path.startswith("sale")
+    assert change["kind"] == "change" and change["features"] == ([{"feature": sale, "by": "path"}] if at_sale else [])
+    assert asks(rack, change) is None
+    inside, beside = (next(row for row in reply["features"] if row["id"] == each)["current"] for each in (rain, sale))
+    assert counts(inside) == (0, 0, 0, 0, 0) and counts(beside) == (int(at_sale), 0, 0, 0, 0)
+    assert counts(reply["totals"]["current"]) == (1, 1, 1, 0, 0), "the change, an idea that was parked, and the first report"
+    monkeypatch.setattr(followup, "approvals_of", lambda _view: [])
+    assert ask(rack) == reply and {each: seen(rack, each) for each in (rain, sale, None)} == others
 
 
 def test_the_project_is_read_once_more_however_many_texts_were_approved(approved, monkeypatch):
