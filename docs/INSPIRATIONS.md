@@ -16,6 +16,13 @@ and their licences, are in [`NOTICE`](../NOTICE); what it downloads or calls at 
 | [OpenBot](https://github.com/openbot-hub/openbot) by Synthetify Labs (PolyForm Noncommercial; ideas only) | **"Nothing to report" is a call, not a phrase.** Its scheduled runs end without news through a tool the agent calls, because a model writes a sentence where an exact marker is asked for. `tldrack turn quiet` is that call for a turn the operator did not start (`bridge/tldrack/quiet_turns.py`); unlike there, Laya still judges the turn. |
 | [harness2](https://github.com/google-research/harness2) by Google Research (Apache-2.0; ideas only) | **A finished run is read once for what it teaches.** Its experience reflector is where LEAD lessons come from: a lesson has a cue, its evidence and a confidence, a run gives at most one and often none, every claim cites the record, and `confounded` is a better verdict than an invented cause. Unlike there, a reflection starts only when the operator presses, and a lesson counts only once they keep it (`bridge/tldrack/lessons/`). |
 
+## Project map
+
+[page1](https://github.com/page1) proposed two views in [issue #451](https://github.com/voidcraft-world/tldrack/issues/451).
+Trace the route to a result alongside the branches set aside and the ideas left open.
+Give finished work that could change a decision a place in the day's reading.
+Both ideas shaped the [project map](PROJECT_MAP.md).
+
 ## Playbooks
 
 | Work | What tldrack took from it |

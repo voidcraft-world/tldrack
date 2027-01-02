@@ -117,7 +117,7 @@ quota floors still take precedence over AUTO.
 | LEAD lessons | no LESSONS on the findings page, no lesson in a worker's brief, and no reflection can start; one that is running is cancelled, and its session stays open. Stored lessons stay | at once |
 | [Playbooks](../README.md#playbooks) | hides the board and refuses playbook requests. Open runs wait, existing sessions continue | at once |
 | Close finished playbook steps | the session of a finished step stays until you close it | at once |
-| Project map | `/map` answers nothing, for you and for every session, and no run is read for it. What was kept stays | at once |
+| [Project map](../docs/PROJECT_MAP.md) | `/map` refuses requests from the page and every session. [Saved work](#project-map-storage-and-recovery) stays on disk | at once |
 | A plugin, by name | it is not mounted: its routes and its part of the page are gone | at the next start |
 | 3D office, office quality, motion | this browser stops drawing them | at once, per browser |
 
@@ -515,7 +515,7 @@ The bridge itself runs in a tmux session on its own socket, so it is never a row
 `tmux -L tldrack-bridge-7682 attach` shows its output, and `bridge-7682.log` in the state
 directory keeps it.
 
-```
+```text
 http://localhost:7681/?arg=research          attach to "research", or create it
 http://localhost:7681/?arg=attach:research   attach only: never creates a session
 ```
@@ -562,6 +562,42 @@ For example, to keep the ledger on a separate disk, use this `paths.json`.
 
 Directories named in the file must already exist. Changing a path leaves existing files in place.
 Run `tldrack doctor` to see the resolved directories and where each setting came from.
+
+### Project map storage and recovery
+
+Keep the rack database (`TLDRACK_RACK_DB` [below](#individual-path-overrides)) with your private data.
+Use a consistent SQLite backup of the whole database. Keep the original reports, plans and other sources too.
+The map cannot restore them. Restoring the database affects the rest of the rack as well.
+
+| What survives a restart | What the bridge can compute again |
+|---|---|
+| Repository bindings and switches, feature rules, the history of records and links, retained quotations, ideas, goals, case readings and approved texts | The [event index](tldrack/project_map/store.py), feature membership, timelines and suggested checks |
+| Last inspection and review points, daily limit and receipts, any [pilot data](../docs/PROJECT_MAP_TRIAL.md#what-is-collected) still held | A recap from visible records and a trail from an approval, its destination and later results |
+
+On reopening an older database the bridge applies migrations. It rebuilds an outdated event index from the
+project history on access. Neither operation recreates purged words, withdrawn pilot data or missing annotations.
+An unsaved edit or preview can disappear when you leave the page.
+
+The [event store](tldrack/project_map/store.py) allows up to 50,000 events and 64 MiB per project,
+256 MiB across projects. It reserves room for the operator. At capacity it refuses new writes and keeps
+old records. Rebuilding the index frees no event space.
+
+After an interruption, reconnect and check the destination first.
+
+- **Turn card.** Check **TURN CARDS**. If the reply was lost, submit the same card in the same turn.
+  Changing the words there revises that card. A later turn would create a different one.
+- **Map edit.** Check the saved version or history. If the form offers **Retry**, repeat the same submission.
+  If another tab changed the record, reload and compare before editing again. A refused batch leaves no partial
+  write. If the disk filled, free space elsewhere. A map limit can still prevent a new entry. Keep the database intact.
+- **Plan note.** Use **Check again**. If the file was written but the bridge missed the update, rerun the same
+  `tldrack plan note --handoff` command. It recognizes the note and refreshes the bridge copy without appending twice.
+- **Playbook draft.** Use **Check receipt**. Retry the same command in the same pane while valid. A restart
+  forgets the command. Check **PLAYBOOKS** for the draft before preparing another.
+- **Repository unavailable.** Check the [served repositories](../plugins/worktree/README.md#settings).
+  A move or restore can change the identity. In **Manage projects**, select the verified repository and use
+  **Reconnect to selected repository** on the existing project. If its identity is uncertain, leave it off.
+
+For an approval that no longer holds, [review the check again](../docs/PROJECT_MAP.md#approve-and-hand-on-a-check).
 
 ### Individual path overrides
 
