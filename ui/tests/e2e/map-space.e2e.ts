@@ -87,6 +87,7 @@ async function open_map() {
     });
     await picker.selectOption(id);
     const grid = page.getByRole('region', { name: 'Direction', exact: true });
+    await page.getByText('Search, tools & 3D').press('Enter');
     await grid.getByText('Edit feature rules').waitFor();
     assert.equal(
         requests.some((path) => chunk.test(path)),
