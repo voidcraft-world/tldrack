@@ -1,4 +1,4 @@
-"""Compare development outcomes in fresh processes with and without committed skill guidance.
+"""Measure development outcomes with supplied guidance or automatic skill activation on natural prompts.
 
 Run without arguments to list cases. The only action that invokes a model is --run.
 Measurement protocol and costs are in docs/TESTING.md.
@@ -15,12 +15,16 @@ import sys
 import tempfile
 import time
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import TypeVar
 
+import development_activation as activation
+from development_activation import Probe, cost_of, strict_object
 from development_cases import CASES, ROOT, Case
 
 ARMS = ("without", "with")
+Task = TypeVar("Task", Case, Probe)
 
 
 def committed(ref: str, name: str) -> str:
@@ -56,13 +60,6 @@ def command(model: str, allowance: float) -> list[str]:
     ]
 
 
-def strict_object(pairs: list[tuple]) -> dict:
-    obj = dict(pairs)
-    if len(obj) != len(pairs):
-        raise ValueError("duplicate key")
-    return obj
-
-
 def grade(case: Case, text: str) -> str:
     try:
         answer = json.loads(text, object_pairs_hook=strict_object)
@@ -93,8 +90,8 @@ def trial(case: Case, request: str, argv: list[str], timeout: int, custom: bool)
         payload = json.loads(result.stdout, object_pairs_hook=strict_object)
         if not isinstance(payload, dict):
             return "runner_error", None
-        cost = payload.get("total_cost_usd")
-        if type(cost) not in (float, int) or not math.isfinite(cost) or cost < 0:
+        cost = cost_of(payload)
+        if cost is None:
             return "runner_error", None
         if result.returncode or payload.get("is_error") or not isinstance(payload.get("result"), str):
             return "runner_error", cost
@@ -123,8 +120,12 @@ def summary(rows: list[dict], cases: int, runs: int) -> dict:
     }
 
 
-def experiment(cases: Sequence[Case], revision: str, args: argparse.Namespace) -> dict:
-    guidance = {name: committed(revision, name) for name in sorted({case.skill for case in cases})}
+def paired(
+    cases: Sequence[Task],
+    revision: str,
+    args: argparse.Namespace,
+    attempt: Callable[[Task, str, float], tuple[str, float | None, dict]],
+) -> dict:
     rows: list[dict] = []
     spent = 0.0
     stopped = None
@@ -135,12 +136,11 @@ def experiment(cases: Sequence[Case], revision: str, args: argparse.Namespace) -
                 if remaining <= 0:
                     stopped = "budget"
                     break
-                request = prompt(case, guidance[case.skill] if arm == "with" else "")
-                argv = [args.runner] if args.runner else command(args.model, remaining)
                 started = time.monotonic()
-                status, cost = trial(case, request, argv, args.timeout, bool(args.runner))
+                status, cost, observation = attempt(case, arm, remaining)
                 rows.append(
                     {
+                        **observation,
                         "case": case.name,
                         "skill": case.skill,
                         "arm": arm,
@@ -150,7 +150,7 @@ def experiment(cases: Sequence[Case], revision: str, args: argparse.Namespace) -
                         "seconds": round(time.monotonic() - started, 3),
                     }
                 )
-                if status in ("runner_error", "timeout"):
+                if cost is None or status in ("runner_error", "timeout"):
                     stopped = status
                     break
                 spent += cost
@@ -159,19 +159,44 @@ def experiment(cases: Sequence[Case], revision: str, args: argparse.Namespace) -
         if stopped:
             break
 
+    def compare(group: list[dict], count: int) -> dict:
+        if not args.activation:
+            return comparison(group, count, args.runs)
+        arms = {}
+        for arm in ARMS:
+            trials = [row for row in group if row["arm"] == arm]
+            timing = summary(trials, count, args.runs)
+            arms[arm] = {
+                **{k: timing[k] for k in ("planned", "attempted", "seconds", "known_usd", "missing_costs")},
+                **activation.metrics(trials),
+            }
+        return {"arms": arms}
+
     return {
         "revision": revision,
         "model": "custom" if args.runner else args.model,
         "runs": args.runs,
         "max_usd": args.max_usd,
         "stopped": stopped,
-        **comparison(rows, len(cases), args.runs),
+        **compare(rows, len(cases)),
         "by_skill": {
-            name: comparison([r for r in rows if r["skill"] == name], sum(c.skill == name for c in cases), args.runs)
-            for name in guidance
+            name: compare([r for r in rows if r["skill"] == name], sum(c.skill == name for c in cases))
+            for name in sorted({case.skill for case in cases})
         },
         "trials": rows,
     }
+
+
+def experiment(cases: Sequence[Case], revision: str, args: argparse.Namespace) -> dict:
+    guidance = {name: committed(revision, name) for name in sorted({case.skill for case in cases})}
+
+    def attempt(case: Case, arm: str, remaining: float) -> tuple[str, float | None, dict]:
+        request = prompt(case, guidance[case.skill] if arm == "with" else "")
+        argv = [args.runner] if args.runner else command(args.model, remaining)
+        status, cost = trial(case, request, argv, args.timeout, bool(args.runner))
+        return status, cost, {}
+
+    return paired(cases, revision, args, attempt)
 
 
 def comparison(rows: list[dict], cases: int, runs: int) -> dict:
@@ -191,13 +216,18 @@ def comparison(rows: list[dict], cases: int, runs: int) -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_mutually_exclusive_group()
-    by_name = {case.name: case for case in CASES}
+    parser.add_argument("--activation", action="store_true", help="Measure observed Skill calls on natural prompts")
+    parser.add_argument("--repo", type=Path, help="Git checkout containing the activation suite (default: this repository)")
+    parser.add_argument("--cases", help=f"Activation case file relative to the repository (default: {activation.DEFAULT_CASES})")
+    actions.add_argument(
+        "--export-plugin", type=Path, help="Create a fresh plugin with inert skills and native invocation graders"
+    )
     actions.add_argument("--list", action="store_true", help="List synthetic cases (default)")
-    actions.add_argument("--preview", choices=by_name, help="Print a prompt without invoking a model")
-    actions.add_argument("--score", choices=by_name, help="Grade one JSON object from stdin, offline")
+    actions.add_argument("--preview", help="Print a prompt without invoking a model")
+    actions.add_argument("--score", help="Grade one JSON object from stdin, offline")
     actions.add_argument("--run", action="store_true", help="Spend usage on paired trials")
     parser.add_argument("--with-skill", action="store_true", help="Include committed guidance in a preview")
-    parser.add_argument("--case", choices=by_name, action="append", help="Limit paired trials (repeatable)")
+    parser.add_argument("--case", action="append", help="Limit paired trials (repeatable)")
     parser.add_argument("--runs", type=int, default=3, help="Attempts per arm per case, 1 to 20")
     parser.add_argument("--timeout", type=int, default=90, help="Seconds per process")
     parser.add_argument("--max-usd", type=float, help="Stop before starting another trial after spending this much")
@@ -205,19 +235,53 @@ def main(argv: list[str] | None = None) -> int:
     provider.add_argument("--model", default="sonnet", help="Claude model for the built-in adapter")
     provider.add_argument("--runner", type=Path, help="Trusted executable with the protocol in docs/TESTING.md")
     args = parser.parse_args(argv)
-    if args.score:
-        status = grade(by_name[args.score], sys.stdin.read())
-        print(status)
-        return int(status != "pass")
-    if not args.run and not args.preview:
-        for case in CASES:
-            print(f"{case.name:20} {case.skill}")
-        return 0
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    if args.preview:
-        case = by_name[args.preview]
-        print(prompt(case, committed(revision, case.skill) if args.with_skill else ""))
-        return 0
+    if args.activation and (args.score or args.with_skill):
+        parser.error("activation takes an unmodified prompt and observes tool events")
+    if not args.activation and (args.repo or args.cases or args.export_plugin):
+        parser.error("--repo, --cases and --export-plugin need --activation")
+    repo = args.repo or ROOT
+    revision = ""
+    if args.run or args.preview or args.activation:
+        try:
+            revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+            if args.activation:
+                probes, catalog = activation.load(repo, revision, args.cases or activation.DEFAULT_CASES)
+        except (OSError, subprocess.CalledProcessError, ValueError, RecursionError) as err:
+            parser.error(f"cannot read committed evaluation inputs: {err}")
+    known = {case.name for case in probes} if args.activation else {case.name for case in CASES}
+    if any(name not in known for name in [*(args.case or []), args.score, args.preview] if name is not None):
+        parser.error("unknown case. Use --list for case ids")
+    if args.activation:
+        selected = [p for p in probes if not args.case or p.name in args.case]
+        if args.export_plugin:
+            try:
+                activation.export(args.export_plugin, selected, catalog)
+            except OSError as err:
+                parser.error(f"choose a new plugin directory: {err}")
+            return 0
+        if args.preview:
+            print(next(p.task for p in probes if p.name == args.preview))
+            return 0
+        if not args.run:
+            for probe in selected:
+                mode = "manual" if catalog[probe.skill].manual else "discoverable"
+                print(f"{probe.name:28} {probe.skill:24} {mode:15} {'invoke' if probe.expect else 'skip'}")
+            return 0
+    else:
+        by_name = {case.name: case for case in CASES}
+        if args.score:
+            status = grade(by_name[args.score], sys.stdin.read())
+            print(status)
+            return int(status != "pass")
+        if args.preview:
+            case = by_name[args.preview]
+            print(prompt(case, committed(revision, case.skill) if args.with_skill else ""))
+            return 0
+        if not args.run:
+            for case in CASES:
+                if not args.case or case.name in args.case:
+                    print(f"{case.name:20} {case.skill}")
+            return 0
     if not args.max_usd or not math.isfinite(args.max_usd) or args.max_usd < 0.00000001:
         parser.error("--run requires a positive finite --max-usd")
     if not 1 <= args.runs <= 20 or not 1 <= args.timeout <= 600:
@@ -225,9 +289,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.runner:
         args.runner = str(args.runner.resolve(strict=True))
     elif not os.environ.get("ANTHROPIC_API_KEY"):
-        parser.error("Claude --bare needs ANTHROPIC_API_KEY. For another provider use --runner.")
-    cases = [case for case in CASES if not args.case or case.name in args.case]
-    result = experiment(cases, revision, args)
+        parser.error("Claude needs ANTHROPIC_API_KEY. For another provider use --runner.")
+    if args.activation:
+        result = paired(
+            selected, revision, args, lambda probe, arm, remaining: activation.trial(probe, arm, remaining, args, catalog)
+        )
+        result["experiment"] = "activation"
+        result["inventory"] = {name: ("manual" if entry.manual else "discoverable") for name, entry in catalog.items()}
+    else:
+        cases = [case for case in CASES if not args.case or case.name in args.case]
+        result = experiment(cases, revision, args)
     print(json.dumps(result, indent=2, allow_nan=False))
     if result["stopped"]:
         return 2
