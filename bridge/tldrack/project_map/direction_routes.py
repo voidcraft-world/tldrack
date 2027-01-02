@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
 from types import MappingProxyType
 from typing import Any, TypedDict, cast
 
@@ -34,6 +35,7 @@ from tldrack.project_map.direction import (
     MAP_WINDOWS,
     Body,
     Entry,
+    Evidence,
     Mapped,
     Windows,
     body_of,
@@ -47,7 +49,7 @@ from tldrack.project_map.feature_routes import MAP_FEATURE_ID_RE
 from tldrack.project_map.features import MAP_FEATURES_MAX, rules_of, slots_of, version_at
 from tldrack.project_map.history_sources import HistoryRecord
 from tldrack.project_map.ops import MapCall, Op, for_no_session
-from tldrack.project_map.store import MapRefused
+from tldrack.project_map.store import MapRefused, MapView
 from tldrack.wire_checks import Checks, NotRequired
 
 MAP_DIRECTION_DAYS_DEFAULT = 14
@@ -631,6 +633,13 @@ def _windows(windows: Windows) -> dict[str, Window]:
     }
 
 
+def evidence_with_checks(call: MapCall, view: MapView, until: int | None = None) -> Evidence:
+    """`evidence_of` with what came of each approved check, for whoever says where work belongs. It keeps nothing either."""
+    from tldrack.project_map.approved_results import approved_checks  # it reads the cases, which read this module
+
+    return replace(evidence_of(call, view, until), approved=approved_checks(call, view))
+
+
 def _read(call: MapCall, asked: Mapping[str, Any]) -> tuple[Mapped, dict[str, Any], int]:
     """The entries under the version that was asked for, what both replies open with, and the newest version."""
     store, project = call.rack.store, call.project.id
@@ -640,7 +649,7 @@ def _read(call: MapCall, asked: Mapping[str, Any]) -> tuple[Mapped, dict[str, An
         raise MapRefused("ahead", "that cutoff is still to come")
     rules, latest = rules_of(store, project, asked.get("version"))
     view = store.read_as_of(project)
-    evidence = evidence_of(call, view)
+    evidence = evidence_with_checks(call, view)
     mapped = Mapped(body_of(evidence, cutoff), rules, Windows(cutoff, asked["days"]))
     said = {
         "project": view.project,

@@ -674,11 +674,16 @@ onUnmounted(() => controller.abort());
     background: var(--rack-base);
     overflow-wrap: anywhere;
 }
+/* A closed select cuts what does not fit, and its text ends in the step. The system font can be a wide one (DejaVu Sans needs 267 px
+   for a usual case), so on a phone it takes the padding of its fieldset too, 10 px on each side. */
 .pilot select.cases {
     display: block;
-    width: 100%;
+    width: calc(100% + 20px);
+    max-width: none;
+    margin-inline: -10px;
+    padding-inline: 6px;
     font:
-        600 15px/1.4 system-ui,
+        500 14px/1.4 system-ui,
         sans-serif;
 }
 .recap-note {

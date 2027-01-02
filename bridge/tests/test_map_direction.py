@@ -618,7 +618,7 @@ class Yard(Shop):
     def __init__(self, root, monkeypatch):
         super().__init__(root)
         self.book = Book(self.boats)
-        monkeypatch.setattr(direction_routes, "evidence_of", lambda _call, _view: self.book.evidence())
+        monkeypatch.setattr(direction_routes, "evidence_of", lambda *_: self.book.evidence())
         self.now = float(day(60))
         lists = (
             [{"id": "new-1", "name": "Hull", "globs": ["hull/**", "sail/**"]}],
