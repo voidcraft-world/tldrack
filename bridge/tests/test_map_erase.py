@@ -8,6 +8,7 @@ import calendar
 import copy
 import dataclasses
 import json
+import random
 import re
 import resource
 import sqlite3
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -1106,6 +1108,10 @@ ACCENTED = [
     ("Kelvinstone leaves on Friday", "\u212aelvinstone leaves on Friday", "“\u212aelvinstone leaves on Friday”"),
     ("Ångströmsen leaves on Friday", "\u212bngströmsen leaves on Friday", "A\u030angstro\u0308msen leaves on Friday."),
     ("한국어 이름 하나", "\u1112\u1161\u11ab국어 이름 하나", "“한\u1100\u116e\u11a8어 이름 하나”"),
+    ("ガラスの 船 です", "カ\u3099ラスの 船 です", "“カ\u3099ラスの 船 です”"),
+    ("সম\u09df আজ রাতে", "সম\u09af\u09bc আজ রাতে", "“সম\u09af\u09bc আজ রাতে”"),
+    ("स\u095eर कल सुबह", "स\u092b\u093cर कल सुबह", "“स\u092b\u093cर कल सुबह”"),
+    ("\u0622خر يوم هنا", "\u0627\u0653خر يوم هنا", "“\u0627\u0653خر يوم هنا”"),
 ]
 
 
@@ -1260,6 +1266,137 @@ def test_a_cut_text_takes_only_the_word_that_it_was_cut_in(replay):  # noqa: F81
     press(replay, one["id"], None, "title")
     detail = replay.map.store.read_as_of(replay.project).items([one["id"]])[one["id"]]["detail"]
     assert detail.endswith(" for good") and "Glue" not in detail
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Marta Ⓜ\ufe0f Arbat at nine",
+        "Ⓐ Ⓑ",
+        "ⓐ Ⓑ",
+        "شيئًا عن أحمد اليوم",
+        "أَحمد يغادر يوم الجمعة",
+        "1\ufe0f\u20e3 wax the hull",
+        "a \u2260 b and c",
+        "\u0149\u0327 \u00df\u0302",
+        "a =\u0338 b and c",
+    ],
+)
+def test_a_text_can_always_be_erased_itself(replay, text):  # noqa: F811
+    one = pinned(replay, 1, detail=text)
+    marker = press(replay, one["id"], None, "detail")["marker"]
+    assert replay.map.store.read_as_of(replay.project).items([one["id"]])[one["id"]]["detail"] == marker
+
+
+@pytest.mark.parametrize(
+    ("text", "other"),
+    [
+        ("सीता कल जाएगी", "सीता कल जाएगा और राम भी"),
+        ("राम", "रामायण"),
+        ("राम", "राम\u093e और"),
+        ("கமல", "கமலா வந்தாள்"),
+        ("மலர் கமலி", "மலர் கமலா வந்தாள்"),
+        ("มา", "ม\u0e35 นา"),
+        ("กา", "กา\u0e48 ดำ"),
+        ("کتاب", "کتاب\u200cها را"),
+        ("Har", "Har\u00adbour lights"),
+        ("e", "e\u0301 alone"),
+    ],
+)
+def test_a_marker_never_begins_or_ends_inside_a_word(replay, text, other):  # noqa: F811
+    one, two = pinned(replay, 1, detail=text), pinned(replay, 2, detail=other)
+    assert press(replay, one["id"], None, "detail")["places"] == 1
+    assert replay.map.store.read_as_of(replay.project).items([two["id"]])[two["id"]]["detail"] == other
+
+
+def test_every_combining_mark_belongs_to_its_word():
+    for char in map(chr, range(sys.maxunicode + 1)):
+        if unicodedata.category(char)[0] == "M":
+            assert erased._read(f"a{char}b c")[0][0].group() == f"a{char}b", hex(ord(char))
+        else:
+            assert not unicodedata.combining(char), hex(ord(char))
+
+
+SOLD = "Marta Quill leaves the harbour on Friday with the old ledger and two boats that Cy had sold to her in May last year"
+AFTER_A_CUT = [
+    ("Marta Quill leaves the harbour on Friday… Pay Pat Rowe…", " Pay Pat Rowe…"),
+    ("Marta Quill leaves the harbour on… Pay Pat Rowe… And Cy…", " Pay Pat Rowe… And Cy…"),
+    ("Marta Quill leaves the harbour on Fri... Pay Pat Rowe... And Cy...", " Pay Pat Rowe... And Cy..."),
+    (f"{SOLD[:90]}… Pay Pat Rowe… And Cy…", " Pay Pat Rowe… And Cy…"),
+    ("Marta Quill leaves the harbour on [...] Pay Pat Rowe [...]", "] Pay Pat Rowe [...]"),
+]
+
+
+@pytest.mark.parametrize(("copy", "rest"), AFTER_A_CUT)
+def test_the_words_after_a_cut_copy_stay(replay, copy, rest):  # noqa: F811
+    one, two = pinned(replay, 1, detail=SOLD), pinned(replay, 2, detail=copy)
+    press(replay, one["id"], None, "detail")
+    now = replay.map.store.read_as_of(replay.project).items([two["id"]])[two["id"]]["detail"]
+    assert now.endswith(rest) and erased.is_erased(now.removesuffix(rest))
+    later = cover(SOLD).text(copy)
+    assert later.endswith(rest) and erased.is_erased(later.removesuffix(rest)), "and with digests alone"
+
+
+def test_a_cut_copy_of_a_text_with_an_ellipsis_goes_to_its_own_end():
+    """Later only the digests are left, and then the first ellipsis that fits is its end: no other word goes."""
+    text = "Marta Quill leaves the harbour on… well, Friday with the old ledger and two boats"
+    copy = "Marta Quill leaves the harbour on… well, Friday with the o… Pay Pat Rowe…"
+    made = erasure_of(text, number=1, at=0, salt="salt")
+    assert Cover([made]).text(copy) == f"{FIRST[:-1]}.13] Pay Pat Rowe…"
+    assert Cover([made.later()]).text(copy) == f"{FIRST[:-1]}.6] well, Friday with the o… Pay Pat Rowe…"
+
+
+SCRIPTS = {
+    "latin": ((0x41, 0x17F), (0x300, 0x36F)),
+    "greek": ((0x386, 0x3FF), (0x1F00, 0x1FFC), (0x300, 0x345)),
+    "cyrillic": ((0x400, 0x52F), (0x300, 0x308)),
+    "hebrew": ((0x591, 0x5EA),),
+    "arabic": ((0x610, 0x6D3),),
+    "devanagari": ((0x900, 0x97F),),
+    "bengali": ((0x980, 0x9FE),),
+    "tamil": ((0xB82, 0xBD7),),
+    "sinhala": ((0xD81, 0xDF3),),
+    "thai": ((0xE01, 0xE4E),),
+    "tibetan": ((0xF40, 0xFBC),),
+    "burmese": ((0x1000, 0x109D),),
+    "khmer": ((0x1780, 0x17D3),),
+    "kana": ((0x3041, 0x30FF),),
+    "hangul": ((0xAC00, 0xAC40), (0x1100, 0x1112), (0x1161, 0x1175), (0x11A8, 0x11C2)),
+}
+
+
+def alike(word):
+    """Two words are one when this is the same, whatever the map does to find that."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", word).casefold())
+
+
+@pytest.mark.parametrize("script", SCRIPTS)
+def test_every_word_that_is_in_no_copy_stays_in_every_script(replay, script):  # noqa: F811
+    """The rule of an erase, with words that differ in one sign: a text is always found itself, in each way to write it, and nothing else goes."""
+    some, chars = random.Random(script), [chr(code) for a, b in SCRIPTS[script] for code in range(a, b + 1)]
+    letters, marks = ([c for c in chars if unicodedata.category(c)[0] == kind] for kind in "LM")
+    words = ["".join([some.choice(letters), *some.choices([*letters, *(marks * 4)], k=2)]) for _ in range(4)]
+    words += [f"{word}{some.choice(marks or letters)}" for word in words]
+    texts = [" ".join(some.choices(words, k=size)) for size in (1, 2, 2, 3, 4, 5)]
+    said = [*texts, *(unicodedata.normalize("NFD", f"{some.choice(words)} {text} {some.choice(words)}") for text in texts)]
+    ids = [pinned(replay, number, detail=text)["id"] for number, text in enumerate(said)]
+    for number, text in enumerate(texts):
+        before = {ref: item["detail"] for ref, item in replay.map.store.read_as_of(replay.project).items(ids).items()}
+        if "[erased" in before[ids[number]]:  # an earlier text was in it
+            continue
+        seen = shown(replay, ids[number], None, "detail")
+        press(replay, ids[number], None, "detail", seen=seen, press=f"press-script-{number}")
+        now = replay.map.store.read_as_of(replay.project).items(ids)
+        row, listed = [alike(word) for word in text.split()], {each["ref"] for each in seen["things"]}
+        for ref, old in before.items():
+            had, kept, at = old.split(), [], 0
+            while at < len(had):
+                copy = [alike(word) for word in had[at : at + len(row)]] == row
+                assert not copy or ref in listed, (text, old)
+                kept += [] if copy else [had[at]]
+                at += len(row) if copy else 1
+            left = re.sub(r"\[erased [^]]*\]|␡", " ", now[ref]["detail"]).split()
+            assert left == re.sub(r"\[erased [^]]*\]|␡", " ", " ".join(kept)).split(), (text, old)
 
 
 # ── A plain first sentence, and what is left out ──────────────────────────────────────────────────────────────────

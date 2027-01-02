@@ -5,7 +5,9 @@ the words, and other parts of the rack still keep them. So each erase leaves a d
 compared with it.
 
 WORDS IN A ROW. A text is its words and the marks between them, and blanks do not count: one that was put on one line is the same text. An
-accent that is a character of its own is the same as one that is not, and capitals do not count either. What is found is that whole row, also inside a longer
+accent that is a character of its own is the same as one that is not, and capitals do not count either. A sign that goes on a letter is of its
+word in every script, and so is what joins two letters, so no marker begins or ends inside a word. Some capitals stay another text: the dotted
+ones of Turkish, and those of Greek that lose their accent. What is found is that whole row, also inside a longer
 text, where only the row is replaced. THE MARKS AT ITS ENDS make no other text (`Begins.core`): full stops, quotes, brackets, markup. A copy
 with other ones keeps those. Only the very text has the plain marker. That of any other copy says how many words and marks it had, `#3.5`. So
 two different texts never get the same marker, and the same text always does, and a comparison of two texts comes out as it did before, in
@@ -18,7 +20,8 @@ A LINE THAT WAS CUT is another row of words, and it still tells how the text beg
 - THE ORDER. First the line as the map shows it, then this, then any shorter cut. What is cut before it gets here knows the whole that it was cut
   from (`Cut`), so a text that goes on behind the cut is found too.
 - HOW A LONG TEXT BEGINS (`Begins`) is known by digests of its own: its first 6 words and marks, its first 12, 24 and so on. What
-  starts like that and ends in an ellipsis is a cut copy, whoever cut it and where. The steps are wide on purpose: with one for each word
+  starts like that and ends in an ellipsis is a cut copy, whoever cut it and where. It goes to the first ellipsis that fits, so that no word
+  after it goes. While the text is erased its words say where the copy ends. The steps are wide on purpose: with one for each word
   a text could be guessed a word at a time. So a line that goes another way between two of them is taken for a copy too. The preview shows it as
   the other thing that it is, to be left out. Its first line and its first sentence are known when they stand alone, as a title does that was
   made of a detail. One with fewer than 6 words, such as "All tests pass.", is only looked for while the text is erased: later it would be
@@ -49,6 +52,7 @@ import unicodedata
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cache, cached_property
+from string import ascii_lowercase, ascii_uppercase
 from typing import Any, NamedTuple, TypeVar, cast
 
 #: A text with fewer words and fewer characters than these is a short one (module note).
@@ -73,11 +77,23 @@ _NO_WORDS = frozenset(("actor", "author", "maker", "locator", "proof", "coverage
 #: The most that a field takes, as the wire has them. A text stays under the one that it was under.
 _LIMITS = (200, 2000, 8000)
 _MARKER = re.compile(rf"\[erased \d{{4}}-\d\d-\d\d \d\d:\d\d UTC #\d+(?:\.\d+)?\]|{MAP_ERASED_SHORT}")
-#: A marker, a word with its accents, or a mark. A `_` at the end of a word is markup.
-_ACCENTS = "\u0300-\u036f"
-_TOKEN = re.compile(rf"{_MARKER.pattern}|[^\W_][{_ACCENTS}]*(?:[\w{_ACCENTS}]*[^\W_][{_ACCENTS}]*)?|_|[^\w\s]")
+#: What is not printed and is inside of a word: a hyphen for the end of a line, and what joins two letters or keeps them apart.
+_JOINERS = "\u00ad\u200c\u200d\u2060"
+#: Where the signs of rare scripts are, which make the pattern slow (`_token`).
+_RARE = re.compile("[\U00010000-\U0001efff\U000e0100-\U000e01ef]")
 #: The same in an erase that has no `core`, which was made before there was one. Its digests are of these.
 _TOKEN_BEFORE = re.compile(r"\w+|[^\w\s]")
+
+
+@cache
+def _token(upto: int) -> re.Pattern[str]:
+    """A marker, a word with its signs, or a mark with its own. A sign belongs to the character before it: an accent, or a vowel of many scripts.
+    A `_` at the end of a word is markup. `upto`: the end of the signs that it knows."""
+    signs = "".join(char for char in map(chr, range(0x300, upto)) if unicodedata.category(char)[0] == "M")
+    word = rf"[^\W_][{signs}]*(?:[\w{signs}{_JOINERS}]*[^\W_][{signs}]*)?"
+    return re.compile(rf"{_MARKER.pattern}|{word}|(?:_|[^\w\s{signs}])[{signs}]*|[{signs}]+")
+
+
 _SENTENCE = re.compile(r"[.?!…][^\w\s]*\s")
 #: Marks that can stand between the last word of a cut copy and its ellipsis, or around that.
 _MARKS_AT_A_CUT = 4
@@ -156,11 +172,6 @@ class Erasure:
     def marker_of(self, tokens: int | None = None) -> str:
         """The one of a copy that was cut to so many."""
         return f"[erased {self.when} #{self.number}{'' if tokens is None else f'.{tokens}'}]"
-
-    @cached_property
-    def opening(self) -> Sequence[str]:
-        """The first two words, while it is being erased. Each copy has them whole, also one that was cut."""
-        return [unicodedata.normalize("NFD", _fold(each)) for each in self.row[: DISTINCT_WORDS - 1]]
 
     def reaches(self, refs: Refs) -> bool:
         """Whether it is looked for in what is said of `refs`: the thing itself first, then what that was read from."""
@@ -260,14 +271,19 @@ def _fold(word: str) -> str:
 def _read(text: str, *, before: bool = False) -> tuple[list[re.Match[str]], list[str]]:
     """The words and marks of a text, where each is and which, with the case that they have. What is not printed is a blank, as it is in a line
     of `near.py`. `before`: for an erase with no `core`."""
-    spans = [each for each in (_TOKEN_BEFORE if before else _TOKEN).finditer(text) if each.group().isprintable()]
+    pattern = _TOKEN_BEFORE if before else _token(0x301 if text.isascii() else 0xE01F0 if _RARE.search(text) else 0x10000)
+    spans = [each for each in pattern.finditer(text) if each.group()[0].isprintable()]  # a word may have a joiner in it
     found = [each.group() for each in spans]
     return spans, found if before or text.isascii() else [unicodedata.normalize("NFC", each) for each in found]
 
 
+#: As the `lower` of SQLite does it, which knows no other capitals.
+_LOWER = str.maketrans(ascii_uppercase, ascii_lowercase)
+
+
 @cache
 def _other_ways() -> Mapping[str, Sequence[str]]:
-    """What each character, or a few in a row such as the `ss` of a sharp s, is the same as beside an ASCII capital."""
+    """What each character, or a few in a row, is the same as beside an ASCII capital."""
     ways: dict[str, list[str]] = {}
     for char in map(chr, range(sys.maxunicode + 1)):
         if not char.isascii() and _fold(char) != char:
@@ -275,22 +291,54 @@ def _other_ways() -> Mapping[str, Sequence[str]]:
     return ways
 
 
+def _bare(text: str) -> str:
+    """The characters of a folded text that no accent is, apart. Their order is the same in each way to write it."""
+    return "".join(char for char in unicodedata.normalize("NFD", text) if not unicodedata.combining(char))
+
+
+@cache
+def _several() -> Collection[str]:
+    """What one character comes to when that is more than one, such as the `ss` of a sharp s, and each of them may have accents."""
+    return {bare for way in _other_ways() if len(bare := _bare(way)) > 1}
+
+
+@cache
+def _firsts() -> Mapping[str, str]:
+    """The characters that a word can begin with, by what they come to."""
+    firsts: dict[str, str] = {}
+    for char in map(chr, range(sys.maxunicode + 1)):
+        if char.isalnum():
+            bare = _bare(_fold(char))
+            firsts[bare] = firsts.get(bare, "") + char
+    return firsts
+
+
+def _begins_with(word: str) -> str:
+    """A GLOB of each character that a word can begin with."""
+    bare = _bare(word) if _is_word(word) else ""
+    firsts = "".join(_firsts().get(bare[:size], "") for size in range(1, len(bare) + 1))
+    return f"[{firsts}]*" if firsts else ""
+
+
 def sought(row: Sequence[str]) -> tuple[str, str]:
     """What finds the texts that can have these words: the longest part of one that each copy has in the same characters, but for ASCII capitals, and a
-    GLOB of the longest part in any case. They may leave no copy out. So each is empty, or matches all, where that cannot be told."""
+    GLOB of the longest part in any case, or else of how each of them begins. They may leave no copy out. So each is empty, or matches all, where
+    that cannot be told."""
     parts = [""]
     shapes: list[list[str]] = [[]]
     for token in row:
         part = ""
         shape: list[str] = []
-        several = [way for way in _other_ways() if len(way) > 1 and way in token]
-        apart = {
-            at + more for way in several for at in range(len(token)) if token.startswith(way, at) for more in range(len(way))
-        }
+        bare = [(char, at) for at, each in enumerate(token) for char in _bare(each)]
+        letters, apart = "".join(char for char, _at in bare), set()
+        for way in _several():
+            for start in (start for start in range(len(letters)) if letters.startswith(way, start)):
+                apart.update(at for _char, at in bare[start : start + len(way)])
         for at, char in enumerate(token):
             loose = unicodedata.normalize("NFD", char) != char or "\u1100" <= char < "\u1200"  # it is composed, or composes
-            marked = any(map(unicodedata.combining, token[at : at + 2]))
-            ways = None if at in apart or loose or marked else _other_ways().get(char, [])
+            ways = _other_ways().get(char, [])  # an accent is one of them for the iota of Greek
+            marked = any(map(unicodedata.combining, (*token[at : at + 2], *ways)))
+            ways = None if at in apart or loose or marked else ways
             part = part + char if ways == [] else ""
             shape = (
                 [*shape, f"[{char}{char.upper() if char.isascii() else ''}{''.join(ways)}]"]
@@ -299,7 +347,8 @@ def sought(row: Sequence[str]) -> tuple[str, str]:
             )
             parts.append(part)
             shapes.append(shape)
-    return max(parts, key=len).lower(), "".join(["*", *max(shapes, key=len), "*"])
+    longest = "".join(max(shapes, key=len))
+    return max(parts, key=len).translate(_LOWER), f"*{longest}*" if longest else "*" + "".join(map(_begins_with, row))
 
 
 def _dots_at_the_end(row: Sequence[str], end: int | None = None) -> int:
@@ -415,8 +464,7 @@ class Cover:
 
     def _has_one(self, text: str, refs: Refs) -> bool:
         """Most texts have none, and are read once here however many erases there are."""
-        bare = unicodedata.normalize("NFD", _fold(text)) if any(each.row for each in self.erasures) else ""
-        if not any(each.reaches(refs) and all(word in bare for word in each.opening) for each in self.erasures):
+        if not any(each.reaches(refs) for each in self.erasures):
             return False
         read = {before: _read(text, before=True)[1] if before else _tokens(text) for before, _at in self._openings}
         for (before, at), first in self._openings.items():
@@ -508,31 +556,37 @@ def _taken(found: Sequence[str], at: int, erasure: Erasure, said: Sequence[str],
     for head in begins.heads:
         if _is_alone(found, at, head, old=old) and has(head):
             return _Copy(at, at + head[0], head[0])
-    fewest = begins.starts[0][0] + 1 if begins.starts and has(begins.starts[0]) else 0  # 0: it begins in another way
+    fewest = begins.starts[0][0] + old if begins.starts and has(begins.starts[0]) else 0  # 0: it begins in another way
     if erasure.row and found[at] == erasure.row[0]:
         fewest = DISTINCT_WORDS
-    for words, past in _cuts(found, at, size) if fewest else ():
-        row = found[at : at + words]
-        row = row[: _core(row)[1]]
-        if past - at <= fewest or len(row) >= size:
-            continue
-        if _begun(found, at, words, erasure) or (erasure.row and len(row) >= DISTINCT_WORDS and _is_cut_from(row, erasure.row)):
+    cuts = [(words, past) for words, past in _cuts(found, at, size) if past - at > fewest] if fewest else []
+    its_own = [cut for cut in cuts if erasure.row and _is_cut_from(found[at : at + cut[0]], erasure.row)]
+    for words, past in (
+        *its_own[-1:],
+        *cuts,
+    ):  # with digests alone, or when it goes another way, the first that fits: no other word goes
+        if (words, past) in its_own or _begun(found, at, words, erasure):
             return _Copy(at, past, words)
     return None
 
 
 def _cuts(found: Sequence[str], at: int, size: int) -> Iterator[tuple[int, int]]:
-    """Each ellipsis that a copy of a text of `size` words can end in, the last one first: how many words are before it, the last of them maybe half
+    """Each ellipsis that a copy of a text of `size` words can end in, the first one first: how many words are before it, the last of them maybe half
     a one, and where it ends."""
-    for past in range(min(len(found), at + size + _MARKS_AT_A_CUT + 3), at + 1, -1):
+    for past in range(at + 2, min(len(found), at + size + _MARKS_AT_A_CUT + 3) + 1):
         dots = _dots_at_the_end(found, past)
-        if dots and past - dots > at:
+        if dots and past - dots > at and _core(found[at : past - dots])[1] < size:
             yield past - dots - at, past
 
 
 def _begun(found: Sequence[str], at: int, words: int, erasure: Erasure) -> list[Row]:
-    """The known beginnings that are shorter than a cut copy of so many words, when it has all of them."""
-    like = [row for row in erasure.begins.starts if row[0] < words]
+    """The known beginnings that a cut copy of so many words has, when it has all that are shorter. An erase from before knows none as long."""
+    old = erasure.begins.core is None
+    like = [
+        row
+        for row in erasure.begins.starts
+        if row[0] < words or (row[0] == words and not old and _has(found, at, row, erasure.salt))
+    ]
     return like if all(_has(found, at, row, erasure.salt) for row in like) else []
 
 
@@ -557,7 +611,10 @@ def forms_in(text: str, erasure: Erasure) -> tuple[bool, set[Row]]:
 
 
 def _is_cut_from(row: Sequence[str], whole: Sequence[str]) -> bool:
-    return list(row[:-1]) == list(whole[: len(row) - 1]) and whole[len(row) - 1].startswith(row[-1])
+    """Whether a row, without the marks at its end, is the first words of `whole`, the last of them maybe half a one or without its accent."""
+    *first, last = row[: _core(row)[1]]
+    after, last = (unicodedata.normalize("NFD", each) for each in (whole[len(first)], last))
+    return len(first) >= DISTINCT_WORDS - 1 and first == list(whole[: len(first)]) and after.startswith(last)
 
 
 class Change(NamedTuple):
