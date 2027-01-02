@@ -147,7 +147,7 @@ export function depth_strip(entries: MapEntry[], names: Map<string, string>) {
     return [...trails].map(([ref, trail]) => ({
         ref,
         question: names.get(ref),
-        sequence: trail.slice(0, 3).join(' → ') + (trail.length > 3 ? ' +' + (trail.length - 3) : ''),
+        sequence: trail.join(' → '),
     }));
 }
 

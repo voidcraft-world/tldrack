@@ -112,6 +112,15 @@ function newer_results({ newer }: MapQuestion) {
     };
 }
 
+const questions = ref<HTMLElement>();
+function alternatives() {
+    questions.value?.querySelector<HTMLButtonElement>('.compare')?.focus();
+}
+function dismiss(key?: string) {
+    if (key) dismissed.value.add(key);
+    else dismissed.value.clear();
+    if (!props.reading) void nextTick(() => questions.value?.querySelector<HTMLElement>('.check, .compare, .restore')?.focus());
+}
 const expanded = ref(new Set<string>());
 /** The questions whose newer results are all in sight. */
 const listed = ref(new Set<string>());
@@ -214,8 +223,11 @@ function suggestion(q: MapQuestion) {
             <p>Stop when every case in scope has current support and none is contradicted.</p>
         </template>
     </section>
-    <div v-else-if="!goal" class="questions">
+    <div v-else-if="!goal" ref="questions" class="questions">
         <h3>What should we answer next?</h3>
+        <button v-if="!reading && choices.length > 1" class="alternatives" @click="alternatives">
+            Jump to alternatives · {{ choices.length - 1 }} ↓
+        </button>
         <p v-if="reply.gap || reply.unread" role="status">
             <span v-if="reply.gap">Some history could not be checked. </span>
             <span v-if="reply.unread">Unread runs · {{ reply.unread }}</span>
@@ -312,13 +324,13 @@ function suggestion(q: MapQuestion) {
                     :suggestion="suggestion(q)"
                     @failed="$emit('failed', $event)"
                 />
-                <button v-if="!notice_of(q)" @click="dismissed.add(key)">Dismiss for this visit</button>
+                <button v-if="!notice_of(q)" @click="dismiss(key)">Dismiss for this visit</button>
                 <p v-if="q.order.ahead_by && !dismissed.size">
                     <small>Ranked ahead of the next question · {{ ahead[q.order.ahead_by] }}</small>
                 </p>
             </div>
         </article>
-        <button v-if="dismissed.size" @click="dismissed.clear()">Restore dismissed questions · {{ dismissed.size }}</button>
+        <button v-if="dismissed.size" class="restore" @click="dismiss()">Restore dismissed questions · {{ dismissed.size }}</button>
         <RevisitList
             v-if="!reading && held_back"
             :project="reply.project.id"
@@ -419,6 +431,14 @@ article + article {
     margin-block: 4px;
     text-align: left;
     min-height: 44px;
+}
+.questions .alternatives {
+    display: none;
+}
+@container (max-width: 779px) {
+    .questions .alternatives {
+        display: block;
+    }
 }
 .questions .compare {
     margin: 0;

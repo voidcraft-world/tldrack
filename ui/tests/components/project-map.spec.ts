@@ -794,7 +794,7 @@ test('a draft and a step the lead gave up are not the operator’s question or d
     await page.get('header button').trigger('click');
     await vi.waitFor(() => expect(page.findAll('.related')).toHaveLength(2));
     const related = page.findAll('.related').map((item) => item.text());
-    expect(related).toEqual(expect.arrayContaining(['idea · open · Fold at night?', 'idea · Draft · Fold by machine?']));
+    expect(related).toEqual(expect.arrayContaining(['idea · open · Fold at night? · Run R0402-0a1b', 'idea · Draft · Fold by machine? · Run R0402-0a1b']));
 });
 
 test('a run has its own title, and says where it opens', async () => {

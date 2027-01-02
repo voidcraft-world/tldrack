@@ -62,6 +62,19 @@ const dense = plotted_history({
     })),
 });
 
+test('nine adjacent stacks keep their keys when picked or turned in a narrow column', () => {
+    const features = Array.from({length:9},(_,i)=>({...direction.features[2],id:'slot-'+i,slot:i+1}));
+    const {places} = plotted_history({...direction,features:[...direction.features,...features.slice(4)]});
+    const pitch = stack_pitch(places);
+    for (let turn=0;turn<8;turn++) {
+        const camera = scene_camera(places, pitch, 288/261, Math.PI/8+turn*Math.PI/4, null)!;
+        const layout = (id?:string) => scene_labels(camera,places,pitch,288,261,id).sort((a,b)=>a.session.localeCompare(b.session));
+        const initial=layout();
+        assert.equal(initial.length,9);
+        for (const place of places) assert.deepEqual(layout(place.id),initial);
+    }
+});
+
 test('fit holds every stack at wide and narrow aspects, with full-size non-overlapping labels, selected first', () => {
     const pitch = stack_pitch(dense.places);
     assert.equal(scene_camera([], pitch, 1, 0, null), null);
@@ -295,9 +308,11 @@ test('labels and visible blocks pick their own feature, changing dates retires t
     assert.deepEqual(d.scene.pick(label.left + 1, label.top + 1), { feature: label.session });
     const direction = () => d.cameras.at(-1)!.getWorldDirection(new Vector3());
     const before = direction();
+    const framing = d.cameras.at(-1)!.position.clone();
     update_scene(d.scene, plot, selected);
     d.pass();
     assert.ok(before.distanceTo(direction()) < 1e-8);
+    assert.deepEqual(d.cameras.at(-1)!.position, framing);
     const top = first.marks.at(-1)!;
     const p = new Vector3(first.x, stack_top(first, stack_pitch(plot.places)), first.z).project(d.cameras.at(-1)!);
     const tap = () => d.scene.pick((1 + p.x) * 210, (1 - p.y) * 210);

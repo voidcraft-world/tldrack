@@ -87,6 +87,7 @@ watch(on, (enabled, previous) => {
 });
 
 async function load(request: TimelineRequest) {
+    const opening = !reply.value;
     lost.value = false;
     busy.value = true;
     try {
@@ -111,7 +112,10 @@ async function load(request: TimelineRequest) {
         if (error instanceof MapFailure && error.code === 'unknown_ref') lost.value = true;
         else emit('failed', error);
     } finally {
-        if (selection.value === request) busy.value = false;
+        if (selection.value === request) {
+            busy.value = false;
+            if (opening && linked.value) await nextTick(() => dialog.value?.scrollIntoView({ block: 'start' }));
+        }
     }
 }
 
@@ -218,7 +222,12 @@ onUnmounted(() => {
                 <button aria-label="Next event" :disabled="index >= dates.length - 1" @click="scrub(dates[index + 1])">→</button>
             </div>
             <p class="point" aria-live="polite">
-                {{ through === null ? 'Latest evidence' : 'Through ' + stamp(through) }} · {{ dates.length }} stops · merges when available
+                {{ through === null ? 'Latest evidence' : 'Through ' + stamp(through) }}
+                <template v-if="dates.length">
+                    · {{ dates.length }} {{ dates.length === 1 ? 'stop' : 'stops' }} · The slider follows verified merges when available.
+                    Use Through date for other events.</template
+                >
+                <template v-else-if="!busy"> · No dated stops</template>
             </p>
             <label v-if="known_at === null" class="known"
                 ><input type="checkbox" :checked="point.known_only" @change="scrub(through, !point.known_only)" /> Only what the map knew by
@@ -231,7 +240,10 @@ onUnmounted(() => {
                     <summary>Gaps in evidence · {{ reply.gaps.length }}</summary>
                     <p v-for="gap in reply.gaps" :key="gap">{{ gap.replaceAll('_', ' ') }}</p>
                 </details>
-                <p v-if="!rows.length">No matching evidence at this point. Try another feature or date.</p>
+                <p v-if="!rows.length">
+                    No matching evidence at this point.
+                    {{ filter ? 'Clear the filter or change the date.' : 'Try another feature or date.' }}
+                </p>
                 <p role="status">{{ rows.length }} of {{ reply.events.length }} events at this point</p>
                 <ol aria-label="Events">
                     <li
@@ -249,8 +261,17 @@ onUnmounted(() => {
                             <b v-if="item.recorded && item.source.at !== null && item.observed_at > item.source.at">Backfilled</b>
                         </div>
                         <div>
-                            <span>{{ item.source.kind }} · {{ item.source.state }} {{ item.source.proof ? '· verified' : '' }}</span>
+                            <span
+                                >{{
+                                    item.source.kind === 'review' && ['held', 'refuted'].includes(item.source.state)
+                                        ? 'verification · review'
+                                        : item.source.kind
+                                }}
+                                <template v-if="item.source.state !== item.source.kind"> · {{ item.source.state }}</template>
+                                {{ item.source.proof ? '· verified' : '' }}</span
+                            >
                             <h3>{{ item.source.title }}</h3>
+                            <p v-if="item.source.locator.run">Run · {{ item.source.locator.run }}</p>
                             <p v-if="item.detail">{{ item.detail }}</p>
                             <p v-if="item.revision">
                                 <code>{{ item.revision }}</code>

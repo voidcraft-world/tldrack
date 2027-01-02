@@ -46,17 +46,23 @@ export function scene_camera(places: Place[], pitch: number, aspect: number, bea
     return camera;
 }
 
+export const NAMED_STACKS = 4;
+
 export function scene_labels(camera: PerspectiveCamera, places: Place[], pitch: number, width: number, height: number, selected?: string) {
+    // On a crowded plot, use the stable slot numbers in the feature key. Reserve the
+    // same rectangles on every pick so a neighbouring label cannot disappear.
+    const compact = places.length > NAMED_STACKS;
     const anchors = places.flatMap((place) => {
         const point = new Vector3(place.x, stack_top(place, pitch), place.z).project(camera);
         if (Math.max(Math.abs(point.x), Math.abs(point.y), Math.abs(point.z)) > 1) return [];
-        const size = Math.min(144, width * 0.45, 36 + place.name.length * 8);
+        const size = compact ? 16 + String(place.slot).length * 8 : Math.min(144, width * 0.45, 36 + place.name.length * 8);
         const focused = place.id === selected;
         return [
             {
                 session: place.id,
                 focused,
-                depth: focused ? -2 : point.z,
+                depth: point.z,
+                floating: compact,
                 lines: 1,
                 left: (width * (point.x + 1) - size) / 2,
                 top: (height * (1 - point.y)) / 2 - 36,
@@ -65,8 +71,38 @@ export function scene_labels(camera: PerspectiveCamera, places: Place[], pitch: 
             },
         ];
     });
-    // Keep full-size type. A crowded-out name is still present in the flat key.
-    return place_office_labels(anchors, width, height).filter(
-        (box) => box.opacity === 1 && box.left >= 0 && box.top >= 0 && box.left + box.width <= width && box.top + box.height <= height
-    );
+    const points = new Map(anchors.map((a) => [a.session, { x: a.left + a.width / 2, y: a.top + 36 }]));
+    const tops = [...points.values()].map(({ x, y }) => ({ left: x - 5, top: y - 5, width: 10, height: 10 }));
+    function layout() {
+        const boxes = place_office_labels(anchors, width, height, tops).filter(
+            (box) => box.opacity === 1 && box.left >= 0 && box.top >= 0 && box.left + box.width <= width && box.top + box.height <= height
+        );
+        // End-on rows can put the next stack directly above a label. Try below
+        // the stack as well before leaving its name to the complete list.
+        const visible = new Set(boxes.map((box) => box.session));
+        const below = anchors.filter((a) => !visible.has(a.session)).map((a) => ({ ...a, top: a.top + 48 }));
+        for (const box of place_office_labels(below, width, height, [...tops, ...boxes])) {
+            if (box.opacity !== 1 || box.top < 0 || box.left < 0 || box.top + box.height > height || box.left + box.width > width) continue;
+            if (
+                boxes.every(
+                    (other) =>
+                        box.left + box.width <= other.left ||
+                        other.left + other.width <= box.left ||
+                        box.top + box.height <= other.top ||
+                        other.top + other.height <= box.top
+                )
+            )
+                boxes.push(box);
+        }
+        return boxes;
+    }
+    let boxes = layout();
+    const picked = anchors.find((a) => a.focused);
+    if (picked && !boxes.some((box) => box.session === selected)) {
+        picked.depth = -2;
+        boxes = layout();
+    }
+    return boxes
+        .sort((a, b) => Number(b.session === selected) - Number(a.session === selected))
+        .map((box) => ({ ...box, ...points.get(box.session) }));
 }

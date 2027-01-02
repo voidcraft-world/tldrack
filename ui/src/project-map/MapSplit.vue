@@ -35,7 +35,10 @@ onMounted(() => {
     measure();
     if (pane.value?.parentElement) observer.observe(pane.value.parentElement);
     window.addEventListener('resize', measure);
-    if (document.activeElement === props.opener) (wide.value ? separator : pane).value?.focus({ preventScroll: true });
+    if (document.activeElement === props.opener) {
+        (wide.value ? separator : pane).value?.focus({ preventScroll: true });
+        if (!wide.value) pane.value?.scrollIntoView?.({ block: 'start' });
+    }
 });
 onBeforeUnmount(() => {
     observer.disconnect();
@@ -110,6 +113,8 @@ function finish(event: PointerEvent) {
 <style scoped>
 .map-grip {
     flex: 0 0 12px;
+    position: relative;
+    outline-offset: -4px;
     box-sizing: border-box;
     border-inline: 1px solid var(--line);
     background: var(--rack-base);
@@ -117,23 +122,36 @@ function finish(event: PointerEvent) {
     touch-action: pan-y pinch-zoom;
     user-select: none;
 }
+.map-grip::before {
+    content: '';
+    position: absolute;
+    inset: 0 -6px;
+    z-index: 1;
+}
 .map-grip::after {
     position: sticky;
     top: 140px;
     width: 3px;
     height: 36px;
-    margin-top: 68px;
+    margin-top: var(--map-top);
 }
 .map-scene {
     min-width: 0;
     flex-shrink: 0;
+    scroll-margin-top: var(--map-top);
+    border-block-start: 1px solid var(--line);
+}
+@media (max-width: 999px) {
+    .map-scene {
+        min-height: calc(100dvh - var(--map-top));
+    }
 }
 @media (min-width: 1000px) {
     .map-scene {
         position: sticky;
         align-self: flex-start;
-        top: 68px;
-        max-height: calc(100dvh - 68px);
+        top: var(--map-top);
+        max-height: calc(100dvh - var(--map-top));
         overflow: auto;
     }
 }

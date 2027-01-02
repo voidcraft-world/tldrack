@@ -73,9 +73,9 @@ export function scene_read(
     );
     const plot = computed(() => {
         const read = page.value;
-        const earlier = grid.value?.history;
+        const earlier = grid.value?.loaded;
         if (!read || restricted()) return undefined;
-        return plotted_history(read, { through: through() ?? read.cutoff, history: earlier ? [earlier] : [] });
+        return plotted_history(read, { through: through() ?? read.cutoff, history: earlier });
     });
     function retry() {
         if (!on.value) reread();

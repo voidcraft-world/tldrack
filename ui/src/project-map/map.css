@@ -1,4 +1,5 @@
 .project-map {
+    --map-top: 120px;
     --line: color-mix(in srgb, var(--rack-muted) 32%, var(--rack-surface));
     --lit: color-mix(in srgb, var(--fui-accent) 14%, var(--rack-surface));
     min-height: 100dvh;
@@ -29,7 +30,7 @@
     gap: 8px;
     position: sticky;
     top: 0;
-    z-index: 1;
+    z-index: 4;
     padding: 10px 14px;
     border-bottom: 1px solid var(--line);
     background: var(--rack-base);
@@ -62,10 +63,26 @@
     background: var(--rack-base);
     font: 700 14px/1.35 var(--fui-mono);
     cursor: pointer;
-    scroll-margin-top: 120px;
+    overflow-wrap: anywhere;
+    box-sizing: border-box;
+}
+.project-map select {
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.project-map button {
+    white-space: normal;
 }
 
-.project-map :is(button, select):hover {
+.project-map :is(button, select, input, summary, a, textarea, [tabindex]) {
+    scroll-margin-block: var(--map-top) 8px;
+}
+.project-map button:disabled {
+    color: var(--rack-muted);
+    border-style: dashed;
+    cursor: default;
+}
+.project-map :is(button, select):enabled:hover {
     color: var(--fui-accent);
     border-color: currentColor;
 }
@@ -121,8 +138,29 @@
     width: 312px;
     background: var(--rack-base);
 }
-.map-flat button[aria-expanded] {
-    margin: 8px 14px;
+.map-flat > button,
+.map-flat > section > button[aria-expanded] {
+    margin: 6px 14px;
+    max-width: calc(100% - 28px);
+    text-align: left;
+}
+.map-flat > section:not(.recap, .trace) {
+    border-block-start: 1px solid var(--line);
+}
+.map-flat > section > button[aria-expanded='true'] {
+    color: var(--fui-accent);
+}
+.map-selection aside button[aria-expanded] {
+    margin-block: 6px;
+}
+.related small {
+    display: block;
+    color: var(--rack-muted);
+}
+.map-flat summary {
+    cursor: pointer;
+    align-content: center;
+    min-height: 36px;
 }
 #map-runs {
     max-height: min(40dvh, 268px);
@@ -131,7 +169,7 @@
 
 .project-map .map-run {
     display: grid;
-    grid-template-columns: 10rem 1fr;
+    grid-template-columns: 10rem minmax(0, 1fr);
     align-items: center;
     gap: 8px;
     width: 100%;
@@ -183,7 +221,6 @@
         flex-direction: column;
     }
     .map-scene {
-        order: -1;
         width: auto;
     }
 }
@@ -199,8 +236,26 @@
     }
 }
 @media (pointer: coarse) {
-    .project-map :is(button, select) {
-        min-height: 40px;
+    .project-map :is(button, select, summary) {
+        min-height: 44px;
+    }
+}
+@media (max-width: 669px) {
+    .project-map header {
+        gap: 4px 8px;
+        padding: 6px 10px;
+    }
+    .project-map header select {
+        flex: 1;
+        min-width: 9rem;
+    }
+}
+@media (max-height: 480px) {
+    .project-map header {
+        position: static;
+    }
+    .project-map {
+        --map-top: 6px !important;
     }
 }
 @media (forced-colors: active) {

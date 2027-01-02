@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, ref, shallowRef, watch, watchEffect } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch, watchEffect } from 'vue';
 import { MAP_SOURCE_ID_RE, type MapRecord } from '@tldrack/schemas/project-map.ts';
 import { MAP_RECORD_ID_RE } from '@tldrack/schemas/project-map-ids.ts';
 import type { MapAddress } from './address.ts';
 import type { map_navigation } from './selection.ts';
+import { NAMED_STACKS } from './scene-camera.ts';
 import { scene_input } from './scene-input.ts';
 import { scene_read } from './scene-read.ts';
 import { SPACE_LINK, space_link } from './space-link.ts';
@@ -77,7 +78,22 @@ function pick(next: SceneSelection, from_grid = false) {
     if (!timeline.value && !props.selection.ref && !link.grid.value) void props.recap();
     const keep = from_grid || !!link.grid.value?.history;
     props.navigation.pick_scene(next, page.value.days, keep);
-    scene?.fit(next.feature);
+    if (!from_grid && !timeline.value && !props.selection.ref && window.innerWidth >= 1000) void nextTick(() => reveal_row(false));
+}
+function reveal_row(focus = true) {
+    const row = document.querySelector<HTMLElement>('.direction-grid .chosen [aria-current=true]');
+    if (focus) row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: 'center' });
+}
+
+const evidence = ref<HTMLElement>();
+function browse(offset: number, event?: KeyboardEvent) {
+    const buttons = evidence.value?.querySelectorAll<HTMLButtonElement>('.feature > button');
+    if (!buttons?.length) return;
+    const from = Array.from(buttons).findIndex((button) =>
+        event ? button === event.target : button.getAttribute('aria-pressed') === 'true'
+    );
+    buttons[Math.max(0, Math.min(buttons.length - 1, from + offset))].focus();
 }
 watchEffect(() => {
     link.scene.value = {
@@ -103,13 +119,14 @@ function toggle_run(run: string) {
     open_run.value = open_run.value === run ? undefined : run;
     if (open_run.value) scene?.fit(null);
 }
+const compact = computed(() => places.value.size > NAMED_STACKS);
 const names = computed(() =>
     labels.value.flatMap((box) => {
         const place = places.value.get(box.session);
         if (!place) return [];
         const top = place.marks.at(-1);
         const glyph = top ? SPACE_KEY[top.kind].glyph : place.gaps.length ? SPACE_KEY.unknown.glyph : '';
-        return [{ ...box, glyph, name: place.name }];
+        return [{ ...box, name: compact.value ? String(place.slot) : glyph + ' ' + place.name }];
     })
 );
 let scene: MapScene | undefined;
@@ -147,13 +164,14 @@ function day(seconds: number) {
 </script>
 
 <template>
-    <section class="evidence" aria-label="3D evidence">
+    <section ref="evidence" class="evidence" aria-label="3D evidence">
         <p v-if="restricted" role="status">3D is off for historical observations. Use the dated evidence in the map.</p>
         <p v-else-if="message" role="status">{{ message }} <button @click="retry">Retry</button></p>
         <p v-else-if="!plot || !legend" role="status">Checking 3D evidence…</p>
         <p v-else-if="!plot.places.length">No features to show.</p>
         <template v-else>
             <div class="controls">
+                <button @click="browse(0)">Jump to features ↓</button>
                 <button v-if="state === 'unavailable'" @click="state = undefined">Retry 3D</button>
                 <button v-else @click="flat = !flat">{{ flat ? 'Show 3D' : 'List only' }}</button>
                 <button v-if="selection && !timeline" @click="feature(selection.feature)">Open timeline</button>
@@ -169,17 +187,33 @@ function day(seconds: number) {
             </div>
             <div v-if="state !== 'unavailable'" v-show="!flat" class="stage" aria-hidden="true">
                 <canvas :key="plot.project" ref="canvas" />
+                <svg class="leaders" width="100%" height="100%">
+                    <line
+                        v-for="box in names"
+                        :key="box.session"
+                        :x1="box.x"
+                        :y1="box.y"
+                        :x2="box.left + box.width / 2"
+                        :y2="box.top + 11"
+                    />
+                </svg>
                 <span
                     v-for="box in names"
                     :key="box.session"
                     :class="{ selected: selection?.feature === box.session }"
                     :style="{ left: box.left + 'px', top: box.top + 'px', width: box.width + 'px' }"
-                    >{{ box.glyph }} {{ box.name }}</span
+                    >{{ box.name }}</span
                 >
+            </div>
+            <div v-if="selection" class="selected-place" role="status">
+                <b>{{ places.get(selection.feature)?.name }}</b>
+                <template v-if="selected_mark"> · {{ selected_mark.title }} · {{ selected_mark.state }}</template>
+                <button v-if="cell && !timeline && !props.selection.ref" @click="reveal_row()">Show grid row</button>
             </div>
             <p v-if="!state && !flat" role="status">Starting 3D…</p>
             <p v-if="state === 'lost'" role="status">3D paused. Use the list while the view recovers.</p>
             <p v-if="state === 'unavailable'" role="status">3D unavailable. Evidence is listed below.</p>
+            <p v-if="compact && !flat && state === 'ready'">Numbers match the features below. Turn or reset for obscured stacks.</p>
             <p>{{ legend.note }} Counts cover loaded history only.</p>
             <p v-if="legend.unknown">{{ legend.unknown.glyph }} {{ legend.unknown.label }}</p>
             <div v-if="legend.rows.some((row) => row.entries.length)" class="key">
@@ -206,10 +240,23 @@ function day(seconds: number) {
                     </li>
                 </ol>
             </details>
+            <p>↑ ↓ move between features. Enter selects.</p>
             <div v-for="row in legend.rows" :key="row.id" class="feature">
-                <button type="button" :aria-pressed="selection?.feature === row.id" @click="pick({ feature: row.id })">
-                    {{ row.name }}
+                <button
+                    type="button"
+                    @keydown.up.prevent="browse(-1, $event)"
+                    @keydown.down.prevent="browse(1, $event)"
+                    @keydown.home.prevent="browse(-Infinity, $event)"
+                    @keydown.end.prevent="browse(Infinity, $event)"
+                    :aria-pressed="selection?.feature === row.id"
+                    @click="pick({ feature: row.id })"
+                >
+                    <template v-if="compact">{{ places.get(row.id)?.slot }} · </template>{{ row.name }}
                 </button>
+                <div v-if="selection?.feature === row.id" class="controls">
+                    <button v-if="cell && !timeline && !props.selection.ref" @click="reveal_row()">Go to grid</button>
+                    <button v-if="!flat && state === 'ready'" @click="canvas?.scrollIntoView({ block: 'center' })">Show stack</button>
+                </div>
                 <span v-if="row.entries.length">{{ row.entries.length }} plotted · {{ row.undated_label }}</span>
                 <span v-else-if="row.undated">{{ row.undated_label }}</span>
                 <span v-if="row.unknown">{{ row.unknown.glyph }} {{ row.unknown.gaps.join(' · ') }}</span>
@@ -271,6 +318,12 @@ canvas {
 canvas:active {
     cursor: grabbing;
 }
+.leaders {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    stroke: var(--rack-muted);
+}
 .stage span {
     position: absolute;
     box-sizing: border-box;
@@ -288,6 +341,37 @@ canvas:active {
         sans-serif;
     text-align: center;
 }
+.selected-place {
+    border-inline-start: 3px solid var(--fui-accent);
+    padding: 8px;
+    background: var(--lit);
+}
+.selected-place button {
+    display: block;
+    margin-top: 6px;
+}
+.evidence :is(button, summary) {
+    box-sizing: border-box;
+    min-height: 44px;
+    min-width: 44px;
+    align-content: center;
+}
+.feature:focus-within,
+.feature:has(> button[aria-pressed='true']) {
+    background: var(--lit);
+}
+@media (min-width: 1000px) and (min-height: 720px) {
+    .stage {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        height: 29dvh;
+        border-bottom: 1px solid var(--line);
+    }
+    .evidence:has(.stage) :is(button, summary) {
+        scroll-margin-top: 31dvh;
+    }
+}
 .controls + .controls {
     margin-top: 6px;
 }
@@ -298,7 +382,7 @@ details button[aria-current='true'] {
     color: var(--fui-accent);
 }
 .route {
-    color: #cf8728;
+    color: var(--fui-accent);
 }
 .key b {
     border-bottom: 3px solid;
