@@ -59,6 +59,7 @@ function distribute(wide: boolean): MapDirectionReply {
             first_at: held[0]?.at ?? null,
             last_at: held.at(-1)?.at ?? null,
             current: { ...row.current, ...map_direction_counts(held), entries: held.map((e) => e.id) },
+            own_and_below: { ...row.own_and_below, current: { ...row.own_and_below.current, ...map_direction_counts(held) } },
         };
     });
     return map_direction_reply_schema.parse({
@@ -122,7 +123,7 @@ test('a selected period has only its contributors, even after sorting shared ent
 
 test('no merge index is unknown everywhere and cannot become a quiet feature', async (t) => {
     const none = structuredClone(page);
-    for (const row of [...none.features, none.unassigned]) row.current.unproven_merges = null;
+    for (const row of [...none.features, ...none.features.map((each) => each.own_and_below), none.unassigned]) row.current.unproven_merges = null;
     none.breadth.unproven_only.current = null;
     serve(t, none, page, page);
     const result = await load_direction(project, 14, signal);

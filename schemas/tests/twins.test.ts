@@ -972,7 +972,7 @@ describe('the Python twins', () => {
   it('how wide and how deep the work went: bridge/tldrack/project_map/direction.py and direction_routes.py words, bounds, patterns, ops and fields', () => {
     const rules = python('bridge/tldrack/project_map/direction.py');
     const wire = python('bridge/tldrack/project_map/direction_routes.py');
-    for (const name of ['MAP_ENTRY_KINDS', 'MAP_BREADTH_KINDS', 'MAP_DEPTH_KINDS', 'MAP_DIRECTION_EXCEPTIONS', 'MAP_WINDOWS', 'MAP_PLACED_BY', 'MAP_UNPLACED', 'MAP_TOUCHES', 'MAP_EVIDENCE_KINDS'] as const) {
+    for (const name of ['MAP_ENTRY_KINDS', 'MAP_BREADTH_KINDS', 'MAP_DEPTH_KINDS', 'MAP_DIRECTION_EXCEPTIONS', 'MAP_WINDOWS', 'MAP_WORK', 'MAP_PLACED_BY', 'MAP_UNPLACED', 'MAP_TOUCHES', 'MAP_EVIDENCE_KINDS'] as const) {
       assert.deepEqual(tuple(rules, name), [...map_direction[name]], name);
     }
     assert.deepEqual(tuple(wire, 'MAP_EVIDENCE_STANDINGS'), [...map_direction.MAP_EVIDENCE_STANDINGS]);
@@ -994,6 +994,8 @@ describe('the Python twins', () => {
       Totals: direction.totals,
       Cell: map_direction.map_cell_schema,
       Cells: map_direction.map_cells_schema,
+      BranchCell: map_direction.map_branch_cell_schema,
+      BranchCells: map_direction.map_branch_cells_schema,
       DirectionFeature: map_direction.map_direction_feature_schema,
       Member: entry.features.element,
       Asked: entry.questions.element,

@@ -29,6 +29,16 @@ else is on its question, an open one too, and says so (`linked`): a report names
 that way, and nothing that counts is placed by what a plan proposed. What is left is unassigned, a row like any other, and says whether its
 paths are unknown or are no feature's.
 
+A FEATURE HAS TWO FIGURES, and each names itself (`MAP_WORK`). `own` is what belongs to the feature itself, and is all that breadth, depth
+and `touch` ever are: no work below a feature touches it. `own_and_below` is that together with what belongs to any feature below it in the
+tree. That one is counted from the entries and never added up from figures: each entry goes up from where it belongs, and is in a branch
+once, however many features of the branch have it (`Mapped.branches`). So it is never more than the project has, and in a list with no
+parents the two are the same.
+
+WHAT IS UNKNOWN BELOW A FEATURE IS UNKNOWN IN ITS BRANCH. With no index the merges of both figures are None. `partial` says that a record
+which counts here, or could, was lost, cut or unreadable, and a branch is partial when anything in it is. A source that was not read is
+of no feature, so the reply says that for all of them (`Evidence.partial`).
+
 ONE VERSION OF THE FEATURES FOR BOTH WINDOWS, so that a difference between them is a difference in the work. What another version would
 say of the same entries is beside it (`remapping`): that is how much of a change is only borders that were moved. `groups` does the same for
 the top-level path groups that the page drew before there were features (`ui/src/project-map/preview-areas.ts`).
@@ -59,7 +69,7 @@ from typing import Any, NamedTuple
 
 from tldrack.findings import compact_json
 from tldrack.project_map import wire
-from tldrack.project_map.features import FeatureRules, features_for_path, features_for_record
+from tldrack.project_map.features import FeatureRules, branches_of, features_for_path, features_for_record
 from tldrack.project_map.history_sources import HistoryOwners, HistoryRecord, history_records
 from tldrack.project_map.ops import MapCall
 from tldrack.project_map.run_sources import COVERED, NONE_RECORDED, area_of, record_id, shown_line
@@ -80,6 +90,8 @@ MAP_DIRECTION_EXCEPTIONS = (
     "unscoped",
 )
 MAP_WINDOWS = ("current", "prior")
+#: Which of the two figures of a feature a number is (module note).
+MAP_WORK = ("own", "own_and_below")
 MAP_PLACED_BY = ("override", "path", "linked", "planned")
 MAP_UNPLACED = ("unknown", "unmatched", "nowhere")
 MAP_TOUCHES = ("new", "returning", "continuing", "unknown")
@@ -146,12 +158,11 @@ class Evidence:
     @property
     def partial(self) -> bool:
         """Whether what could count, or its time, was lost, cut or unreadable. What the operator has off is no loss: `coverage` says it."""
-        areas = [self.coverage[kind] for kind in _TELLING if kind in self.coverage]
-        return any(
-            area["state"] in ("partial", "unavailable") or area["reason"] == "removed"
-            for area in areas
-            if area["reason"] != "off"
-        )
+        return any(_is_lost(self.coverage[kind]) for kind in _TELLING if kind in self.coverage)
+
+
+def _is_lost(said: wire.Coverage) -> bool:
+    return said["reason"] != "off" and (said["state"] in ("partial", "unavailable") or said["reason"] == "removed")
 
 
 @dataclass(frozen=True)
@@ -181,6 +192,10 @@ class Entry:
     def cited(self, cutoff: int) -> list[HistoryRecord]:
         """Its records as far as they were there by the cutoff. What proves it is, whenever that was looked at."""
         return [row for row in self.rows if row.work is not None or row.effective_at is None or row.effective_at <= cutoff]
+
+    def is_partial(self, cutoff: int) -> bool:
+        """Whether a record of it that can count, or can give it its time, was lost, cut or unreadable."""
+        return any(row.kind in _TELLING and _is_lost(row.coverage) for row in self.cited(cutoff))
 
 
 def _is_dated_merge(row: HistoryRecord) -> bool:
@@ -578,16 +593,30 @@ class Mapped:
     def active(self) -> tuple[str, ...]:
         return tuple(each["id"] for each in self.rules.features if is_mapped(self.rules, each["id"]))
 
+    @cached_property
+    def _own(self) -> Mapping[str | None, list[Entry]]:
+        found: dict[str | None, list[Entry]] = defaultdict(list)
+        for entry in self.body.entries:
+            for feature in self.places[entry.id].features or (None,):
+                found[feature].append(entry)
+        return found
+
+    @cached_property
+    def branches(self) -> Mapping[str, list[Entry]]:
+        """Everything of each feature and of what is below it, each entry once (module note)."""
+        above = branches_of(self.rules.features)
+        found: dict[str, list[Entry]] = {feature: [] for feature in above}
+        for entry in self.body.entries:
+            for branch in {branch for feature in self.places[entry.id].features for branch in above[feature]}:
+                found[branch].append(entry)
+        return found
+
     def within(self, feature: str | None) -> list[Entry]:
-        """Everything of a feature, or of none, that does not count too."""
-        return [
-            entry
-            for entry in self.body.entries
-            if (feature in self.places[entry.id].features if feature is not None else not self.places[entry.id].features)
-        ]
+        """Everything of a feature itself, or of none, that does not count too."""
+        return list(self._own.get(feature, ()))
 
     def counted(self, window: str) -> list[Entry]:
-        return [entry for entry in self.body.entries if entry.exception is None and self.windows.of(entry.at) == window]
+        return self._counting(self.body.entries, window)
 
     def touched(self, window: str) -> int:
         """How many features have a change or a decision in a window."""
@@ -619,18 +648,34 @@ class Mapped:
         }
 
     def cells(self, entries: Iterable[Entry]) -> dict[str, Any]:
-        """Both windows of a feature, with what is in each in its order, and how many of its entries do not count."""
+        """The own work of a feature in both windows, with what is in each in its order, and how many of its entries do not count."""
         held = list(entries)
-        cells = {}
+        cells = self._figures("own", held)
         for window in MAP_WINDOWS:
-            within = [entry for entry in held if entry.exception is None and self.windows.of(entry.at) == window]
+            cells[window]["entries"] = [entry.id for entry in self._counting(held, window)]
+        return cells
+
+    def own_and_below(self, feature: str) -> dict[str, Any]:
+        """The same numbers of its whole branch. Which entries they are: those beside them that are in a feature of the branch."""
+        return self._figures("own_and_below", self.branches[feature])
+
+    def _counting(self, entries: Iterable[Entry], window: str) -> list[Entry]:
+        return [entry for entry in entries if entry.exception is None and self.windows.of(entry.at) == window]
+
+    def _figures(self, work: str, held: Sequence[Entry]) -> dict[str, Any]:
+        cells: dict[str, Any] = {}
+        for window in MAP_WINDOWS:
             merges = [entry for entry in held if entry.is_unproven_merge and self.windows.of(entry.at) == window]
             cells[window] = {
-                **self.tally(within),
+                "work": work,
+                **self.tally(self._counting(held, window)),
                 "unproven_merges": len(merges) if self.body.merges_read else None,
-                "entries": [entry.id for entry in within],
             }
-        return {**cells, "exceptions": sum(entry.exception is not None for entry in held)}
+        return {
+            **cells,
+            "exceptions": sum(entry.exception is not None for entry in held),
+            "partial": any(entry.is_partial(self.windows.cutoff) for entry in held),
+        }
 
     def touch(self, entries: Iterable[Entry]) -> str | None:
         """How the work of this window came to a feature, or None: none did. It is `unknown` when an undated one may be the first."""
@@ -652,11 +697,13 @@ def project_direction(mapped: Mapped, slots: Mapping[str, int]) -> dict[str, Any
                 "id": each["id"],
                 "slot": slots[each["id"]],
                 "name": each["name"],
+                "parent": each.get("parent"),
                 "mapped": each["id"] in mapped.active,
                 "touch": mapped.touch(held),
                 "first_at": dated[0] if dated else None,
                 "last_at": dated[-1] if dated else None,
                 **mapped.cells(held),
+                "own_and_below": mapped.own_and_below(each["id"]),
             }
         )
     left = Counter(entry.exception for entry in mapped.body.entries)

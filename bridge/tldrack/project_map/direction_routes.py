@@ -33,6 +33,7 @@ from tldrack.project_map.direction import (
     MAP_TOUCHES,
     MAP_UNPLACED,
     MAP_WINDOWS,
+    MAP_WORK,
     Body,
     Entry,
     Evidence,
@@ -46,7 +47,7 @@ from tldrack.project_map.direction import (
     remapping,
 )
 from tldrack.project_map.feature_routes import MAP_FEATURE_ID_RE
-from tldrack.project_map.features import MAP_FEATURES_MAX, rules_of, slots_of, version_at
+from tldrack.project_map.features import MAP_FEATURES_MAX, branches_of, rules_of, slots_of, tree_fault, version_at
 from tldrack.project_map.history_sources import HistoryRecord
 from tldrack.project_map.ops import MapCall, Op, for_no_session
 from tldrack.project_map.store import MapRefused, MapView
@@ -123,8 +124,12 @@ class Totals(TypedDict):
     prior: Counts
 
 
-class Cell(Counts):
+class BranchCell(Counts):
+    work: str
     unproven_merges: int | None
+
+
+class Cell(BranchCell):
     entries: list[str]
 
 
@@ -132,12 +137,21 @@ class Cells(TypedDict):
     current: Cell
     prior: Cell
     exceptions: int
+    partial: bool
+
+
+class BranchCells(TypedDict):
+    current: BranchCell
+    prior: BranchCell
+    exceptions: int
+    partial: bool
 
 
 class DirectionFeature(TypedDict):
     id: str
     slot: int
     name: str
+    parent: str | None
     mapped: bool
     touch: str | None
     first_at: int | None
@@ -145,6 +159,8 @@ class DirectionFeature(TypedDict):
     current: Cell
     prior: Cell
     exceptions: int
+    partial: bool
+    own_and_below: BranchCells
 
 
 class Member(TypedDict):
@@ -464,24 +480,75 @@ def _counts(entries: Iterable[Mapping[str, Any]]) -> dict[str, int]:
     }
 
 
-def _check_cells(at: str, row: Mapping[str, Any], feature: str | None, entries: Sequence[Mapping[str, Any]]) -> None:
+def _figures(at: str, row: Mapping[str, Any], work: str, shape: type) -> None:
+    """One of the two figures of a feature, which says which one it is."""
     _count(f"{at}.exceptions", row["exceptions"])
+    _CHECKS.boolean(f"{at}.partial", row["partial"])
     for window in MAP_WINDOWS:
         where = f"{at}.{window}"
-        cell = _fields(where, row[window], Cell)
+        cell = _fields(where, row[window], shape)
+        _one_of(f"{where}.work", cell["work"], (work,))
         for name in Counts.__annotations__:
             _count(f"{where}.{name}", cell[name])
         _maybe(f"{where}.unproven_merges", cell["unproven_merges"], _count)
+
+
+def _comes_to(cell: Mapping[str, Any], entries: Iterable[Mapping[str, Any]]) -> bool:
+    return all(cell[name] == number for name, number in _counts(entries).items())
+
+
+def _check_merges(at: str, row: Mapping[str, Any]) -> None:
+    if sum(row[window]["unproven_merges"] or 0 for window in MAP_WINDOWS) > row["exceptions"]:
+        raise wire.MapInvalid(f"{at}.exceptions", "has the merges that nothing proves")
+
+
+def _check_cells(at: str, row: Mapping[str, Any], feature: str | None, entries: Sequence[Mapping[str, Any]]) -> None:
+    _figures(at, row, MAP_WORK[0], Cell)
+    for window in MAP_WINDOWS:
+        where, cell = f"{at}.{window}", row[window]
         for each, ref in _items(f"{where}.entries", cell["entries"], most=wire.MAP_REPLY_MAX):
             _entry_id(each, ref)
         of = [entry for entry in entries if entry["window"] == window]
         held = [e for e in of if (any(m["feature"] == feature for m in e["features"]) if feature else not e["features"])]
         if cell["entries"] != [entry["id"] for entry in held]:
             raise wire.MapInvalid(f"{where}.entries", "are the entries of this window that belong here, in their order")
-        if cell != {**_counts(held), "unproven_merges": cell["unproven_merges"], "entries": cell["entries"]}:
+        if not _comes_to(cell, held):
             raise wire.MapInvalid(where, "counts its entries")
-    if sum(row[window]["unproven_merges"] or 0 for window in MAP_WINDOWS) > row["exceptions"]:
-        raise wire.MapInvalid(f"{at}.exceptions", "has the merges that nothing proves")
+    _check_merges(at, row)
+
+
+def _check_branches(features: Sequence[Mapping[str, Any]], entries: Sequence[Mapping[str, Any]], excepted: int) -> None:
+    """What counts is counted again, each entry once in a branch. Of what is not beside it, a branch has no less than the most that one part
+    of it has, and no more than all of them: the own work of the feature, and the branch of each one right below."""
+    fault = tree_fault(features)
+    if fault is not None:
+        raise wire.MapInvalid(f"reply.features.{fault[0]}.parent", fault[1])
+    above = branches_of(features)
+    held: dict[str, list[Mapping[str, Any]]] = {feature: [] for feature in above}
+    for entry in entries:
+        for branch in {branch for member in entry["features"] for branch in above[member["feature"]]}:
+            held[branch].append(entry)
+    for place, feature in enumerate(features):
+        at, whole = f"reply.features.{place}.own_and_below", feature["own_and_below"]
+        parts = [feature, *(each["own_and_below"] for each in features if each["parent"] == feature["id"])]
+        for window in MAP_WINDOWS:
+            if not _comes_to(whole[window], [entry for entry in held[feature["id"]] if entry["window"] == window]):
+                raise wire.MapInvalid(f"{at}.{window}", "counts each entry of the branch once")
+            if not _is_union(whole[window]["unproven_merges"], [part[window]["unproven_merges"] for part in parts]):
+                raise wire.MapInvalid(f"{at}.{window}.unproven_merges", "are those of its parts, each once")
+        if not _is_union(whole["exceptions"], [part["exceptions"] for part in parts]) or whole["exceptions"] > excepted:
+            raise wire.MapInvalid(f"{at}.exceptions", "are those of its parts, each once")
+        _check_merges(at, whole)
+        if whole["partial"] != any(part["partial"] for part in parts):
+            raise wire.MapInvalid(f"{at}.partial", "is what any part of it is")
+
+
+def _is_union(number: int | None, parts: Sequence[int | None]) -> bool:
+    """Whether sets of these sizes can come to one of this size. What is unknown of one is unknown of all."""
+    known = [part for part in parts if part is not None]
+    if number is None or len(known) < len(parts):
+        return number is None and len(known) < len(parts)
+    return max(known) <= number <= sum(known)
 
 
 def check_direction_reply(value: object) -> DirectionReply:
@@ -505,6 +572,13 @@ def check_direction_reply(value: object) -> DirectionReply:
             _maybe(f"{at}.{name}", feature[name], _count)
         _check_cells(at, feature, feature["id"], entries)
         _touch_together(at, feature)
+        _maybe(f"{at}.parent", feature["parent"], _feature)
+        _figures(
+            f"{at}.own_and_below",
+            _fields(f"{at}.own_and_below", feature["own_and_below"], BranchCells),
+            MAP_WORK[1],
+            BranchCell,
+        )
         features.append(feature)
     _CHECKS.distinct("reply.features", [feature["id"] for feature in features])
     _check_cells("reply.unassigned", _fields("reply.unassigned", reply["unassigned"], Cells), None, entries)
@@ -532,6 +606,7 @@ def check_direction_reply(value: object) -> DirectionReply:
     if breadth["of"] != sum(feature["mapped"] for feature in features):
         raise wire.MapInvalid("reply.breadth.of", "counts the features that something can belong to")
     _exceptions(reply["exceptions"])
+    _check_branches(features, entries, sum(each["entries"] for each in reply["exceptions"]))
     _count("reply.later", reply["later"])
     for at, each in _items("reply.groups", reply["groups"], most=wire.MAP_REPLY_MAX * MAP_ENTRY_PATHS_MAX):
         _group(at, each, known)

@@ -156,6 +156,12 @@ def settle(rules: FeatureRules, now: FeatureRules, slots: Collection[str]) -> Fe
     return replace(rules, features=tuple(features))
 
 
+def branches_of(features: Iterable[Mapping[str, Any]]) -> dict[str, tuple[str, ...]]:
+    """The branches that each feature of a tree is in: its own, and that of each feature above it, the nearest first."""
+    above = _above_each(features)
+    return {feature: (feature, *_ancestors(above, feature)) for feature in above}
+
+
 def _above_each(features: Iterable[Mapping[str, Any]]) -> dict[str, str | None]:
     return {feature["id"]: feature.get("parent") for feature in features}
 

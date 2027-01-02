@@ -104,33 +104,40 @@ export type MapFeatureOverride = z.infer<typeof map_feature_override_schema>;
 export const map_proposed_feature_schema = z.strictObject({ id: map_feature_key_schema, name: name_schema, globs: globs_schema, parent: map_feature_key_schema.nullable().optional() });
 export type MapProposedFeature = z.infer<typeof map_proposed_feature_schema>;
 
-type Branch = { id: string; parent?: string | null | undefined };
+export type MapBranch = { id: string; parent?: string | null | undefined };
+/** What is above a feature, the nearest first. In a loop it is each once, the feature itself too when it is part of it. */
+function ancestors(above: ReadonlyMap<string, string | null | undefined>, id: string): Set<string> {
+  const met = new Set<string>();
+  for (let one = above.get(id); one && !met.has(one); one = above.get(one)) met.add(one);
+  return met;
+}
 /**
  * The first feature whose parent cannot be, by its place in the list, and why. Null: the list is a tree. Without `whole`, a parent that has an
  * id may be missing, because the bridge may know it as one that this list leaves out. Its twin: `tree_fault` in `features.py`.
  */
-function tree_fault(features: readonly Branch[], whole = true): { at: number; message: string } | null {
+export function map_tree_fault(features: readonly MapBranch[], whole = true): { at: number; message: string } | null {
   const above = new Map(features.map(({ id, parent }) => [id, parent]));
   for (const [at, { id, parent }] of features.entries()) {
     if (parent === id) return { at, message: 'is another feature, not the feature itself' };
     if (parent && !above.has(parent) && (whole || MAP_NEW_FEATURE_RE.test(parent))) return { at, message: 'names a feature of this list' };
   }
-  const at = features.findIndex(({ id, parent }) => {
-    const met = new Set<string>();
-    for (let one = parent; one && !met.has(one); one = above.get(one)) met.add(one);
-    return met.has(id);
-  });
+  const at = features.findIndex(({ id }) => ancestors(above, id).has(id));
   return at < 0 ? null : { at, message: 'makes no loop: the features above this one come back to it' };
 }
+/** The branches that each feature of a tree is in: its own, and that of each feature above it. Its twin: `branches_of` in `features.py`. */
+export function map_branches_of(features: readonly MapBranch[]): Map<string, readonly string[]> {
+  const above = new Map(features.map(({ id, parent }) => [id, parent]));
+  return new Map(features.map(({ id }) => [id, [id, ...ancestors(above, id)]]));
+}
 /** Whether a list is a tree, with the issue when it is not. */
-function check_tree(at: string, features: readonly Branch[], ctx: z.RefinementCtx, whole = true): boolean {
-  const fault = tree_fault(features, whole);
+function check_tree(at: string, features: readonly MapBranch[], ctx: z.RefinementCtx, whole = true): boolean {
+  const fault = map_tree_fault(features, whole);
   if (fault) ctx.addIssue({ code: 'custom', path: [at, fault.at, 'parent'], message: fault.message });
   return fault === null;
 }
 
 interface List {
-  features: Array<Branch & { name: string; globs: string[] }>;
+  features: Array<MapBranch & { name: string; globs: string[] }>;
   overrides: Array<{ features: string[] }>;
 }
 /** What the parts of a list may not say together. One that is not `kept` yet may name a parent that it leaves out. */

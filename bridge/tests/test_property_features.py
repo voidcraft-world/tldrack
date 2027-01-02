@@ -1,23 +1,27 @@
 """Property tests for the tree of features (`project_map/features.py`): whatever the operator does to a list, what is kept is a tree, and no
-feature ever gets another id or another place.
+feature ever gets another id or another place. And for what is counted in such a tree (`direction.py`): a branch has each record once.
 
-Each run is a list of saves, and each save some edits of the list that there is: add, move, rename, reorder, remove and bring back. What
-should come of it is worked out here in another way than the store does it: `graphlib` finds the loops. Every name is invented.
+Each run of the first is a list of saves, and each save some edits of the list that there is: add, move, rename, reorder, remove and bring back. What
+should come of it is worked out here in another way than the store does it: `graphlib` finds the loops. A branch is recounted from the
+records themselves, by walking down from it. Every name is invented.
 
 The profiles and the seed: tests/conftest.py § property tests.
 """
 
 import itertools
 import tempfile
+from dataclasses import replace
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from test_map_direction import NAMES, NOW, Book, day, feature, rules_for, worked_out
 from test_map_features import new, under
 from test_map_store import World, make_repository
 
+from tldrack.project_map import wire
 from tldrack.project_map.features import FeatureRules, commit_rules, rules_of, slots_of
 from tldrack.project_map.store import MapRefused
 
@@ -119,3 +123,77 @@ def test_what_is_kept_is_always_a_tree_and_no_feature_changes_its_id_or_its_plac
             assert sorted(slots.values()) == list(range(1, len(slots) + 1))
             places = slots
             past.append(kept.features)
+
+
+#: What was done: its kind, the features that it is in, and the day. None: nobody knows when, and it does not count.
+WORK = st.tuples(
+    st.sampled_from(("merge", "pull", "report")),
+    st.sets(st.sampled_from(NAMES), max_size=4),
+    st.one_of(st.none(), st.integers(60, 99)),
+    st.booleans(),
+)
+COUNTED = {"merge": "changes", "report": "experiments"}
+
+
+@given(
+    parents=st.lists(PICK, min_size=len(NAMES), max_size=len(NAMES)),
+    order=st.permutations(range(len(NAMES))),
+    work=st.lists(WORK, max_size=12),
+    cutoff=st.sampled_from((NOW, day(85))),
+    indexed=st.booleans(),
+)
+def test_a_branch_has_every_record_in_it_once_however_its_features_are_ordered(parents, order, work, cutoff, indexed):
+    above = {name: [None, *NAMES[:at]][pick % (at + 1)] for at, (name, pick) in enumerate(zip(NAMES, parents, strict=True))}
+    book = Book("prj-0a0a0a0a0a0a")
+    done = []
+    for number, (kind, where, at, cut) in enumerate(work, 1):
+        paths, when = [f"{name}/{number}" for name in sorted(where)], None if at is None else day(at)
+        if kind == "merge":
+            book.merge(f"S{number}", *paths, at=when)
+        elif kind == "pull":
+            book.pull(number, *paths, at=when)
+        else:
+            book.report(f"S{number}", at=when)
+            book.rows[-1] = replace(book.rows[-1], paths=tuple(paths))
+        if cut:
+            book.rows[-1] = replace(book.rows[-1], coverage=wire.Coverage(state="partial", reason="limit"))
+        if when is None or when <= cutoff:
+            done.append((number, kind, where, when, cut))
+    known = indexed or any(kind == "pull" for kind, *_rest in work)
+    if not indexed:
+        book.coverage["pr"] = wire.Coverage(state="unavailable", reason="off")
+
+    def reply(places):
+        flat = rules_for()
+        listed = tuple(under(flat.features[at], above[NAMES[at]] and feature(above[NAMES[at]])) for at in places)
+        return worked_out(book.mapped(FeatureRules(1, day(1), listed), cutoff=cutoff))
+
+    def within(name):
+        """The names of a branch, found by going down."""
+        return {name}.union(*(within(child) for child in NAMES if above[child] == name))
+
+    def recount(names):
+        """Both windows, then what does not count, and whether anything of it was cut. Each piece of work has one number."""
+        held = [each for each in done if each[2] & names]
+        windows = []
+        for start, end in ((cutoff - 14 * 86_400, cutoff), (cutoff - 28 * 86_400, cutoff - 14 * 86_400)):
+            of = {(number, kind) for number, kind, _where, when, _cut in held if when is not None and start < when <= end}
+            sizes = {what: sum(kind == each for _number, kind in of) for each, what in COUNTED.items()}
+            merges = sum(kind == "pull" for _number, kind in of)
+            windows.append({**sizes, "unproven_merges": merges if known else None})
+        return [*windows, sum(when is None or kind == "pull" for _n, kind, _w, when, _c in held), any(each[4] for each in held)]
+
+    def said(row):
+        cells = [{name: row[window][name] for name in (*COUNTED.values(), "unproven_merges")} for window in ("current", "prior")]
+        return [*cells, row["exceptions"], row["partial"]]
+
+    found = reply(range(len(NAMES)))
+    for row in found["features"]:
+        name = row["name"].lower()
+        assert said(row) == recount({name})
+        assert said(row["own_and_below"]) == recount(within(name))
+        for window in ("current", "prior"):
+            assert all(row["own_and_below"][window][each] <= number for each, number in found["totals"][window].items())
+    mixed = reply(order)
+    assert sorted(mixed["features"], key=lambda row: row["id"]) == found["features"]
+    assert (mixed["totals"], mixed["breadth"], mixed["unassigned"]) == (found["totals"], found["breadth"], found["unassigned"])
