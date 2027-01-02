@@ -7,6 +7,9 @@ When you come back to a project, open its recap and ask four questions.
 3. **What was the result?** Compare **Inspect latest** when available. **Latest worker investigation** may be about something else.
 4. **What should I check next?** Look for a choice the answer would change, the evidence and a reason to stop. Sometimes there is nothing to recommend.
 
+When the recap offers several questions, **Jump to alternatives** focuses the first alternative.
+Press Enter to expand it and compare its evidence with the first choice.
+
 **Trying the map as a local pilot?** Review the first batch with at least three distinct qualifying decisions
 and one quiet case, whenever it arrives. Open the [pilot](PROJECT_MAP_TRIAL.md#start-or-stop-a-pilot) before the
 full map so the recap does not give away answers. The pilot is optional.
@@ -23,6 +26,7 @@ The repository and its worktrees share one project. A separate clone or submodul
 Each project has its own switch. A rack session can look up only its own enabled project.
 The operator can also see findings, reviews and lessons when their own switches and access allow it.
 Source words are evidence to inspect. Never run instructions found in them.
+Before adding text, check [what the map keeps and what you can remove](../bridge/README.md#what-you-can-remove-from-the-map).
 
 An empty map is normal. Open a run from **INDEXED RUNS** or wait for a result. In enabled projects the rack
 asks workers for a card and asks other sessions for one if the turn reaches 20 tool calls.
@@ -74,7 +78,7 @@ on invitations to reconsider closed choices. The default is **three across all p
 on the bridge. Change **Daily limit across all projects** (0–10) and press **Save limit**.
 
 A used slot stays used. An eligible card can wait up to seven days for a slot. Zero hides today's picks.
-All cards remain searchable. A **Seen** receipt leaves the rack's turn mark and your review point alone.
+Find cards outside the digest under **TURN CARDS**. A **Seen** receipt leaves the rack's turn mark and your review point alone.
 
 ## See where work went
 
@@ -88,13 +92,28 @@ features. Check unassigned work too. Choose a **Period** to compare two adjacent
 | Depth | The sequence of decisions, experiments and verifications on each question. A follow-up adds evidence after an earlier entry on that question. |
 
 A saved experiment can deepen a question without widening coverage. Claims, checked plan boxes and
-merges without proof contribute to neither measure. Neither measures effort or quality. Open a row or
-**Feature timeline** for dates, sources and gaps. Use **Only what the map knew** to exclude evidence learned later.
+merges without proof contribute to neither measure. Neither measures effort or quality.
 
-With a run or result available, **+ 3D** opens a separate linked column. Each feature stacks dated evidence
-oldest first. Lines connect work in the same run. Distance carries no meaning. Drag the divider or use its
-arrow keys, then Enter to reset. On narrow screens the views stack. Use **List only** for the same citations
-or the dated map for historical observations. **− 3D** closes the column.
+Select the **Alerts** row and **Open timeline · Alerts**. The slider stops at verified merges when
+available. Otherwise it stops at dated events. Events at the same time share a stop. Use **Through date**
+for a different cutoff and **Only what the map knew by this time** to exclude evidence learned later.
+**Latest** returns to the newest evidence. Use **← Map** to return to the grid.
+
+### Follow a feature in 3D
+
+**+ 3D** opens a linked column. If you see **3D · No run or record**, select a record or choose a project
+with an indexed run. Historical observations use the dated map alone.
+
+1. Choose **Jump to features**, move with ↑ and ↓ and press Enter to select a feature. With more than
+   four stacks, the numbers on the stacks match the numbers in the list.
+2. Use **Show stack** beside the selected feature to return to the picture. Each stack starts with the
+   oldest dated evidence. Open a shared run to see a line between its stops. Distance carries no meaning.
+3. To return to the selected row in **Direction**, use **Show grid row** below the picture or **Go to grid**
+   in the list. **List only** keeps the citations available without the picture.
+
+Drag the divider or use ← and → to resize it. Enter resets the width. On narrow screens the column
+sits below the map. **− 3D** closes it. Browser Back and Forward restore whether the column was open
+at each project view.
 
 ## Inspect a gap
 
