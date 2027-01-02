@@ -21,7 +21,7 @@ A LINE THAT WAS CUT is another row of words, and it still tells how the text beg
   from (`Cut`), so a text that goes on behind the cut is found too.
 - HOW A LONG TEXT BEGINS (`Begins`) is known by digests of its own: its first 6 words and marks, its first 12, 24 and so on. What
   starts like that and ends in an ellipsis is a cut copy, whoever cut it and where. It goes to the first ellipsis that fits, so that no word
-  after it goes. While the text is erased its words say where the copy ends. The steps are wide on purpose: with one for each word
+  after it goes, and never over a marker that the text cannot have had. While the text is erased its words say where the copy ends. The steps are wide on purpose: with one for each word
   a text could be guessed a word at a time. So a line that goes another way between two of them is taken for a copy too. The preview shows it as
   the other thing that it is, to be left out. Its first line and its first sentence are known when they stand alone, as a title does that was
   made of a detail. One with fewer than 6 words, such as "All tests pass.", is only looked for while the text is erased: later it would be
@@ -559,7 +559,7 @@ def _taken(found: Sequence[str], at: int, erasure: Erasure, said: Sequence[str],
     fewest = begins.starts[0][0] + old if begins.starts and has(begins.starts[0]) else 0  # 0: it begins in another way
     if erasure.row and found[at] == erasure.row[0]:
         fewest = DISTINCT_WORDS
-    cuts = [(words, past) for words, past in _cuts(found, at, size) if past - at > fewest] if fewest else []
+    cuts = [(words, past) for words, past in _cuts(found, at, size - old, erasure) if past - at > fewest] if fewest else []
     its_own = [cut for cut in cuts if erasure.row and _is_cut_from(found[at : at + cut[0]], erasure.row)]
     for words, past in (
         *its_own[-1:],
@@ -570,13 +570,23 @@ def _taken(found: Sequence[str], at: int, erasure: Erasure, said: Sequence[str],
     return None
 
 
-def _cuts(found: Sequence[str], at: int, size: int) -> Iterator[tuple[int, int]]:
-    """Each ellipsis that a copy of a text of `size` words can end in, the first one first: how many words are before it, the last of them maybe half
-    a one, and where it ends."""
-    for past in range(at + 2, min(len(found), at + size + _MARKS_AT_A_CUT + 3) + 1):
+def _cuts(found: Sequence[str], at: int, most: int, erasure: Erasure) -> Iterator[tuple[int, int]]:
+    """Each ellipsis that a copy of `most` words can end in, the first one first: how many words are before it, the last of them maybe half a one, and where
+    it ends. That can be the last word of the text. An erase from before looks for one word less, as it did."""
+    for past in range(at + 2, min(len(found), at + most + 1 + _MARKS_AT_A_CUT + 3) + 1):
+        if _never_had(found[past - 1], erasure):
+            return
         dots = _dots_at_the_end(found, past)
-        if dots and past - dots > at and _core(found[at : past - dots])[1] < size:
+        if dots and past - dots > at and _core(found[at : past - dots])[1] <= most:
             yield past - dots - at, past
+
+
+def _never_had(token: str, erasure: Erasure) -> bool:
+    """Whether a word is a marker that the erased text cannot have had: of this erase or a later one. A short one does not say whose it is."""
+    if token in erasure.row or not _MARKER.fullmatch(token):
+        return False
+    number = re.search(r"#(\d+)", token)
+    return number is None or int(number[1]) >= erasure.number
 
 
 def _begun(found: Sequence[str], at: int, words: int, erasure: Erasure) -> list[Row]:
@@ -605,7 +615,7 @@ def forms_in(text: str, erasure: Erasure) -> tuple[bool, set[Row]]:
         alone = [head for head in begins.heads if _is_alone(found, at, head, old=False)]
         stem = [begins.stem] if begins.stem is not None else []
         had.update(row for row in (*alone, *stem) if _has(found, at, row, erasure.salt))
-        for words, _past in _cuts(found, at, size):
+        for words, _past in _cuts(found, at, size, erasure):
             had.update(_begun(found, at, words, erasure))
     return whole, had
 

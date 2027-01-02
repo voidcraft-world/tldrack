@@ -1337,6 +1337,50 @@ def test_the_words_after_a_cut_copy_stay(replay, copy, rest):  # noqa: F811
     assert later.endswith(rest) and erased.is_erased(later.removesuffix(rest)), "and with digests alone"
 
 
+@pytest.mark.parametrize("dots", ["…", "..."])
+@pytest.mark.parametrize(
+    "text", ["Marta Quill leaves the harbour on Friday", "Marta Quill leaves", "“Marta Quill leaves the harbour on Friday.”"]
+)
+def test_a_copy_that_was_cut_in_its_last_word_is_found(replay, text, dots):  # noqa: F811
+    bare = text.strip("“.”")
+    one, two = (
+        pinned(replay, 1, detail=text, title=f"{bare[:-3]}{dots}"),
+        pinned(replay, 2, detail=f"So: {bare[:-3]}{dots} Pay Pat Rowe{dots}"),
+    )
+    others = [pinned(replay, 3, detail=f"{bare[:-3]}{dots[:-1]} or not"), pinned(replay, 4, detail=f"Marta Quill left{dots}")]
+    assert press(replay, one["id"], None, "detail")["places"] == 3
+    now = replay.map.store.read_as_of(replay.project).items([each["id"] for each in (one, two, *others)])
+    assert erased.is_erased(now[one["id"]]["title"])
+    said = now[two["id"]]["detail"]
+    assert said.startswith("So: [erased") and said.endswith(f"] Pay Pat Rowe{dots}")
+    assert [now[each["id"]]["detail"] for each in others] == [each["detail"] for each in others]
+
+
+@pytest.mark.parametrize(
+    "marker", ["[erased 1970-01-01 00:00 UTC #3]", "[erased 1970-01-01 00:00 UTC #4.9]", erased.MAP_ERASED_SHORT]
+)
+def test_a_cut_copy_never_goes_over_a_marker_that_it_cannot_have(marker):
+    """What was erased is read again with the same erase, and the words around its marker are no copy of it. An earlier marker can be in one."""
+    made = erasure_of(SOLD, number=3, at=0, salt="salt")
+    for each in (made, made.later()):
+        text = f"Marta Quill leaves the harbour on Sunday {marker} Pay Pat Rowe… Then Cy…"
+        assert Cover([each]).text(text) == text
+    for earlier in (FIRST, erased.MAP_ERASED_SHORT):
+        had = erasure_of(SOLD.replace("Friday", earlier), number=3, at=0, salt="salt")
+        cut = f"Marta Quill leaves the harbour on {earlier} with the o…"
+        assert erased.is_erased(Cover([had]).text(cut))
+        assert erased.is_erased(Cover([had.later()]).text(cut)) == (earlier == FIRST), "the short one tells nobody whose it is"
+
+
+def test_a_row_that_is_longer_than_the_text_is_no_cut_of_it():
+    whole = ["marta", "quill", "leaves"]
+    assert erased._is_cut_from(["marta", "quill", "lea"], whole) and erased._is_cut_from([*whole, ",", "("], whole)
+    for more in ("on", "l"):
+        made = erasure_of("Marta Quill leaves", number=1, at=0, salt="salt")
+        assert Cover([made]).text(f"Marta Quill leaves {more}…") == f"{FIRST} {more}…"
+        assert Cover([made]).text(f"Marta Quill lea {more}…") == f"Marta Quill lea {more}…"
+
+
 def test_a_cut_copy_of_a_text_with_an_ellipsis_goes_to_its_own_end():
     """Later only the digests are left, and then the first ellipsis that fits is its end: no other word goes."""
     text = "Marta Quill leaves the harbour on… well, Friday with the old ledger and two boats"
