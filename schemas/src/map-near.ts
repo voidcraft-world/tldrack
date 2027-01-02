@@ -6,7 +6,7 @@
 import { z } from 'zod';
 
 import { finding_text_schema } from './finding-parts.ts';
-import { MAP_SEARCH_LOOK_MAX, MAP_TEXT_RE, map_project_id_schema, map_record_id_schema, map_ref_schema, map_scope_schema, map_source_id_schema } from './project-map.ts';
+import { MAP_SEARCH_LOOK_MAX, MAP_TEXT_RE, map_project_schema, map_project_id_schema, map_record_id_schema, map_ref_schema, map_scope_schema, map_source_id_schema } from './project-map.ts';
 
 export const MAP_NEAR_OPS = { near: 'reader' } as const;
 export const MAP_NEAR_LIMITS = { tried: 2, contrary: 1, decided: 1, open: 1, active: 2, question: 1, check: 2 } as const;
@@ -62,3 +62,22 @@ export const map_review_reply_schema = z.strictObject({
   rows: bounded_rows(map_review_row_schema, MAP_REVIEW_LIMITS),
 });
 export type MapReviewReply = z.infer<typeof map_review_reply_schema>;
+
+/** Text lookup in the same pane-visible evidence as near. The count is windowed. */
+export const MAP_RECALL_OPS = { recall: 'reader' } as const;
+export const map_recall_request_schema = z.strictObject({
+  op: z.literal('recall'),
+  text: map_project_schema.shape.label,
+  kind: z.enum(['all', 'decision', 'idea', 'result']),
+  related: z.boolean(),
+});
+export const map_recall_reply_schema = z.strictObject({
+  project: map_project_id_schema,
+  matches: z.int().min(0).max(MAP_SEARCH_LOOK_MAX),
+  rows: z.array(map_near_row_schema.extend({
+    kind: z.enum(['decision', 'idea', 'result']),
+    ref: map_record_id_schema,
+  })).max(20),
+}).refine(({ matches, rows }) => rows.length === Math.min(20, matches)
+  && new Set(rows.map((row) => row.ref)).size === rows.length
+  && rows.every((row) => row.ref.startsWith(row.kind + '-')));

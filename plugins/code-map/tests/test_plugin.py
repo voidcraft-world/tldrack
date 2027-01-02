@@ -17,7 +17,7 @@ def opened(context):
 def test_it_mounts_read_only(repo, context_for):
     plugin, _ = opened(context_for(repo))
     assert plugin.name == PLUGIN_NAME == "code-map"
-    assert plugin.routes() == [f"/plugin/code-map/{route}" for route in ("repos", "state", "file")]
+    assert plugin.routes() == [f"/plugin/code-map/{route}" for route in ("repos", "state", "file", "search")]
     assert plugin.handle_get("/nope", {})[0] == 404 and plugin.handle_post("/state", {}, None)[0] == 405
 
 
@@ -108,3 +108,30 @@ def test_the_answers_have_the_shape_the_page_reads(repo, context_for):
     assert row.keys() == fixture["repos"]["repos"][0].keys()
     state = plugin.handle_get("/state", asked)[1]
     assert state["files"][0].keys() == fixture["state"]["files"][0].keys()
+
+
+def test_search_only_returns_saved_tracked_text(repo, context_for):
+    context = context_for(repo)
+    plugin, [row] = opened(context)
+    asked = {"repo": [row["id"]], "mode": ["definition"], "q": ["fold"]}
+    assert plugin.handle_get("/search", asked)[0] == 503
+
+    def search(root, query, definitions):
+        assert (root, query, definitions) == (str(repo), "fold", True)
+        return {
+            "rows": [{"path": name, "line": 2, "text": "fold"} for name in ("src/a.ts", "untracked.ts", ".env")],
+            "cut": False,
+        }
+
+    context.code_lookup = search
+    plugin, _ = opened(context)
+    assert plugin.handle_get("/search", asked) == (
+        200,
+        {"version": 1, "repo": row["id"], "rows": [{"path": "src/a.ts", "line": 2, "text": "fold"}], "cut": False},
+    )
+    for bad in ({"q": ["\n"]}, {"mode": ["all"]}, {"repo": ["bad"]}, {"root": [str(repo)]}, {"q": ["a", "b"]}):
+        assert plugin.handle_get("/search", {**asked, **bad})[0] == 400
+    plugin._lookup = lambda *_: (_ for _ in ()).throw(ValueError("sensitive"))
+    assert plugin.handle_get("/search", asked) == (500, {"error": "Could not search this checkout"})
+    plugin._lookup = search
+    assert plugin.handle_get("/search", asked)[0] == 200

@@ -297,7 +297,7 @@ def test_no_answer_about_one_project_has_a_word_of_the_other(replay):
     theirs, _ops = replay.heard(CALLERS["operator"], replay.kites)
     assert not markers_in(ours) & foreign and markers_in(theirs) == foreign
     silent = {request["op"] for request in REPLAY["reads"]} - answered
-    assert silent == {"near", "review", "pilot_summary", "trial_batch", "playbook_choices", "playbook_receipt"}, (
+    assert silent == {"near", "review", "recall", "pilot_summary", "trial_batch", "playbook_choices", "playbook_receipt"}, (
         "no pane, or nothing begun"
     )
 
@@ -477,7 +477,7 @@ def test_taken_back_is_taken_back_at_once(replay, how):
     private = {name for name, each in INPUTS.items() if "neighbour" not in each["sees"]}
     for who in ("worker", "lead"):
         text, answered = replay.heard(CALLERS[who])
-        assert not markers_in(text) & private and answered <= {"projects", "near", "review"}
+        assert not markers_in(text) & private and answered <= {"projects", "near", "review", "recall"}
     assert replay.ids() == before, "nothing is lost by it"
     if how in ("the project", "the map"):
         assert not replay.told(CALLERS["operator"]) & private - ({"finding"} if how == "the project" else set())

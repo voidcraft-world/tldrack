@@ -747,6 +747,13 @@ describe('the Python twins', () => {
     assert.deepEqual(fields(rules, 'NearRow'), Object.keys(map_near.map_near_row_schema.shape));
   });
 
+  it('the worker text lookup agrees on its op and fields', () => {
+    const wire = python('bridge/tldrack/project_map/recall.py');
+    assert.deepEqual(table(wire, 'MAP_RECALL_OPS'), map_near.MAP_RECALL_OPS);
+    assert.deepEqual(fields(wire, 'Request'), Object.keys(map_near.map_recall_request_schema.shape));
+    assert.deepEqual(fields(wire, 'Reply'), Object.keys(map_near.map_recall_reply_schema.shape));
+  });
+
   it('the worker review agrees on its op, fields and limits', () => {
     const wire = python('bridge/tldrack/project_map/review.py');
     assert.deepEqual(table(wire, 'MAP_REVIEW_OPS'), map_near.MAP_REVIEW_OPS);

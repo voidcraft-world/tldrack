@@ -1,4 +1,4 @@
-"""What the bridge mounts: `GET /repos`, `GET /state`, `GET /file`. Read-only.
+"""What the bridge mounts: `GET /repos`, `GET /state`, `GET /file`, `GET /search`. Read-only.
 
 WHICH REPOSITORIES. The ones that hold a directory the operator saved on Settings, Directories, and no
 other: a request names one by the id `/repos` gave it, never by a path. The list is read on every
@@ -47,11 +47,13 @@ class CodeMapPlugin:
     def __init__(self, context) -> None:
         self._start_dir = getattr(context, "start_dir", "") or ""
         self._saved = getattr(context, "saved_directories", None)
+        self._lookup = getattr(context, "code_lookup", None)
+        self._searching = threading.Lock()
         self._scanning = threading.Lock()
         self._scans: dict[str, Scan] = {}
 
     def routes(self) -> list[str]:
-        return [f"/plugin/{self.name}/{route}" for route in ("repos", "state", "file")]
+        return [f"/plugin/{self.name}/{route}" for route in ("repos", "state", "file", "search")]
 
     def repositories(self) -> list[Repository]:
         saved = self._saved() if callable(self._saved) else []
@@ -69,7 +71,7 @@ class CodeMapPlugin:
         return list(found.values())
 
     def handle_get(self, subpath: str, query: Query) -> tuple:
-        if subpath not in ("/repos", "/state", "/file"):
+        if subpath not in ("/repos", "/state", "/file", "/search"):
             return 404, {"error": "unknown route"}
         repositories = self.repositories()
         if subpath == "/repos":
@@ -79,6 +81,8 @@ class CodeMapPlugin:
         if repo is None:
             return 400, {"error": "That repository is not in your saved directories"}
         try:
+            if subpath == "/search":
+                return self._search(repo, query)
             if subpath == "/file":
                 return self._file(repo, query)
             scan = self._scan(repo, force=_first(query, "refresh") == "1")
@@ -88,6 +92,39 @@ class CodeMapPlugin:
 
     def handle_post(self, subpath: str, query: Query, body: dict | None) -> tuple:
         return 405, {"error": "code-map is read-only"}
+
+    def _search(self, repo: Repository, query: Query) -> tuple:
+        if not callable(self._lookup):
+            return 503, {"error": "This bridge does not support code search"}
+        text, mode = _first(query, "q").strip(), _first(query, "mode")
+        if (
+            set(query) != {"repo", "q", "mode"}
+            or any(len(values) != 1 for values in query.values())
+            or not text
+            or len(text) > 120
+            or not text.isprintable()
+            or mode not in ("text", "definition")
+        ):
+            return 400, {"error": "Choose a search mode and enter up to 120 characters"}
+        if not self._searching.acquire(blocking=False):
+            return 429, {"error": "A code search is running. Try again shortly."}
+        try:
+            found = self._lookup(str(repo.root), text, mode == "definition")
+            if repo not in self.repositories():
+                return 400, {"error": "Repository no longer available"}
+            tracked = self._scan(repo).tracked
+            rows = []
+            for row in found["rows"]:
+                try:
+                    resolve_tracked(repo.root, row["path"], tracked)
+                except PathRefused:
+                    continue
+                rows.append(row)
+            return 200, {"version": 1, "repo": repo.id, "rows": rows, "cut": found["cut"]}
+        except (OSError, ValueError, RuntimeError):
+            return 500, {"error": "Could not search this checkout"}
+        finally:
+            self._searching.release()
 
     def _scan(self, repo: Repository, force: bool = False) -> Scan:
         with self._scanning:

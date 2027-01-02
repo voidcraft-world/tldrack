@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import click
 
+from tldrack import retrieval
 from tldrack.mission_cli import call
-from tldrack.project_map import handoff, near_routes, proposals, wire
+from tldrack.project_map import handoff, near_routes, proposals, recall, wire
 from tldrack.project_map.near import MAP_NEAR_MAX_BYTES
 
 
@@ -109,3 +110,47 @@ def review_command() -> None:
 
 
 map_group.add_command(review_command)
+
+
+def _lookup(query: str, kind: str, literal: bool, budget: int) -> None:
+    try:
+        asked = recall.check_request({"op": "recall", "text": query, "kind": kind, "related": not literal})
+        reply = recall.check_reply(call(wire.MAP_ROUTE, asked, missing="this bridge has no map recall yet"))
+    except wire.MapInvalid as wrong:
+        raise click.ClickException(str(wrong)) from None
+    count = reply["matches"]
+    noun = "record" if count == 1 else "records"
+    title = f"Map {reply['project']} · {kind} · {count} matching {noun} in the visible window"
+    if not count:
+        title += " · unknown"
+    elif count > len(reply["rows"]):
+        title += f" · top {len(reply['rows'])}"
+    rows = ((f"{row['kind']} [{row['ref']} {row['source']}] {row['why']}", row["text"]) for row in reply["rows"])
+    retrieval.display(title, rows, budget)
+
+
+@map_group.command(name="search")
+@retrieval.options
+@click.option("--kind", type=click.Choice(recall.KINDS), default="all")
+def search_command(query: str, literal: bool, budget: int, kind: str) -> None:
+    """Find cited project evidence by title, contents or path."""
+    _lookup(query, kind, literal, budget)
+
+
+@map_group.command(name="ask")
+@retrieval.options
+def ask_command(query: str, literal: bool, budget: int) -> None:
+    """Ask about decisions, ideas or results. Answers are matching records, never inferred outcomes."""
+    import re
+
+    intent = re.match(r"(?i)^(?:what|which|how many)\s+(decisions?|ideas?|results?|changes?)\b", query)
+    decided = re.match(r"(?i)^what did we decide\b", query)
+    kind = "all"
+    if intent or decided:
+        kind = intent[1].lower().removesuffix("s") if intent else "decision"
+        if kind == "change":
+            kind = "result"
+        query = re.sub(r"(?i)^(?:what did we decide|(?:what|which|how many)\s+\w+)\s*(?:about |on |for )?", "", query)
+    if not retrieval.terms(query):
+        raise click.UsageError("name a topic, for example ‘What did we decide about terminal reconnects?’")
+    _lookup(query, kind, literal, budget)

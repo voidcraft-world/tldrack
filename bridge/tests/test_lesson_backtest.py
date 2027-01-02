@@ -205,6 +205,29 @@ def test_one_sequence_goes_from_a_selection_to_a_scored_page(world: World) -> No
     assert world.folder.stat().st_mode & 0o777 == 0o700
 
 
+def test_related_is_offline_repo_scoped_and_never_changes_the_draw(done: World):
+    before, launches = done.store.path.read_bytes(), done.launches
+    assert done("related", "--choices", str(done.choices())) == 0
+    assert "extra candidates" in done.text
+    assert done.store.path.read_bytes() == before and done.launches == launches
+    candidate = {
+        "id": "one",
+        "at": 2,
+        "repository": HERE,
+        "scope": {"terms": ["intermittent"], "paths": []},
+        "lesson": {"cue": "intermittent test"},
+    }
+    steps = [{"run": "r", "step": "S1", "facts": match.StepFacts(HERE, (), "flaky"), "closed_at": 3}]
+    lines: list[str] = []
+    backtest.related_candidates(
+        [candidate, dict(candidate, id="other", repository=THERE), dict(candidate, id="late", at=4)], steps, lines.append
+    )
+    assert lines[0].startswith("r/S1 · one · related") and "1 extra" in lines[1]
+    lines.clear()
+    backtest.related_candidates([dict(candidate, repository=THERE)], steps, lines.append)
+    assert len(lines) == 1 and "0 extra" in lines[0]
+
+
 def test_nothing_is_sent_without_send(world: World) -> None:
     assert (world.select(), world("draft")) == (0, 0)
     assert "6 could each need a call" in world.text and "Nothing was sent" in world.text

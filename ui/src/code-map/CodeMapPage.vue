@@ -8,6 +8,7 @@ import { CODE_MAP_ROUTE, code_repos_schema, code_state_schema, type CodeRepo, ty
 
 import { RACK_PAGE, SETTINGS_PAGE } from '../config/pages.ts';
 import { bridge_read, type BridgeFailure } from '../settings/bridge-call.ts';
+import CodeSearch from './CodeSearch.vue';
 import CodeReader from './CodeReader.vue';
 import CodeTreemap from './CodeTreemap.vue';
 import {
@@ -46,6 +47,7 @@ const at = ref<CodeAddress>(parse_address(window.location.hash));
 const groups = ref<ReadonlySet<CodeGroup>>(new Set<CodeGroup>(['source']));
 const lang = ref<string | null>(null);
 const query = ref('');
+const target = ref(0);
 
 let asked = 0;
 async function read(refresh = false): Promise<void> {
@@ -70,7 +72,8 @@ async function read(refresh = false): Promise<void> {
     if (scanned.ok) state.value = scanned.data;
 }
 
-function show(next: CodeAddress): void {
+function show(next: CodeAddress, line = 0): void {
+    target.value = line;
     const other = next.repo !== at.value.repo;
     at.value = next;
     if (!other) return;
@@ -78,10 +81,10 @@ function show(next: CodeAddress): void {
     lang.value = null;
     void read();
 }
-function go(to: Partial<CodeAddress>): void {
+function go(to: Partial<CodeAddress>, line = 0): void {
     const next = { ...at.value, file: '', ...to };
     window.history.pushState(null, '', address_hash(next));
-    show(next);
+    show(next, line);
 }
 const follow_address = (): void => show(parse_address(window.location.hash));
 onMounted(() => {
@@ -201,9 +204,10 @@ const row_name = (node: CodeNode): string => {
                 <div class="cm-stage">
                     <CodeTreemap v-if="dir.files" :dir="dir" :lit="lit" @open="open" />
                     <p v-else class="cm-dim cm-line">Nothing here to count. Switch on another kind above.</p>
-                    <CodeReader v-if="at.file" :repo="at.repo" :path="at.file" @close="go({})" />
+                    <CodeReader v-if="at.file" :repo="at.repo" :path="at.file" :target="target" @close="go({})" />
                 </div>
                 <aside>
+                    <CodeSearch :key="state.repo" :state="state" @open="(file, line) => go({ file }, line)" />
                     <h2>Languages</h2>
                     <ul class="cm-langs">
                         <li v-for="row in langs" :key="row.lang">
