@@ -619,6 +619,18 @@ def hook_state(event: str, payload: dict) -> str:
     return HOOK_STATES[event] if event in HOOK_STATES else CODEX_HOOK_STATES[event]
 
 
+def state_after_compaction(stored: object, event: str, payload: dict, implied: str) -> str:
+    """The state of a Codex session at a `SessionStart` that came of a compaction: what it was. Pure.
+
+    Codex compacts in the middle of a turn and then fires `SessionStart` with `source: compact`, while it works on (0.180.0,
+    2027-01-01: the turn's next tool call came 3 to 7 s later). Read as `free`, the row invited the typist, which put another
+    session's message into a running turn. An idle `/compact` fires none until the next prompt, so a row that is `free` stays
+    it. Claude's own index corrects its rows (state_arbiter.py), and nothing does that for Codex."""
+    if event == "SessionStart" and payload.get("source") == "compact" and isinstance(stored, str) and stored in PROMPTED_STATES:
+        return stored
+    return implied
+
+
 # ── Fresh sessions ──────────────────────────────────────────────────────────
 # A session that just started a NEW conversation and has not been prompted yet
 # reads `free` — exactly like one whose reply you already read. The rack drew
@@ -6956,6 +6968,12 @@ def build_status_handler(
             # running model + cumulative token usage from it (best-effort; a
             # missing/unreadable transcript keeps the last-known values).
             transcript_path = payload.get("transcript_path")
+            if (
+                event == "SessionStart"
+                and profiles is not None
+                and profiles.profile_for_path(transcript_path, kind="codex", first_on_tie=True)
+            ):
+                state = state_after_compaction(store.get(session).get("state"), event, payload, state)
             if event == "PermissionRequest" and profiles is not None and not is_subagent_hook(payload):
                 codex_profile = profiles.profile_for_path(transcript_path, kind="codex", first_on_tie=True)
                 if codex_profile and codex_uses_auto_review(payload, profiles.describe(codex_profile)["config_dir"]):

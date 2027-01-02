@@ -29,6 +29,23 @@ fixed in `decide_typing` alone, the line would have gone in and then never been 
 rule below the input is always bare. The ported copies in plugins/worktree/worktree/create.py and
 plugins/agent-canvas/agent_canvas/delivery.py still read the bare rule only.
 
+── CODEX'S COMPOSER ──────────────────────────────────────────────────────────
+Measured on Codex 0.180.0 (2027-01-01), on a sealed server with a fake model:
+
+- ITS PROMPT SIGN CHANGES. `›`, but `»` at reasoning effort `ultra`, and `!` in shell mode. The sent prompts above it keep
+  `›`. A reader that knew `›` alone saw no composer at `ultra`: the line went in, was never sighted, and waited for the
+  operator's Enter. In shell mode it took the last prompt sent for the input, and an Enter there runs the operator's command.
+- ITS FRAME HAS TWO FORMS: a blank row above and below on a terminal with a background colour, a rule on one without.
+- A PASTE OF MORE THAN 1000 CHARACTERS is drawn as `[Pasted Content <n> chars]`, and `n` is its exact length.
+
+So our line is in the input when the WHOLE composer is our line, or the placeholder with its length (`_codex_holds`). One
+word of the operator's behind it, and no Enter goes: it would send what they wrote.
+
+A RUNNING TURN TAKES NO LINE, WHATEVER THE ROW SAYS. Codex keeps its empty composer on screen while it works, and a row can
+read `free` in a turn (main.py `state_after_compaction` has the case that was seen). So its status line (`_CODEX_TURN`) holds
+the keys, and the Enter too. And a turn that runs does not prove that the line left: it may be the turn that ran before. One
+that was never entered counts as sent by a turn only once the composer is empty (`_turn_took_it`).
+
 ── A SUGGESTION IS NOT A DRAFT ───────────────────────────────────────────────
 Claude Code fills an idle input with a prompt suggestion: `❯ Try "refactor registry.ts"` on a new
 conversation, and after a turn its guess at the next prompt (`❯ run tldrack lead ready again`).
@@ -388,7 +405,7 @@ def holds_draft(pane_text: str) -> bool:
     text = plain(pane_text)
     if claude_ready(text):
         return bool(claude_draft(pane_text))
-    return _codex_input_head(text) not in ("", COMPOSER)
+    return _codex_input_head(text) not in (None, "", COMPOSER)
 
 
 def _squash(text: str) -> str:
@@ -433,6 +450,12 @@ def prompt_submitted(pane_text: str) -> bool:
 # jscpd:ignore-end
 
 
+#: What Codex draws before its input (§ CODEX'S COMPOSER): normally, at effort `ultra`, and in shell mode.
+_CODEX_SIGNS = ("›", "»", "!")
+#: Codex's status line while a turn runs: `• Working (1m 02s • esc to interrupt)`, `◦ Compacting context (0s • …)`. At the
+#: row's start and with its clock, because a transcript can quote the words.
+_CODEX_TURN = re.compile(rf"^\S .*\(\d+[hms][^()]* • {WORKING_MARKER}\)", re.MULTILINE)
+
 # A background worker can show an old composer above another interactive screen. Only recognized
 # status lines may follow the input; an unfamiliar footer leaves the line queued.
 _BACKGROUND_FOOTER = re.compile(
@@ -446,7 +469,7 @@ def _background_composer(cli: str | None, text: str) -> bool:
     while lines and (not lines[-1] or _BACKGROUND_FOOTER.match(lines[-1])):
         lines.pop()
     if cli == "codex":
-        return bool(lines and lines[-1].startswith("›"))
+        return bool(lines and lines[-1].startswith(_CODEX_SIGNS))
     if cli != "claude" or not lines or not _is_rule(lines[-1]):
         return False
     for i in range(len(lines) - 2, -1, -1):
@@ -475,8 +498,8 @@ def decide_typing(
         return CODEX_UPDATE_MENU
     if background and not _background_composer(cli, text):
         return "no current composer in the pane"
-    if background and cli == "codex" and _codex_input_head(text) != COMPOSER:
-        return NO_CODEX_COMPOSER
+    if cli == "codex" and _CODEX_TURN.search(text):
+        return "a turn is running in the pane"
     if cli == "claude":
         if not claude_ready(text):
             return "no Claude input box in the pane"
@@ -484,7 +507,7 @@ def decide_typing(
             return DRAFT_HOLD
         return None
     if cli == "codex":
-        return None if COMPOSER in text else NO_CODEX_COMPOSER
+        return None if _codex_input_head(text) == COMPOSER else NO_CODEX_COMPOSER
     return "not an agent pane"
 
 
@@ -505,24 +528,51 @@ def _tmux(argv: list[str]) -> bool:
         return False
 
 
-def _codex_input_head(pane_text: str) -> str:
-    """The first line of Codex's composer: the text after the LAST `›` line (history sits above it)."""
-    heads = [line.lstrip()[1:].strip() for line in pane_text.splitlines() if line.lstrip().startswith("›")]
-    return heads[-1] if heads else ""
+def _codex_composer(pane_text: str) -> list[str]:
+    """The pane from Codex's input down: its LAST row that starts with a prompt sign (sent prompts sit above it)."""
+    lines = pane_text.splitlines()
+    at = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].startswith(_CODEX_SIGNS)), len(lines))
+    return lines[at:]
 
 
-def submitted(cli: str | None, pane_text: object) -> bool:
+def _codex_input_head(pane_text: str) -> str | None:
+    """The first row of Codex's input, or None when none is drawn. In shell mode it keeps its `!`: that is a draft."""
+    first = next(iter(_codex_composer(pane_text)), None)
+    return None if first is None else first if first.startswith("!") else first[1:].strip()
+
+
+def _codex_input(pane_text: str) -> str | None:
+    """All that stands in Codex's input, or None when that cannot be told: below the input's frame only its footer may
+    follow, in one piece. More than that is a draft with an empty row in it, or another screen under an old prompt."""
+    head, rows = _codex_input_head(pane_text), _codex_composer(pane_text)[1:]
+    if head is None:
+        return None
+    ends = [not row.strip() or _is_rule(row) for row in rows]
+    body = ends.index(True) if True in ends else len(rows)
+    below = "".join("|" if end else "x" for end in ends[body:]).strip("|")
+    return None if "|" in below else " ".join([head, *(row.strip() for row in rows[:body])])
+
+
+def _codex_holds(text: str, pane_text: str) -> bool:
+    """Is OUR line in Codex's input, and nothing beside it (§ CODEX'S COMPOSER)?"""
+    shown = _squash(_codex_input(pane_text) or "")
+    line = one_line(text)
+    return bool(shown) and shown in (_squash(line), _squash(f"[Pasted Content {len(line)} chars]"))
+
+
+def submitted(cli: str | None, pane_text: object, text: str = "") -> bool:
     """Has the typed line left the input? A turn running proves it; else the input is back to empty:
-    Codex's placeholder (`COMPOSER`) on screen, or Claude's box drawn with no draft in it. Proof only
-    after our Enter (§ SUBMITTED): before one, an empty input is a line not painted yet."""
+    Codex's placeholder (`COMPOSER`) in it, or Claude's box drawn with no draft in it. Proof only
+    after our Enter (§ SUBMITTED): before one, an empty input is a line not painted yet. `text`, our line: while
+    Codex's input still shows it, no turn proves anything."""
     if not isinstance(pane_text, str) or not pane_text.strip():
         return False
-    text = plain(pane_text)
-    if WORKING_MARKER in text.lower():
-        return True
+    screen = plain(pane_text)
     if cli == "codex":
-        return COMPOSER in text
-    return prompt_submitted(pane_text)
+        if text and _codex_holds(text, screen):
+            return False
+        return WORKING_MARKER in screen.lower() or _codex_input_head(screen) == COMPOSER
+    return WORKING_MARKER in screen.lower() or prompt_submitted(pane_text)
 
 
 def still_drafted(cli: str | None, text: str, pane_text: object) -> bool:
@@ -531,10 +581,17 @@ def still_drafted(cli: str | None, text: str, pane_text: object) -> bool:
     if not isinstance(pane_text, str) or any(marker in plain(pane_text) for marker in TRUST_MARKERS):
         return False
     if cli == "codex":
-        head = one_line(text)[:SUBMIT_MATCH_CHARS]
-        line = _codex_input_head(plain(pane_text))
-        return line.startswith("[Pasted Content") or (bool(head) and line.startswith(head))
+        return _codex_holds(text, plain(pane_text))
     return prompt_drafted(one_line(text), pane_text)
+
+
+def _turn_took_it(text: str, pane_text: object, *, pressed: bool) -> bool:
+    """Did the turn that Codex runs now begin with our line (§ CODEX'S COMPOSER)? Never while the input shows the line. One
+    that we entered needs no more; one that we did not is gone only from an input that reads empty."""
+    if not isinstance(pane_text, str):
+        return pressed
+    screen = plain(pane_text)
+    return not _codex_holds(text, screen) and (pressed or _codex_input_head(screen) == COMPOSER)
 
 
 def ours_in_input(cli: str | None, text: str, pane_text: object) -> bool:
@@ -545,8 +602,9 @@ def ours_in_input(cli: str | None, text: str, pane_text: object) -> bool:
         return False
     line = one_line(text)
     if cli == "codex":
-        shown, ours = _squash(_codex_input_head(plain(pane_text))), _squash(line)
-        return bool(shown) and ours.startswith(shown) and len(shown) >= min(SUBMIT_MATCH_CHARS, len(ours))
+        screen, ours = plain(pane_text), _squash(line)
+        shown = _squash(_codex_input(screen) or _codex_input_head(screen) or "")
+        return shown.startswith(ours) or (ours.startswith(shown) and len(shown) >= min(SUBMIT_MATCH_CHARS, len(ours)))
     return prompt_drafted(line, pane_text, placeholder_proves=False)
 
 
@@ -577,10 +635,12 @@ def submit(
         pane = capture(session)
         if pane is None:
             return False
-        if pressed and submitted(cli, pane):
+        if pressed and submitted(cli, pane, text):
             return True
         if not still_drafted(cli, text, pane):
             continue  # not painted yet, mid-repaint, or another screen: look again, press nothing
+        if cli == "codex" and _CODEX_TURN.search(plain(pane)):
+            continue  # a turn began around our line: an Enter now would steer it
         if pressed:
             stayed += 1
             if stayed < SUBMIT_REPRESS_LOOKS:
@@ -887,20 +947,23 @@ class PaneTypist:
         self, session: str, cli: str | None, state: object, text: str, *, on_background: bool, item_id: int, message: bool
     ) -> str | None:
         """A line already typed and left in the input: never type it again. Done once a turn has run
-        since (nobody can send past our line without sending it), or the input is clear after our
-        Enter; one more bounded submit while it still sits there, on a sighting only (§ SUBMITTED)."""
+        since (nobody can send past our line without sending it; Codex goes on by itself, so there the
+        input is asked too: § CODEX'S COMPOSER), or the input is clear after our Enter; one more
+        bounded submit while it still sits there, on a sighting only (§ SUBMITTED)."""
         background = on_background and state == "background"
+        with self._holds_lock:
+            pressed = item_id in self._pressed
+        pane = self._capture(session) if background or state not in TURN_STATES or cli == "codex" else None
         if state in TURN_STATES and not background:
+            if cli == "codex" and not _turn_took_it(text, pane, pressed=pressed):
+                return UNSUBMITTED
             self._confirmed(session, item_id, "turn", f" ({state})")
             return None
-        pane = self._capture(session)
         if background:
             screen = plain(pane or "")
             if WORKING_MARKER in screen.lower() or not _background_composer(cli, screen):
                 return UNSUBMITTED
-        with self._holds_lock:
-            pressed = item_id in self._pressed
-        if pressed and submitted(cli, pane):
+        if pressed and submitted(cli, pane, text):
             self._confirmed(session, item_id, "screen")
             return None
         if still_drafted(cli, text, pane):
