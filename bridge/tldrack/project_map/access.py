@@ -3,6 +3,7 @@
 WHO ASKS IS PROVED BY THE BRIDGE and is never in a request. `main.py` § Project map reads it off the headers into a `Caller`:
 
 - **the operator**: the decision secret, from the rack's own page. What changes a project, and what lists those that are off, is theirs.
+  A page names no pane, so a request that does is a session's, whatever secret it carries.
 - **a session**: its pane. It reads the one project whose repository it works in. Any other is `unknown_project` for it, enrolled or
   not, so that it learns of none. A pane that names no live session is refused, never read as no pane.
 - **the page**: an origin that the bridge serves. It reads every project that is on, one at a time.
@@ -33,6 +34,7 @@ from tldrack.project_map.wire import MAP_REPLY_MAX, Absent, Edge, Record, Source
 
 NO_READER = "the map is read from the rack's own page or from a session's pane (X-VC-Pane)"
 NO_SESSION = "X-VC-Pane names no live session on this rack"
+A_SESSION = "only the operator asks for this, and a request that names a pane is a session's"
 NO_LINEAGE = "this is for a rack session with a lineage, from its own pane (X-VC-Pane)"
 FOR_A_LESSON = "this session works for a lesson, and what comes of that is on the LESSONS page, never on the map"
 NOT_ENROLLED = "no such project is enrolled"
@@ -66,6 +68,8 @@ def check_caller(who: str, caller: Caller) -> None:
     if who == "operator":
         if caller.not_operator is not None:
             raise MapRefused("not_operator", caller.not_operator)
+        if caller.pane:
+            raise MapRefused("not_operator", A_SESSION)
     elif who == "session":
         caller.actor()
     elif caller.pane:

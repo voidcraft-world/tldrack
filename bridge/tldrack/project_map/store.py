@@ -7,8 +7,20 @@ FOUR KINDS OF ROWS, KEPT APART (rack_db.py V40):
 - `map_events` is what was said: one row for each version of a source, a record, an edge or a run cursor. Nothing edits or removes one. What
   the operator said is an event like any other, that only the operator can follow with another.
 - `map_quotes` is the part of an event that only quotes its source (QUOTED, DRAFTED). `purge_quotes` removes it, and the event stands
-  with that field null. No rule of the wire rests on a quoted field, so nothing else changes.
+  with that field null. No rule of the wire rests on a quoted field, so nothing else changes. When a saved
+  report is deleted, what quotes it goes too (§ A DELETED REPORT).
 - `map_index`, `map_index_cites` and `map_index_state` are made of the events. `rebuild_index` makes them again.
+
+A DELETED REPORT takes what was made of its words along, in two stages. Nothing watches for it: whatever answers with words of the
+project looks first (`_looked_at`), and says as an event of the source that it is gone, or that it is back.
+
+1. HIDDEN AT ONCE. While the report is gone, no version of a record that rests on it has its quotes, in no view, at no earlier cutoff
+   and for nobody. They are there again once the report is. What is written over such a record meanwhile keeps what it cannot see.
+2. REMOVED FOR GOOD by the first look that still finds it gone KEPT_HIDDEN seconds after the event that said so. A report that came back
+   in between starts again.
+
+Only a report that is proved deleted counts. One that cannot be read, or whose folder of runs is away, hides nothing, shows nothing that
+was hidden and removes nothing. What the operator wrote, each title and each reason stay.
 
 A REVISION is of the project. An event takes the next one, and nothing removes an event, so the newest event's is the
 project's. `observed_at` never goes back, whatever the clock does: a time and a revision then cut the history at one place, and
@@ -56,7 +68,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any, TypeVar, cast
+from typing import Any, Protocol, TypeVar, cast
 
 from tldrack.findings import FINDING_SUBMISSION_ID_RE, compact_json, utf8_bytes
 from tldrack.project_map.scope import Repository, ScopeRefused, Served, check_repository, repository_at
@@ -81,6 +93,7 @@ from tldrack.project_map.wire import (
     check_source,
     edge_id,
     node_kind,
+    source_id,
 )
 from tldrack.rack_db import RackDb
 
@@ -218,9 +231,12 @@ class MapStore:
         *,
         clock: Callable[[], float] = time.time,
         new_id: Callable[[str], str] = _new_id,
+        saved: Callable[[], Iterable[SavedReport]] = tuple,
     ) -> None:
+        """`saved`: every report that the rack saved (`run_sources.py`)."""
         self.db = db
         self.served = served
+        self.saved = saved
         self.clock = clock
         self.new_id = new_id
 
@@ -356,11 +372,11 @@ class MapStore:
         edges."""
         if len(events) > MAP_BATCH_MAX:
             raise MapRefused("full", f"one write takes at most {MAP_BATCH_MAX} events")
-        self.opened(project)
+        gone = self._looked_at(project).gone
         with self._writing() as conn:
             _switched_on(_known(conn, project))
             _indexed(conn, project)
-            append = _Append(conn, project, self._now(), self.new_id)
+            append = _Append(conn, project, self._now(), self.new_id, _hidden(conn, project, gone))
             kept = [append.event(event) for event in events]
             append.finish()
             return kept
@@ -378,7 +394,7 @@ class MapStore:
             ).fetchone()
             digest = _digest(cursor)
             if previous is None or previous["said"] != digest:
-                append = _Append(conn, project, self._now(), self.new_id)
+                append = _Append(conn, project, self._now(), self.new_id, ())
                 append.insert(
                     "history",
                     subject,
@@ -394,10 +410,10 @@ class MapStore:
     def pressed_own(self, project: str, kind: str, *, press: str, asked: object) -> list[Own] | None:
         """All of a kind of OWN_KINDS up to what this press made before, or None: it is a new one. For a change that is checked against
         what may have moved since, so that the same press is not refused for that."""
-        self.opened(project)
+        gone = self._looked_at(project).gone
         with self.db.read() as conn:
             before = pressed_in(conn, project, _OPERATOR, press, _digest([kind, asked]))
-            return _own(conn, project, kind, before) if before is not None else None
+            return _own(conn, project, kind, before, _hidden(conn, project, gone)) if before is not None else None
 
     def change_own(
         self,
@@ -415,18 +431,19 @@ class MapStore:
         route asks."""
         if kind not in OWN_KINDS:
             raise ValueError(f"{kind!r} is not of the operator alone")
-        self.opened(project)
+        gone = self._looked_at(project).gone
         with self._writing() as conn:
             _switched_on(_known(conn, project))
             _indexed(conn, project)
-            append = _Append(conn, project, self._now(), self.new_id)
+            hidden = _hidden(conn, project, gone)
+            append = _Append(conn, project, self._now(), self.new_id, hidden)
             digest = _digest([kind, asked])
             before = append.pressed(_OPERATOR, press, digest)
             if before is not None:
-                return _own(conn, project, kind, before), True
+                return _own(conn, project, kind, before, hidden), True
             if if_rev is not None and if_rev != append.rev:
                 raise MapMoved
-            held = _own(conn, project, kind, append.rev)
+            held = _own(conn, project, kind, append.rev, hidden)
             said = change(held)
             if said is None:
                 return held, True
@@ -442,8 +459,8 @@ class MapStore:
             return [*held, Own(append.rev, append.at, said)], False
 
     def purge_quotes(self, project: str, source: str | None = None) -> int:
-        """Remove what the events of a project quote, or only those that cite `source`. How many had a quote. A draft goes at every
-        version, when any of them rests on `source`, by way of other records too. It works in a project that is off or that
+        """Remove what the events of a project quote, or only those that cite `source`. How many had a quote. A draft and a card
+        go at every version, when any of them rests on `source`, by way of other records too. It works in a project that is off or that
         moved: removing private text waits for nothing."""
         with self._writing() as conn:
             _known(conn, project)
@@ -451,25 +468,71 @@ class MapStore:
                 return conn.execute("DELETE FROM map_quotes WHERE project = ?", (project,)).rowcount
             _indexed(conn, project)
             return conn.execute(
-                "DELETE FROM map_quotes WHERE project = ? AND rev IN (WITH RECURSIVE resting(ref) AS (SELECT ? UNION"
-                " SELECT i.subject FROM resting CROSS JOIN map_index_cites c ON c.project = ? AND c.ref = resting.ref"
-                " CROSS JOIN map_index i ON i.project = c.project AND i.rev = c.rev)"
-                " SELECT rev FROM map_index_cites WHERE project = ? AND ref = ? UNION"
-                " SELECT i.rev FROM resting CROSS JOIN map_index i ON i.project = ? AND i.subject = resting.ref"
-                " WHERE i.kind = 'idea')",
-                (project, source, project, project, source, project),
+                f"DELETE FROM map_quotes WHERE project = :project AND rev IN ({_RESTING})", _of(project, source)
             ).rowcount
 
-    # ── Reads ──
-
-    def read_as_of(self, project: str, *, known_at: int | None = None, rev: int | None = None) -> MapView:
-        """The project as it was known at a time, at a revision, or now. Asking what is still to come is `ahead`."""
+    def _looked_at(self, project: str) -> _Looked:
+        """A project that may be read now, with its index whole, and the reports that are gone (module note). Whatever answers with words
+        that are kept comes by here first: a view, and a press that is answered again with what it made."""
         found = self.opened(project)
         with self.db.read() as conn:
             stale = not _is_indexed(conn, project)
         if stale:
             self.rebuild_index(project)
+        files = {source_id(project, {"kind": "report", "run": each.run, "step": each.step}): each for each in self.saved()}
         with self.db.read() as conn:
+            cited = _cited_reports(conn, project, files)
+        gone, news, due = [], [], []
+        for report in cited:
+            there = files[report.ref].is_there()
+            if there is False and report.since is None:
+                news.append({**report.item, "coverage": _REMOVED})
+            elif there is False and self._is_due(report):
+                due.append(report.ref)
+            elif there and report.gone:
+                news.append({**report.item, "coverage": _COVERED})
+            if there is False or (report.gone and there is None):
+                gone.append(report.ref)
+        if news:
+            self._say_of_reports(project, news)
+        if due:
+            self._remove_for_good(project, due)
+        return _Looked(found, gone)
+
+    def _is_due(self, report: _Report) -> bool:
+        """Off the clock as it is. One that was set back only makes it later."""
+        return report.since is not None and self._now() - report.since >= KEPT_HIDDEN
+
+    def _say_of_reports(self, project: str, news: list[dict[str, Any]]) -> None:
+        """Keep that these reports are gone or back. A store with no room cannot, so what was hidden is never removed for good there."""
+        try:
+            with self._writing() as conn:
+                _switched_on(_known(conn, project))
+                _indexed(conn, project)
+                append = _Append(conn, project, self._now(), self.new_id, ())
+                for item in news:
+                    append.event(what_was_read(cast(Item, item)))
+                append.finish()
+        except MapRefused as refused:
+            if refused.code != "full":
+                raise
+
+    def _remove_for_good(self, project: str, refs: list[str]) -> None:
+        with self._writing() as conn:
+            _indexed(conn, project)
+            for report in _cited_reports(conn, project, refs):
+                if self._is_due(report):  # another bridge may have found it again
+                    conn.execute(
+                        f"DELETE FROM map_quotes WHERE project = :project AND rev IN ({_DERIVED})", _of(project, report.ref)
+                    )
+
+    # ── Reads ──
+
+    def read_as_of(self, project: str, *, known_at: int | None = None, rev: int | None = None) -> MapView:
+        """The project as it was known at a time, at a revision, or now. Asking what is still to come is `ahead`."""
+        looked = self._looked_at(project)
+        with self.db.read() as conn:
+            hidden = _hidden(conn, project, looked.gone)
             newest, last_at = _newest(conn, project)
             # The newest event can be later than the clock, when the clock was set back. It is known all the same.
             read_at = max(self._now(), last_at)
@@ -482,7 +545,7 @@ class MapStore:
                     (project, known_at),
                 ).fetchone()
                 seen = min(seen, then["rev"] if then is not None else 0)
-        return MapView(self.db, found.wire(), seen, known_at, read_at)
+        return MapView(self.db, looked.project.wire(), seen, known_at, read_at, hidden)
 
     def rebuild_index(self, project: str) -> int:
         """Make a project's index again from its events, all or nothing: one that is interrupted leaves the index before it. The
@@ -530,6 +593,18 @@ def writing(db: RackDb) -> Iterator[sqlite3.Connection]:
         raise MapRefused("full", "the disk has no room") from None
 
 
+class SavedReport(Protocol):
+    """A report of a step, where the rack saved it. `is_there`: False once it was deleted, and None where nobody can say."""
+
+    @property
+    def run(self) -> str: ...
+
+    @property
+    def step(self) -> str: ...
+
+    def is_there(self) -> bool | None: ...
+
+
 @dataclass(frozen=True)
 class MapView:
     """A project at one revision, whatever is said later. An id that is not in it is only left out: whether another project has
@@ -540,6 +615,8 @@ class MapView:
     rev: int
     known_at: int | None
     read_at: int
+    #: The revisions whose quotes nobody is shown now: a report that they rest on is gone.
+    hidden: frozenset[int] = field(default=frozenset(), repr=False)
 
     def observations(self) -> Iterator[tuple[int, str, dict[str, Any]]]:
         """Every version in this view, including run cursors, with only the quotes still held."""
@@ -551,12 +628,12 @@ class MapView:
                 (self.project["id"], self.rev, compact_json(OWN_KINDS)),
             )
             for row in rows:
-                yield row["rev"], row["kind"], cast("dict[str, Any]", _item(row))
+                yield row["rev"], row["kind"], cast("dict[str, Any]", _item(row, self.hidden))
 
     def own(self, kind: str) -> list[Own]:
         """What the operator said of a kind of OWN_KINDS up to this revision, the first thing first. For the operator alone."""
         with self.db.read() as conn:
-            return _own(conn, self.project["id"], kind, self.rev)
+            return _own(conn, self.project["id"], kind, self.rev, self.hidden)
 
     def current(self) -> Iterator[dict[str, Any]]:
         """Each current source, record and link, newest first. No page cut before an audience has been applied."""
@@ -566,7 +643,7 @@ class MapView:
                 (self.project["id"], self.rev, self.rev),
             )
             for row in rows:
-                yield cast("dict[str, Any]", _item(row))
+                yield cast("dict[str, Any]", _item(row, self.hidden))
 
     def records(self, *, limit: int = MAP_PAGE_DEFAULT, before: int | None = None) -> tuple[list[Record], int | None]:
         """Its records, newest first, and the cursor of the next page."""
@@ -588,7 +665,7 @@ class MapView:
                 f"{_ITEMS} WHERE i.project = ? AND +i.rev <= ? AND i.subject IN {_LISTED} AND i.kind <> 'edge' AND {_SEEN}",
                 (self.project["id"], self.rev, _listed(ids), self.rev),
             ).fetchall()
-        return {row["subject"]: cast("SourceRef | Record", _item(row)) for row in rows}
+        return {row["subject"]: cast("SourceRef | Record", _item(row, self.hidden)) for row in rows}
 
     def version(self, ref: str) -> int | None:
         """The project's revision at which this source or record became what the view shows of it, or None: it is not in it. A
@@ -613,7 +690,7 @@ class MapView:
                 f"{_ITEMS} WHERE i.project = ? AND i.rev <= ? AND i.rev IN ({joined}) AND {_SEEN} ORDER BY i.rev DESC LIMIT ?",
                 (project, self.rev, listed, project, listed, project, self.rev, MAP_REPLY_MAX + 1),
             ).fetchall()
-        return [cast(Edge, _item(row)) for row in rows[:MAP_REPLY_MAX]], len(rows) > MAP_REPLY_MAX
+        return [cast(Edge, _item(row, self.hidden)) for row in rows[:MAP_REPLY_MAX]], len(rows) > MAP_REPLY_MAX
 
     def citing(self, ref: str, *, limit: int = MAP_PAGE_DEFAULT, before: int | None = None) -> tuple[list[Record], int | None]:
         """The records whose evidence or origin is `ref`, newest first."""
@@ -659,7 +736,7 @@ class MapView:
                 f"{_ITEMS} WHERE i.project = ? AND i.rev <= ? AND {among} ORDER BY i.rev DESC LIMIT ?",
                 (self.project["id"], last, *args, limit + 1),
             ).fetchall()
-        records = [cast(Record, _item(row)) for row in rows[:limit]]
+        records = [cast(Record, _item(row, self.hidden)) for row in rows[:limit]]
         return records, records[-1]["rev"] if len(rows) > limit else None
 
 
@@ -677,6 +754,79 @@ _SEEN = "(i.until IS NULL OR i.until > ?)"
 _A_RECORD = "i.kind NOT IN ('source', 'edge')"
 #: Any number of ids as one argument, a JSON list: an older SQLite takes no more than 999 arguments.
 _LISTED = "(SELECT value FROM json_each(?))"
+
+
+#: The revisions whose quotes go with a source: what cites it, and each version of an idea or a result that rests on it by way of anything.
+_RESTING = (
+    "WITH RECURSIVE resting(ref) AS (SELECT :source UNION"
+    " SELECT i.subject FROM resting CROSS JOIN map_index_cites c ON c.project = :project AND c.ref = resting.ref"
+    " CROSS JOIN map_index i ON i.project = c.project AND i.rev = c.rev)"
+    " SELECT rev FROM map_index_cites WHERE project = :project AND ref = :source UNION"
+    " SELECT i.rev FROM resting CROSS JOIN map_index i ON i.project = :project AND i.subject = resting.ref"
+    " WHERE i.kind IN ('idea', 'result')"
+)
+#: Those of them that still have a quote, but for what the bridge itself says of a result: that its report is gone.
+_DERIVED = (
+    "SELECT q.rev FROM map_quotes q JOIN map_events e ON e.project = q.project AND e.rev = q.rev"
+    f" WHERE q.project = :project AND q.rev IN ({_RESTING})"
+    " AND NOT (e.kind = 'result' AND e.producer = 'bridge' AND json_extract(q.quotes, '$.card') IS NULL)"
+)
+
+
+#: How long what rests on a report that is gone is only hidden (module note).
+KEPT_HIDDEN = 24 * 60 * 60
+_REMOVED, _COVERED = {"state": "missing", "reason": "removed"}, {"state": "covered", "reason": None}
+
+
+@dataclass(frozen=True)
+class _Report:
+    """A report that something cites, as the map last had it. `gone`: it was deleted, and nobody has seen it since. `since`: when that
+    was first said, or None when the last that was said of it is something else."""
+
+    ref: str
+    item: dict[str, Any]
+    gone: bool
+    since: int | None
+
+
+@dataclass(frozen=True)
+class _Looked:
+    project: MapProject
+    gone: list[str]
+
+
+def _cited_reports(conn: sqlite3.Connection, project: str, refs: Collection[str]) -> list[_Report]:
+    """Those of these reports that something in the project cites, with each version of them."""
+    rows = conn.execute(
+        "SELECT i.subject, e.observed_at, e.body FROM json_each(?) j CROSS JOIN map_index i ON i.project = ? AND i.subject = j.value"
+        " CROSS JOIN map_events e ON e.project = i.project AND e.rev = i.rev"
+        " WHERE EXISTS (SELECT 1 FROM map_index_cites c WHERE c.project = i.project AND c.ref = i.subject) ORDER BY i.rev",
+        (compact_json(list(refs)), project),
+    )
+    said: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+    for row in rows:
+        said.setdefault(row["subject"], []).append((row["observed_at"], json.loads(row["body"])))
+    return [_report(ref, versions) for ref, versions in said.items()]
+
+
+def _report(ref: str, versions: list[tuple[int, dict[str, Any]]]) -> _Report:
+    newest_first = [(at, item["coverage"]) for at, item in reversed(versions)]
+    last = next((coverage for _at, coverage in newest_first if coverage["state"] != "unavailable"), None)
+    since = None
+    for at, coverage in newest_first:
+        if coverage != _REMOVED:
+            break
+        since = at
+    return _Report(ref, versions[-1][1], last == _REMOVED, since)
+
+
+def _hidden(conn: sqlite3.Connection, project: str, gone: Iterable[str]) -> frozenset[int]:
+    """The revisions that rest on one of these reports and still have what they quote."""
+    return frozenset(row["rev"] for ref in gone for row in conn.execute(_DERIVED, _of(project, ref)))
+
+
+def _of(project: str, source: str) -> dict[str, str]:
+    return {"project": project, "source": source}
 
 
 def _listed(ids: Collection[str]) -> str:
@@ -700,22 +850,25 @@ def pressed_in(conn: sqlite3.Connection, project: str, producer: str, press: str
     return cast(int, row["rev"])
 
 
-def _own(conn: sqlite3.Connection, project: str, kind: str, rev: int) -> list[Own]:
+def _own(conn: sqlite3.Connection, project: str, kind: str, rev: int, hidden: Collection[int]) -> list[Own]:
     rows = conn.execute(
         "SELECT e.rev, e.observed_at, e.body, q.quotes FROM map_events e LEFT JOIN map_quotes q ON q.project = e.project AND q.rev = e.rev"
         " WHERE e.project = ? AND e.subject = ? AND e.rev <= ? ORDER BY e.rev",
         (project, kind, rev),
     )
-    return [Own(row["rev"], row["observed_at"], {**json.loads(row["body"]), **json.loads(row["quotes"] or "{}")}) for row in rows]
+    return [Own(row["rev"], row["observed_at"], {**json.loads(row["body"]), **_quotes(row, hidden)}) for row in rows]
 
 
-def _item(row: sqlite3.Row) -> Item:
+def _item(row: sqlite3.Row, hidden: Collection[int]) -> Item:
     item = json.loads(row["body"])
     if row["kind"] != "source":  # a source has a revision of its own bytes, and none of the project's
         item["rev"] = row["rev"]
-    if row["quotes"] is not None:
-        item.update(json.loads(row["quotes"]))
-    return cast(Item, item)
+    return cast(Item, {**item, **_quotes(row, hidden)})
+
+
+def _quotes(row: sqlite3.Row, hidden: Collection[int]) -> dict[str, Any]:
+    """What a version still quotes, as far as it may be shown."""
+    return json.loads(row["quotes"]) if row["quotes"] is not None and row["rev"] not in hidden else {}
 
 
 def _project_of(row: sqlite3.Row) -> MapProject:
@@ -841,8 +994,12 @@ def _cited(body: Mapping[str, Any]) -> set[str]:
 class _Append:
     """The events of one transaction, one after the other. The index is of the newest revision when it starts."""
 
-    def __init__(self, conn: sqlite3.Connection, project: str, now: int, new_id: Callable[[str], str]) -> None:
+    def __init__(
+        self, conn: sqlite3.Connection, project: str, now: int, new_id: Callable[[str], str], hidden: Collection[int]
+    ) -> None:
+        """`hidden`: the revisions whose quotes are not answered with (module note)."""
         self.conn = conn
+        self.hidden = hidden
         self.project = project
         self.new_id = new_id
         self.rev, last_at = _newest(conn, project)
@@ -870,15 +1027,15 @@ class _Append:
         self._check_rev(event, current)
         if current is None and callable(event.said):
             raise MapRefused("unknown_ref", "no such thing is in this project")
-        said = event.said(_item(current)) if current is not None and callable(event.said) else event.said
+        said = event.said(_item(current, self.hidden)) if current is not None and callable(event.said) else event.said
         item = {**cast("Mapping[str, Any]", said), "id": subject, "project": self.project}
         digest = _digest({name: value for name, value in item.items() if name not in ("rev", "observed_at", "latest")})
         if current is not None and not _may_change(producer, current["producer"]):
             if producer == _BRIDGE and event.if_rev is None:
-                return Kept(_item(current), current["rev"], replayed=True)
+                return Kept(_item(current, self.hidden), current["rev"], replayed=True)
             raise MapRefused("not_operator", "only the operator changes what somebody else said")
         if current is not None and producer == _BRIDGE and event.press is None and current["said"] == digest:
-            return Kept(_item(current), current["rev"], replayed=True)
+            return Kept(_item(current, self.hidden), current["rev"], replayed=True)
         return self._keep(event, producer, asked, digest, self._stamped(event.kind, item), current)
 
     # ── What there is ──
@@ -889,7 +1046,7 @@ class _Append:
 
     def _kept(self, rev: int) -> Kept:
         row = self.conn.execute(f"{_ITEMS} WHERE i.project = ? AND i.rev = ?", (self.project, rev)).fetchone()
-        return Kept(_item(row), rev, replayed=True)
+        return Kept(_item(row, self.hidden), rev, replayed=True)
 
     def _subject(self, event: MapEvent) -> str:
         """The id of what is said: the one that is given, the one an edge has by what it joins, or a new one for a record."""
@@ -932,7 +1089,7 @@ class _Append:
         if current is None and wanted:
             raise MapRefused("unknown_ref", "no such thing is in this project")
         if current is not None and current["rev"] != wanted:
-            raise MapRefused("stale_rev", "it has changed since that revision", _item(current))
+            raise MapRefused("stale_rev", "it has changed since that revision", _item(current, self.hidden))
 
     # ── The checks ──
 
@@ -993,7 +1150,7 @@ class _Append:
     def _check_join(self, edge: Mapping[str, Any]) -> None:
         if edge["relation"] == "settles":
             start = self._current(edge["from_id"])
-            if start is None or not can_settle(cast(Record, _item(start))):
+            if start is None or not can_settle(cast(Record, _item(start, self.hidden))):
                 raise MapInvalid("edge.from_id", "closes a branch with proof or an answer, a scope and a reason")
         if edge["relation"] in MAP_ACYCLIC_RELATIONS and self._leads_to(edge["to_id"], edge["from_id"], edge["relation"]):
             raise MapInvalid("edge.to_id", f"makes a {edge['relation']} that goes round")
@@ -1016,6 +1173,8 @@ class _Append:
         self._check_beside(event.kind, item)
         body = {name: value for name, value in item.items() if name != "rev" or event.kind == "source"}
         quotes = {name: body[name] for name in _quoted(event.kind, producer, body, current) if body.get(name) is not None}
+        if current is not None and current["rev"] in self.hidden:
+            quotes = {**{name: value for name, value in _quotes(current, ()).items() if body.get(name) is None}, **quotes}
         body.update(dict.fromkeys(quotes))
         text, quoted = compact_json(body), compact_json(quotes) if quotes else None
         self.insert(event.kind, item["id"], producer, event.press, asked, digest, text, quoted)

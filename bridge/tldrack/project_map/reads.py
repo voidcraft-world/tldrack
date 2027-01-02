@@ -26,7 +26,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
-from tldrack.lessons.evidence import kept_bytes
 from tldrack.project_map import wire
 from tldrack.project_map.access import NO_REF, Visible, visible_records
 from tldrack.project_map.links import Links, areas, exact_links, to_store
@@ -42,6 +41,7 @@ from tldrack.project_map.run_sources import (
     RunRead,
     area_of,
     cleaned,
+    report_bytes,
     run_records,
 )
 from tldrack.project_map.store import MapRefused, MapView, in_batches, what_was_read
@@ -244,7 +244,7 @@ def _run_words(source: wire.SourceRef, opened: Opened | None) -> tuple[wire.Sour
         return source, step["brief"]
     if kind != "report" or source["coverage"] != COVERED:
         return source, None
-    data, lost = kept_bytes(Path(step["report_path"]))
+    data, lost = report_bytes(Path(step["report_path"]))
     if data is None:  # it went between the two reads
         gone = REMOVED if lost == "missing" else UNREADABLE
         return cast(wire.SourceRef, {**source, "latest": None, "coverage": gone}), None

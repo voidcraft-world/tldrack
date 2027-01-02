@@ -626,7 +626,7 @@ def test_a_project_that_goes_off_before_a_report_is_opened_shows_none_of_it(worl
         return done
 
     monkeypatch.setattr(world.map.store, "append_events", keep_and_off)
-    monkeypatch.setattr(reads, "kept_bytes", None)
+    monkeypatch.setattr(reads, "report_bytes", None)
     assert SECRET_WORDS not in json.dumps(world.refused("off", {"op": "source", "project": boats, "source": ref}))
 
 

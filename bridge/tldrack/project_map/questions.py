@@ -462,6 +462,10 @@ class _Held:
     def _of_cards(self) -> Iterator[Question]:
         cards = digest.worth_of(self.view, [card["id"] for card in self.cards]) if isinstance(self.view, MapView) else ()
         worth = {each.card["id"]: each for each in cards}
+        # What a card asked went with its words (store.py), so nobody can tell whether it asked anything.
+        self.left_out["unavailable"].update(
+            item["id"] for item in self.items.values() if item.get("kind") == "result" and "card" in item and item["card"] is None
+        )
         for card in self.cards:
             after = card["card"]["next"]
             grounds = [each for each in worth[card["id"]].grounds if each.kind != "assumption"] if card["id"] in worth else []

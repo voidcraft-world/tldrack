@@ -296,9 +296,12 @@ def test_a_report_with_no_commit_settles_its_card_and_a_later_change_of_it_is_a_
     path = talk.folder / "S1.md"
     path.write_text("Something else.", encoding="utf-8")
     assert talk.ending(ref) == {**ending, "doubt": "changed"}
-    path.unlink()
-    assert talk.ending(ref) == {**ending, "doubt": "removed"}
     assert talk.card(ref)["card"] == card, "the card is as it was"
+    path.unlink()
+    assert talk.ending(ref) is None, "a deleted report takes the words of its card along (store.py)"
+    gone = talk.card(ref)["card"]
+    assert (gone["title"], gone["evidence"], gone["proof"]) == (card["title"], card["evidence"], card["proof"])
+    assert [gone[name] for name in ("card", "outcome", "limits", "scope")] == [None] * 4
 
 
 def test_a_card_waits_while_its_step_closed_on_an_open_pull_request(talk):
