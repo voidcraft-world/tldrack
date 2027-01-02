@@ -35,10 +35,16 @@ const windows = ['prior', 'current'] as const;
 const labels = { both: 'Both periods', prior: 'Prior', current: 'Current', depth: 'Depth' };
 const page = shallowRef<MapDirectionReply>();
 const history = shallowRef<MapFeatureHistoryReply>();
+// A page of older work belongs to this exact direction read, even after another row is selected.
+const loaded = shallowRef(new Map<string, MapFeatureHistoryReply>());
 const show_goal = inject(SHOW_GOAL, null);
 const link = inject(SPACE_LINK, null);
 if (link) {
-    watch([page, history], () => (link.grid.value = { page: page.value, history: history.value }), { immediate: true });
+    watch(
+        [page, history, loaded],
+        () => (link.grid.value = { page: page.value, history: history.value, loaded: [...loaded.value.values()] }),
+        { immediate: true }
+    );
     onBeforeUnmount(() => (link.grid.value = undefined));
 }
 const highlighted = computed(() => link?.scene.value?.selection?.entry);
@@ -87,10 +93,16 @@ function close() {
     emit('cell');
 }
 
-watch(highlighted, (entry) => {
-    if (!entry) return;
-    if (!entries.value.some((item) => item.id === entry)) group.value = 'All entries';
-});
+watch(
+    [highlighted, active],
+    ([entry, row]) => {
+        const saved = row?.id && loaded.value.get(row.id);
+        if (saved && entry && !index.value.has(entry) && saved.entries.some((item) => item.id === entry)) history.value = saved;
+        if (!entry) return;
+        if (!entries.value.some((item) => item.id === entry)) group.value = 'All entries';
+    },
+    { flush: 'post' }
+);
 watch(selected, (next) => {
     reset_detail();
     if (next) {
@@ -105,6 +117,7 @@ function clear() {
     editing.value = false;
     loading.value = false;
     page.value = undefined;
+    loaded.value = new Map();
     reset_detail();
 }
 
@@ -216,6 +229,7 @@ async function load_history() {
         const reply = await more_history(page.value, active.value.id, signal, history.value);
         if (signal.aborted || document.hidden) return;
         history.value = reply;
+        if (reply.feature) loaded.value = new Map(loaded.value).set(reply.feature.id, reply);
         group.value = 'All entries';
     } catch (error) {
         if (!signal.aborted) {
@@ -277,7 +291,7 @@ const strips = computed(() => {
             <div class="periods">
                 <div v-for="period in windows" :key="period">
                     <b>{{ labels[period] }}</b> · {{ when(page.windows[period].after) }} → {{ when(page.windows[period].through) }}
-                    <strong>{{ page.breadth[period] }} of {{ count(page.breadth.of, 'feature') }} with proven work</strong>
+                    <strong>{{ page.breadth[period] }} of {{ count(page.breadth.of, 'mapped feature') }} with proven work</strong>
                     {{
                         page.breadth.unproven_only[period] === null
                             ? 'Features with only unproven merges · unknown'
@@ -401,7 +415,8 @@ const strips = computed(() => {
                                         <small v-for="{ period, trails } in strips[i]" :key="period">
                                             {{ labels[period] }} · {{ trails.length ? '' : 'No checks or decisions' }}
                                             <span v-for="trail in trails.slice(0, 2)" :key="trail.ref">
-                                                <span class="question-name">{{ trail.question }}</span> {{ trail.sequence }}
+                                                <span class="question-name" :title="trail.question">{{ trail.question }}</span>
+                                                {{ trail.sequence }}
                                             </span>
                                             <span v-if="trails.length > 2"> +{{ trails.length - 2 }} more questions</span>
                                         </small>
@@ -627,6 +642,7 @@ const strips = computed(() => {
 .direction-grid .chosen th {
     border-inline-start-color: var(--fui-accent);
 }
+.direction-grid .feature-row:is(:hover, :focus-within),
 .direction-grid .chosen {
     background: var(--lit);
 }
@@ -637,9 +653,7 @@ const strips = computed(() => {
 }
 .question-name {
     display: block;
-    text-overflow: ellipsis;
-    overflow: hidden;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
     color: var(--rack-text);
     font-weight: 600;
 }

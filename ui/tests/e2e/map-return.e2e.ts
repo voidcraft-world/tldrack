@@ -118,7 +118,9 @@ test('return to the evidence without moving the review cutoff or starting work',
     await recap.getByText(/Restore dismissed/).tap();
     const idea = 'Compare both fabrics?';
     const alternative = recap.locator('article').nth(1);
-    await alternative.locator('.compare').tap();
+    await recap.getByRole('button', {name: /Jump to alternatives/}).tap();
+    assert.ok(await alternative.locator('.compare').evaluate(node => node === document.activeElement));
+    await page.keyboard.press('Enter');
     await checks.nth(1).waitFor();
     await alternative.getByText('Pin idea').tap();
     await alternative.getByLabel('Question', { exact: true }).fill(idea);

@@ -63,6 +63,8 @@ async function check_again() {
 }
 async function copy(words: string, done: string) {
     message.value = (await write_clipboard(words)) ? done : 'The browser would not copy it. Select it and copy it by hand.';
+    await nextTick();
+    status.value?.focus();
 }
 async function open_new_plan() {
     await look();

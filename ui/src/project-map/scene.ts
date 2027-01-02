@@ -262,10 +262,6 @@ export function create_scene(
     function update(next: SpacePlot, selected?: SceneSelection, route?: string) {
         if (disposed) return;
         if (next.project !== plot?.project) reset();
-        if (selected?.feature !== selection?.feature) {
-            focus = selected?.feature ?? null;
-            zoom = 1;
-        }
         if (next !== plot) frames.wake('stage');
         else if (route !== run || selected?.feature !== selection?.feature || selected?.entry !== selection?.entry) frames.wake();
         plot = next;

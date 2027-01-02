@@ -220,7 +220,8 @@ onUnmounted(() => {
                 <button :disabled="busy || reply.kept?.act === 'decline'" @click="decline">{{ approved ? 'Take back' : 'Decline' }}</button>
                 <button :disabled="busy" @click="close">Close</button>
             </div>
-            <p v-if="!reviewed && text.trim()">Review the text before you approve it.</p>
+            <p v-if="!text.trim()">Enter text to review before approval.</p>
+            <p v-else-if="!reviewed">Review the text before you approve it.</p>
 
             <h5>What it rests on</h5>
             <p :class="{ stop: !reply.independent }">{{ independent_words(reply.independent) }}</p>
