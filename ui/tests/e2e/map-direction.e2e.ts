@@ -69,12 +69,55 @@ test('a feature, an unassigned report and its live corrections share Back withou
     });
     await picker.selectOption(project);
     const grid = page.getByRole('region', { name: 'Direction', exact: true });
-    await grid.getByText('Edit feature rules').tap();
-    await page.getByText('Add feature', { exact: true }).tap();
-    await page.getByLabel('Feature 1').fill('Menus');
-    await page.getByLabel('Path patterns').fill('recipes/**');
-    await page.getByText('Preview rules').tap();
-    await page.getByText('Accept rules').tap();
+    const editor = page.getByRole('dialog', { name: /Feature rules|Preview changes/ });
+    const button = (name: string) => editor.getByRole('button', { name, exact: true });
+    const edit = grid.getByText('Edit feature rules');
+    const parent = editor.getByRole('combobox');
+    await edit.press('Enter');
+    for (const name of ['Menus', 'Lunch', 'Soup']) {
+        await button(name === 'Menus' ? 'Add feature' : 'Add child').press('Enter');
+        await editor.locator('.feature-name:focus').waitFor();
+        await page.keyboard.type(name);
+    }
+    await button('Preview rules').press('Enter');
+    await editor.getByText('New · Soup', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await editor.waitFor({ state: 'detached' });
+    assert.ok(!ops.includes('commit_features'));
+    await edit.tap();
+    for (const name of ['Menus', 'Lunch', 'Soup', 'Specials']) {
+        await button(['Menus', 'Specials'].includes(name) ? 'Add feature' : 'Add child').tap();
+        await editor.locator('.feature-name').fill(name);
+        if (name === 'Menus') await editor.getByLabel('Path patterns').fill('recipes/**');
+    }
+    await button('Menus').tap();
+    assert.deepEqual(await parent.locator('option').allTextContents(), ['Top level', 'Specials']);
+    await button('Lunch').tap();
+    await parent.selectOption({ label: 'Specials' });
+    await button('Soup').tap();
+    assert.equal(await parent.locator('option:checked').textContent(), 'Lunch');
+    for (const colorScheme of ['dark', 'light'] as const) {
+        await page.emulateMedia({ colorScheme });
+        assert.ok(await editor.evaluate((node) => node.scrollWidth <= node.clientWidth));
+    }
+    await button('Preview rules').tap();
+    await button('Accept rules').tap();
+    await grid.getByText('Feature rules accepted · v1').waitFor();
+    await edit.tap();
+    for (const target of ['Specials', 'Menus']) {
+        await button('Lunch').tap();
+        await button('Remove feature').tap();
+        await editor.getByText(/Move Soup to/).waitFor();
+        assert.equal(await parent.locator('option:checked').textContent(), 'Specials');
+        if (target === 'Menus') await parent.selectOption({ label: target });
+        await button('Confirm removal').tap();
+        await button('Preview rules').tap();
+        await editor.getByText('Soup · Lunch → ' + target, { exact: true }).waitFor();
+        await button('Keep editing').tap();
+        await button('Undo').tap();
+    }
+    await button('Cancel').tap();
+    assert.equal(ops.filter(op => op === 'commit_features').length, 1);
     const current = grid.locator('tbody', { hasText: 'Menus' }).locator('[data-column=current]');
     await current.press('Enter');
     const open = grid.getByText('Open timeline · Menus');

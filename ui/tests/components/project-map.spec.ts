@@ -20,6 +20,9 @@ import * as gate from '../../src/engine/terminal/local-network-gate.ts';
 import { map_hash, PICK_PROJECT, type MapAddress } from '../../src/project-map/address.ts';
 import ResultCard from '../../src/project-map/ResultCard.vue';
 import { read_width } from '../../src/project-map/split.ts';
+import feature_fixture from '../../../schemas/tests/fixtures/map-features.json';
+import { map_features_reply_schema, map_commit_features_reply_schema, type MapFeaturesReply } from '@tldrack/schemas/map-features.ts';
+import FeatureEditor from '../../src/project-map/FeatureEditor.vue';
 import ProjectMapPage from '../../src/project-map/ProjectMapPage.vue';
 
 /** The replies the exchange has to an op, whatever steps stand before them. */
@@ -1486,4 +1489,104 @@ test('a map that was open before there was a batch marks nothing of it', async (
     const fixed = mount(ProjectMapPage, { props: { load: read }, attachTo: document.body });
     await vi.waitFor(() => expect(fixed.findAll('.cases option')).toHaveLength(4));
     expect(fixed.text()).not.toContain('•');
+});
+
+const steps = feature_fixture.exchange;
+async function edit_features(list: MapFeaturesReply, ...replies: Response[]) {
+    HTMLDialogElement.prototype.showModal = vi.fn();
+    HTMLDialogElement.prototype.close = vi.fn();
+    const requests: { op: string; features?: { id: string; name: string; parent: string | null; globs: string[] }[] }[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+        if (!init?.body) return Response.json({ secret: 'a'.repeat(32) });
+        requests.push(JSON.parse(String(init.body)));
+        return requests.length === 1 ? Response.json(list) : replies.shift()!;
+    });
+    const view = mount(FeatureEditor, { props: { project: list.project.id, version: list.version } });
+    await flushPromises();
+    const button = (name: string) => view.findAll('button').find(b => b.text().replace(/^↳\s*/, '') === name)!;
+    async function press(name: string) {
+        await button(name).trigger('click');
+        await flushPromises();
+    }
+    return { view, button, press, requests };
+}
+
+test('indexed paths make one editable starter tree and leaving the tab drops it without a write', async () => {
+    const list = map_features_reply_schema.parse(steps[0].reply);
+    const { view, press, requests } = await edit_features(list, Response.json(steps[10].reply, { status: 409 }));
+    await press('Start from indexed paths');
+    await press('Undo');
+    expect(view.find('.feature-name').exists()).toBe(false);
+    await press('Start from indexed paths');
+    await press('folds');
+    expect(view.findAll('option').map(o => o.text())).toEqual(['Top level', 'Top files', 'shop']);
+    await view.get('.feature-name').setValue('Folding');
+    await press('hull');
+    expect(view.get('option:checked').text()).toBe('Folding');
+    await press('Preview rules');
+    const proposed = requests[1].features!;
+    expect(proposed.map(row => row.parent)).toEqual([null, null, proposed[1].id, null]);
+    expect(proposed.flatMap(row => row.globs)).toEqual(list.draft.flatMap(row => row.globs));
+    expect(view.get('[role=alert]').text()).toContain('Another tab');
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(view.emitted('close')).toHaveLength(1);
+    expect(requests.map(row => row.op)).toEqual(['features', 'preview_features']);
+    view.unmount();
+});
+
+function tree_list() {
+    const flat = map_features_reply_schema.parse(steps[8].reply);
+    const saved = map_commit_features_reply_schema.parse(steps[13].reply);
+    const features = saved.features.map(row => ({
+        ...row, holds: flat.features.find(f => f.id === row.id)?.holds ?? { paths: 0, records: 0 },
+    }));
+    return { ...flat, features, version: saved.version, latest: saved.version };
+}
+
+test('removing a parent names the destination, undo restores its branch and a stale acceptance cannot overwrite another tab', async () => {
+    const { view, button, press, requests } = await edit_features(tree_list(),
+        Response.json(steps[16].reply), Response.json(steps[17].reply), Response.json(steps[10].reply, { status: 409 }));
+    await press('Folds');
+    await press('Remove feature');
+    expect(view.text()).toContain('Move Sails to');
+    expect(view.get('option:checked').text()).toBe('Boats');
+    expect(button('Preview rules').attributes('disabled')).toBeDefined();
+    await press('Confirm removal');
+    await press('Preview rules');
+    expect(view.text()).toContain('Sails · Folds → Boats');
+    expect(view.text()).toContain('The hull folds');
+    await press('Keep editing');
+    await press('Undo');
+    await press('Remove feature');
+    await view.get('select').setValue(tree_list().features[0].id);
+    await press('Confirm removal');
+    await press('Preview rules');
+    expect(view.text()).toContain('Sails · Folds → Till');
+    await press('Accept rules');
+    expect(view.get('[role=alert]').text()).toContain('Another tab');
+    expect(view.emitted('accepted')).toBeUndefined();
+    expect(requests[3].features).toEqual(requests[2].features);
+    expect(requests.map(row => row.op)).toEqual(['features', 'preview_features', 'preview_features', 'commit_features']);
+    view.unmount();
+});
+
+test('a preview with a different parent cannot be accepted, and a second preview keeps the branch and overrides', async () => {
+    const { view, press, requests } = await edit_features(tree_list(),
+        Response.json(steps[17].reply), Response.json(steps[16].reply), Response.json(steps[20].reply));
+    await press('Boats');
+    await press('Move up');
+    expect(view.get('.outline button').text()).toBe('Boats');
+    await press('Undo');
+    await press('Folds');
+    await press('Remove feature');
+    await press('Confirm removal');
+    await press('Preview rules');
+    expect(view.get('[role=alert]').text()).toContain('Cannot read');
+    expect(view.text()).not.toContain('Accept rules');
+    await press('Preview rules');
+    await press('Accept rules');
+    expect(requests.at(-1)).toMatchObject({ op: 'commit_features', if_version: 3, overrides: tree_list().overrides });
+    expect(view.emitted('accepted')).toEqual([[4]]);
+    view.unmount();
 });
