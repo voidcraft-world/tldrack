@@ -53,7 +53,7 @@ If the reply is lost, **Retry the same erase** checks that press and erases noth
 
 **Erased · 2027-01-02** stands where the words were. Dates, links, decisions and approvals stay. IDEAS and sessions show
 `[erased 2027-01-02 14:05 UTC #3]`. `#3` is the third erase of this project, and `#3.17` a copy of 17 words and marks that
-was shortened or had other marks at its ends. In a full field, a lone **Erased** or `␡` stands there, so that no other
+was shortened, or had other capitals or other marks at its ends. In a full field, a lone **Erased** or `␡` stands there, so that no other
 word is lost.
 
 From then on the map hides these words and refuses new text that has them. The refusal gives the time and number of
@@ -64,7 +64,7 @@ the erase. Two cases are different:
 
 ### What stays
 
-- **Nearly the same words.** Other capitals, or other quotation marks or formatting between the words, make another
+- **Nearly the same words.** Other quotation marks or formatting between the words, or accents left out, make another
   text. So does a part quoted alone, or a copy cut in its first few words. Search for a name or a rare word afterwards
   and erase what is left.
 - **Everything outside the map.** Project names, paths, rack records, reports, plans, playbooks, sessions and what they
