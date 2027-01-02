@@ -11,7 +11,7 @@ So a link to a run that was never opened works, and no index of the runs is kept
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from tldrack.findings import compact_json
 from tldrack.lead.runs import LeadRuns
@@ -47,7 +47,8 @@ class RunIndex:
                 " ORDER BY created_at DESC, id DESC",
                 compact_json(self.store.keys_of(project)),
             )
-        return [
+        cover = self.store.cover_of(project)
+        runs = [
             IndexedRun(
                 source=source_id(project, {"kind": "run", "run": row["id"]}),
                 id=row["id"],
@@ -59,6 +60,7 @@ class RunIndex:
             for row in rows
             if self.store.project_of_record(row["repo"], int(row["created_at"])) == project
         ]
+        return [replace(run, title=cover.text(run.title, (run.source,))) for run in runs] if cover.erasures else runs
 
     def run_of(self, project: str, ref: str) -> IndexedRun | None:
         """The run that the source or the record `ref` is of, or None. A plan's step is of no one run, and an idea of none."""
@@ -79,7 +81,9 @@ class RunIndex:
         if steps:
             last = max(steps, key=lambda step: (step["closed_at"] or 0, step["ord"]))
             named = record_id("result", project, run.id, last["step_id"])
-            return {"id": named, "project": project, "title": shown_line(last["title"], last["step_id"])}
+            step_ref = source_id(project, {"kind": "step", "run": run.id, "step": last["step_id"]})
+            title = self.store.cover_of(project).text(shown_line(last["title"], last["step_id"]), (named, step_ref))
+            return {"id": named, "project": project, "title": title}
         with self.runs.db.read() as conn:
             asked = select(
                 conn, "SELECT key, title FROM decisions WHERE run_id = ? ORDER BY opened_at DESC, key DESC LIMIT 1", run.id
@@ -87,7 +91,11 @@ class RunIndex:
         if not asked:
             return None
         key = asked[0]["key"]
-        return {"id": record_id("decision", project, key), "project": project, "title": shown_line(asked[0]["title"], key)}
+        named = record_id("decision", project, key)
+        title = self.store.cover_of(project).text(
+            shown_line(asked[0]["title"], key), (named, source_id(project, {"kind": "decision", "decision": key}))
+        )
+        return {"id": named, "project": project, "title": title}
 
     def ids(self, project: str, runs: Sequence[str], kind: str) -> Iterator[tuple[str, str]]:
         """Each id of this kind that these runs can have, but for their own, with the run it is of."""

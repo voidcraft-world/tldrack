@@ -41,6 +41,7 @@ from tldrack.plan_ask import PATH_MAX, path_for_prompt
 from tldrack.plan_doc import PlanError
 from tldrack.project_map import proposal_routes, proposals, wire
 from tldrack.project_map.access import NOT_ENROLLED, Caller, own_project
+from tldrack.project_map.erased import is_erased
 from tldrack.project_map.ops import MapCall, Op, for_no_session
 from tldrack.project_map.run_sources import shown_line
 from tldrack.project_map.store import MapRefused
@@ -182,12 +183,12 @@ def _show(call: MapCall, asked: ShowRequest) -> ShowReply:
         "read_at": view.read_at,
         "proposal": proposal,
         "evidence": basis.evidence if basis is not None else [],
-        "step": _step_as_it_is(*found) if found is not None else None,
+        "step": _step_as_it_is(call, *found) if found is not None else None,
     }
 
 
-def _step_as_it_is(key: str, plan: dict[str, Any], step: dict[str, Any]) -> NoteStep:
-    named = proposals.option_of(key, plan, step)
+def _step_as_it_is(call: MapCall, key: str, plan: dict[str, Any], step: dict[str, Any]) -> NoteStep:
+    named = proposals.option_of(call, key, plan, step)
     return {"plan_title": named["plan_title"], "title": named["title"], "state": shown_line(step["state"], "unknown")}
 
 
@@ -215,7 +216,7 @@ def _take(call: MapCall, asked: TakeRequest) -> TakeReply:
         "step": target["step"],
         "revision": cast(str, target["revision"]),
         "line": line_digest(says["text"]) if says is not None else None,
-        "text": says["text"] if says is not None and not kept["broken"] else None,
+        "text": says["text"] if says is not None and not kept["broken"] and not is_erased(says["text"]) else None,
     }
 
 

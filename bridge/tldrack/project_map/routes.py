@@ -9,7 +9,7 @@ here and in this order, and the first thing that is wrong is the answer:
 4. who asks may ask it (`not_operator`, `no_session`): `access.py`;
 5. its project is enrolled, the caller's to read, on, and where it was (`unknown_project`, `off`, `unplaced`).
 
-Then the op's own handler answers. A read is given only if the switch and the project are still on after it, and no answer leaves
+Then the op's own handler answers, and what was erased from the map is taken out of the answer wherever it came from. A read is given only if the switch and the project are still on after it, and no answer leaves
 that its own check refuses. A fault says that it is one, with nothing of what was read or sent: the log has the op and the kind of
 fault.
 
@@ -34,6 +34,7 @@ from tldrack.project_map import (
     digest_routes,
     direction_routes,
     enrollment,
+    erase_routes,
     feature_routes,
     followup_routes,
     goal_routes,
@@ -71,6 +72,8 @@ MODULES: Mapping[str, Mapping[str, Op]] = MappingProxyType(
     {
         # The projects, and what the operator does with them.
         "enrollment": enrollment.OPS,
+        # Erasing a text for good (erase.py).
+        "erase": erase_routes.OPS,
         # The runs, a selection, a source, a history and a search.
         "reads": reads.OPS,
         # A selection as a tree of decisions (tree.py).
@@ -195,10 +198,18 @@ class MapRoutes:
             raise MapRefused("invalid", str(wrong)) from None
         if op.who == "reader":
             call.check_on()
+        reply = self._without_erased(call, reply)
         op.check(reply)
         if asked["op"] == "near":
             count_lookup(call, reply["project"])
         return reply
+
+    def _without_erased(self, call: MapCall, reply: Any) -> Any:
+        """An answer can also have words of the rack's other stores, which keep what was erased from the map: see `erased.py`. An answer
+        that is of no one project has none of any."""
+        named = reply.get("project") if isinstance(reply, dict) else None
+        project = call.opened.id if call.opened is not None else named["id"] if isinstance(named, dict) else named
+        return self.rack.store.cover_of(project).reply(reply) if isinstance(project, str) else reply
 
     def _refused(self, refused: MapRefused, *, reason: str | None = None) -> tuple[int, Mapping[str, Any]]:
         reply: dict[str, Any] = {"ok": False, "code": refused.code, "error": str(refused)[: wire.FINDING_ERROR_MAX]}

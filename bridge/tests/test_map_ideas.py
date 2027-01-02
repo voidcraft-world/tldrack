@@ -13,7 +13,7 @@ from test_map_store import BRIDGE, SCOPE, edge, idea, read, result, source
 from test_map_store import OPERATOR as THE_OPERATOR
 from test_memory_routes import LINEAGES, PANES
 
-from tldrack.project_map import reads, store, wire
+from tldrack.project_map import ops, store, wire
 from tldrack.project_map.ideas import decide_idea, pin_idea
 from tldrack.project_map.store import MapEvent, MapRefused, MapStore
 from tldrack.project_map.wire import question_standing
@@ -418,14 +418,14 @@ def test_an_idea_names_only_what_its_own_project_has(world, boats):
 
 def test_a_switch_that_goes_off_while_the_origin_is_read_keeps_no_idea(world, boats, monkeypatch):
     world.report("S1")
-    opens = reads.run_records
+    opens = ops.run_records
 
     def read_and_off(*args, **named):
         found = opens(*args, **named)
         world.map.store.change_project(boats, if_rev=1, enabled=False)
         return found
 
-    monkeypatch.setattr(reads, "run_records", read_and_off)
+    monkeypatch.setattr(ops, "run_records", read_and_off)
     world.refused("off", world.keep(boats, origin=world.ref(boats, "report", step="S1")), headers=OPERATOR)
     assert world.events() == 0
 

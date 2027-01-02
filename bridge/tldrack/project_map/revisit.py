@@ -435,6 +435,17 @@ def _own_name(result: Mapping[str, Any]) -> str:
     return _named(result["id"], pinned) if pinned is not None else _named(result["id"], saved, _plain(result["title"]))
 
 
+def names_of(result: Mapping[str, Any], against: Iterable[str]) -> list[str]:
+    """Every name that one version of a result can have as evidence against one of these (`Against._names`)."""
+    pinned = _pinned(result)
+    return [_own_name(result), *(_named("same", pinned, of) for of in sorted(against) if pinned is not None)]
+
+
+def outcome_of(branch: str, name: str) -> str:
+    """What a receipt is of: one test, for one branch."""
+    return _named(KIND, branch, name)
+
+
 def _pinned(result: Mapping[str, Any]) -> list[Any] | None:
     """What a result was measured on and under, when it says both. An unknown is never the same as another one."""
     scope = result["scope"]
@@ -535,7 +546,7 @@ class Candidate:
     @property
     def outcomes(self) -> tuple[str, ...]:
         """What a receipt of it is of: each test that was not dismissed, for each branch."""
-        return tuple(_named(KIND, branch, name) for branch in self.branches for name in self.fresh_names)
+        return tuple(outcome_of(branch, name) for branch in self.branches for name in self.fresh_names)
 
 
 @dataclass(frozen=True)

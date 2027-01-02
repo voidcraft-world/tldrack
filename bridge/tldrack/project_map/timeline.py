@@ -20,6 +20,7 @@ from typing import Any, TypedDict, cast
 from tldrack.project_map import direction_routes as history, merge_scope, wire
 from tldrack.project_map.access import NO_REF
 from tldrack.project_map.direction import Evidence, body_of, map_record, places_of
+from tldrack.project_map.erased import Cut
 from tldrack.project_map.features import MAP_FEATURES_MAX, rules_of, slots_of, version_at
 from tldrack.project_map.history_sources import HistoryRecord
 from tldrack.project_map.ops import MapCall, Op, for_no_session
@@ -254,7 +255,7 @@ def _file(call: MapCall, event: Moment, file: str) -> wire.Excerpt | None:
     if not raw or not wire.MAP_TEXT_RE.fullmatch(raw) or re.search(r"[\ud800-\udfff]", raw):
         return None
     text = cleaned(raw)
-    return wire.Excerpt(text=text[: wire.MAP_EXCERPT_MAX], cut=len(text) > wire.MAP_EXCERPT_MAX) if text else None
+    return wire.Excerpt(text=Cut.of(text[: wire.MAP_EXCERPT_MAX], text), cut=len(text) > wire.MAP_EXCERPT_MAX) if text else None
 
 
 def _tree(call: MapCall, asked: TimelineRequest, evidence: Evidence) -> wire.TreeReply:

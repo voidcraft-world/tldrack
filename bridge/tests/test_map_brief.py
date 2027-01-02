@@ -15,8 +15,9 @@ from tldrack import rack_db
 from tldrack.features import PROJECT_MAP
 from tldrack.lead import brief
 from tldrack.lead.runs import MAX_BRIEF
-from tldrack.project_map import assignment, near, trial
+from tldrack.project_map import assignment, near, store, trial
 from tldrack.project_map.brief import HEAD, Delivered, delivered_in
+from tldrack.project_map.erased import Cover
 
 WORKER = "rs-dev-a"
 
@@ -346,6 +347,8 @@ def test_only_a_delivery_has_a_size_and_it_must_fit(field):
 def test_v46_exposures_keep_their_times_without_inventing_a_size(request, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(rack_db, "SCHEMA_VERSION", 46)
+        patch.setattr(store, "cover_in", lambda *_: Cover())  # a file of that time has nothing of an erase
+        patch.setattr(store.MapStore, "clean_erased", lambda _: True)
         field = request.getfixturevalue("field")
         start(field)
         assert field.sql("PRAGMA user_version") == [(46,)]

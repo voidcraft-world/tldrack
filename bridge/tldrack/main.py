@@ -3585,6 +3585,7 @@ def build_status_handler(
             lambda: lead_service.served_repositories() if lead_service is not None else None,
             saved=partial(saved_reports, rack_db),
         )
+        map_store.clean_erased()  # only what an erase that was stopped half way still owes the file (project_map/store.py)
         # What only the operator is shown beside a tree (project_map/visibility.py), each kind under the switch of its own part.
         tried_switches = {"finding": SHARED_MEMORY, "review": ADVERSARIAL_REVIEW, "lesson": LEAD_LESSONS}
         tried_stores = TriedStores(

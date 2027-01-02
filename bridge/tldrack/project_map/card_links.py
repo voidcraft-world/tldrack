@@ -40,6 +40,7 @@ from tldrack.ledger.laya_links import thread_files
 from tldrack.ledger.reader import LedgerBusy, ledger_read, ledger_ready
 from tldrack.project_map import cards, wire
 from tldrack.project_map.access import NO_REF
+from tldrack.project_map.erased import Cut
 from tldrack.project_map.ops import MapCall
 from tldrack.project_map.reads import Opened, open_run
 from tldrack.project_map.run_sources import (
@@ -366,6 +367,6 @@ def _message(row: sqlite3.Row) -> cards.TurnMessage:
         "seq": row["seq"],
         "role": row["role"],
         "at": max(0, int(row["ts"])) if row["ts"] is not None else None,
-        "text": text[:most].strip(),
+        "text": Cut.of(text[:most].strip(), text),
         "cut": len(text) > most,
     }

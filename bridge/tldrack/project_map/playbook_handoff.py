@@ -24,6 +24,7 @@ from tldrack.playbooks.routes import PlaybookRoutes
 from tldrack.playbooks.step_routes import answer_draft
 from tldrack.project_map import proposals, wire
 from tldrack.project_map.access import Caller
+from tldrack.project_map.erased import is_erased
 from tldrack.project_map.ops import MapCall, Op, for_no_session
 from tldrack.project_map.store import MapRefused
 from tldrack.wire_checks import Checks
@@ -191,7 +192,7 @@ def _approved(call: MapCall, asked: PrepareRequest) -> str:
     kept = proposals.proposals_of(view.own(proposals.KIND))
     named = [one for one in kept if one["proposal"] == asked["proposal"] and one["version"] == asked["version"]]
     for one in proposals.recheck(call, named):
-        if one["act"] == "approve" and not one["broken"] and one["says"] is not None:
+        if one["act"] == "approve" and not one["broken"] and one["says"] is not None and not is_erased(one["says"]["text"]):
             return one["says"]["text"]
     raise MapRefused("stale_rev", "the text no longer holds: review it again")
 

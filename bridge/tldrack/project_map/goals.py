@@ -1,7 +1,7 @@
 """The goals of a project: what the operator wants of it, in which order, and what was wanted at another time.
 
 A CHANGE IS ONE EVENT of the project, whatever it is: a goal that is written down, revised or split, another order, or an undo. It has each
-goal that it touched, whole, and the order if that changed. Nothing edits or removes one, so nothing is kept of a goal but its changes:
+goal that it touched, whole, and the order if that changed. Nothing removes one, and only an erase (`erase.py`) edits its words, so nothing is kept of a goal but its changes:
 `roadmap_of` makes all of it out of them, and the same events always come to the same goals. There is no index to rebuild.
 
 WHAT WAS MEANT THEN. An event has a revision of the project and the time it came, so `roadmap_of` the events up to a moment is what was

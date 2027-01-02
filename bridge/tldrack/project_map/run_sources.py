@@ -38,6 +38,7 @@ import hashlib
 import os
 import re
 import stat
+import sys
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -51,6 +52,7 @@ from tldrack.lead.close import BY_HAND, merge_proof, recorded_merge
 from tldrack.lead.runs import RUN_ID_RE, LeadRuns, kind_token
 from tldrack.lessons.evidence import clean, kept_bytes, select, title_line
 from tldrack.plans import PlanStore
+from tldrack.project_map.erased import Cut
 from tldrack.project_map.wire import (
     MAP_COMMIT_RE,
     MAP_EVIDENCE_MAX,
@@ -272,13 +274,15 @@ def unstored(item: Mapping[str, Any], read_at: int, place: int | None = None) ->
 
 def shown_line(text: object, otherwise: str) -> str:
     """`text` as a title of the wire, with no secret in it, or `otherwise` when nothing is left."""
-    return title_line(_UNSHOWN.sub(" ", str(text or "")), otherwise, MAP_LINE_MAX)
+    said = _UNSHOWN.sub(" ", str(text or ""))
+    line = title_line(said, otherwise, MAP_LINE_MAX)
+    return Cut.of(line, title_line(said, otherwise, sys.maxsize)) if line.endswith("…") else line
 
 
 def shown_words(text: object) -> str | None:
     """`text` as any other text of the wire, or None when nothing is left."""
     words = cleaned(text)
-    return (words if len(words) <= MAP_TEXT_MAX else words[: MAP_TEXT_MAX - 1] + "…") or None
+    return Cut.of(words if len(words) <= MAP_TEXT_MAX else words[: MAP_TEXT_MAX - 1] + "…", words) or None
 
 
 def shown_scope(scope: Scope) -> Scope:

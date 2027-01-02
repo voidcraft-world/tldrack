@@ -130,6 +130,7 @@ def _steps(call: MapCall) -> dict[str, Row]:
     """Only this project's assignments and the bridge's own saved report locations. No briefs or branches."""
     project = call.project.id
     runs = [run.id for run in call.rack.index.runs_of(project)]
+    cover = call.rack.store.cover_of(project)
     with call.rack.runs.db.read() as conn:
         rows = conn.execute(
             "SELECT run_id, step_id, title, state, worker_session, worker_lineage, report_path, report_sha256 "
@@ -137,9 +138,10 @@ def _steps(call: MapCall) -> dict[str, Row]:
             "AND (report_path IS NOT NULL OR state IN ('working', 'spawning')) ORDER BY run_id, step_id",
             (compact_json(runs),),
         )
-        return {
+        steps = {
             wire.source_id(project, {"kind": "step", "run": row["run_id"], "step": row["step_id"]}): dict(row) for row in rows
         }
+    return {ref: {**step, "title": cover.text(shown_line(step["title"], step["step_id"]), (ref,))} for ref, step in steps.items()}
 
 
 def _report_held(item: Row, steps: Mapping[str, Row]) -> bool:
@@ -165,7 +167,7 @@ def _evidence(view: MapView, of_runs: set[str], steps: Mapping[str, Row]) -> Ite
             item = {
                 "id": ref,
                 "locator": {"kind": "step"},
-                "title": shown_line(step["title"], step["step_id"]),
+                "title": step["title"],
                 "assignment": worker or "worker unknown",
             }
             yield traced(item, "source")

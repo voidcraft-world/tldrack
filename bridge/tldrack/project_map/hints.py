@@ -60,6 +60,7 @@ def _digest(value: object) -> str:
 def _load(call: MapCall) -> near.Loaded:
     plans: dict[str, dict[str, str]] = {}
     heads: dict[str, dict[str, str]] = {}
+    cover = call.rack.store.cover_of(call.project.id)
 
     def current(item: near.Row) -> bool:
         if "assignment" in item or item.get("latest") not in (None, item.get("revision")):
@@ -72,7 +73,8 @@ def _load(call: MapCall) -> near.Loaded:
                 mirror = call.rack.plans.get(key)
                 steps = mirror["plan"]["steps"] if mirror else []
                 plans[key] = {step["id"]: shown_line(step["title"], f"Plan step {step['id']}") for step in steps}
-            return plans[key].get(loc["step"]) == item["title"]
+            title = plans[key].get(loc["step"])
+            return title is not None and cover.text(title, (item["id"],)) == item["title"]
         if loc.get("kind") != "merge":
             return True
         run = loc["run"]
@@ -130,7 +132,8 @@ def _match(first: near.Row, second: near.Row, common: set[str]) -> tuple[str, st
     return "shared_terms", "Shared words can refer to different work."
 
 
-def _links(loaded: near.Loaded, record: str) -> Iterator[Link]:
+def _links(loaded: near.Loaded, record: str, titled: Mapping[str, near.Row] | None = None) -> Iterator[Link]:
+    """The links of a record. `titled`: the same items with other words, for the names that the same links have once those are erased."""
     items = loaded.items
     if record not in loaded.terms:
         raise MapRefused("unknown_ref", NO_REF)
@@ -151,7 +154,7 @@ def _links(loaded: near.Loaded, record: str) -> Iterator[Link]:
         edge: str | None = None,
     ) -> Link:
         versions = [
-            (ref, items[ref].get("rev"), items[ref].get("revision"), items[ref]["title"])
+            (ref, items[ref].get("rev"), items[ref].get("revision"), (titled or items)[ref]["title"])
             for ref in sorted({start, end, *sources})
         ]
         return Link(

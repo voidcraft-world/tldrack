@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from types import MappingProxyType
@@ -24,6 +24,7 @@ from tldrack.plans import PlanStore
 from tldrack.project_map import wire
 from tldrack.project_map.access import Caller
 from tldrack.project_map.run_index import RunIndex
+from tldrack.project_map.run_sources import RunRead, run_records
 from tldrack.project_map.store import MapProject, MapRefused, MapStore
 from tldrack.review_store import ReviewStore
 
@@ -73,6 +74,22 @@ class MapRack:
     @property
     def index(self) -> RunIndex:
         return RunIndex(self.store, self.runs)
+
+    def run_to_store(self, project: str, repo: str, run_id: str) -> RunRead | None:
+        """`run_records` of one run of a project, as the store takes it: it knows by the source's own words that nothing is new."""
+        return run_records(self.runs, self.plans, project=project, repo=repo, run_id=run_id, clock=self.store.clock)
+
+    def read_run(self, project: str, repo: str, run_id: str) -> RunRead | None:
+        """The same to answer with, without what was erased from the map: the rack's own rows still have it (`erased.py`)."""
+        read = self.run_to_store(project, repo, run_id)
+        cover = self.store.cover_of(project)
+        if read is None or not cover.erasures:
+            return read
+        return replace(
+            read,
+            sources={ref: cover.item(source, (ref,)) for ref, source in read.sources.items()},
+            records=[cover.item(record, (record["id"], *record["evidence"])) for record in read.records],
+        )
 
     def check_on(self) -> None:
         if not self.on():

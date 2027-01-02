@@ -28,6 +28,7 @@ from typing import Any, cast
 
 from tldrack.project_map import wire
 from tldrack.project_map.access import NO_REF, Visible, visible_records
+from tldrack.project_map.erased import Cut
 from tldrack.project_map.links import Links, areas, exact_links, to_store
 from tldrack.project_map.merge_scope import with_merge_scopes
 from tldrack.project_map.ops import MapCall, wire_ops
@@ -42,7 +43,6 @@ from tldrack.project_map.run_sources import (
     area_of,
     cleaned,
     report_bytes,
-    run_records,
 )
 from tldrack.project_map.store import MapRefused, MapView, in_batches, what_was_read
 
@@ -80,7 +80,7 @@ def read_indexed(call: MapCall, run: IndexedRun) -> Opened | None:
     """Open one run already located in this project's index. Caller holds rack.reading."""
     rack, project = call.rack, call.project.id
     call.check_on()
-    read = run_records(rack.runs, rack.plans, project=project, repo=run.repo, run_id=run.id, clock=rack.store.clock)
+    read = rack.run_to_store(project, run.repo, run.id)
     if read is None:
         return None
     call.check_on()
@@ -220,7 +220,7 @@ def _source(call: MapCall, asked: wire.SourceRequest) -> wire.SourceReply:
         source, text = _run_words(source, opened)
     shown = cleaned(text) if source["coverage"]["state"] in ("covered", "partial") else ""
     most = wire.MAP_EXCERPT_MAX
-    excerpt: wire.Excerpt | None = {"text": shown[:most], "cut": len(shown) > most} if shown else None
+    excerpt: wire.Excerpt | None = {"text": Cut.of(shown[:most], shown), "cut": len(shown) > most} if shown else None
     return {"project": view.project, "source": source, "excerpt": excerpt}
 
 
