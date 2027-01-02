@@ -924,6 +924,13 @@ class LeadService:
                 whose = "the operator's" if verb in OPERATOR_VERBS else "a worker's" if verb != BIND_VERB else "the pane's"
                 raise LeadError(f"'{verb}' is {whose} verb: a lead's key never reaches it", 403)
             who = Caller(caller, key, pane[1] if pane else None, pane[0] if pane else None, payload.get("binds") is True)
+            # A background rehearsal must not acknowledge a wake, even if it left an advisory.
+            if verb == "whoami" and payload.get("rehearsal") is True:
+                return handler(payload, who)
+            if verb == "tell" and "rehearsal" in payload:
+                answer = handler(payload, who)
+                self.bridge.on_change()
+                return answer
             status, body = handler(payload, who)
             if verb == "shadow" or (verb == "advance" and "apply" not in payload):
                 return status, body  # measurement and previews never acknowledge a wake
@@ -1348,6 +1355,8 @@ class LeadService:
         CLI can find its own run from anywhere (`lead/cli.py` `own_run`) without `status`, which takes the news."""
         live = self._live()
         run = self.runs.run_for_lead(self._key_identity(caller, live))
+        if payload.get("rehearsal") is True:
+            return 200, {"ok": True, "run": run["id"] if run else None, "rehearsal": True}
         row = self._seen_lead(run, live) if run is not None else None
         return 200, {
             "ok": True,
@@ -2220,6 +2229,21 @@ class LeadService:
         step: dict | None = None
         try:
             step = self.runs.step(run["id"], step_id)
+            if "rehearsal" in payload:
+                expected = {"run": run["id"], "branch": step.get("branch"), "worker": step.get("worker_session")}
+                if (
+                    payload["rehearsal"] != expected
+                    or run.get("hold")
+                    or not run.get("scope")
+                    or step["state"] not in ("working", "ready", "published")
+                    or step["kind"] != "change"
+                    or step_id in self.inbox.parked_steps(run["id"])
+                    or step_id in outside_steps(run, self.runs.steps(run["id"]))
+                    or qid
+                    or payload.get("supersede")
+                    or payload.get("keep")
+                ):
+                    raise LeadError("rehearsal target changed or unavailable", 409)
             if not raw.strip():
                 raise LeadError("tell needs text")
             if unwritable:

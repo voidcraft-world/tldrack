@@ -22,7 +22,7 @@ from pathlib import Path
 import click
 
 from tldrack import plan_doc, plan_file, plan_page
-from tldrack.lead import plan_link
+from tldrack.lead import plan_link, rehearsal_cli
 from tldrack.lead.base import DEFAULT_BASE
 from tldrack.lead.keys import BIND_VERB, KEY_HEADER, NO_KEY, TOKEN_RE, KeyWriteError
 from tldrack.lead.keys import conversation_ok, key_dir, key_file, own_conversation, own_key, read_key, slot_file, write_key
@@ -356,6 +356,9 @@ def reconcile_plan(*, expected_run: str | None = None) -> None:
 @click.group(name="lead")
 def lead() -> None:
     """The LEAD launch: a lead runs a planned feature through worker sessions."""
+
+
+lead.add_command(rehearsal_cli.command)
 
 
 # ── the lead ─────────────────────────────────────────────────────────────────
