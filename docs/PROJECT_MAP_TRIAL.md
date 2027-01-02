@@ -2,7 +2,21 @@
 
 Does the map help the operator decide what to do next? This page says which finished work can answer that, how it is read, and what the answer is worth. The rules are fixed before anybody compares anything. The mechanism, and why it is as it is: owned by `bridge/tldrack/project_map/trial.py` — see the note there.
 
-The ops of a trial are on `/map`, for the operator alone (`schemas/src/map-trial.ts`). Open **Local pilot** on a project’s map to start or withdraw. Nothing is collected before you start. **Check evidence** reads every run and refreshes the comparison. Opening the panel alone reads the saved settings.
+## Start or stop a pilot
+
+After [enrolling one project](PROJECT_MAP.md#enable-one-project), reopen **Manage projects → Open local pilot**
+before browsing the full map. Seeing the answers can spoil a reading. Only the operator can start a trial.
+The trial collects nothing until you start it. **Start local pilot** and **Check evidence** read every run of this
+project. The first [qualifying batch](#what-counts) is the one to review. Follow the [panel order](#reading-the-panel)
+before opening other views. An inconclusive comparison is a valid result.
+
+Starting leaves two separate choices off. **Look at later replies** permits [local sampling](#later-replies).
+**Compare worker briefs** enables the [worker comparison](#the-comparison-of-worker-briefs).
+You can turn either off independently.
+
+To pause collection and keep the trial, [switch the project or map off](PROJECT_MAP.md#turn-it-off).
+To end the trial and erase its data while the project is enabled, choose **Withdraw pilot → Confirm withdrawal and erase data**.
+Only the start count remains. Ordinary map annotations stay in place.
 
 ## What counts
 
@@ -87,8 +101,6 @@ After that nothing changes the batch. What becomes of its records is listed besi
 The rules have a version, now 2. Version 1 mixed the recap in with the other readings. A trial that began under it and has no batch yet is refused: withdraw it and begin again. A batch that was fixed under it is kept and is never drawn again.
 
 Each project has its own trial. One that is sparse, off or withdrawn says nothing about another, and their numbers are never added up.
-
-Withdrawing removes the rules, the batch and all that was collected at once. Only the number of times that a trial was begun stays. A second start after a batch was seen shows as a second start.
 
 ## How the cases are read
 
