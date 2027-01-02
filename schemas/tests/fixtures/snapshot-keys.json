@@ -219,6 +219,7 @@
       "/lead/launch",
       "/lead/models",
       "/lead/status",
+      "/lead/advance",
       "/lead/start",
       "/lead/step",
       "/lead/spawn",
