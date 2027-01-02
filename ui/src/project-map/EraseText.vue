@@ -215,7 +215,7 @@ onBeforeUnmount(() => {
             <h2 id="erase-heading">Erase text?</h2>
             <button ref="cancel" type="button" autofocus :disabled="sending" @click="close">{{ retry ? 'Close' : 'Cancel' }}</button>
         </div>
-        <label v-if="choices.length > 1 || (choices.length && !chosen)"
+        <label v-if="choices.length > 1 || older?.length"
             >Text to erase
             <select ref="picker" v-model="index" :disabled="sending" @change="read()">
                 <option v-if="!chosen" :value="-1" disabled>Choose a text</option>
