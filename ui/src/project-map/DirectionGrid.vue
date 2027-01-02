@@ -29,6 +29,7 @@ import {
     type Column,
     type DirectionRow,
 } from './direction.ts';
+import EraseButton from './EraseButton.vue';
 
 const FeatureEditor = defineAsyncComponent(() => import('./FeatureEditor.vue'));
 const {
@@ -474,6 +475,7 @@ function toggle_scope() {
                     <a v-if="active.id" :href="map_hash({ project, feature: active.id, ref: null, known_at: null })">Feature link</a>
                     <button @click="close">Close</button>
                 </div>
+                <EraseButton v-if="feature" :project="project" :item="feature" :version="page.version" />
                 <div class="metrics">
                     <template v-for="period in windows" :key="period">
                         <button :data-column="period" :aria-current="selected?.column === period" @click="select_cell(active, period)">

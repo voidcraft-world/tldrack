@@ -34,6 +34,21 @@ The agent runs `tldrack turn result` on its own with JSON on standard input. A c
 claim. Older runs can have reports and decisions without cards.
 Opening the recap can read all the project's runs. Check for missing history before drawing conclusions.
 
+## Erase text
+
+Open the record, source, feature or goal and choose **Erase text…**. For a reading, open its case.
+For approved text, open **Texts to hand on → Approval details**. Choose the field and check the words
+and versions. The item and its copies always lose those words. Check which other items should lose
+them too. Short texts start with no other item selected. Expand **What stays** before deciding.
+
+Cancel or press Escape to leave. The separate **Erase here** button is permanent. It also clears
+unsaved map drafts for this project. A dated marker replaces the words. Other tabs can show the old
+text until they read again. If the reply is lost, **Retry the same erase** checks the original press.
+
+The preview says where later answers will hide the words. Unchecked and unlisted items keep them.
+Project names, paths, rack records, reports, plans, playbooks, sessions, Git and backups stay as they
+were. Short fragments can remain. Someone with the map file can still test a guess.
+
 ## Trace a result
 
 Suppose a phone app should ring within one second. Two sessions timed it with three alerts queued.

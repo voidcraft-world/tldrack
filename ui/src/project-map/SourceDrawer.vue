@@ -7,6 +7,7 @@ import { is_local_access_blocked } from '../engine/terminal/local-network-gate.t
 import IdeaActions from './IdeaActions.vue';
 import { MapFailure } from './client.ts';
 import { read_source, revision_status } from './evidence.ts';
+import EraseButton from './EraseButton.vue';
 
 const TurnWords = defineAsyncComponent(() => import('./TurnWords.vue'));
 
@@ -151,6 +152,7 @@ onUnmounted(() => pending.abort());
                 {{ current.abandoned.reason ?? 'None recorded' }}
             </p>
             <Excerpt v-if="!reading" />
+            <EraseButton v-if="!reading" :project="project" :item="current" />
             <p v-if="!reading">{{ Object.values(current.locator).slice(1).join(' · ') }}</p>
             <div class="versions">
                 <div>

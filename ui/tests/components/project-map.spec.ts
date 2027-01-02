@@ -1,3 +1,8 @@
+import erase_fixture from '../../../schemas/tests/fixtures/map-erase.json';
+import { map_preview_erase_reply_schema, type MapEraseRequest } from '@tldrack/schemas/map-erase.ts';
+import EraseText from '../../src/project-map/EraseText.vue';
+import EraseButton from '../../src/project-map/EraseButton.vue';
+import { ERASE, type Choice } from '../../src/project-map/erase-page.ts';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi, type Mock } from 'vitest';
 import { MAP_PAGE_MAX, map_projects_reply_schema, map_select_reply_schema, type MapRecord, type SourceRef } from '@tldrack/schemas/project-map.ts';
@@ -1649,5 +1654,125 @@ test('a preview with a different parent cannot be accepted, and a second preview
     await press('Accept rules');
     expect(requests.at(-1)).toMatchObject({ op: 'commit_features', if_version: 3, overrides: tree_list().overrides });
     expect(view.emitted('accepted')).toEqual([[4]]);
+    view.unmount();
+});
+
+const exchange = erase_fixture.exchange;
+const first_preview = map_preview_erase_reply_schema.parse(exchange[0].reply);
+
+async function erase_dialog(...answers: (number | Response | Error)[]) {
+    HTMLDialogElement.prototype.showModal = vi.fn();
+    HTMLDialogElement.prototype.close = vi.fn();
+    const requests: MapEraseRequest[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+        if (!init?.body) return Response.json({ secret });
+        expect(new Headers(init.headers).get(DECISION_SECRET_HEADER)).toBe(secret);
+        requests.push(JSON.parse(String(init.body)));
+        const step = answers.shift();
+        if (typeof step === 'number') return Response.json(exchange[step].reply, { status: exchange[step].status });
+        if (step instanceof Response) return step;
+        throw step;
+    });
+    const choices = [{ label: 'Reason', words: first_preview.text, target: {
+        project: first_preview.project.id, ref: first_preview.things[0].ref, part: null, rev: null, field: 'reason' as const,
+    } }];
+    const dialog = mount(EraseText, { props: { choices }, attachTo: document.body });
+    await flushPromises();
+    async function click(selector: string) {
+        await dialog.get(selector).trigger('click');
+        await flushPromises();
+    }
+    return { dialog, requests, click };
+}
+
+test('a short text, a double tap and Cancel never opt another record in', async () => {
+    const { dialog, requests, click } = await erase_dialog(Response.json({ ...first_preview, everywhere: false, text: 'Later', more: 1, unlisted: 4 }));
+    expect(dialog.text()).toContain('4 unlisted items');
+    expect(dialog.text()).toContain('1 more place is');
+    expect(dialog.get<HTMLInputElement>('input').element.checked).toBe(false);
+    expect(dialog.get('.confirm').text()).toBe('Erase here');
+    await dialog.get('.confirm').trigger('click', { detail: 2 });
+    await click('.bar button');
+    expect(requests.map(r => r.op)).toEqual(['preview_erase']);
+    expect(dialog.emitted('close')).toHaveLength(1);
+    dialog.unmount();
+});
+
+test('a changed preview is read again and a lost receipt repeats the same wordless press', async () => {
+    const { dialog, requests, click } = await erase_dialog(0, 1, 2, new Error('lost'), Response.json({ ...exchange[4].reply, file: 'owed' }));
+    expect(dialog.text()).toContain('Plans and notes');
+    expect(dialog.text()).toContain('Revision 1');
+    expect(dialog.get('.confirm').text()).toBe('Erase here and in 1 other thing');
+    await click('.confirm');
+    expect(dialog.text()).toContain('Something changed');
+    expect(dialog.get('.confirm').text()).toBe('Erase here and in 2 other things');
+    expect(requests.map(r => r.op)).toEqual(['preview_erase', 'erase_text', 'preview_erase']);
+    await dialog.findAll('input')[1].setValue(false);
+    expect(dialog.text()).toContain('Hidden later only');
+    await click('.confirm');
+    expect(dialog.emitted('uncertain')).toEqual([[first_preview.project.id]]);
+    await dialog.setProps({ choices: [] });
+    expect(dialog.text()).not.toContain(first_preview.text);
+    await click('dialog > button');
+    expect(requests[3]).toMatchObject({ op: 'erase_text', others: [map_preview_erase_reply_schema.parse(exchange[2].reply).things[1].ref] });
+    expect(requests[4]).toEqual(requests[3]);
+    expect(JSON.stringify(requests)).not.toContain(first_preview.text);
+    expect(dialog.emitted('erased')?.[0][1]).toContain('next bridge start');
+    dialog.unmount();
+});
+
+test('an offline preview, a different project and a text erased in another tab offer no press', async () => {
+    const { dialog, click } = await erase_dialog(new Error('away'), Response.json({ ...first_preview, project: { id: 'prj-bbbbbbbbbbbb', label: hostile } }), 0, 6, 5);
+    expect(dialog.text()).toContain('Reconnect');
+    await click('dialog > button');
+    expect(dialog.find('.confirm').exists()).toBe(false);
+    expect(dialog.text()).not.toContain(hostile);
+    await click('dialog > button');
+    await click('.confirm');
+    expect(dialog.emitted('erased')).toEqual([[first_preview.project.id, 'Already erased in another tab.']]);
+    expect(dialog.find('.confirm').exists()).toBe(false);
+    dialog.unmount();
+});
+
+test('the chooser names each stored field, part and revision without offering a marker', async () => {
+    const open = vi.fn();
+    const view = mount(EraseButton, {
+        global: { provide: { [ERASE]: open } },
+        props: { project, item: {
+            id: 'goal-000000000001', rev: 18, title: '[erased 2027-01-02 14:05 UTC #1.17]', intent: 'Keep dry',
+            cases: [{ id: 'case-000000000001', title: 'Rain', conditions: 'Light wind' }], exclusions: [{ title: 'Storms' }],
+        } },
+    });
+    async function targets() {
+        await view.get('button').trigger('click');
+        return open.mock.lastCall![0].map(({ target }: Choice) => [target.ref, target.rev, target.part, target.field]);
+    }
+    const goal = 'goal-000000000001';
+    expect(await targets()).toEqual([
+        [goal, 18, null, 'intent'], [goal, 18, 'case-000000000001', 'title'],
+        [goal, 18, 'case-000000000001', 'conditions'], [goal, 18, 'exclusion-0', 'title'],
+    ]);
+    const proposal = 'proposal-000000000001';
+    await view.setProps({ item: { id: proposal, rev: 19, text: 'Time the first run', outcomes: [{ text: 'Go' }, { text: 'Wait' }] } });
+    expect(await targets()).toEqual([[proposal, 19, null, 'text'], [proposal, 19, 'outcome-0', 'text'], [proposal, 19, 'outcome-1', 'text']]);
+    await view.setProps({ item: { id: report.id, rev: 21, card: { how: 'Timer', next: { decision: 'Try again?' } }, scope: { conditions: 'Rain' } } });
+    expect(await targets()).toEqual([[report.id, 21, null, 'how'], [report.id, 21, null, 'conditions'], [report.id, 21, null, 'decision']]);
+    await view.setProps({ item: { id: report.id, title: '[erased 2027-01-02 14:05 UTC #1]' } });
+    expect(view.find('button').exists()).toBe(false);
+    view.unmount();
+});
+
+test('a refused name stays in the feature editor with the reason, without accepting arbitrary bridge text', async () => {
+    const reason = 'a text in this was erased on 2027-01-02 14:05 UTC, so the map does not take it: say it without that';
+    const refusal = (error: string) => Response.json({ ok: false, code: 'invalid', error }, { status: 400 });
+    const { view, press } = await edit_features(tree_list(), refusal(reason), refusal(hostile));
+    const field = view.get<HTMLInputElement>('.feature-name');
+    await field.setValue('A new name for this area');
+    await press('Preview rules');
+    expect(view.get('[role=alert]').text()).toBe(reason);
+    expect(field.element.value).toBe('A new name for this area');
+    await press('Preview rules');
+    expect(view.get('[role=alert]').text()).not.toContain(hostile);
+    expect(field.element.value).toBe('A new name for this area');
     view.unmount();
 });

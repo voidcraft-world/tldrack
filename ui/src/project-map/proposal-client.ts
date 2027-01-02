@@ -14,6 +14,7 @@ import {
     type MapTargetRef,
     type MapTextBlocked,
 } from '@tldrack/schemas/map-proposals.ts';
+import { proposal_drafts as typed } from './idea-drafts.ts';
 import { new_press } from '../utils/new-press.ts';
 import { MapFailure, send_map } from './client.ts';
 
@@ -81,7 +82,6 @@ export function decision_sender() {
 // ── What was typed ────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Words that were typed for a question and not approved, for as long as the page is open: a saved reading draws the checks anew. */
-const typed = new Map<string, string>();
 const typed_key = ({ project, goal, question }: Omit<ProposalPlace, 'target'>) => [project, goal, ...Object.values(question)].join('/');
 export const typed_text = (place: Omit<ProposalPlace, 'target'>) => typed.get(typed_key(place));
 export function keep_typed(place: Omit<ProposalPlace, 'target'>, text: string | undefined) {

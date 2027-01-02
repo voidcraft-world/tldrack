@@ -4,6 +4,7 @@ import { defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef
 import type { MapProposal, MapProposalsReply } from '@tldrack/schemas/map-proposals.ts';
 import { is_map_lost } from './case-client.ts';
 import { decision_sender, holds_words, read_proposals, refused_as } from './proposal-client.ts';
+import EraseButton from './EraseButton.vue';
 
 const PlanHandoff = defineAsyncComponent(() => import('./PlanHandoff.vue'));
 const PlaybookHandoff = defineAsyncComponent(() => import('./PlaybookHandoff.vue'));
@@ -76,6 +77,11 @@ onUnmounted(() => controller.abort());
             <template v-if="each.act === 'approve'">
                 <p>{{ holds_words(each) }}</p>
                 <pre v-if="each.says">{{ each.says.text }}</pre>
+                <details v-if="each.says">
+                    <summary>Approval details</summary>
+                    <p>{{ each.says.question }}</p>
+                    <EraseButton :project="project" :item="{ ...each.says, id: each.proposal, rev: each.rev }" />
+                </details>
                 <div class="map-bar">
                     <button
                         v-if="!each.broken.length || handing === each.proposal"
