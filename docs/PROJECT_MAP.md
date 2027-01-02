@@ -82,18 +82,49 @@ Find cards outside the digest under **TURN CARDS**. A **Seen** receipt leaves th
 
 ## See where work went
 
-Select a project to see its features. With no features yet, **Start a feature tree** opens the editor.
-**Search, tools & 3D** also shows unassigned work, even before the first feature. If indexed paths are
-available, **Start from indexed paths** drafts a tree. Or choose **Add feature**, name it “Alerts” and enter
-`endings/**` in **Path patterns**. **Preview rules**, check the assignments, then **Accept rules**.
+Select a project to see its features. After a reload, or Back from another project, press
+**Open project recap** to bring them back. Open branches are remembered per project in this browser.
 
-Use the triangle to open a branch. Its number counts entries across both periods, including everything below
-it. Shared entries count once per branch. Select the name to inspect its own work, or **Include descendants**
-to see the branch's entries. **?** marks partial or unknown evidence. **Unassigned** stays separate.
+### Grow a feature tree
+
+1. Press **Start a feature tree**. Later, use **Search, tools & 3D → Edit feature rules**.
+2. If indexed paths are available, **Start from indexed paths** drafts up to six rows named after folders.
+   Folders beyond that are left out, and a top folder they all share, such as `src`, becomes their parent.
+   Look under **Suggestions from unassigned paths** for the rest.
+   Or choose **Add feature**, name it “Alerts” and enter `endings/**` in **Path patterns**.
+3. With **Alerts** selected, **Add child** puts a feature under it. Patterns are not inherited in either
+   direction: each feature's own work is what its own patterns match.
+4. **Preview rules**, check what moves, then **Accept rules**. Until then nothing is kept. A project holds up to
+   100 features.
+
+To rearrange, select a feature and choose another **Parent**. Everything below it moves along, and its history and
+its place in 3D stay. **Move up** and **Move down** order it among its siblings. **Remove feature** asks where the
+children go first. Work that only the removed feature matched becomes unassigned. **Undo** covers the last 20 edits
+of the open draft.
+
+To go back to a flat list, set **Parent** to **Top level** for each child and accept. Every feature keeps its own
+numbers. There is no button for the whole tree, and an accepted version cannot be restored from the page.
+
+### Read the two figures
+
+| Figure | What it counts |
+|---|---|
+| A number alone, **Own work** | Entries that belong to this feature itself. |
+| **Branch**, **Own and below** | Those and the entries of every feature below it, each once. |
+
+Both cover the two periods together. If **Alerts** has one entry of its own, and its two children have three and two
+with one in common, its branch reads 5. Adding up the rows would give 6.
+
+**?** marks partial or unknown evidence. **\*** says that excluded work exists, most often merges without proof, and
+that the number leaves it out. So `0 *` is not the same as no work. **Unassigned** belongs to no feature.
+
+Use the triangle to open a branch and select a name to inspect it. **Include descendants** lists the entries of the
+whole branch. Excluded work is listed per feature: open the children marked **\***, select one and press
+**Include earlier and excluded work**. **Open timeline** and **Compare goals** cover the feature's own work and its own
+goals, also when you open them from a branch.
+
 Move with ↑ and ↓, open with →, close with ←, jump with Home and End, and inspect with Enter.
-This browser remembers open branches per project. **Feature link** opens the path to that feature.
-
-Under **Search, tools & 3D**, use **Edit feature rules** to change the tree, or **Periods & filters** to
+**Feature link** opens the path to that feature. Under **Search, tools & 3D**, use **Periods & filters** to
 compare two adjacent intervals of equal length, inspect source gaps and sort siblings.
 
 | Measure | How to read it |
@@ -117,7 +148,8 @@ column opens the same editor as **Start a feature tree**. If **3D · No run or r
 feature or choose a project with an indexed run. Historical observations use the dated map alone.
 
 1. Choose **Jump to features**, move with ↑ and ↓ and press Enter to select a feature. With more than
-   four stacks, the numbers on the stacks match the numbers in the list.
+   four stacks, the numbers on the stacks match the numbers in this list. The tree does not show them, and a
+   child has one only while it is selected. With many features the stacks are small: zoom with **+** or use the list.
 2. Use **Show stack** beside the selected feature to return to the picture. Each stack starts with the
    oldest dated evidence. Open a shared run to see a line between its stops. Distance carries no meaning.
 3. To return to the selected row in **Direction**, use **Show grid row** below the picture or **Go to grid**
