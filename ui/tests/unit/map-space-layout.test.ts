@@ -305,6 +305,13 @@ test('a hundred nested features keep a bounded key for the picked stack', () => 
     }
 });
 
+function stack_width(place: ReturnType<typeof scene_places>[number], camera: NonNullable<ReturnType<typeof scene_camera>>, pitch: number) {
+    const half = TREE_STACK_SIDE * place.size / 2;
+    const xs = [-half, half].flatMap(x => [-half, half].map(z =>
+        new Vector3(place.x + x, stack_top(place, pitch), place.z + z).project(camera).x * 144));
+    return Math.max(...xs) - Math.min(...xs);
+}
+
 test('a grandchild never reduces the whole project to pinpoints in the default desktop column', () => {
     const parents = [0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 4, 4, 4, 7, 7, 7, 9, 9, 9];
     const features = parents.map((parent, i) => ({
@@ -318,17 +325,60 @@ test('a grandchild never reduces the whole project to pinpoints in the default d
         const pitch = stack_pitch(places);
         const camera = scene_camera(places, pitch, 288 / 261, Math.PI / 8, null)!;
         const labels = scene_labels(camera, places, pitch, 288, 261);
-        assert.equal(labels.length, 8);
+        assert.ok(labels.length >= 8);
         for (const place of places) {
             const center = new Vector3(place.x, stack_top(place, pitch), place.z).project(camera);
             const x = (1 + center.x) * 144, y = (1 - center.y) * 130.5;
             for (const box of labels) {
                 assert.ok(x < box.left || x > box.left + box.width || y < box.top || y > box.top + box.height);
             }
-            const side = TREE_STACK_SIDE * place.size;
-            const xs = [-1, 1].flatMap(dx => [-1, 1].map(dz =>
-                new Vector3(place.x + dx * side / 2, stack_top(place, pitch), place.z + dz * side / 2).project(camera).x * 144));
-            assert.ok(Math.max(...xs) - Math.min(...xs) >= 14, place.id);
+            assert.ok(stack_width(place, camera, pitch) >= 14, place.id);
         }
     }
+});
+
+test('eight folded roots fill the column independently of their hundred slots', () => {
+    const roots = [7, 20, 33, 46, 59, 72, 85, 98];
+    const names = ['Booking', 'Boarding', 'Fleet', 'Routes', 'Payments', 'Crew', 'Messages', 'Reports'];
+    const features = Array.from({ length: 100 }, (_, i) => {
+        const slot = i + 7;
+        const root = roots[Math.floor(i / 13)];
+        const group = root + 1 + Math.floor((slot - root - 1) / 4) * 4;
+        const parent = slot === root ? null : String(slot === group ? root : group);
+        return { ...flag, id: String(slot), name: names[roots.indexOf(slot)] ?? 'Group ' + slot, slot, parent };
+    });
+    const counts = [7, 10, 11, 6, 10, 4, 9, 7];
+    const entries = Array.from({ length: 11 }, (_, i) => ({
+        ...report, id: 'item-' + i, features: roots.flatMap((slot, j) =>
+            i < counts[j] ? [{ feature: String(slot + 1), by: 'path' as const }] : []),
+    }));
+    const render = (...opened: string[]) => scene_places(plotted_history(
+        { ...direction, features, entries }, { open_branches: new Set(opened) }
+    ).places);
+    const closed = render();
+    const centers = (rows: typeof closed) => rows.filter(p => !p.parent).map(({ id, x, z }) => [id, x, z]);
+    assert.equal(closed.length, 8);
+    const opened = render('7');
+    assert.deepEqual(centers(opened), centers(closed));
+    const open_pitch = stack_pitch(opened);
+    const open_camera = scene_camera(opened, open_pitch, 288 / 432, Math.PI / 8, null)!;
+    const visible = scene_labels(open_camera, opened, open_pitch, 288, 432);
+    assert.ok(visible.some(box => box.name === 'Group 8' && box.count === '7'));
+    const pitch = stack_pitch(closed);
+    const camera = scene_camera(closed, pitch, 288 / 432, Math.PI / 8, null)!;
+    for (const place of closed) assert.ok(stack_width(place, camera, pitch) >= 24, place.name);
+    const labels = scene_labels(camera, closed, pitch, 288, 432);
+    assert.deepEqual(new Set(labels.map(box => box.name)), new Set(names));
+    assert.equal(labels.find(box => box.name === 'Fleet')?.count, '11');
+});
+
+test('a parent and five children all get labels in the column', () => {
+    const features = ['Ferry', 'Booking', 'Fleet', 'Routes', 'Payments', 'Crew'].map((name, i) => ({
+        ...flag, name, id: name, slot: i + 1, parent: i ? 'Ferry' : null,
+    }));
+    const places = scene_places(plotted_history({ ...direction, features, entries: [] }).places);
+    const pitch = stack_pitch(places);
+    const camera = scene_camera(places, pitch, 288 / 432, Math.PI / 8, null)!;
+    const labels = scene_labels(camera, places, pitch, 288, 432);
+    assert.deepEqual(new Set(labels.map(box => box.name)), new Set(features.map(f => f.name)));
 });

@@ -116,8 +116,8 @@ views follow. A closed branch has one stack for the work below it. **Create feat
 column opens the same editor as **Start a feature tree**. If **3D · No run or record** appears, add a
 feature or choose a project with an indexed run. Historical observations use the dated map alone.
 
-1. Choose **Jump to features**, move with ↑ and ↓ and press Enter to select a feature. With more than
-   four stacks, the numbers on the stacks match the numbers in the list.
+1. Choose **Jump to features**, move with ↑ and ↓ and press Enter to select a feature. Numbers beside
+   names count plotted entries. The list shows full names even when labels are shortened or hidden.
 2. Use **Show stack** beside the selected feature to return to the picture. Each stack starts with the
    oldest dated evidence. Open a shared run to see a line between its stops. Distance carries no meaning.
 3. To return to the selected row in **Direction**, use **Show grid row** below the picture or **Go to grid**

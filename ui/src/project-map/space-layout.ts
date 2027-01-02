@@ -252,7 +252,8 @@ export function plotted_history(
 
 export type SpacePlot = ReturnType<typeof plotted_history>;
 
-// Wrap root slots into square rings even before the first child arrives.
+// Pack roots by their own slot order. Folding never removes a root, so the
+// same centres survive even when most slots belong to hidden descendants.
 // Leave a lane on each side for children, with later generations fanning out
 // in the direction of their incoming edge.
 function root_point(slot: number) {
@@ -263,7 +264,7 @@ function root_point(slot: number) {
 
 function child_step(slot: number, incoming: Point) {
     if (!incoming.x && !incoming.z) {
-        const angle = (((slot - 1) % 8) * 3 * Math.PI) / 4;
+        const angle = ((slot - 1) * 3 * Math.PI) / 8;
         return { x: Math.round(Math.sin(angle)), z: -Math.round(Math.cos(angle)) };
     }
     const side = (slot % 3) - 1;
@@ -273,18 +274,20 @@ function child_step(slot: number, incoming: Point) {
 export const ROOT_SPACING = 4;
 
 export function scene_places(places: SpacePlot['places']) {
+    const nested = places.some((place) => place.branch);
+    let roots = 0;
     const positions = new Map<string, Point & { step: Point }>();
     const points = places.map((place) => {
         const parent = place.parent && positions.get(place.parent);
         const step = parent ? child_step(place.slot, parent.step) : { x: 0, z: 0 };
-        const root = root_point(place.slot);
+        const root = parent || root_point(++roots);
         const x = parent ? parent.x + 1.25 * step.x : ROOT_SPACING * root.x;
         const z = parent ? parent.z + 1.25 * step.z : ROOT_SPACING * root.z;
         positions.set(place.id, { x, z, step });
         // Keep the fractional address inside the cell, so even two branches
         // reaching the same cell have distinct centres.
         const inset = (value: number) => (value - Math.round(value)) * 0.2;
-        return { ...place, x: x + inset(place.x), z: z + inset(place.z), size: 1 };
+        return { ...place, x: x + inset(place.x), z: z + inset(place.z), size: nested ? 1.8 : 1 };
     });
     // Only neighbours sharing a tight space need smaller bases. Never zoom
     // the whole project out because two distant descendants are close.
