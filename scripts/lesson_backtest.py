@@ -953,6 +953,36 @@ def percent(share: float | None) -> str:
     return "unknown" if share is None else f"{share:.0%}"
 
 
+def related_candidates(lessons: Sequence[Json], steps: Sequence[Json], say: Say) -> None:
+    """An offline comparison after the choices. Never show a proposed match to a worker or change a draw."""
+    from tldrack import retrieval
+
+    fixed = extra = 0
+    for step in steps:
+        facts = step["facts"]
+        own = [lesson for lesson in lessons if lesson["repository"] == facts.repository and lesson["at"] < step["closed_at"]]
+        exact = {lesson["id"] for lesson in own if match.matches(lesson, facts)}
+        fixed += len(exact)
+        docs = [retrieval.Passage(lesson["id"], " ".join(lesson["scope"]["terms"]), lesson["lesson"]["cue"]) for lesson in own]
+        for hit in retrieval.rank(facts.words, docs):
+            if hit.doc.ref in exact or hit.why.startswith("literal"):
+                continue
+            extra += 1
+            say(f"{step['run']}/{step['step']} · {hit.doc.ref} · {hit.why}")
+            break
+    say(f"{fixed} rule matches and {extra} extra candidates across {len(steps)} steps. Candidates need review.")
+
+
+def related(work: Work, store: Path, args: argparse.Namespace, say: Say) -> int:
+    lessons = work.lessons()
+    choices = read_choices(args.choices, work, lessons)
+    kept = [lesson for lesson in lessons if choices[lesson["id"]]["keep"] and choices[lesson["id"]]["supported"]]
+    with open_snapshot(store) as conn:
+        steps = later_steps(conn, work.selection["later"])
+    related_candidates(kept, steps, say)
+    return 0
+
+
 def score(work: Work, store: Path, args: argparse.Namespace, say: Say) -> int:
     lessons = work.lessons()
     checks = {lesson["id"]: call for lesson in lessons if (call := work.call("check", lesson["id"])) is not None}
@@ -1148,6 +1178,8 @@ def parser() -> argparse.ArgumentParser:
         sends.add_argument("--send", action="store_true", help="make the calls, on the operator's plan")
         sends.add_argument("--most", type=_at_least(1), help="stop after this many calls now")
     command("page", "write the page the operator chooses on", store=None)
+    experiment = command("related", "compare extra local lesson candidates with exact rules, without delivering them")
+    experiment.add_argument("--choices", type=Path, required=True, help="the choices exported after review")
     scoring = command("score", "hold the choices to the pass mark")
     scoring.add_argument("--choices", type=Path, help="the file the page exported")
     importing = command("import", "put the kept lessons in the rack's store; no call", store="only read without --write")
@@ -1169,6 +1201,8 @@ def main(argv: list[str] | None = None, setup: CallSetup | None = None, say: Say
         with held(folder):
             if args.command == "page":
                 return page(work, say)
+            if args.command == "related":
+                return related(work, store, args, say)
             if args.command == "score":
                 return score(work, store, args, say)
             if args.command == "import":

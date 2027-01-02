@@ -93,10 +93,10 @@ def envelope(stderr: str) -> dict:
 
 def test_memory_is_a_tldrack_subcommand_with_its_verbs():
     assert main_module.main.commands["memory"] is memory
-    assert set(memory.commands) == {"get", "list", "set", "rm", "observe", "finding", "fixed"}
+    assert set(memory.commands) == {"get", "list", "search", "set", "rm", "observe", "finding", "fixed"}
     result = CliRunner().invoke(main_module.main, ["memory", "--help"], catch_exceptions=False)
     assert result.exit_code == 0
-    for verb in ("get", "list", "set", "rm", "observe", "finding", "fixed"):
+    for verb in ("get", "list", "search", "set", "rm", "observe", "finding", "fixed"):
         assert verb in result.stdout
 
 

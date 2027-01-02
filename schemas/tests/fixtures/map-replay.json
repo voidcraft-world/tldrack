@@ -65,6 +65,7 @@
     {"op": "next_questions", "project": "$project", "goal": "$goal"},
     {"op": "near", "path": "src/fold.py"},
     {"op": "near", "path": "README.md"},
+    {"op": "recall", "text": "fold", "kind": "all", "related": true},
     {"op": "review"},
     {"op": "trial", "project": "$project"},
     {"op": "pilot_summary", "project": "$project", "begun": 1},

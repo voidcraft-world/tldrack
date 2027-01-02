@@ -11,7 +11,7 @@ from types import MappingProxyType
 from typing import TypedDict, cast
 
 from tldrack.project_map import digest, near, questions, wire
-from tldrack.project_map.near_routes import cited_rows, pane_project
+from tldrack.project_map.near_routes import cited_rows, pane_project, pane_reply
 from tldrack.project_map.ops import MapCall, Op
 
 MAP_REVIEW_OPS = MappingProxyType({"review": "reader"})
@@ -43,9 +43,7 @@ def check_request(value: object) -> Request:
 
 
 def check_reply(value: object) -> Reply:
-    reply = wire._fields("reply", value, Reply)
-    wire._match("reply.project", reply["project"], wire.MAP_PROJECT_ID_RE)
-    wire._whole("reply.open", reply["open"], 0, wire.MAP_SEARCH_LOOK_MAX)
+    reply = pane_reply(value, Reply, "open")
     for at, row in cited_rows(reply["rows"], Row, LIMITS):
         wire._match(f"{at}.ref", row["ref"], wire.MAP_RECORD_ID_RE)
         if row["related"] is not None:

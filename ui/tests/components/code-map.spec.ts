@@ -50,10 +50,18 @@ async function open() {
     const page = mount(CodeMapPage, { attachTo: document.body });
     await flushPromises();
     const press = async (name: string) => {
-        await page.findAll('button').find((button) => button.text().startsWith(name))!.trigger('click');
+        await page
+            .findAll('button')
+            .find((button) => button.text().startsWith(name))!
+            .trigger('click');
         await flushPromises();
     };
-    return { page, press, total: () => page.get('.cm-sum strong').text(), rows: () => page.findAll('.cm-rows li span').map((row) => row.text()) };
+    return {
+        page,
+        press,
+        total: () => page.get('.cm-sum strong').text(),
+        rows: () => page.findAll('.cm-rows li span').map((row) => row.text()),
+    };
 }
 
 test('it opens the first repository on its code alone', async () => {
@@ -106,10 +114,11 @@ test('a file opens over the drawing, reads on, and Escape closes it', async () =
     const { page, press } = await open();
     await press('src/');
     await press('main.ts');
-    expect(page.get('[role=dialog]').text()).toContain("import { rose }");
+    expect(page.get('[role=dialog]').text()).toContain('import { rose }');
+    answers.file = () => ok({ ...fixture.file, from: 3, lines: ['a', 'b'], total_lines: 5 });
     await press('NEXT 2 LINES');
     expect(asked().at(-1)).toContain('from=3');
-    expect(page.findAll('.cm-text li').length).toBe(6);
+    expect(page.findAll('.cm-text li').length).toBe(5);
     await page.get('[role=dialog]').trigger('keydown', { key: 'Escape' });
     expect(page.find('[role=dialog]').exists()).toBe(false);
     expect(page.get('.cm-sum nav').text()).toContain('src');
@@ -167,4 +176,54 @@ test('the drawing names what is under the pointer and opens it', async () => {
     await map.get('canvas').trigger('mouseleave');
     expect(map.find('.cm-tip').exists()).toBe(false);
     map.unmount();
+});
+
+test('searches the saved checkout on submit and jumps directly to a definition beyond the first window', async () => {
+    const { page } = await open();
+    answers.search = () =>
+        ok({ repo: fixture.state.repo, cut: true, rows: [{ path: 'src/main.ts', line: 3010, text: 'function rose()' }] });
+    const form = page.get('.cm-lookup');
+    await form.get('input[type="search"]').setValue('rose');
+    await form.get('input[type="checkbox"]').setValue(true);
+    expect(asked()).toHaveLength(2);
+    await form.trigger('submit');
+    await flushPromises();
+    expect(asked().at(-1)).toContain('q=rose&mode=definition');
+    expect(form.text()).toContain('partial results');
+    answers.file = () => ok({ ...fixture.file, from: 3002, lines: [...Array(7).fill(''), 'function rose()'], total_lines: 3010 });
+    await form.get('li button').trigger('click');
+    await flushPromises();
+    expect(asked().at(-1)).toContain('from=3002');
+    expect(page.get('mark').text()).toBe('function rose()');
+    answers.file = () => ok({ ...fixture.file, from: 2002, lines: Array(1000).fill(''), total_lines: 3010 });
+    await page.get('.cm-text button').trigger('click');
+    await flushPromises();
+    expect(asked().at(-1)).toContain('from=2002');
+    expect(page.get('mark').text()).toBe('function rose()');
+    await form.get('input[type="search"]').setValue('other');
+    expect(form.find('li').exists()).toBe(false);
+    page.unmount();
+});
+
+test('a search hit never highlights a different file or a line that has disappeared', async () => {
+    const { page, press } = await open();
+    const form = page.get('.cm-lookup');
+    const rows = [{ path: 'src/main.ts', line: 7, text: 'rose()' }];
+    await form.get('input[type="search"]').setValue('rose');
+    answers.search = () => ok({ repo: 'ffff', cut: false, rows });
+    await press('FIND');
+    expect(form.get('[role=alert]').text()).toContain('repository changed');
+    expect(form.find('li').exists()).toBe(false);
+    answers.search = () => ok({ repo: fixture.state.repo, cut: false, rows });
+    await press('FIND');
+    answers.file = () => ok({ ...fixture.file, path: 'src/beds/rose.ts' });
+    await press('src/main.ts:7');
+    expect(page.get('[role=dialog] [role=alert]').text()).toContain('file changed');
+    expect(page.find('.cm-text li').exists()).toBe(false);
+    await press('CLOSE');
+    answers.file = () => ok(fixture.file);
+    await press('src/main.ts:7');
+    expect(page.get('[role=dialog] [role=alert]').text()).toContain('line is no longer available');
+    expect(page.find('mark').exists()).toBe(false);
+    page.unmount();
 });

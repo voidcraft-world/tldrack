@@ -285,3 +285,31 @@
         height: 65vh;
     }
 }
+
+.cm-lookup {
+    margin-bottom: 16px;
+}
+.cm-lookup div {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+.cm-lookup .cm-field {
+    flex: 1;
+    min-width: 0;
+}
+.cm-lookup label,
+.cm-lookup p {
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+}
+.cm-lookup small {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.cm-text mark {
+    color: var(--fui-text);
+    background: var(--cm-pressed);
+    outline: 1px solid currentColor;
+}

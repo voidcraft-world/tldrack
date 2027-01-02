@@ -11,6 +11,7 @@ from pathlib import Path
 
 import click
 
+from tldrack import retrieval
 from tldrack.ledger.audience import CHILD_KINDS, CLASS_ORDER, measure
 from tldrack.ledger.export import export_decisions, export_pairs, search
 from tldrack.ledger.ingest import AlreadyRunning, ingest, ledger_status, load_roots
@@ -248,6 +249,35 @@ def search_cmd(query: str, limit: int, as_json: bool) -> None:
             click.echo(f"{stamp} {row['source']}/{row['profile']} {row['role']:>6} {row['session_id']}  {row['snippet']}")
     finally:
         conn.close()
+
+
+@ledger_group.command(name="ask")
+@click.argument("question")
+@retrieval.budget_option
+def ask_cmd(question: str, budget: int) -> None:
+    """Which sessions had the most turns, tool calls, interruptions, compactions, input tokens or output tokens?"""
+    from contextlib import closing
+    from tldrack.ledger.recall import leaders
+
+    with closing(_read_ledger()) as conn:
+        answer = leaders(conn, question)
+    if answer is None:
+        raise click.UsageError("unsupported question. See ledger ask --help for metrics or ledger recall for dialogue")
+    metric, rows = answer
+    retrieval.display(f"Local ledger · up to 20 main transcripts by recorded {metric}", rows, budget)
+
+
+@ledger_group.command(name="recall")
+@retrieval.options
+@click.option("--session", help="One exact session id. Otherwise search across the local ledger.")
+def recall_cmd(query: str, literal: bool, budget: int, session: str | None) -> None:
+    """Rank up to 500 indexed dialogue excerpts locally, excluding machine messages."""
+    from contextlib import closing
+    from tldrack.ledger.recall import recall
+
+    with closing(_read_ledger()) as conn:
+        hits = recall(conn, query, not literal, session)
+    retrieval.display("Local ledger · up to 500 candidates", ((f"[{h.doc.ref}] {h.why}", h.excerpt) for h in hits), budget)
 
 
 if __name__ == "__main__":  # `python -m tldrack.ledger.cli ingest` — the bridge's child

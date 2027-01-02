@@ -1,0 +1,10 @@
+{
+  "request": {"op": "recall", "text": "flaky", "kind": "all", "related": true},
+  "reply": {
+    "project": "prj-aaaaaaaaaaaa",
+    "matches": 1,
+    "rows": [
+      {"kind": "result", "ref": "result-aaaaaaaaaaaa", "source": "src-aaaaaaaaaaaaaaaa", "why": "related · intermittent", "text": "claim · Intermittent failures"}
+    ]
+  }
+}

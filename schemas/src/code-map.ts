@@ -50,3 +50,11 @@ export type CodeRepo = z.infer<typeof code_repos_schema>['repos'][number];
 export type CodeFile = z.infer<typeof code_file_schema>;
 export type CodeState = z.infer<typeof code_state_schema>;
 export type CodeText = z.infer<typeof code_text_schema>;
+
+export const code_search_schema = z.strictObject({
+    version: z.literal(1),
+    repo: z.string().min(1),
+    rows: z.array(z.strictObject({ path: z.string().min(1), line: z.int().positive(), text: z.string().max(240) })).max(20),
+    cut: z.boolean(),
+});
+export type CodeSearchResult = z.infer<typeof code_search_schema>;

@@ -6,13 +6,16 @@ by how many lines it has and coloured by language. Open a file from the page to 
 **On by default**, and idle until the page asks. The repositories are the ones that hold a directory you
 saved on Settings → Directories; there is nothing else to set.
 
-```
+```text
 GET /plugin/code-map/repos                                  → {version, repos: [{id, name}]}
 GET /plugin/code-map/state?repo=<id>[&refresh=1]            → {version, repo, name, branch, sha, files[], scan_ms}
+GET /plugin/code-map/search?repo=<id>&q=<words>&mode=text|definition → {version, repo, rows[], cut}
 GET /plugin/code-map/file?repo=<id>&path=<rel>[&from&count] → {version, path, from, lines[], total_lines, truncated}
 ```
 
 The shapes are `schemas/src/code-map.ts`. A file's `lines` is null when it is not text, or is over 4 MB.
+
+[Code search](../../docs/RETRIEVAL.md#code-and-references) uses the host’s optional `code_lookup` function.
 
 ## What it can read
 

@@ -62,6 +62,7 @@ from typing import Any, NoReturn
 
 import click
 
+from tldrack import retrieval
 from tldrack.findings import (
     FINDING_BODY_MAX_BYTES,
     FINDING_ID_RE,
@@ -619,3 +620,58 @@ def fixed_command(finding_id: str, pull_request: str | None, commit: str | None,
     else:
         why = NOT_RESOLVED.get(str(receipt.get("resolution")), "the bridge did not say why. The operator decides")
         raise click.ClickException(f"claimed, and not resolved: {why}.")
+
+
+@memory.command(name="search")
+@retrieval.options
+@scope_option
+@click.option("--prefix", default="", help="Limit the search to keys under this literal prefix.")
+def search_command(query: str, literal: bool, budget: int, scope: str, prefix: str) -> None:
+    """Rank values in one shared memory scope. Each citation includes its revision."""
+    from voidcraft_world_bridge.shape import typed
+    from tldrack import shared_memory as shared
+
+    bad = click.ClickException("invalid memory page")
+    documents: list[retrieval.Passage] = []
+    before = MEMORY_REV_MAX + 1
+    for _ in range(shared.MEMORY_SCOPE_MAX_KEYS // MEMORY_LIST_MAX):
+        page = typed(
+            memory_call(
+                query={
+                    "scope": scope,
+                    "limit": MEMORY_LIST_MAX,
+                    "prefix": prefix or None,
+                    "before": before if documents else None,
+                }
+            ),
+            dict,
+            {},
+        )
+        records = page.get("records")
+        if not isinstance(records, list) or len(records) > MEMORY_LIST_MAX or "next_before" not in page:
+            raise bad
+        for item in records:
+            row = typed(item, dict, {})
+            key = typed(row.get("key"), str, "")
+            rev = row.get("rev")
+            if (
+                row.get("scope") != scope
+                or not shared.MEMORY_KEY_RE.fullmatch(key)
+                or len(key) > shared.MEMORY_KEY_MAX
+                or not key.startswith(prefix)
+                or type(rev) is not int
+                or not 0 < rev < before
+                or "value" not in row
+                or shared.value_issue(row["value"])
+            ):
+                raise bad
+            documents.append(retrieval.Passage(f"{key} rev {rev}", key, value_text(row["value"])))
+            before = rev
+        if page["next_before"] is None:
+            break
+        if not records or type(page["next_before"]) is not int or page["next_before"] != before:
+            raise bad
+    hits = retrieval.rank(query, documents, not literal)
+    retrieval.display(
+        f"Memory · {scope} · {len(documents)} records read", ((f"[{h.doc.ref}] {h.why}", h.excerpt) for h in hits), budget
+    )
