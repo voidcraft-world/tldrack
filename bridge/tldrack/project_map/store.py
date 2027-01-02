@@ -1259,11 +1259,10 @@ class _Erasing:
             )
 
 
-#: Whether a text may have the erased one: a word of each form of it, or the first ones and an ellipsis.
+#: Whether a text may have the erased one: a part of a word of each form of it, or of the first ones and an ellipsis.
 _HAS = (
     "(EXISTS (SELECT 1 FROM json_each(:words) w WHERE instr({text}, w.value))"
-    " OR (EXISTS (SELECT 1 FROM json_each(:opening) w WHERE instr({text}, w.value))"
-    " AND (instr({text}, :dots) OR instr({text}, '...'))))"
+    " OR (instr({text}, :opening) AND (instr({text}, :dots) OR instr({text}, '...'))))"
 )
 
 
@@ -1271,10 +1270,8 @@ def _having(conn: sqlite3.Connection, project: str, erasure: Erasure) -> Iterato
     """The rows that have the text or a cut copy of it where `erasure` reaches, with a word of each to find them by. A quote that is only hidden now
     has it too."""
     cover = Cover((erasure,))
-    words, opening = (
-        compact_json(sorted(compact_json(hint)[1:-1] for hint in hints)) for hints in (erasure.hints, erasure.opening)
-    )
-    like = {"project": project, "words": words, "opening": opening, "dots": compact_json("…")[1:-1]}
+    words = compact_json(sorted(compact_json(hint)[1:-1] for hint in erasure.hints))
+    like = {"project": project, "words": words, "opening": compact_json(erasure.opening)[1:-1], "dots": compact_json("…")[1:-1]}
     rows = conn.execute(
         "SELECT e.rev, e.observed_at AS at, e.subject, e.kind, e.producer, e.body, q.quotes FROM map_events e"
         " LEFT JOIN map_quotes q ON q.project = e.project AND q.rev = e.rev WHERE e.project = :project"

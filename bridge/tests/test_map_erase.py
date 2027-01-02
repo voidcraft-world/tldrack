@@ -1101,6 +1101,26 @@ def test_a_beginning_with_other_marks_is_a_copy(replay, cut):  # noqa: F811
     assert erased.is_erased(replay.map.store.read_as_of(replay.project).items([two["id"]])[two["id"]]["title"])
 
 
+ACCENTED = [
+    ("Trần Quỳnhviệt leaves on Friday", "Trần Quỳnhvie\u0323\u0302t leaves on Friday", "Trần Quỳnhviê\u0323t leaves on Friday"),
+    ("Kelvinstone leaves on Friday", "\u212aelvinstone leaves on Friday", "“\u212aelvinstone leaves on Friday”"),
+    ("Ångströmsen leaves on Friday", "\u212bngströmsen leaves on Friday", "A\u030angstro\u0308msen leaves on Friday."),
+    ("한국어 이름 하나", "\u1112\u1161\u11ab국어 이름 하나", "“한\u1100\u116e\u11a8어 이름 하나”"),
+]
+
+
+@pytest.mark.parametrize("ways", [(*each[at:], *each[:at]) for each in ACCENTED for at in range(3)])
+def test_each_way_to_write_an_accent_is_found(replay, ways):  # noqa: F811
+    """The file looks for a part of a word first, and that may leave no copy out, also one that is composed in part."""
+    first, *others = ways
+    one = pinned(replay, 1, detail=first)
+    rest = [pinned(replay, number, detail=f"So: {text} again") for number, text in enumerate(others, 2)]
+    assert press(replay, one["id"], None, "detail")["places"] == 3
+    now = replay.map.store.read_as_of(replay.project).items([each["id"] for each in rest])
+    assert all(erased.is_erased(each["detail"][4:-6]) for each in now.values())
+    assert [pinned(replay, number, title=text, status=400)["code"] for number, text in enumerate(ways, 4)] == ["invalid"] * 3
+
+
 def test_other_capitals_make_another_text_and_marks_alone_are_still_one():
     assert cover(QUILL).text(QUILL.lower()) == QUILL.lower()
     marks = cover("?!", everywhere=True)

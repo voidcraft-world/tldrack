@@ -74,6 +74,12 @@ _MARKER = re.compile(rf"\[erased \d{{4}}-\d\d-\d\d \d\d:\d\d UTC #\d+(?:\.\d+)?\
 #: A marker, a word with its accents, or a mark. A `_` at the end of a word is markup.
 _ACCENTS = "\u0300-\u036f"
 _TOKEN = re.compile(rf"{_MARKER.pattern}|[^\W_][{_ACCENTS}]*(?:[\w{_ACCENTS}]*[^\W_][{_ACCENTS}]*)?|_|[^\w\s]")
+#: Characters that are not composed, and that another one is the same as: a few signs, and old forms of ideographs. And the parts of Hangul.
+_OTHER_WAYS = frozenset(
+    unicodedata.normalize("NFC", chr(code))
+    for codes in ((0x037E, 0x1FEF, 0x2126, 0x212A), range(0x1100, 0x1200), range(0xF900, 0xFB00), range(0x2F800, 0x2FA20))
+    for code in codes
+)
 #: The same in an erase that has no `core`, which was made before there was one. Its digests are of these.
 _TOKEN_BEFORE = re.compile(r"\w+|[^\w\s]")
 _SENTENCE = re.compile(r"[.?!…][^\w\s]*\s")
@@ -156,9 +162,9 @@ class Erasure:
         return f"[erased {self.when} #{self.number}{'' if tokens is None else f'.{tokens}'}]"
 
     @cached_property
-    def opening(self) -> Collection[str]:
-        """A word that is in each cut copy, while it is being erased. The last one of the shortest may be half of one."""
-        return _written(max(self.row[: DISTINCT_WORDS - 1], key=len, default=""))
+    def opening(self) -> str:
+        """A part of a word that is in each cut copy, while it is being erased. The last word of the shortest may be half of one."""
+        return _steady(self.row[: DISTINCT_WORDS - 1])
 
     def reaches(self, refs: Refs) -> bool:
         """Whether it is looked for in what is said of `refs`: the thing itself first, then what that was read from."""
@@ -189,7 +195,7 @@ def erasure_of(text: str, *, number: int, at: int, salt: str) -> Erasure:
     bare = text[spans[first].start() : spans[last - 1].end()] if core else ""
     begins, rows = _begins(bare, core, salt, dots=_has_dots(found[last:]))
     brief = [(len(row), _digest(salt, row)) for row in rows if _words_in(row) < KEPT_HEAD_WORDS]
-    hints = frozenset(each for row in (core, *rows) if row for each in _written(max(row, key=len)))
+    hints = frozenset(_steady(row) for row in (core, *rows) if row)
     begins = replace(begins, core=(first, len(core), _digest(salt, core)))
     return Erasure(
         *(number, at, salt, _digest(salt, found), len(found), _opens(salt, core[:2]), _is_distinct(bare, core)),
@@ -251,9 +257,17 @@ def _read(text: str, *, before: bool = False) -> tuple[list[re.Match[str]], list
     return spans, found if before or text.isascii() else [unicodedata.normalize("NFC", each) for each in found]
 
 
-def _written(word: str) -> Collection[str]:
-    """Each way that a text can have a word with accents."""
-    return {word} if word.isascii() else {unicodedata.normalize(form, word) for form in ("NFC", "NFD")}
+def _steady(row: Sequence[str]) -> str:
+    """The longest part of a word of a row that each copy has in these very characters, however its accents are written. It finds the rows to
+    look at, so it may never leave one out: with no such part it is empty, which is in every text."""
+    runs, run = [""], ""
+    for token in row:
+        for char, after in zip(token, (*token[1:], ""), strict=True):
+            other = char in _OTHER_WAYS or unicodedata.normalize("NFD", char) != char or unicodedata.combining(char)
+            run = "" if other or (after and unicodedata.combining(after)) else run + char
+            runs.append(run)
+        run = ""
+    return max(runs, key=len)
 
 
 def _dots_at_the_end(row: Sequence[str], end: int | None = None) -> int:
@@ -370,7 +384,7 @@ class Cover:
     def _has_one(self, text: str, refs: Refs) -> bool:
         """Most texts have none, and are read once here however many erases there are."""
         if not any(
-            each.reaches(refs) and (not each.hints or any(hint in text for hint in (*each.hints, *each.opening)))
+            each.reaches(refs) and (not each.hints or any(hint in text for hint in (*each.hints, each.opening)))
             for each in self.erasures
         ):
             return False
