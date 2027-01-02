@@ -4,6 +4,7 @@ import {
     BoxGeometry,
     BufferGeometry,
     Color,
+    CircleGeometry,
     DirectionalLight,
     HemisphereLight,
     InstancedMesh,
@@ -11,6 +12,7 @@ import {
     LineSegments,
     Matrix4,
     MeshLambertMaterial,
+    MeshBasicMaterial,
     Raycaster,
     Scene,
     Vector2,
@@ -25,6 +27,7 @@ import { STILL } from '../engine/terminal/scene-motion.ts';
 import { PITCH, scene_camera, scene_labels, stack_pitch, stack_top } from './scene-camera.ts';
 import { parent_line, scene_places, type SpaceMark, type SpacePlot } from './space-layout.ts';
 
+export const TREE_STACK_SIDE = 0.67;
 export const INK = {
     change: '#4289dc',
     decision: '#ad77de',
@@ -45,6 +48,7 @@ function evidence(plot: SpacePlot) {
     const places = scene_places(plot.places);
     const by_id = new Map(places.map((place) => [place.id, place]));
     const pitch = stack_pitch(places);
+    const stack_side = places.some((place) => place.branch) ? TREE_STACK_SIDE : 0.53;
     const count = plot.places.reduce(
         (n, place) => n + 1 + place.marks.length + place.marks.filter((mark) => mark.kind === 'refuted').length,
         0
@@ -54,7 +58,7 @@ function evidence(plot: SpacePlot) {
     const color = new Color();
     const targets: SceneSelection[] = [];
     function layer(x: number, y: number, z: number, side: number, height: number, ink: string, angle = 0) {
-        if (angle) matrix.makeRotationY(angle).scale(new Vector3(side, height, 0.13));
+        if (angle) matrix.makeRotationY(angle).scale(new Vector3(side, height, side * 0.18));
         else matrix.makeScale(side, height, side);
         blocks.setMatrixAt(targets.length, matrix.setPosition(x, y, z));
         blocks.setColorAt(targets.length, color.set(ink));
@@ -65,19 +69,19 @@ function evidence(plot: SpacePlot) {
     function center(mark: SpaceMark) {
         return (mark.y - 1) * pitch + thickness(mark) / 2;
     }
-    for (const { id, x, z, marks } of places) {
-        layer(x, -0.04, z, 0.78, 0.08, '#788699');
+    for (const { id, x, z, marks, size } of places) {
+        layer(x, -0.04, z, 0.78 * size, 0.08, '#788699');
         targets.push({ feature: id });
         for (const mark of marks) {
             const target = { feature: id, entry: mark.entry };
             const height = thickness(mark) * 0.9;
             if (mark.kind === 'refuted') {
                 for (const angle of [-Math.PI / 4, Math.PI / 4]) {
-                    layer(x, center(mark), z, 0.74, height, INK.refuted, angle);
+                    layer(x, center(mark), z, 0.74 * size, height, INK.refuted, angle);
                     targets.push(target);
                 }
             } else {
-                layer(x, center(mark), z, 0.53, height, INK[mark.kind]);
+                layer(x, center(mark), z, stack_side * size, height, INK[mark.kind]);
                 targets.push(target);
             }
         }
@@ -111,6 +115,32 @@ function evidence(plot: SpacePlot) {
         new BufferGeometry().setFromPoints(links),
         new LineBasicMaterial({ color: '#8296ac', transparent: true, opacity: 0.8 })
     );
+    // Subtle pools under each open branch keep a family legible even at a
+    // bearing where a stack hides most of its line.
+    const groups = places.filter((place) => place.branch && !place.closed);
+    const pools = groups.length
+        ? new InstancedMesh(
+              new CircleGeometry(1, 40),
+              new MeshBasicMaterial({ color: '#8296ac', transparent: true, opacity: 0.17, depthWrite: false }),
+              groups.length
+          )
+        : undefined;
+    for (const [index, group] of groups.entries()) {
+        const radius = Math.min(
+            1.92,
+            ...places
+                .filter((other) => other !== group && other.parent !== group.id && other.id !== group.parent)
+                .map((other) => Math.hypot(other.x - group.x, other.z - group.z) - 0.5 * other.size)
+        );
+        pools?.setMatrixAt(
+            index,
+            matrix
+                .makeRotationX(-Math.PI / 2)
+                .scale(new Vector3(radius, radius, 1))
+                .setPosition(group.x, -0.081, group.z)
+        );
+    }
+    if (pools) world.add(pools);
     const outline = new Box3Helper(new Box3(), 0xe05883);
     if (outline.material instanceof LineBasicMaterial) outline.material.depthTest = false;
     outline.renderOrder = 1;
@@ -128,7 +158,7 @@ function evidence(plot: SpacePlot) {
         if (!place || !outline.visible) return;
         const bottom = mark ? center(mark) - thickness(mark) / 2 : -0.08;
         const top = mark ? center(mark) + thickness(mark) / 2 : stack_top(place, pitch);
-        const radius = mark ? 0.29 : 0.41;
+        const radius = (mark ? stack_side / 2 + 0.02 : 0.41) * place.size;
         outline.box.min.set(place.x - radius, bottom, place.z - radius);
         outline.box.max.set(place.x + radius, top, place.z + radius);
     }
@@ -140,6 +170,9 @@ function evidence(plot: SpacePlot) {
         paths.material.dispose();
         family.geometry.dispose();
         family.material.dispose();
+        pools?.geometry.dispose();
+        pools?.material.dispose();
+        pools?.dispose();
         outline.dispose();
         world.clear();
     }

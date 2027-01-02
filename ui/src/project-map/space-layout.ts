@@ -252,25 +252,56 @@ export function plotted_history(
 
 export type SpacePlot = ReturnType<typeof plotted_history>;
 
-// Draw in stack widths. Only the scale changes as the gaps fill in, never a slot address.
+// Keep the flat view as before. In a tree, wrap root slots into square rings.
+// Leave a lane on each side for children, with later generations fanning out
+// in the direction of their incoming edge.
+function root_point(slot: number) {
+    const ring = Math.ceil(Math.sqrt(slot)) - 1;
+    const offset = slot - ring * ring - 1;
+    return offset < ring ? { x: ring, z: offset } : { x: 2 * ring - offset, z: ring };
+}
+
+function child_step(slot: number, incoming: Point) {
+    if (!incoming.x && !incoming.z) {
+        const angle = (((slot - 1) % 8) * 3 * Math.PI) / 4;
+        return { x: Math.round(Math.sin(angle)), z: -Math.round(Math.cos(angle)) };
+    }
+    const side = (slot % 3) - 1;
+    return { x: Math.sign(incoming.x - side * incoming.z), z: Math.sign(incoming.z + side * incoming.x) };
+}
+
 export function scene_places(places: SpacePlot['places']) {
-    let gap = 1;
-    for (const [index, place] of places.entries()) {
-        for (let i = 0; i < index; i++) {
-            const other = places[i];
-            gap = Math.min(gap, Math.max(Math.abs(place.x - other.x), Math.abs(place.z - other.z)));
+    const nested = places.some((p) => p.branch);
+    const positions = new Map<string, Point & { step: Point }>();
+    const points = places.map((place) => {
+        const parent = place.parent && positions.get(place.parent);
+        const step = parent ? child_step(place.slot, parent.step) : { x: 0, z: 0 };
+        const root = root_point(place.slot);
+        const x = parent ? parent.x + 1.25 * step.x : 4 * root.x;
+        const z = parent ? parent.z + 1.25 * step.z : 4 * root.z;
+        positions.set(place.id, { x, z, step });
+        // Keep the fractional address inside the cell, so even two branches
+        // reaching the same cell have distinct centres.
+        const inset = (value: number) => (value - Math.round(value)) * 0.2;
+        return { ...place, x: nested ? x + inset(place.x) : place.x, z: nested ? z + inset(place.z) : place.z, size: 1 };
+    });
+    // Only neighbours sharing a tight space need smaller bases. Never zoom
+    // the whole project out because two distant descendants are close.
+    for (const place of points) {
+        for (const other of points) {
+            if (other === place) continue;
+            place.size = Math.min(place.size, Math.max(Math.abs(place.x - other.x), Math.abs(place.z - other.z)));
         }
     }
-    return places.map((place) => ({ ...place, x: place.x / gap, z: place.z / gap }));
+    return points;
 }
 
 // Clip a ground line to each unrelated base plus a margin. The inflated squares
 // are disjoint, so walking their rims in crossing order never hits another base.
-export function parent_line(start: Point, end: Point, places: readonly Point[]) {
+export function parent_line(start: Point, end: Point, places: readonly (Point & { size: number })[]) {
     const dx = end.x - start.x,
         dz = end.z - start.z;
-    const radius = 0.45;
-    function interval(origin: number, delta: number, center: number) {
+    function interval(origin: number, delta: number, center: number, radius: number) {
         const d = center - origin;
         if (!delta) return Math.abs(d) <= radius ? [-Infinity, Infinity] : [Infinity, -Infinity];
         return [d / delta - radius / Math.abs(delta), d / delta + radius / Math.abs(delta)];
@@ -278,8 +309,9 @@ export function parent_line(start: Point, end: Point, places: readonly Point[]) 
     const point = (t: number) => ({ x: start.x + t * dx, z: start.z + t * dz });
     const hits = places.flatMap((base) => {
         if (base === start || base === end) return [];
-        const [left, right] = interval(start.x, dx, base.x);
-        const [near, far] = interval(start.z, dz, base.z);
+        const radius = 0.45 * base.size;
+        const [left, right] = interval(start.x, dx, base.x, radius);
+        const [near, far] = interval(start.z, dz, base.z, radius);
         const enter = Math.max(left, near),
             exit = Math.min(right, far);
         if (enter >= exit || exit <= 0 || enter >= 1) return [];
