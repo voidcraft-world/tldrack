@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from project_reads import Tree
-from projects import ROOT, Project, find_projects
+from projects import ROOT, Project, find_projects, side_by_side
 from select_checks import Change, changed, readers
 
 
@@ -29,6 +29,19 @@ def suites(tree: Tree, changes: list[Change]) -> tuple[list[Project], list[str]]
         if path.parent.as_posix() == "tests" and path.match("test_*.py") and path.as_posix() in tree.files:
             tests.add(path.as_posix())
     return [p for p in find_projects(tree.root) if p.rel(tree.root) in projects and p.has_tests()], sorted(tests)
+
+
+def project_tests(project: Project) -> bool:
+    command = project.test_command()
+    if project.kind == "node":
+        if (project.path / "package-lock.json").is_file():
+            subprocess.run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=project.path, check=True)
+        return subprocess.run(command, cwd=project.path, check=False).returncode == 0
+
+    # Shards and omitted dependencies: owned by scripts/projects.py — see the note there.
+    subprocess.run(project.prepare_command(), cwd=project.path, check=True)
+    runs = [(str(share), command, share.env) for share in project.shards()] or [(project.rel(), command, {})]
+    return not any(side_by_side(runs, project.path, {**os.environ, "UV_NO_SYNC": "1"}))
 
 
 def main(base: str) -> int:
@@ -48,9 +61,9 @@ def main(base: str) -> int:
         subprocess.run(["uvx", "--from", "pytest==9.2.0", "pytest", "-q", *tests], check=True)
     for project in projects:
         print(f"Testing {project.rel()} ({project.kind})", flush=True)
-        if project.kind == "node" and (project.path / "package-lock.json").is_file():
-            subprocess.run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=project.path, check=True)
-        subprocess.run(project.test_command(), cwd=project.path, check=True)
+        if not project_tests(project):
+            print(f"Failed unit tests in {project.rel()}", flush=True)
+            return 1
     return 0
 
 

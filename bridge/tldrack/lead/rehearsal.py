@@ -22,6 +22,7 @@ from pathlib import Path
 import click
 
 MAX_BRANCHES = 24
+TEST_TIMEOUT = 1200
 CHECK_SCRIPT = "scripts/rehearsal_tests.py"
 SHA = re.compile("[a-f0-9]{40}(?:[a-f0-9]{24})?")
 
@@ -183,7 +184,7 @@ def _test(folder: Path, base: str, head: str, limit: int) -> dict:
         }
 
 
-def rehearse(batch: Batch, *, affected: bool = False, timeout: int = 600) -> dict:
+def rehearse(batch: Batch, *, affected: bool = False, timeout: int = TEST_TIMEOUT) -> dict:
     if not 1 <= len(batch.tips) <= MAX_BRANCHES:
         raise click.ClickException(f"Choose 1 to {MAX_BRANCHES} branches")
     if len({t.branch for t in batch.tips}) != len(batch.tips):

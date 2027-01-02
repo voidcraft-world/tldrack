@@ -29,3 +29,18 @@ def test_no_programs_run_in_the_source_checkout(monkeypatch):
 
 def test_a_doc_alone_is_no_test():
     assert adapter.suites(Tree(), [Change("docs/TESTING.md")]) == ([], [])
+
+
+def test_python_uses_the_project_environment_and_requires_every_share(monkeypatch):
+    project = adapter.Project("python", adapter.ROOT / "bridge")
+    prepared = []
+    monkeypatch.setattr(subprocess, "run", lambda command, **kw: prepared.append(command))
+
+    def parallel(runs, cwd, env):
+        assert prepared == [project.prepare_command()]
+        assert cwd == project.path and env["UV_NO_SYNC"] == "1"
+        assert len(runs) > 1 and [own for _, _, own in runs] == [part.env for part in project.shards()]
+        return [0] * (len(runs) - 1) + [1]
+
+    monkeypatch.setattr(adapter, "side_by_side", parallel)
+    assert not adapter.project_tests(project)

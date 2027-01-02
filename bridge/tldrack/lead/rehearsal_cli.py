@@ -87,27 +87,40 @@ def automatic(run: dict, root: Path) -> engine.Batch:
     return engine.Batch(root, base, tips, run["id"])
 
 
+def conflict_paths(names: list[str]) -> str:
+    paths = []
+    for path in names[:3]:
+        try:
+            safe = plan_ask.path_for_prompt(path, 120, "conflict")
+        except plan_doc.PlanError:
+            continue
+        if safe == path:
+            paths.append(f"'{safe}'")
+    return ", ".join(paths) or "paths in the lead's rehearsal report"
+
+
 def proposed(report: dict) -> dict[str, str]:
-    """A short advisory for each side of a conflict, once per snapshot."""
+    """Only name the paths reproduced with each peer. Additional paths may need the whole batch."""
     notices: dict[str, list[str]] = {}
     for row in report["branches"]:
         if row["state"] != "conflict":
             continue
         step = row["step"]
-        paths = []
-        for path in row["paths"][:3]:
-            try:
-                safe = plan_ask.path_for_prompt(path, 120, "conflict")
-            except plan_doc.PlanError:
-                continue
-            if safe == path:
-                paths.append(f"'{safe}'")
-        names = ", ".join(paths) or "paths in the lead's rehearsal report"
-        peers = [p["step"] for p in row["peers"]]
-        other = ", ".join(peers) or ("the base" if row["base_paths"] else "the combined changes")
-        notices.setdefault(step, []).append(f"Conflict with {other} at {names}.")
-        for peer in peers:
-            notices.setdefault(peer, []).append(f"Conflict with {step} at {names}.")
+        lines = notices.setdefault(step, [])
+        remaining = dict.fromkeys(row["paths"])
+        if row["base_paths"]:
+            lines.append(f"Conflict with the base at {conflict_paths(row['base_paths'])}.")
+            for path in row["base_paths"]:
+                remaining.pop(path, None)
+        for peer in row["peers"]:
+            other = peer["step"]
+            names = conflict_paths(peer["paths"])
+            lines.append(f"Conflict with {other} at {names}.")
+            notices.setdefault(other, []).append(f"Conflict with {step} at {names}.")
+            for path in peer["paths"]:
+                remaining.pop(path, None)
+        if remaining:
+            lines.append(f"Conflict with the combined changes at {conflict_paths(list(remaining))}.")
     if report["tests"]["state"] == "failed":
         for step in report["order"]:
             notices.setdefault(step, []).append("The combined affected tests failed. Individual attribution is unknown.")
@@ -186,7 +199,9 @@ def pass_once(
 @click.argument("branches", nargs=-1)
 @click.option("--base", help="Base branch for explicitly named local branches. Prefer the origin tracking ref.")
 @click.option("--affected", is_flag=True, help="Run the combined checkout's test adapter as you. Trusted branches only.")
-@click.option("--timeout", type=click.IntRange(1, 3600), default=600, show_default=True, help="Test limit in seconds.")
+@click.option(
+    "--timeout", type=click.IntRange(1, 3600), default=engine.TEST_TIMEOUT, show_default=True, help="Test limit in seconds."
+)
 @click.option("--notify", "send", is_flag=True, help="Send advisory tells to the current run's affected workers.")
 @click.option("--watch", is_flag=True, help="Follow this run on bridge events until it ends. No tests in watch mode.")
 @click.option("--json", "as_json", is_flag=True, help="Machine report. In watch mode, one JSON line per changed batch.")

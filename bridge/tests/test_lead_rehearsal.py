@@ -96,6 +96,16 @@ def test_pairwise_conflicts_and_independent_order_leave_everything_alone(repo):
     assert not (repo / "independent").exists()
 
 
+def test_workers_get_only_the_conflicts_reproduced_with_each_peer(repo):
+    add(repo, "both", {"shared": "both", "independent": "both"})
+    report = engine.rehearse(batch(repo, "red", "solo", "both"))
+    assert report["order"] == ["S1", "S2"]
+    messages = client.proposed(report)
+    assert "'shared'" in messages["S1"] and "'independent'" not in messages["S1"]
+    assert "'independent'" in messages["S2"] and "'shared'" not in messages["S2"]
+    assert "S1 at 'shared'" in messages["S3"] and "S2 at 'independent'" in messages["S3"]
+
+
 def test_base_conflict_and_already_merged_are_distinct(repo):
     g(repo, "update-ref", "refs/remotes/origin/main", "red")
     report = engine.rehearse(batch(repo, "red", "blue", "solo"))
@@ -241,6 +251,7 @@ def test_watcher_changed_run_and_unsafe_names_cannot_send(repo, monkeypatch):
     assert result["stale"] and "notifications" not in result
     conflict = next(r for r in result["branches"] if r["state"] == "conflict")
     conflict["paths"] = ["'unsafe'", "x\ny", "$HOME/read"]
+    conflict["peers"][0]["paths"] = conflict["paths"]
     assert "unsafe" not in str(client.proposed(result))
     assert "$HOME" not in str(client.proposed(result))
     active["hold"] = {"reason": "pause"}

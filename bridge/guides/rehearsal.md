@@ -56,11 +56,11 @@ tldrack lead rehearse --affected --timeout 600
 
 Use `--affected` only with trusted branches. It executes code from the combined tree with your user permissions.
 A temporary checkout isolates Git state. It is **not a security sandbox**. Dependency setup can use the network.
-The CLI keeps a short local log tail for the report. No tests run on a partial merge. Missing adapters, errors
+The default time limit is 20 minutes. The CLI keeps a short local log tail for the report. No tests run on a partial merge. Missing adapters, errors
 and timeouts are reported separately from a pass. A test run with no matches says so.
 
 The adapter is `scripts/rehearsal_tests.py`, run with Python in isolated mode from a detached checkout.
 It receives the base commit as its sole argument and `TLDRACK_REHEARSAL_ROOT` as the absolute directory.
 Exit 0 for success, 3 when no tests apply, any other status for failure. In this repository the adapter selects
-unit suites using CI's project readers, plus changed root tests and matching script tests. CI still owns browser
+unit suites using CI's project readers, Python dependency exclusions and parallel test splits, plus changed root tests and matching script tests. CI still owns browser
 journeys, releases and the rest of its matrix.
