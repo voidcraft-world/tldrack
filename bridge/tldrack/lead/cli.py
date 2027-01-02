@@ -315,14 +315,19 @@ def push_plan() -> bool:
     return tell_rack(Path(path), loaded, page)
 
 
-def reconcile_plan() -> None:
+def reconcile_plan(*, expected_run: str | None = None) -> None:
     """Make the plan say what the run did, after a verb that may have moved the run (lead/plan_link.py).
-    Best effort and quiet: a run with no tldrack plan, or a bridge without the routes, is nothing to say."""
+    Best effort for the ordinary lead. An automatic batch on a plan requires this exact run and a
+    working mirror before it can spend another worker slot."""
     try:
         path = mine()
         run = own_run() if path else None
     except click.ClickException:
+        if expected_run:
+            raise
         return
+    if expected_run and (not run or run["id"] != expected_run or path != run.get("plan_path")):
+        raise click.ClickException("the plan or run changed: read lead status")
     if not path or run is None:
         return
     try:
@@ -330,11 +335,19 @@ def reconcile_plan() -> None:
             Path(path), lambda plan: plan_link.reconcile(plan, run.get("steps") or [], now=now_utc(), today=today())
         )
     except PlanError as err:
+        if expected_run:
+            raise click.ClickException(f"plan not reconciled: {err}") from err
         click.echo(f"plan not reconciled: {err}", err=True)
         return
     if said:
-        tell_rack(Path(path), loaded, page)
+        if not tell_rack(Path(path), loaded, page) and expected_run:
+            raise click.ClickException("the plan changed but the rack was not told: sync it and read lead status")
         click.echo("\n".join(said))
+    if expected_run:
+        for step in run.get("steps") or []:
+            linked = plan_link.plan_step_of(step, loaded)
+            if step["state"] == "closed" and linked and plan_doc.step_of(loaded, linked)["state"] != "done":
+                raise click.ClickException(f"plan step {linked} is still open after close: read lead status")
 
 
 @click.group(name="lead")
@@ -352,6 +365,66 @@ def status(as_json: bool) -> None:
     show(post("status"), as_json=as_json)
     if not as_json:
         reconcile_plan()
+
+
+ADVANCE_LIMIT = 4
+
+
+def advance_batch(run: str, limit: int, *, waiter: str | None = None) -> tuple[int, str]:
+    """Apply one choice at a time. No speculative requests: a lost reply ends this batch."""
+
+    def current() -> dict:
+        preview = post("advance")
+        if preview["run"] != run:
+            raise click.ClickException("the lead's run changed: read lead status")
+        return preview
+
+    for count in range(limit):
+        preview = current()
+        if count == 0 and preview.get("reconcile"):
+            reconcile_plan(expected_run=run)
+            preview = current()
+        if not preview["actions"]:
+            return count, preview["reason"]
+        action = preview["actions"][0]
+        if preview["plan"] and not push_plan():
+            raise click.ClickException("cannot advance without pushing the current plan to the rack")
+        request = {"apply": run, "action": action, "plan_current": preview["plan"]}
+        if waiter is not None:
+            request["waiter"] = waiter
+        result = post(
+            "advance",
+            request,
+            timeout=CLOSE_CLI_TIMEOUT if action["verb"] == "close" else TIMEOUT,
+        )
+        click.echo(f"{run} {action['verb']} {result['step']}")
+        if preview["plan"]:
+            reconcile_plan(expected_run=run)
+    return limit, "action limit reached"
+
+
+@lead.command()
+@click.option("--apply", "run", metavar="RUN", help="Run one bounded batch for this exact run id.")
+@click.option(
+    "--limit", type=click.IntRange(1, MAX_PARALLEL), default=ADVANCE_LIMIT, show_default=True, help="Maximum actions to apply."
+)
+@click.option("--json", "as_json", is_flag=True, help="Preview as JSON.")
+def advance(run: str | None, limit: int, as_json: bool) -> None:
+    """Preview routine NEXT actions without consuming news. With --apply RUN, recheck each action,
+    close verified merged changes and start registered pending steps. Never merge, retry, answer,
+    close a report or override a gate. Use lead status for everything left."""
+    if run is None:
+        preview = post("advance")
+        if as_json:
+            show(preview, as_json=True)
+        else:
+            actions = ", ".join(f"{a['verb']} {a['step']}" for a in preview["actions"])
+            click.echo(f"{preview['run']} preview: {actions or preview['reason']}")
+        return
+    if as_json:
+        raise click.UsageError("--json is for preview only")
+    done, why = advance_batch(run, limit)
+    click.echo(f"{done} action(s): {why}. Read lead status.")
 
 
 @lead.command()
@@ -739,16 +812,27 @@ def adopt(run_id: str) -> None:
     "--timeout", type=click.FloatRange(0), default=0, show_default=True, help="Give up after this many seconds (0: never)."
 )
 @click.option("--json", "as_json", is_flag=True, help="The event and its cursor as JSON.")
-def wait(after: int | None, timeout: float, as_json: bool) -> None:
+@click.option(
+    "--advance",
+    "advance_run",
+    metavar="RUN",
+    help="On verified merges, advance up to four actions total and keep waiting while work is in flight.",
+)
+def wait(after: int | None, timeout: float, as_json: bool, advance_run: str | None) -> None:
     """Your wake when no pane can be typed into: run it as a BACKGROUND task, one at a time. It returns at
     once with any news after the cursor, else blocks until some arrives, prints that one event and the
     cursor to re-arm from, and exits: the exit is the wake. Then `lead status`, act on NEXT, and arm the
     next one. It never marks news read; `lead status` does (lead/service.py § THE BACKGROUND WAIT)."""
+    if advance_run is not None and as_json:
+        raise click.UsageError("--advance cannot be combined with --json")
+    remaining = ADVANCE_LIMIT
     waiter = secrets.token_urlsafe(12)
     deadline = time.monotonic() + timeout if timeout else None
     backoff = WAIT_BACKOFF[0]
     told_held = False
     body: dict = {"waiter": waiter, "first": True, "slice": WAIT_SLICE, **({"after": after} if after is not None else {})}
+    if advance_run is not None:
+        body["advance_run"] = advance_run
     while True:
         try:
             answer = lead_call("/lead/wait", body, missing=MISSING, timeout=WAIT_SLICE + WAIT_MARGIN)
@@ -764,8 +848,19 @@ def wait(after: int | None, timeout: float, as_json: bool) -> None:
             backoff = min(backoff * 2, WAIT_BACKOFF[1])
             continue
         backoff = WAIT_BACKOFF[0]
+        body.pop("advanced", None)
         body["first"] = False  # every later ask is this wait reconnecting, not the lead acting (§ 6)
         if answer.get("event") is not None:
+            if advance_run is not None and answer["event"]["kind"] == "merged":
+                done, reason = advance_batch(advance_run, remaining, waiter=waiter)
+                remaining -= done
+                if done and reason == "working" and (deadline is None or time.monotonic() < deadline):
+                    # Reuse the existing waiter, not a first arm: a newer wait still wins. The
+                    # next --after acknowledges this event, which remains in the status history.
+                    body["after"] = answer["cursor"]
+                    body["advanced"] = True
+                    continue
+                click.echo(f"advance: {reason}")
             show(answer, as_json=as_json)
             sys.stdout.flush()
             try:  # the handoff: the checkpoint moves past this event. Lost, the next wait hands it over again.

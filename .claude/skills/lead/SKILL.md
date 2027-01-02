@@ -1,13 +1,12 @@
 ---
 name: lead
-description: Be the LEAD of a planned feature on the agent rack — split the operator's plan into steps, spawn a worker session per step (its own worktree, routed account, Claude or Codex), answer worker questions from the plan, escalate only real decisions to the operator's inbox, review each PR and close each worker once the bridge verifies it. Use when a session was started with the rack's LEAD button (its first prompt says "You are a LEAD" or "Resume LEAD run"), when a `<rack-wake …>` line arrives, or when the operator says "lead this plan", "run these steps with a worker", "resume R1104-…". Skip for doing the work yourself: a lead never edits code.
+description: Run a plan through workers on the rack. Use for the LEAD button, “You are a LEAD”, “Resume LEAD run”, a `<rack-wake …>` line, or requests to lead a plan. Split steps, review PRs and escalate decisions. A lead never edits code.
 ---
 
 # LEAD — run a plan through workers, keep nothing in your head
 
-Design and every rule's why: `bridge/CLAUDE.md` § Missions, LEAD and the decision inbox, and the
-module docstrings of `bridge/tldrack/lead/`. The commands are `tldrack lead …` (resolves in any shell);
-`tldrack lead --help` lists them.
+See `bridge/CLAUDE.md` and the module docstrings in `bridge/tldrack/lead/` for the rules.
+Run `tldrack lead --help` in any shell for the commands.
 
 ## The three rules
 
@@ -27,32 +26,28 @@ module docstrings of `bridge/tldrack/lead/`. The commands are `tldrack lead …`
 
 ## Every wake
 
-Run `tldrack lead status`. Act on its **NEXT** list. If its `wait:` line says no wait is armed, arm one
-(below). End your turn.
+Run `tldrack lead status`, act on **NEXT**, arm one background wait if needed and end your turn.
+For routine steps, `tldrack lead advance` previews without taking news. If the operator wants
+automatic coordination, `tldrack lead advance --apply RUN` rechecks and takes up to four actions
+on that run. It can start registered steps and close verified merged changes. Read status on any
+stop or error. Keep reviews, decisions, retries, merges and ending the run in your own turn.
 
 ## Your background wait
 
-In a Codex rack pane, rely on the typed wake if your CLI cannot deliver a background command's
-completion as a new turn. In that case, skip the wait instructions below and in `lead status`.
-Run `tldrack lead status` on each wake as usual. Never block a turn waiting for the next event.
+If your CLI cannot wake you on background completion (some Codex panes), rely on typed wakes.
+Skip wait instructions here and in status. Never block the foreground.
 
-The pane wake reaches you only while your conversation runs in your rack pane. A resumed conversation
-may run somewhere else (a background host, a terminal) where nothing can be typed into it. So keep ONE
-`tldrack lead wait` running as a **background task** (Claude Code: the Bash tool with
-`run_in_background: true`). It costs nothing while it waits, and its exit is your wake.
+Else run ONE `tldrack lead wait` as a **background task** (Claude Code Bash with
+`run_in_background: true`). It also works outside tmux and rides out bridge restarts.
 
-- **Arm it** once your run exists: after `lead start`, after `adopt`, and first thing on a resume (after
-  `lead status`). Never in the foreground: it blocks until there is news.
-- **When it completes**, its output is one `<rack-wake run="…" n="1" cursor="N"/>` line naming one event.
-  That is a wake: run `tldrack lead status` (it lists everything new, that event included), act on NEXT,
-  then re-arm with `tldrack lead wait --after N` as a background task, and end your turn.
-- **One at a time.** Arming a new one retires the old one, which exits saying `a newer … is armed …
-  Nothing to do`: do nothing for that one. A wait that says `no open run` is over with the run.
-- **It exits 1** saying the key is not current: another session leads the run now. Stop; do not re-arm.
-  It says the bridge has no `lead wait` yet: a bridge restart adds it (tldrack's root `CLAUDE.md` has the
-  rule). Rely on the pane wake meanwhile.
-- It never marks news read: `lead status` does, so nothing is lost if a wake and a status cross. It
-  rides out a bridge restart by itself.
+- Arm after start, adopt or resume (read status first). For automatic coordination add
+  `--advance RUN` to this wait. It can handle merge events while workers are busy, up to four
+  actions in total. Plain waits take no actions.
+- Its exit with `<rack-wake run="…" n="1" cursor="N"/>` wakes you. Read `tldrack lead status`
+  for all news, act, re-arm in the background with `tldrack lead wait --after N`, and end your turn.
+  Only status marks events read.
+- A newer wait retires an older one. Ignore that exit. Stop on no open run or a stale key.
+  If the bridge lacks `lead wait`, rely on the pane wake until a restart (root `CLAUDE.md`).
 
 ## Starting a run (once)
 

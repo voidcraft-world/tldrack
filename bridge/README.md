@@ -423,6 +423,31 @@ An API key is refused, and no key or token in your environment is ever used: `AN
 charged by a review. The token is kept in `review-login.json` in the config directory, in a file only your user can read.
 Any program you run as that user can read it too.
 
+### Automatic steps for one LEAD run
+
+In the lead's shell, `tldrack lead advance` previews the routine part of NEXT without taking news or starting a
+worker. Add `--json` for the run id, current candidates and a reason when there are none. The preview is a snapshot.
+Replace `RUN` below with that exact id.
+
+```sh
+tldrack lead advance --apply RUN --limit 2
+tldrack lead wait --advance RUN
+```
+
+The first command takes up to two actions (default four, maximum eight). It can start a registered, pending step or
+close a published change once the bridge verifies that its PR merged at the claimed commit. Each action goes through
+the lead's key and the usual spawn or close checks. The CLI pushes a linked plan before each action and reconciles
+it afterwards. The bridge checks NEXT again before accepting each choice. A preview of a close can therefore fail
+on fresh evidence, and a verified close can unlock a new start in the same batch.
+
+Use the second command as the lead's **one background wait**. On a merge event it can take up to four actions total
+across that wait, then keep waiting if work is still in flight and budget remains. Other events wake the lead as
+usual. Omit `--advance` on the next wait to go back to ordinary wakes. Neither mode enables future runs.
+
+A hold, question, decision, review, failed attempt or other work requiring judgment returns control to the lead.
+Read `tldrack lead status` at a stop or after a lost response. Successful steps stay recorded. No batch retries
+an action, takes an operator decision, publishes, merges, closes a report, cleans up a worktree or ends a run.
+
 ### LEAD lessons
 
 Experimental, and off by default. A session reads the record of one finished LEAD run (its steps, questions, corrections and

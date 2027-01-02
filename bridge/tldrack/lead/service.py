@@ -92,7 +92,7 @@ from tldrack.attention import running_descendants
 from tldrack import plan_ask
 from tldrack.plan_doc import PlanError
 from tldrack.inbox import MAX_REASON, Inbox, InboxError, flat
-from tldrack.lead import brief, plan_link
+from tldrack.lead import advance, brief, plan_link
 from tldrack.lead.base import DEFAULT_BASE, is_branch_name, stray
 from tldrack.lead.keys import BIND_VERB, LEAD_VERBS as KEYED_VERBS, NO_KEY, OPERATOR_VERBS, KeyHeldError, KeyWriteError
 from tldrack.lead.keys import ADOPTED, LeadKeys
@@ -244,6 +244,7 @@ LEAD_VERBS = (
     "launch",
     "models",
     "status",
+    "advance",
     "whoami",
     "wait",
     "bind",
@@ -921,6 +922,8 @@ class LeadService:
                 raise LeadError(f"'{verb}' is {whose} verb: a lead's key never reaches it", 403)
             who = Caller(caller, key, pane[1] if pane else None, pane[0] if pane else None, payload.get("binds") is True)
             status, body = handler(payload, who)
+            if verb == "advance" and "apply" not in payload:
+                return status, body  # no handoff or change notification for a preview
             if verb in KEYED_VERBS and verb != "wait" and status < 400:
                 self._lead_acted(who)
         except InboxError as err:
@@ -1161,6 +1164,32 @@ class LeadService:
             "wake": wake,
         }
 
+    def verb_advance(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        """Preview, or attempt just the first action with the same authority as an ordinary CLI call.
+        The CLI refreshes and reconciles its own plan between calls. Refuse a stale choice, never
+        substitute the new first action. Only the bridge supplies arguments to the two verbs."""
+        live = self._live()
+        run = self.runs.run_for_lead(self._key_identity(caller, live))
+        if run is None:
+            raise LeadError("this lead leads no open run", 409)
+        preview = advance.preview(run, self._view(run, live), self.runs.unwoken(run["id"]))
+        if "apply" not in payload:
+            return 200, preview
+        if payload["apply"] != run["id"] or not preview["actions"] or payload.get("action") != preview["actions"][0]:
+            raise LeadError("the run or NEXT changed: read lead status before advancing", 409)
+        if preview["plan"] is not payload.get("plan_current", False):
+            raise LeadError("advance needs a fresh plan", 409)
+        if "waiter" in payload:
+            with self._lock:
+                handed = self._handed.get(run["id"])
+                if not handed or handed[2] != payload["waiter"] or run["id"] in self._waiters:
+                    raise LeadError("a newer wait took over: read lead status", 409)
+        action = preview["actions"][0]
+        request = {"step": action["step"], "advancing": run["id"], "plan_current": preview["plan"]}
+        if action["verb"] == "spawn":
+            return self.verb_spawn(request, caller)
+        return self.verb_close(request, caller)
+
     def _view(self, run: Mapping, live: Mapping[str, dict]) -> dict:
         steps = self.runs.steps(run["id"])
         workers = self._workers(run)
@@ -1219,6 +1248,7 @@ class LeadService:
             "step_limit": step_limit(run, len(plan["steps"]) if plan else 0),
             "worker_live": worker_live,
             "worker_rows": worker_rows,
+            "plan": plan,
             "parked": parked,
             "queued": self._queued(steps),
             "merge": merge,
@@ -1363,6 +1393,8 @@ class LeadService:
         if run is None:
             return 200, {"ok": True, "run": None, "event": None, "text": brief.WAIT_NO_RUN}
         run_id = run["id"]
+        if "advance_run" in payload and payload["advance_run"] != run_id:
+            raise LeadError("wait was armed for a different run", 409)
         if "ack" in payload:
             acked = self.runs.wait_ack(run_id, _cursor_arg(payload["ack"], "ack"))
             if acked is None:
@@ -1382,7 +1414,7 @@ class LeadService:
         first = payload.get("first") is True
         if not self._arm(run_id, waiter, first):
             return 200, {"ok": True, "run": run_id, "superseded": True, "text": brief.wait_superseded(run_id)}
-        if first and self._run_acted(run_id):  # the lead armed it in a turn of its own (§ 6)
+        if (first or payload.get("advanced") is True) and self._run_acted(run_id):  # a new arm or a verified batch (§ 6)
             self.bridge.on_change()
         cursor = max(after or 0, self.runs.wait_cursor(run_id))
         deadline = time.monotonic() + min(float(slice_), WAIT_SLICE_MAX)
@@ -1902,6 +1934,8 @@ class LeadService:
         live = self._live()
         _, run = self._lead(caller, live)
         step = self.runs.step(run["id"], str(payload.get("step")))
+        if "advancing" in payload and (payload["advancing"] != run["id"] or step["state"] != "pending"):
+            raise LeadError("this step can no longer be started automatically", 409)
         mode = SPAWNABLE.get(step["state"])
         follow_up = bool(payload.get("follow_up"))
         respawn = bool(payload.get("respawn"))
@@ -1947,6 +1981,8 @@ class LeadService:
         # Only a plan this spawn's CLI just pushed, and never a follow-up (lead/plan_link.py § A STEP STARTS ON WHAT
         # THE PLAN SAYS NOW).
         found = self.bridge.plan_for_path(run.get("plan_path")) if payload.get("plan_current") is True and not follow_up else None
+        if "advancing" in payload and payload.get("plan_current") and not found:
+            raise LeadError("the plan is no longer available", 409)
         unsaid = plan_link.unexplained(step, steps, found["plan"]) if found else []
         if found and unsaid:
             why = plan_link.unexplained_refusal(step, found["plan"], unsaid)
@@ -2464,6 +2500,16 @@ class LeadService:
         code, why = decide_close(facts)
         if code is not None:
             return 409, {"ok": False, "code": code, "error": why}
+        if "advancing" in payload:
+            current = self._still_leads(run, caller)
+            if (
+                payload["advancing"] != current["id"]
+                or current.get("hold")
+                or step["state"] != "published"
+                or facts.merge_check != MERGED
+                or not facts.claim_head
+            ):
+                raise LeadError("automatic close requires an unheld run and a verified merge of the claim", 409)
         report = step.get("report_sha256")
         delivered_at = (
             (f"sha256:{report}" if report else None) if step["kind"] == "report" else facts.claim_head or facts.merged_head

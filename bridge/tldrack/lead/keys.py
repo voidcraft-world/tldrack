@@ -119,6 +119,7 @@ NO_KEY = "no_key"
 LEAD_VERBS = frozenset(
     {
         "status",
+        "advance",
         "whoami",
         "wait",
         "start",
