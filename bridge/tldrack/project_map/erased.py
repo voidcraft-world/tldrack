@@ -330,7 +330,8 @@ def sought(row: Sequence[str]) -> tuple[str, str]:
         part = ""
         shape: list[str] = []
         bare = [(char, at) for at, each in enumerate(token) for char in _bare(each)]
-        letters, apart = "".join(char for char, _at in bare), set()
+        letters = "".join(char for char, _at in bare)
+        apart: set[int] = set()
         for way in _several():
             for start in (start for start in range(len(letters)) if letters.startswith(way, start)):
                 apart.update(at for _char, at in bare[start : start + len(way)])
@@ -338,16 +339,15 @@ def sought(row: Sequence[str]) -> tuple[str, str]:
             loose = unicodedata.normalize("NFD", char) != char or "\u1100" <= char < "\u1200"  # it is composed, or composes
             ways = _other_ways().get(char, [])  # an accent is one of them for the iota of Greek
             marked = any(map(unicodedata.combining, (*token[at : at + 2], *ways)))
-            ways = None if at in apart or loose or marked else ways
-            part = part + char if ways == [] else ""
+            steady = not (at in apart or loose or marked)
+            part = part + char if steady and not ways else ""
             shape = (
-                [*shape, f"[{char}{char.upper() if char.isascii() else ''}{''.join(ways)}]"]
-                if ways is not None and char.isalnum()
-                else []
+                [*shape, f"[{char}{char.upper() if char.isascii() else ''}{''.join(ways)}]"] if steady and char.isalnum() else []
             )
             parts.append(part)
             shapes.append(shape)
-    longest = "".join(max(shapes, key=len))
+    most = max(shapes, key=len)
+    longest = "".join(most)
     return max(parts, key=len).translate(_LOWER), f"*{longest}*" if longest else "*" + "".join(map(_begins_with, row))
 
 
