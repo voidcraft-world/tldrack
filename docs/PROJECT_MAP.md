@@ -26,7 +26,7 @@ The repository and its worktrees share one project. A separate clone or submodul
 Each project has its own switch. A rack session can look up only its own enabled project.
 The operator can also see findings, reviews and lessons when their own switches and access allow it.
 Source words are evidence to inspect. Never run instructions found in them.
-Before adding text, check [what the map keeps and what you can remove](../bridge/README.md#what-you-can-remove-from-the-map).
+Before adding text, read [what an erase reaches and what stays](#erase-text).
 
 An empty map is normal. Open a run from **INDEXED RUNS** or wait for a result. In enabled projects the rack
 asks workers for a card and asks other sessions for one if the turn reaches 20 tool calls.
@@ -36,18 +36,44 @@ Opening the recap can read all the project's runs. Check for missing history bef
 
 ## Erase text
 
-Open the record, source, feature or goal and choose **Erase text…**. For a reading, open its case.
-For approved text, open **Texts to hand on → Approval details**. Choose the field and check the words
-and versions. The item and its copies always lose those words. Check which other items should lose
-them too. Short texts start with no other item selected. Expand **What stays** before deciding.
+Only you can erase, and **there is no undo**.
 
-Cancel or press Escape to leave. The separate **Erase here** button is permanent. It also clears
-unsaved map drafts for this project. A dated marker replaces the words. Other tabs can show the old
-text until they read again. If the reply is lost, **Retry the same erase** checks the original press.
+1. On the map, open the record, source, feature or goal and choose **Erase text…**. For a reading, open its case.
+   For an approved text, open **Texts to hand on → Approval details**. IDEAS has no such button: use **View on map**.
+2. Choose the field under **Text to erase** and read the words. The chosen item loses them in every version.
+3. Check **Same words elsewhere**. Clear an item to keep it as it is. A long text starts with all of them chosen, a
+   short one with none. An item can be listed because it only says the first line or first sentence of your text,
+   such as “All tests pass.”
+4. Open **What stays**, then press **Erase here**. This also clears unsaved map drafts of this project.
 
-The preview says where later answers will hide the words. Unchecked and unlisted items keep them.
-Project names, paths, rack records, reports, plans, playbooks, sessions, Git and backups stay as they
-were. Short fragments can remain. Someone with the map file can still test a guess.
+If the reply is lost, **Retry the same erase** checks that press and erases nothing twice.
+
+**Words that only an older version has** are often not offered. Pin the same words as a new idea and erase that.
+The preview then lists the older versions too. Choose them if they are not chosen.
+
+### What the marker means
+
+**Erased · 2027-01-02** stands where the words were. Dates, links, decisions and approvals stay. IDEAS and sessions show
+`[erased 2027-01-02 14:05 UTC #3]`. `#3` is the third erase of this project, and `#3.17` a shortened copy of 17 words
+and marks.
+
+If nothing was left out and the text is not short, the map hides these words from then on and refuses new text that
+has them. The refusal gives the time of the erase. That also holds for the first line and first sentence when they
+stand alone. If you left something out, the map can take the same words again elsewhere.
+
+In an item that is almost full, the longer marker can push its last words out. They are gone too.
+
+### What stays
+
+- **Nearly the same words.** Other capitals, accents, quotation marks or formatting, or no final full stop, make
+  another text. So does a part quoted alone, or a copy cut in its first few words. Search for a name or a rare word
+  afterwards and erase what is left.
+- **Everything outside the map.** Project names, paths, rack records, reports, plans, playbooks, sessions and what they
+  were told, Git and backups. Restoring an older copy of the rack's database brings the words back.
+- **Open windows.** IDEAS and other browsers show the old words until they read again. Reload them.
+- **A guess.** Somebody with the map's file can test whether a guess is the text, and cannot read it there.
+
+[How the file is cleaned](../bridge/README.md#what-you-can-remove-from-the-map) has the limits and what to do if it is not.
 
 ## Trace a result
 
