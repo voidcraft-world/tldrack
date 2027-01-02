@@ -94,6 +94,47 @@ from the store. The control and the verdicts: owned by `scripts/speed_compare.py
 Every kind that needs a rack runs it sealed (§ The sealed rack). A new kind whose code is not built yet gets a
 stub workflow that passes and names the change that builds it; none is a stub today.
 
+### Development agent benchmark
+
+`scripts/development_eval.py` compares a model on 20 synthetic tasks. Four per skill exercise dependency graphs,
+canvas documents, managed worktrees, LEAD decisions and script repairs. Check the prompts and grade a single
+answer offline before using a provider.
+
+```bash
+python3 scripts/development_eval.py --list
+python3 scripts/development_eval.py --preview gated --with-skill
+echo '{"actions":["A","C"]}' | python3 scripts/development_eval.py --score gated
+```
+
+Only `--run` invokes a provider. The built-in adapter uses Claude Code in bare print mode with
+`ANTHROPIC_API_KEY`, tools and skill discovery disabled, in a fresh temporary directory per trial.
+The example below spends usage on **two calls**. Omit the case filter and use the default three repetitions
+for 120 calls. Each prompt contains the exercise and, in the guided arm, the named skill's committed
+`SKILL.md` at HEAD. Check the preview before sending it. Only benchmark trusted commits.
+The harness stores no transcripts and prints no provider responses. Provider retention policies still apply.
+
+```bash
+python3 scripts/development_eval.py --run --case gated --runs 1 --model sonnet --max-usd 0.50
+```
+
+A trusted executable passed as `--runner PATH` can use another model. It runs as you with your environment
+except for tmux pane identity. It reads the plain prompt on stdin and writes a single JSON object to stdout. For example,
+`{"result":"{\"actions\":[\"A\",\"C\"]}","total_cost_usd":0}` represents a free local trial.
+Specify the cost in dollars for every call. The harness checks the limit **between** trials and passes
+the remaining allowance to Claude. The last call can overshoot. Set provider limits separately.
+A missing or invalid cost, a timeout or a runner error stops the experiment.
+
+Both arms run the same tasks. Their order alternates. Each trial has one answer and no repair turn.
+The JSON report gives the first-attempt passes, total passes, cases passing every repetition (`reliable`),
+elapsed seconds and reported dollars for each arm, overall and per skill. The delta subtracts the unguided totals from the guided
+ones and is absent on partial comparisons. Pin the commit and model when comparing experiments.
+The graders check exact structured outcomes, ignore dependency ordering and validate canvas answers through
+the plugin. No model output is executed. These measure adherence to supplied guidance on small development
+tasks. Automatic skill discovery and full repository edits require separate experiments.
+
+Exit 0 means all guided answers passed, 1 means at least one failed, 2 means incomplete. Paid trials never run
+in CI. The root tests use a local stub and cover both scoring and failure handling.
+
 ## What runs
 
 A pull request runs what its change can break, and the merge after it runs the same. The full set runs every night.
@@ -457,7 +498,6 @@ Exit 1 is advisory for this script and Knip. Incomplete scans fail and strict li
 The duplicate scanner uses weak mode with a minimum of six lines and 50 tokens. It looks for repeated
 messages within files and similar explanations across files. Tests, dependencies and build output are
 excluded. `npm run duplicates` reports locations. The verifier uses `--strict` so a finding fails the check.
-
 
 ### Reviewing maintenance findings
 
