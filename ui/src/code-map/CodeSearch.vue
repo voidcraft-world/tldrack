@@ -7,12 +7,13 @@ const props = defineProps<{ state: CodeState }>();
 const emit = defineEmits<{ open: [file: string, line: number] }>();
 const query = ref('');
 const definition = ref(false);
+const semantic = ref(false);
 const result = shallowRef<CodeSearchResult>();
 const error = ref('');
 const busy = ref(false);
 let request = 0;
 
-watch([query, definition, () => props.state], () => {
+watch([query, definition, semantic, () => props.state], () => {
     request++;
     result.value = undefined;
     error.value = '';
@@ -23,7 +24,8 @@ async function search() {
     if (busy.value || !query.value.trim()) return;
     const current = ++request;
     const repo = props.state.repo;
-    const params = new URLSearchParams({ repo, q: query.value.trim(), mode: definition.value ? 'definition' : 'text' });
+    const mode = definition.value ? 'definition' : semantic.value ? 'semantic' : 'text';
+    const params = new URLSearchParams({ repo, q: query.value.trim(), mode });
     busy.value = true;
     result.value = undefined;
     error.value = '';
@@ -51,12 +53,15 @@ async function search() {
             />
             <button type="submit" class="board-btn" :disabled="busy || !query.trim()">{{ busy ? 'FINDING' : 'FIND' }}</button>
         </div>
-        <label><input v-model="definition" type="checkbox" /> Definitions only</label>
+        <label><input v-model="definition" type="checkbox" :disabled="semantic" /> Definitions only</label>
+        <label><input v-model="semantic" type="checkbox" :disabled="definition" /> Semantic search</label>
         <p v-if="error" role="alert">{{ error }}</p>
         <template v-if="result">
             <p role="status">
                 {{ result.rows.length ? 'Matches across the repository' : 'No matches found' }}{{ result.cut ? ' · partial results' : '' }}
             </p>
+            <p v-if="result.embedded">MiniLM compared {{ result.embedded }} passages locally.</p>
+            <p v-else-if="result.embedded === 0">Showing keyword results. Check <code>tldrack embeddings status</code>.</p>
             <ul>
                 <li v-for="row in result.rows" :key="row.path + ':' + row.line">
                     <button type="button" :title="row.text" @click="emit('open', row.path, row.line)">

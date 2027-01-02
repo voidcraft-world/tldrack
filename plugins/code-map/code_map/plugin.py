@@ -103,13 +103,13 @@ class CodeMapPlugin:
             or not text
             or len(text) > 120
             or not text.isprintable()
-            or mode not in ("text", "definition")
+            or mode not in ("text", "definition", "semantic")
         ):
             return 400, {"error": "Choose a search mode and enter up to 120 characters"}
         if not self._searching.acquire(blocking=False):
             return 429, {"error": "A code search is running. Try again shortly."}
         try:
-            found = self._lookup(str(repo.root), text, mode == "definition")
+            found = self._lookup(str(repo.root), text, mode == "definition", mode == "semantic")
             if repo not in self.repositories():
                 return 400, {"error": "Repository no longer available"}
             tracked = self._scan(repo).tracked
@@ -120,7 +120,10 @@ class CodeMapPlugin:
                 except PathRefused:
                     continue
                 rows.append(row)
-            return 200, {"version": 1, "repo": repo.id, "rows": rows, "cut": found["cut"]}
+            body = {"version": 1, "repo": repo.id, "rows": rows, "cut": found["cut"]}
+            if "embedded" in found:
+                body["embedded"] = found["embedded"]
+            return 200, body
         except (OSError, ValueError, RuntimeError):
             return 500, {"error": "Could not search this checkout"}
         finally:

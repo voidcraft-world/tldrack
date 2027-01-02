@@ -13,8 +13,12 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from contextlib import closing
 from dataclasses import dataclass
+from functools import wraps
 
 import click
+
+from tldrack import embeddings
+from tldrack._minilm import MAX_PASSAGES
 
 GROUPS = (
     "attach reattach reconnect resume reconnects reconnecting restored restore reopening reopen",
@@ -39,6 +43,8 @@ GROUPS = (
     "worker workers",
     "session sessions",
     "terminal terminals ttyd",
+    "search searches lookup retrieval",
+    "embedding embeddings",
 )
 ALIASES = {word: tuple(group.split()) for group in GROUPS for word in group.split()}
 STOP = frozenset(
@@ -63,6 +69,18 @@ STOP = frozenset(
         "be",
         "it",
         "we",
+        "can",
+        "could",
+        "should",
+        "does",
+        "would",
+        "i",
+        "my",
+        "that",
+        "this",
+        "when",
+        "where",
+        "you",
         "about",
         "do",
         "did",
@@ -83,6 +101,7 @@ class Passage:
     ref: str
     title: str
     text: str
+    context: str = ""
 
 
 @dataclass(frozen=True)
@@ -175,6 +194,62 @@ def rank(query: str, documents: Sequence[Passage], related: bool = True) -> list
     return [hit for _, hit in sorted(results, key=lambda pair: pair[0], reverse=True)]
 
 
+# A cosine is a hint, never proof. Discard the weak tail before ranks replace magnitudes.
+MIN_COSINE = 0.33
+RRF_K = 60
+
+
+@dataclass(frozen=True)
+class Ranked:
+    hits: list[Hit]
+    embedded: int | None = None
+
+
+def fuse(query: str, hits: list[Hit], candidates: Iterable[Passage]) -> Ranked:
+    """Keep half the batch for discovery beyond the lexical list. Match on the full citation, never text."""
+    lexical = {hit.doc.ref: hit for hit in hits}
+    batch = {hit.doc.ref: hit.doc for hit in hits[: MAX_PASSAGES // 2]}
+    for doc in candidates:
+        if doc.ref not in lexical and (doc.title.strip() or doc.text.strip()):
+            batch.setdefault(doc.ref, doc)
+        if len(batch) >= MAX_PASSAGES:
+            break
+    for hit in hits[MAX_PASSAGES // 2 :]:
+        if len(batch) >= MAX_PASSAGES:
+            break
+        batch[hit.doc.ref] = hit.doc
+    if not batch:
+        return Ranked(hits)
+    scores = embeddings.scores(query, [d.context or f"{d.title} {d.text}" for d in batch.values()])
+    if scores is None:
+        return Ranked(hits, 0)
+    dense = sorted(((ref, v) for ref, v in zip(batch, scores) if v >= MIN_COSINE), key=lambda pair: -pair[1])
+    points = {ref: 1 / (RRF_K + i) for i, ref in enumerate(lexical, 1)}
+    for i, (ref, similarity) in enumerate(dense, 1):
+        points[ref] = points.get(ref, 0.0) + 1 / (RRF_K + i)
+        label = f"semantic {similarity:.2f}"
+        if ref in lexical:
+            old = lexical[ref]
+            lexical[ref] = Hit(old.doc, f"{label} + {old.why}", old.excerpt)
+        else:
+            doc = batch[ref]
+            lexical[ref] = Hit(doc, label, clean(doc.text))
+    return Ranked([lexical[ref] for ref in sorted(points, key=lambda ref: -points[ref])], len(batch))
+
+
+def retrieve(query: str, docs: Sequence[Passage], related: bool, semantic: bool, extra: Iterable[Passage] = ()) -> Ranked:
+    from itertools import chain
+
+    hits = rank(query, docs, related)
+    return fuse(query, hits, chain(extra, docs)) if semantic else Ranked(hits)
+
+
+def model_note(count: int | None) -> str:
+    if count is None:
+        return ""
+    return f" · MiniLM on {count}" if count else " · MiniLM skipped, keyword search"
+
+
 def clean(value: str) -> str:
     return " ".join("".join(c if c.isprintable() else " " for c in value).split())
 
@@ -214,6 +289,15 @@ def budget_option(command):
 
 
 def options(command):
-    command = budget_option(command)
-    command = click.option("--literal", is_flag=True, help="Disable related words and local context hints.")(command)
-    return click.argument("query", callback=query_text)(command)
+    @wraps(command)
+    def checked(*args, **kwargs):
+        if kwargs["semantic"] and (kwargs["literal"] or kwargs.get("definition") or kwargs.get("xerj_index") is not None):
+            raise click.UsageError("--semantic cannot be combined with --literal, --definition or --xerj-index")
+        return command(*args, **kwargs)
+
+    checked = click.option(
+        "--semantic", is_flag=True, help="Blend local MiniLM scores with word matches. See tldrack embeddings setup."
+    )(checked)
+    checked = budget_option(checked)
+    checked = click.option("--literal", is_flag=True, help="Disable related words and local context hints.")(checked)
+    return click.argument("query", callback=query_text)(checked)

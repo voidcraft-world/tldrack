@@ -38,6 +38,10 @@ it('ranks only cited records from one pane with a bounded match count', () => {
   const sample = JSON.parse(readFileSync(new URL('./fixtures/map-recall.json', import.meta.url), 'utf8'));
   assert.deepEqual(map_recall_request_schema.parse(sample.request), sample.request);
   assert.equal(map_recall_request_schema.safeParse({ ...sample.request, project: reply.project }).success, false);
+  assert.equal(map_recall_request_schema.safeParse({ ...sample.request, semantic: true }).success, true);
+  assert.equal(map_recall_request_schema.safeParse({ ...sample.request, semantic: true, related: false }).success, false);
+  assert.equal(map_recall_reply_schema.safeParse({ ...sample.reply, embedded: 128 }).success, true);
+  assert.equal(map_recall_reply_schema.safeParse({ ...sample.reply, embedded: 129 }).success, false);
   const found = map_recall_reply_schema.parse(sample.reply);
   const row = found.rows[0]!;
   for (const change of [{ matches: 0 }, { matches: 2, rows: [row, row] }, { rows: [{ ...row, kind: 'idea' }] }]) {

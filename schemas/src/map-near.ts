@@ -70,7 +70,8 @@ export const map_recall_request_schema = z.strictObject({
   text: map_project_schema.shape.label,
   kind: z.enum(['all', 'decision', 'idea', 'result']),
   related: z.boolean(),
-});
+  semantic: z.boolean().optional(),
+}).refine((request) => !request.semantic || request.related);
 export const map_recall_reply_schema = z.strictObject({
   project: map_project_id_schema,
   matches: z.int().min(0).max(MAP_SEARCH_LOOK_MAX),
@@ -78,6 +79,7 @@ export const map_recall_reply_schema = z.strictObject({
     kind: z.enum(['decision', 'idea', 'result']),
     ref: map_record_id_schema,
   })).max(20),
+  embedded: z.int().min(0).max(128).optional(),
 }).refine(({ matches, rows }) => rows.length === Math.min(20, matches)
   && new Set(rows.map((row) => row.ref)).size === rows.length
   && rows.every((row) => row.ref.startsWith(row.kind + '-')));

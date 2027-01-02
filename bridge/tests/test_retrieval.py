@@ -10,7 +10,7 @@ from test_map_near import boats, world  # noqa: F401
 from test_map_routes import KITES, OPERATOR
 from test_memory_routes import PANE_OF
 
-from tldrack import memory_cli, retrieval
+from tldrack import embeddings, memory_cli, retrieval
 from tldrack.main import main
 from tldrack.project_map import cli, recall, wire
 from tldrack.retrieval import Passage, rank
@@ -109,6 +109,9 @@ def test_memory_pages_and_byte_cap(monkeypatch):
     monkeypatch.setattr(memory_cli, "memory_call", answer)
     out = run("memory", "search", "flaky", "--scope", "run", "--prefix", "x/", "--budget", "384")
     assert len(out.encode()) <= 384 and "[x/2 rev 2]" in out and "omitted" in out and "\x1b" not in out
+    monkeypatch.setattr(embeddings, "scores", lambda q, texts: [0.87, 0.03])
+    hybrid = run("memory", "search", "unrelated", "--semantic", "--scope", "run", "--prefix", "x/", "--budget", "384")
+    assert len(hybrid.encode()) <= 384 and "MiniLM on 2" in hybrid and "[x/2 rev 2] semantic" in hybrid and "[x/1" not in hybrid
     assert "No matching" in run("memory", "search", "unrelated", "--scope", "run", "--prefix", "x/")
     monkeypatch.setattr(memory_cli, "memory_call", lambda **_: {"records": [{"scope": "session"}], "next_before": None})
     assert CliRunner().invoke(main, ["memory", "search", "abc"]).exit_code == 1
@@ -126,5 +129,18 @@ def test_recall_reads_local_dialogue(tmp_path, monkeypatch):
     assert CliRunner().invoke(main, ["ledger", "ask", "Which sessions had the most turns; DELETE"]).exit_code == 2
     assert "No matching" in run("ledger", "recall", "flaky", "--literal")
     assert "No matching" in run("ledger", "recall", "flaky", "--session", "another")
+    seen = []
+
+    def score(query, texts):
+        seen.extend(texts)
+        return [0.72] * len(texts)
+
+    monkeypatch.setattr(embeddings, "scores", score)
+    assert "No matching" in run("ledger", "recall", "broken sails", "--session", "somebody-else", "--semantic") and not seen
+    assert "wing failure" in run("ledger", "recall", "broken sails", "--session", "s-1", "--semantic")
+    assert len(seen) == 1 and "s-1" not in seen[0]
     monkeypatch.setattr("tldrack.ledger.recall.fts_enabled", lambda _: False)
     assert "wing failure" in run("ledger", "recall", "flaky")
+    transcript.unlink()
+    ingest(root, roots=[claude], side=[], settle_seconds=0, costs=tmp_path / "costs")
+    assert "No matching" in run("ledger", "recall", "broken sails", "--semantic") and len(seen) == 1

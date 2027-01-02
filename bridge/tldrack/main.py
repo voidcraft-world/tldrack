@@ -375,6 +375,7 @@ from tldrack.project_map.card_routes import CardRoutes
 from tldrack.project_map.cards import MAP_CARD_ROUTE
 from tldrack.project_map.cli import map_group
 from tldrack.code_cli import code_group, code_lookup
+from tldrack.embeddings import embeddings_group
 from tldrack.project_map.history_sources import Coordinator, HistoryOwners, PrIndex
 from tldrack.project_map.ops import MapRack, TriedStores
 from tldrack.project_map.playbook_handoff import Handoffs
@@ -9033,6 +9034,7 @@ main.add_command(turn_group)
 main.add_command(tell_command)
 main.add_command(map_group)
 main.add_command(code_group)
+main.add_command(embeddings_group)
 main.add_command(settings_group)
 main.add_command(playbook_group)
 main.add_command(review_group)
