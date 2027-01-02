@@ -82,7 +82,8 @@ Find cards outside the digest under **TURN CARDS**. A **Seen** receipt leaves th
 
 ## See where work went
 
-Select a project to see its features. **Start a feature tree** opens the editor. If indexed paths are
+Select a project to see its features. With no features yet, **Start a feature tree** opens the editor.
+**Search, tools & 3D** also shows unassigned work, even before the first feature. If indexed paths are
 available, **Start from indexed paths** drafts a tree. Or choose **Add feature**, name it “Alerts” and enter
 `endings/**` in **Path patterns**. **Preview rules**, check the assignments, then **Accept rules**.
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, inject, nextTick, provide, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import type { MapDigestReply } from '@tldrack/schemas/map-digest.ts';
-import type { MapEnrolled, MapEnrolledReply, MapRequestInput, MapRecord, SourceRef } from '@tldrack/schemas/project-map.ts';
+import type { MapEnrolledReply, MapRequestInput, MapRecord, SourceRef } from '@tldrack/schemas/project-map.ts';
 import { is_local_access_blocked, LOCAL_ACCESS_DENIED_HINT, LOCAL_ACCESS_LOCKED_HINT } from '../engine/terminal/local-network-gate.ts';
 import { FINDINGS_PAGE } from '../config/pages.ts';
 import { SPACE_LINK } from './space-link.ts';
@@ -152,7 +152,7 @@ function open_feature(id: string) {
 }
 const tools_open = ref(false);
 const recap_visible = computed(() => !address.value.ref && address.value.known_at === null);
-const compact = computed(() => recap_visible.value && !!features.value.length && !tools_open.value);
+const compact = computed(() => recap_visible.value && !tools_open.value);
 // A link can cross runs. Only a cited source identifies a run, and only loaded
 // direction entries can name its features. Never borrow current labels for a past view.
 const context = computed(() => {
@@ -256,7 +256,7 @@ const card_filter = ref({ ...NO_FILTER });
 const has_link = ref(false);
 const can_go_back = ref(false);
 const settings = shallowRef<MapEnrolledReply>();
-const repository = ref('');
+const ProjectSettings = defineAsyncComponent(() => import('./ProjectSettings.vue'));
 const managing = ref(false);
 const detail = ref('');
 const drawer = shallowRef<{ id: string; cited?: SourceRef; record: MapRecord | null; pinned?: boolean; opener: HTMLElement }>();
@@ -328,15 +328,6 @@ async function manage(request: SettingsRequest): Promise<void> {
     } finally {
         if (!signal.aborted) managing.value = false;
     }
-}
-
-function enroll(): void {
-    const repo = settings.value?.repositories.find(({ key }) => key === repository.value);
-    if (repo) void manage({ op: 'enroll', repository: repo.key, label: repo.label, anew: false });
-}
-
-function configure(project: MapEnrolled): void {
-    void manage({ op: 'configure', project: project.id, if_rev: project.rev, label: null, enabled: !project.enabled });
 }
 
 function inspect(id: string, event: MouseEvent, cited?: SourceRef, record: MapRecord | null = null): void {
@@ -463,7 +454,6 @@ function reset_details(reloading?: MapAddress | null): void {
     focused_record.value = 0;
     detail.value = '';
     settings.value = undefined;
-    repository.value = '';
     managing.value = false;
 }
 
@@ -557,7 +547,7 @@ async function refresh(): Promise<void> {
             pilot_open.value = false;
             recap_opener = undefined;
             timeline_filter.value = '';
-            tools_open.value = false;
+            tools_open.value = !!rack_run;
             searching.value = false;
             collapsed.value = false;
             return_scroll = 0;
@@ -757,7 +747,7 @@ onUnmounted(() => {
                         {{ project.label }} · {{ project.id.slice(-6) }}
                     </option>
                 </select>
-                <button v-if="recap_visible && features.length" :aria-expanded="tools_open" @click="tools_open = !tools_open">
+                <button v-if="address.project && recap_visible" :aria-expanded="tools_open" @click="tools_open = !tools_open">
                     {{ tools_open ? 'Hide tools' : 'Search, tools & 3D' }}
                 </button>
                 <a
@@ -809,32 +799,7 @@ onUnmounted(() => {
                 </p>
                 <p v-if="!settings && view.projects.length">To avoid seeing answers first, open the local pilot from the settings below.</p>
                 <button v-if="!settings" :disabled="managing" @click="manage({ op: 'enrolled' })">Manage projects</button>
-                <template v-else>
-                    <h2>Manage projects</h2>
-                    <label>
-                        <span>Repository</span>
-                        <select v-model="repository">
-                            <option value="">Choose a repository</option>
-                            <option v-for="repo in settings.repositories" :key="repo.key" :value="repo.key">
-                                {{ repo.label }} · {{ repo.key }}
-                            </option>
-                        </select>
-                    </label>
-                    <button :disabled="!repository || managing" @click="enroll">Enroll repository</button>
-                    <div v-for="item in settings.projects" :key="item.id" class="setting">
-                        <p>{{ item.label }} · {{ item.repository ?? item.id }} · {{ item.enabled ? 'Enabled' : 'Off' }}</p>
-                        <p v-if="item.standing">Repository · {{ item.standing.replaceAll('_', ' ') }}</p>
-                        <a v-if="item.enabled" :href="pilot_link(item.id)">Open local pilot</a>
-                        <button :disabled="managing" @click="configure(item)">{{ item.enabled ? 'Turn off' : 'Enable' }}</button>
-                        <button
-                            v-if="item.standing"
-                            :disabled="managing || !repository"
-                            @click="manage({ op: 'reconcile', project: item.id, if_rev: item.rev, repository })"
-                        >
-                            Reconnect to selected repository
-                        </button>
-                    </div>
-                </template>
+                <ProjectSettings v-else :settings="settings" :busy="managing" :pilot_link="pilot_link" @manage="manage" />
             </section>
             <section v-else-if="address.pilot" aria-label="Local pilot" class="pilot-view">
                 <div v-show="!assigned" class="pilot-only">
@@ -1166,15 +1131,11 @@ onUnmounted(() => {
     max-width: 54rem;
     margin: 1rem auto;
 }
-.project-map a {
+.project-map a,
+.map-notice :deep(a) {
     display: inline-block;
     padding: 10px 6px;
     color: var(--fui-accent);
-}
-.setting {
-    margin-top: 12px;
-    padding: 8px 0;
-    border-top: 1px solid var(--line);
 }
 .related {
     display: block;

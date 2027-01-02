@@ -9,6 +9,7 @@ import {
     UI_TIMEOUT_MS, agent_session, close_session, current_rack, open_page, origin_repository, post_from_pane,
     restart_bridge, set_feature, spawn_shell, start_rack, stop_rack,
 } from './harness.ts';
+import { open_map_tools } from './map-desk.ts';
 
 const COMMAND = 'tldrack turn result';
 const LEAK = 'The narrow hull leaks at the bow.';
@@ -69,6 +70,7 @@ describe('the card of an ordinary session', () => {
         page.setDefaultTimeout(UI_TIMEOUT_MS);
         await page.setViewportSize({ width: 390, height: 844 });
         await page.getByLabel('Project', { exact: true }).selectOption({ index: 1 });
+        await open_map_tools(page);
         const open_list = page.getByRole('button', { name: /TURN CARDS/ });
         await open_list.press('Enter');
         const rows = page.locator('#map-cards .map-run');

@@ -62,6 +62,7 @@ const reading = ref(false);
 const grid = ref<HTMLElement>();
 const branch = ref(false);
 const filters = ref(false);
+const show_rows = computed(() => !compact || !!page.value?.features.length || !!cell);
 const selected = computed(() => cell);
 const rows = computed(() => (page.value ? direction_rows(page.value, sort.value, loose.value) : []));
 const feature = computed(() => page.value?.features.find((f) => f.id === cell?.id));
@@ -318,9 +319,14 @@ function toggle_scope() {
 <template>
     <section ref="grid" class="direction direction-grid" aria-label="Direction" @keydown.esc="escape">
         <div class="direction-bar">
-            <h3>Features</h3>
+            <h3>{{ page && !page.features.length ? 'No features yet' : 'Features' }}</h3>
             <button v-show="!compact" :aria-expanded="filters" @click="filters = !filters">Periods &amp; filters · {{ days }}d</button>
-            <button v-show="!compact" v-if="page" @click="editing = true">
+            <button
+                v-if="page"
+                v-show="!compact || !page.features.length"
+                :class="{ primary: !page.features.length }"
+                @click="editing = true"
+            >
                 {{ page.features.length ? 'Edit feature rules' : 'Start a feature tree' }}
             </button>
         </div>
@@ -410,9 +416,8 @@ function toggle_scope() {
                     <span>↑ ↓ move · → open · ← close · Enter to inspect</span>
                 </div>
             </div>
-            <p v-if="!page.features.length">No features yet. Start with indexed paths or add a feature.</p>
             <p v-if="selected && !active" role="status">This feature is unavailable.</p>
-            <div class="legend">
+            <div v-show="show_rows" class="legend">
                 <span>Entries · two {{ days }}-day periods</span>
                 <span v-if="page.features.some((f) => f.parent)">Branch includes descendants</span>
                 <span
@@ -427,6 +432,7 @@ function toggle_scope() {
                 <span v-if="page.exceptions.some((e) => e.entries)">* Excluded work</span>
             </div>
             <FeatureTree
+                v-show="show_rows"
                 :key="project"
                 :page="page"
                 :selected="selected?.id"
@@ -611,6 +617,10 @@ function toggle_scope() {
     padding: 16px;
     font-size: 14px;
     font-variant-numeric: tabular-nums;
+}
+.direction-grid .primary {
+    border-color: var(--fui-accent);
+    background: var(--lit);
 }
 .direction-grid h3 {
     margin: 0 auto 0 0;

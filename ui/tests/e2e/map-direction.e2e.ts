@@ -6,6 +6,7 @@ import { MAP_PAGE } from '../../src/config/pages.ts';
 import {
     UI_TIMEOUT_MS, close_step, launched_lead, spawned_worker, open_page, origin_repository, restart_bridge, second_repository, set_feature, start_rack, stop_rack,
 } from './harness.ts';
+import { open_map_tools } from './map-desk.ts';
 
 before(() => start_rack({ reviewer: 'double' }));
 after(() => stop_rack());
@@ -73,6 +74,16 @@ test('a feature, an unassigned report and its live corrections share Back withou
     const button = (name: string) => editor.getByRole('button', { name, exact: true });
     const edit = grid.getByRole('button', { name: /Start a feature tree|Edit feature rules/ });
     const parent = editor.getByRole('combobox');
+    const starter = grid.getByRole('button', { name: 'Start a feature tree' });
+    const check_empty = async () => {
+        await grid.getByText('No features yet').waitFor();
+        await starter.waitFor();
+        assert.equal(await grid.getByRole('button').count(), 1);
+        assert.equal(await grid.getByRole('tree').count(), 0);
+        assert.equal(await page.getByRole('button', { name: /INDEXED RUNS/ }).count(), 0);
+        await page.getByRole('button', { name: /Review ·/ }).waitFor();
+    };
+    await check_empty();
     await edit.press('Enter');
     for (const name of ['Menus', 'Lunch', 'Soup']) {
         await button(name === 'Menus' ? 'Add feature' : 'Add child').press('Enter');
@@ -103,7 +114,7 @@ test('a feature, an unassigned report and its live corrections share Back withou
     await button('Preview rules').tap();
     await button('Accept rules').tap();
     await grid.getByText('Feature rules accepted · v1').waitFor();
-    await page.getByText('Search, tools & 3D').press('Enter');
+    await open_map_tools(page);
     await edit.tap();
     for (const target of ['Specials', 'Menus']) {
         await button('Lunch').tap();
@@ -200,6 +211,8 @@ test('a feature, an unassigned report and its live corrections share Back withou
     await open.waitFor();
     await search.locator('button[data-shown]:focus').waitFor();
     await picker.selectOption(other);
+    await check_empty();
+    await open_map_tools(page);
     await page.getByText('No runs indexed for this project.').waitFor();
     assert.equal(await search.getByRole('searchbox').count(), 0);
     assert.equal(await page.getByText(question).count(), 0);

@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test';
 import fixture from '../../../schemas/tests/fixtures/map-trial.json' with { type: 'json' };
 import { MAP_PAGE } from '../../src/config/pages.ts';
 import { UI_TIMEOUT_MS, ended_run, open_page, origin_repository, set_feature, start_rack, stop_rack } from './harness.ts';
+import { open_map_tools } from './map-desk.ts';
 
 before(() => start_rack({ reviewer: 'double' }));
 after(() => stop_rack());
@@ -21,6 +22,7 @@ test('consent and withdrawal stay local to the project, on a keyboard and by tou
     await page.getByText('Enroll repository').tap();
     await page.getByText('Choose a project to see its indexed runs.').waitFor();
     await page.getByLabel('Project', { exact: true }).selectOption({ index: 1 });
+    await open_map_tools(page);
     const pilot = page.getByRole('region', { name: 'Local pilot' });
     const open = pilot.getByRole('button', { name: /LOCAL PILOT/ });
     await open.waitFor();
@@ -79,6 +81,7 @@ test('consent and withdrawal stay local to the project, on a keyboard and by tou
         await page.setViewportSize({ width: 390, height: 844 });
         const { run } = await ended_run('menu', 'Change the weekly menu?');
         await page.reload();
+        await open_map_tools(page);
         await page.locator('.map-run', { hasText: run }).tap();
         await page.getByText('Trace result →').waitFor();
         const result = new URLSearchParams(new URL(page.url()).hash.slice(1)).get('record');

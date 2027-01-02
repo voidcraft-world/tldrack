@@ -16,6 +16,7 @@ import {
     stop_rack,
     watch,
 } from './harness.ts';
+import { open_map_tools } from './map-desk.ts';
 
 before(() => start_rack({ reviewer: 'double' }));
 after(() => stop_rack());
@@ -160,6 +161,7 @@ test('return to the evidence without moving the review cutoff or starting work',
     await saved.getByText('Save', { exact: true }).tap();
     await recap.getByText(/1 parked/).waitFor();
     await recap.getByText('All changes', { exact: false }).first().tap();
+    await open_map_tools(page);
     await recap.locator('.direction [role=treeitem]').first().tap();
     await recap.locator('.expanded-row summary').first().waitFor();
     assert.deepEqual(await names(), before_reading);

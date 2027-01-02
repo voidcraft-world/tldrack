@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test';
 import type { Moment, TimelineRequest } from '@tldrack/schemas/map-timeline.ts';
 import { MAP_PAGE } from '../../src/config/pages.ts';
 import { UI_TIMEOUT_MS, ended_run, open_page, origin_repository, set_feature, start_rack, stop_rack } from './harness.ts';
+import { open_map_tools } from './map-desk.ts';
 
 before(() => start_rack({ reviewer: 'double' }));
 after(() => stop_rack());
@@ -19,6 +20,7 @@ test('the timeline opens a report tree and returns to the filtered stop', async 
     await page.getByText('Choose a project to see its indexed runs.').waitFor();
     await ended_run('menu', 'Change the weekly menu?');
     await page.getByLabel('Project', { exact: true }).selectOption({ index: 1 });
+    await open_map_tools(page);
     const open = page.getByRole('button', { name: 'Feature timeline' });
     await open.press('Enter');
     const dialog = page.getByRole('dialog', { name: 'Feature timeline' });

@@ -32,6 +32,10 @@ export async function enroll_project(map: Page): Promise<void> {
     await map.getByText('Choose a project to see its indexed runs.').waitFor();
 }
 
+export async function open_map_tools(page: Page): Promise<void> {
+    await page.getByRole('button', { name: 'Search, tools & 3D' }).press('Enter');
+}
+
 /** A session, and what has one turn of it measure something and say so. */
 export async function measuring_session(name: string) {
     await spawn_shell(name);
