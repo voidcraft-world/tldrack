@@ -42,12 +42,14 @@ and versions. The item and its copies always lose those words. Check which other
 them too. Short texts start with no other item selected. Expand **What stays** before deciding.
 
 Cancel or press Escape to leave. The separate **Erase here** button is permanent. It also clears
-unsaved map drafts for this project. A dated marker replaces the words. Other tabs can show the old
-text until they read again. If the reply is lost, **Retry the same erase** checks the original press.
+unsaved map drafts for this project. A dated marker replaces the words, or a lone “Erased” where the
+field is full. Other tabs can show the old text until they read again. If the reply is lost,
+**Retry the same erase** checks the original press.
 
-The preview says where later answers will hide the words. Unchecked and unlisted items keep them.
-Project names, paths, rack records, reports, plans, playbooks, sessions, Git and backups stay as they
-were. Short fragments can remain. Someone with the map file can still test a guess.
+The preview says where later answers will hide the words. Unchecked and unlisted items keep them. A
+short first sentence, such as “All tests pass.”, can be written again. Project names, paths, rack
+records, reports, plans, playbooks, sessions, Git and backups stay as they were. Short fragments can
+remain. Someone with the map file can still test a guess.
 
 ## Trace a result
 

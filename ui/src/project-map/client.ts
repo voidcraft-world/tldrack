@@ -46,7 +46,7 @@ export class MapFailure extends Error {
         if (
             code === 'invalid' &&
             error &&
-            /^a text in this was erased on \d{4}-\d\d-\d\d \d\d:\d\d UTC, so the map does not take it: say it without that$/.test(error)
+            /^a text in this was erased on [\d: -]+ UTC \(#\d+\), so the map does not take it: say it without that$/.test(error)
         )
             this.erased = error;
     }

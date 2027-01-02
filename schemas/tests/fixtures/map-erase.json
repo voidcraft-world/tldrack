@@ -29,12 +29,14 @@
             "ref": "idea-000000000001",
             "title": "Would wax help?",
             "own": true,
+            "whole": true,
             "places": 1
           },
           {
             "ref": "idea-000000000002",
             "title": "Would tape help?",
             "own": false,
+            "whole": true,
             "places": 1
           }
         ],
@@ -153,18 +155,21 @@
             "ref": "idea-000000000001",
             "title": "Would wax help?",
             "own": true,
+            "whole": true,
             "places": 1
           },
           {
             "ref": "idea-000000000003",
             "title": "Would glue help?",
             "own": false,
+            "whole": true,
             "places": 1
           },
           {
             "ref": "idea-000000000002",
             "title": "Would tape help?",
             "own": false,
+            "whole": true,
             "places": 1
           }
         ],
@@ -363,6 +368,7 @@
             "ref": "idea-000000000001",
             "title": "Would wax help?",
             "own": true,
+            "whole": true,
             "places": 1
           }
         ],
@@ -605,6 +611,18 @@
       ],
       "value": "idea-000000000001",
       "refused_at": "reply.things"
+    },
+    {
+      "why": "a thing that does not say how much it has",
+      "step": "A text that another idea has as well",
+      "of": "reply",
+      "at": [
+        "things",
+        1,
+        "whole"
+      ],
+      "value": null,
+      "refused_at": "reply.things.1.whole"
     },
     {
       "why": "a thing with no place",
