@@ -79,8 +79,13 @@ const split_button = ref<HTMLButtonElement>();
 const split_open = ref(false);
 const split_width = ref<number | null>();
 
+function toggle_split() {
+    split_open.value = !split_open.value;
+    if (split_open.value) split_button.value?.focus({ preventScroll: true });
+    history.replaceState({ ...history.state, split: split_open.value ? address.value.project : null }, '');
+}
 function close_split() {
-    split_open.value = false;
+    toggle_split();
     split_button.value?.focus({ preventScroll: true });
 }
 
@@ -134,6 +139,34 @@ function compare_goals(event: MouseEvent, id?: string) {
 provide(SHOW_GOAL, compare_goals);
 
 const direction = inject(SPACE_LINK, null);
+// A link can cross runs. Only a cited source identifies a run, and only loaded
+// direction entries can name its features. Never borrow current labels for a past view.
+const context = computed(() => {
+    const labels = new Map<string, Set<string>>();
+    const add = (id: string, name: string) => {
+        if (!labels.has(id)) labels.set(id, new Set());
+        labels.get(id)?.add(name);
+    };
+    for (const source of view.value?.page?.sources ?? []) {
+        if ('run' in source.locator) add(source.id, 'Run ' + source.locator.run);
+    }
+    const grid = direction?.grid.value?.page;
+    if (grid && grid.project.id === address.value.project && address.value.known_at === null && view.value?.record) {
+        const names = new Map(grid.features.map((f) => [f.id, f.name]));
+        for (const entry of grid.entries)
+            for (const record of entry.records)
+                for (const { feature } of entry.features) {
+                    const name = names.get(feature);
+                    if (name) add(record.ref, 'Feature ' + name);
+                }
+    }
+    return labels;
+});
+function record_context(item: MapRecord) {
+    const ids = [item.id, ...item.evidence];
+    if (item.kind === 'idea' && item.origin) ids.push(item.origin);
+    return [...new Set(ids.flatMap((id) => [...(context.value.get(id) ?? [])]))].join(' · ');
+}
 const roadmap = computed(() => {
     const { project, known_at } = address.value;
     if (!project || status.value || goal.value === undefined) return undefined;
@@ -493,7 +526,8 @@ async function refresh(): Promise<void> {
     if (requested?.project !== address.value.project && !rack_run) keep_shown_project(null);
     const picking = picker.value === document.activeElement;
     const initial_focus = focus_id.value;
-    const from_card = document.activeElement?.closest('.map-selection');
+    const from_card = document.activeElement?.closest('.map-selection, .map-scene');
+    const returning = keep_index && address.value.ref && !requested?.ref;
     if (keep_index && view.value) {
         pending?.abort();
         reset_details(requested);
@@ -503,7 +537,7 @@ async function refresh(): Promise<void> {
         clear('loading', requested);
         if (place?.project !== requested?.project) {
             place = undefined;
-            split_open.value = false;
+            split_open.value = !!requested?.project && !requested.reading && !requested.pilot && history.state?.split === requested.project;
             folded.value = false;
             digest_open.value = false;
             pilot_open.value = false;
@@ -558,8 +592,10 @@ async function refresh(): Promise<void> {
             recap_opener = undefined;
         } else if (launching && !result.selection.project) picker.value?.focus();
         else if (launching && result.record) card.value?.focus();
-        else if (from_card && document.activeElement === document.body) card.value?.focus();
-        else if (resume?.focus === 'picker' || (picking && !keep_index)) picker.value?.focus();
+        else if (from_card && result.record && document.activeElement === document.body) card.value?.focus();
+        else if (returning && !timeline.value && !cell.value && goal.value === undefined) {
+            (folded.value ? fold.value : (rows.value?.querySelector<HTMLButtonElement>('button[tabindex="0"]') ?? picker.value))?.focus();
+        } else if (resume?.focus === 'picker' || (picking && !keep_index)) picker.value?.focus();
         else if (resume?.focus === 'fold') fold.value?.focus();
         else if ((restore_row || launching) && !folded.value) {
             const target = rows.value?.querySelector<HTMLButtonElement>('[tabindex="0"]');
@@ -574,7 +610,11 @@ async function navigate(next: MapAddress, revision?: number): Promise<void> {
     const hash = map_hash(next);
     if (location.hash === hash && !timeline.value) return;
     history.pushState(
-        { map_back: next.project !== null && next.project === address.value.project, ...(revision && { path: hash, revision }) },
+        {
+            split: split_open.value ? address.value.project : null,
+            map_back: next.project !== null && next.project === address.value.project,
+            ...(revision && { path: hash, revision }),
+        },
         '',
         location.pathname + location.search + hash
     );
@@ -652,7 +692,13 @@ function offline(): void {
     clear('offline');
 }
 
+let header_size: ResizeObserver | undefined;
 onMounted(() => {
+    const header = main.value?.querySelector('header');
+    if (header) {
+        header_size = new ResizeObserver(() => main.value?.style.setProperty('--map-top', header.offsetHeight + 6 + 'px'));
+        header_size.observe(header);
+    }
     window.addEventListener('popstate', popped);
     window.addEventListener('hashchange', restore);
     window.addEventListener('offline', offline);
@@ -660,6 +706,7 @@ onMounted(() => {
     void refresh();
 });
 onUnmounted(() => {
+    header_size?.disconnect();
     stop_opening();
     pending?.abort();
     window.removeEventListener('popstate', popped);
@@ -704,10 +751,10 @@ onUnmounted(() => {
                     :aria-controls="split_open ? 'map-scene' : undefined"
                     aria-label="3D view"
                     :disabled="!split_open && !view.runs.length && !view.record"
-                    :title="view.runs.length || view.record ? 'Show or hide linked 3D column' : 'No mapped results'"
-                    @click="split_open = !split_open"
+                    title="Show or hide linked 3D column"
+                    @click="toggle_split"
                 >
-                    {{ split_open ? '− 3D' : '+ 3D' }}
+                    {{ split_open ? '− 3D' : view.runs.length || view.record ? '+ 3D' : '3D · No run or record' }}
                 </button>
             </template>
             <button v-else-if="has_link" @click="navigate(PICK_PROJECT)">Choose a project</button>
@@ -804,7 +851,7 @@ onUnmounted(() => {
                     <button @click="navigate({ project: address.project, ref: address.ref, known_at: null })">Show full map</button>
                 </aside>
             </div>
-            <div v-else class="map-split">
+            <div v-else class="map-split" :aria-busy="!!status">
                 <div class="map-flat">
                     <ProjectReturn
                         v-if="recap_project === address.project"
@@ -984,6 +1031,7 @@ onUnmounted(() => {
                                 <slot v-else name="detail" :record="view.record" :select="select_record">
                                     <template v-if="view.record">
                                         <strong>REVISION {{ view.record.rev }}</strong>
+                                        <p v-if="record_context(view.record)">{{ record_context(view.record) }}</p>
                                         <p>Observed {{ new Date(view.record.observed_at * 1000).toLocaleString() }}</p>
                                         <p v-if="view.record.kind === 'result' && view.record.proof.kind === 'merge'">
                                             Verified head · {{ view.record.proof.head }}
@@ -1013,6 +1061,7 @@ onUnmounted(() => {
                                         </template>
                                         <template v-if="others.length">
                                             <h3>Related records</h3>
+                                            <p>Matching run IDs show work from the same run. Features reflect loaded periods.</p>
                                             <div>
                                                 <button
                                                     v-for="(item, index) in others"
@@ -1024,7 +1073,8 @@ onUnmounted(() => {
                                                     @keydown="move($event, index)"
                                                     @click="select_record(item.id)"
                                                 >
-                                                    {{ record_words(item) }} · {{ item.title }}
+                                                    {{ record_words(item) }} · {{ item.title
+                                                    }}<small v-if="record_context(item)"> · {{ record_context(item) }}</small>
                                                 </button>
                                             </div>
                                         </template>
@@ -1035,8 +1085,9 @@ onUnmounted(() => {
                     </div>
                 </div>
                 <MapSplit v-if="split_open && $slots.split" v-model="split_width" :opener="split_button" @close="close_split">
+                    <p v-if="status" role="status">Checking selection…</p>
                     <slot
-                        v-if="!status"
+                        v-else
                         name="split"
                         :selection="address"
                         :select="select_record"

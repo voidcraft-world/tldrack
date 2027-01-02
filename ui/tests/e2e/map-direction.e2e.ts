@@ -90,7 +90,7 @@ test('a feature, an unassigned report and its live corrections share Back withou
     const live = dialog.getByText(/Open current result/);
     await live.waitFor();
     await dialog.getByLabel('Previous event').tap();
-    await dialog.getByText(/^Through .*stops/).waitFor();
+    await dialog.getByText(/^Through .* · 1 stop · The slider follows verified merges/).waitFor();
     await live.waitFor();
     const cutoff = cuts.at(-1)!.cutoff;
     assert.ok(cutoff);
@@ -134,7 +134,7 @@ test('a feature, an unassigned report and its live corrections share Back withou
     await page.locator('.related', { hasText: question }).waitFor();
     assert.equal(page.url(), result);
     await page.goBack();
-    await dialog.getByText(/^Through .*stops/).waitFor();
+    await dialog.getByText(/^Through .* · 1 stop · The slider follows verified merges/).waitFor();
     assert.equal(await dialog.getByLabel('Filter events').inputValue(), 'column');
     assert.equal(cuts.at(-1)!.cutoff, cutoff);
     assert.equal(cuts.at(-1)!.feature, null);

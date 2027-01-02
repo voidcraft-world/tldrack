@@ -32,6 +32,7 @@ const busy = ref(false);
 const destination = ref<HTMLSelectElement>();
 const line = ref<HTMLTextAreaElement>();
 const review = ref<HTMLAnchorElement>();
+const status = ref<HTMLElement>();
 const command = computed(() => `tldrack map playbook-draft ${props.project} ${handle.value}`);
 
 async function request(action: 'choose' | 'release' | 'receipt') {
@@ -74,9 +75,8 @@ async function request(action: 'choose' | 'release' | 'receipt') {
     } finally {
         busy.value = false;
         await nextTick();
-        if (action === 'choose') destination.value?.focus();
-        if (action === 'release') line.value?.focus();
-        if (action === 'receipt') review.value?.focus();
+        const target = action === 'choose' ? destination.value : action === 'release' ? line.value : review.value;
+        (target ?? status.value)?.focus();
     }
 }
 </script>
@@ -105,7 +105,7 @@ async function request(action: 'choose' | 'release' | 'receipt') {
                 <button v-if="!handle" :disabled="busy" @click="request('release')">Prepare command</button>
             </template>
         </template>
-        <p role="status">{{ message }}</p>
+        <p ref="status" tabindex="-1" role="status">{{ message }}</p>
         <a v-if="draft" ref="review" :href="PLAYBOOKS_PAGE + '#draft=' + draft" :target="PLAYBOOKS_WINDOW"
             >Review {{ draft }} in PLAYBOOKS</a
         >

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import type { TimelineReply } from '@tldrack/schemas/map-timeline.ts';
 import type { MapRecord, SourceRef } from '@tldrack/schemas/project-map.ts';
 import { DECISIONS_PAGE, PLANS_PAGE } from '../config/pages.ts';
@@ -29,6 +29,12 @@ const pending = new AbortController();
 const reply = shallowRef<Awaited<ReturnType<typeof read_source>>>();
 const current = computed(() => reply.value?.source);
 const cited = computed(() => props.cited ?? current.value);
+
+const Excerpt = () => {
+    const excerpt = reply.value?.excerpt;
+    if (excerpt) return h('div', [h('h3', 'Current excerpt' + (excerpt.cut ? ' · truncated' : '')), h('pre', excerpt.text)]);
+    return current.value?.locator.kind === 'turn' ? null : h('p', 'No excerpt available.');
+};
 
 const dated_event = computed(() => props.dated?.events.find((event) => event.record === props.dated?.selection.ref));
 const file = computed(() => dated_event.value?.files.find((item) => item.id === props.dated?.selection.file));
@@ -137,13 +143,15 @@ onUnmounted(() => pending.abort());
                 current.locator.kind === 'report' ? 'Saved report' : current.locator.kind.replace('_', ' ')
             }}</strong>
             <strong v-else>{{ current.locator.kind.replace('_', ' ') }} · {{ current.title }}</strong>
-            <p>{{ Object.values(current.locator).slice(1).join(' · ') }}</p>
+            <p v-if="reading">{{ Object.values(current.locator).slice(1).join(' · ') }}</p>
             <p>{{ revision_status(cited, current) }}</p>
             <p v-if="!reading && current.abandoned">
                 Set aside by the lead
                 {{ current.abandoned.at === null ? '' : new Date(current.abandoned.at * 1000).toLocaleString() }} · Reason ·
                 {{ current.abandoned.reason ?? 'None recorded' }}
             </p>
+            <Excerpt v-if="!reading" />
+            <p v-if="!reading">{{ Object.values(current.locator).slice(1).join(' · ') }}</p>
             <div class="versions">
                 <div>
                     Cited revision <code>{{ cited.revision ?? 'Unknown' }}</code> Observed
@@ -176,11 +184,7 @@ onUnmounted(() => pending.abort());
                 @choose="choose_message"
             />
             <slot v-if="!reading" name="actions" :source="current" :record="record" />
-            <template v-if="reply?.excerpt">
-                <h3>Current excerpt{{ reply.excerpt.cut ? ' · truncated' : '' }}</h3>
-                <pre>{{ reply.excerpt.text }}</pre>
-            </template>
-            <p v-else-if="current.locator.kind !== 'turn'">No excerpt available.</p>
+            <Excerpt v-if="reading" />
         </template>
     </dialog>
 </template>
@@ -211,11 +215,11 @@ dialog > button {
     margin: 12px 0;
 }
 .versions > div,
-pre {
+dialog :deep(pre) {
     background: var(--rack-base);
     padding: 12px;
 }
-pre,
+dialog :deep(pre),
 code {
     font: 14px/1.6 var(--fui-mono);
     white-space: pre-wrap;

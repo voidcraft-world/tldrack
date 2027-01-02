@@ -138,7 +138,7 @@ function toggle(id: string) {
 }
 
 function move(event: KeyboardEvent, index: number) {
-    if (!model.value) return;
+    if (!model.value || (event.target as HTMLElement).closest('input,select,textarea,[contenteditable]')) return;
     const { rows } = model.value;
     const id = rows[index].id;
     const last = rows.length - 1;
@@ -455,9 +455,9 @@ ol {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     align-items: start;
-    gap: 18px 48px;
+    gap: 16px clamp(20px, 4cqw, 48px);
     margin: 0;
-    padding: 14px 24px;
+    padding: 14px 16px;
     list-style: none;
 }
 .lanes {
@@ -480,6 +480,15 @@ li {
 }
 .linked {
     outline: 2px solid var(--fui-accent);
+}
+.board li:is(:hover, :focus-within) {
+    border-color: var(--color-accent-green);
+}
+.trace .event:focus-visible {
+    outline-offset: -4px;
+}
+.trace :is(.event, .fold, .details button) {
+    min-height: 44px;
 }
 .selected {
     border-color: var(--fui-accent);

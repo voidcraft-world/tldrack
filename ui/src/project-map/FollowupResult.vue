@@ -73,14 +73,14 @@ function Named({ of }: { of: string }) {
 async function read(change?: { work: MapWork; action: MapCorrection['action'] }) {
     if (busy.value) return;
     busy.value = true;
-    message.value = '';
+    message.value = trail.value ? 'Checking the latest evidence…' : '';
     try {
         const { link } = change?.work ?? {};
         if (change && link) await correct_link(props.project, link.record, link, change.action, signal);
         const found = await trace_followup(props.project, follow.value, signal);
         if (signal.aborted) return;
         reply.value = found;
-        if (change) message.value = 'Saved. No result and no idea changed.';
+        message.value = change ? 'Saved. No result and no idea changed.' : '';
     } catch (error) {
         if (signal.aborted) return;
         if (is_map_lost(error)) return emit('failed', error);
@@ -107,10 +107,10 @@ onUnmounted(() => controller.abort());
 </script>
 
 <template>
-    <section v-if="trail || message" class="followup" aria-label="What came of an approved check">
+    <section v-if="trail || message" :aria-busy="busy" class="followup" aria-label="What came of an approved check">
         <h3>What came of a check you approved</h3>
         <p v-if="message" ref="status" role="status" tabindex="-1">
-            {{ message }} <button :disabled="busy" @click="read()">Read it again</button>
+            {{ message }} <button v-if="!busy" @click="read()">Read it again</button>
         </p>
         <template v-if="trail && answer">
             <label v-if="reply!.followed.length > 1"

@@ -82,7 +82,7 @@ test('equal work spreads across four first touches or deepens one question three
     assert.equal(direction_rows(wide, 'order', false).filter((row) => row.mark === 'First').length, 4);
     assert.equal(direction_rows({ ...deep, partial: true }, 'order', false)[0].mark, 'First known');
     const names = new Map(wide.questions.map((q) => [q.ref, q.title]));
-    assert.equal(depth_strip(deep.entries, names)[0].sequence, 'decision 1 → decision 2 → decision 3 +1');
+    assert.equal(depth_strip(deep.entries, names)[0].sequence, 'decision 1 → decision 2 → decision 3 → decision 4');
     assert.deepEqual(
         depth_strip(wide.entries, names).map((trail) => trail.sequence),
         Array(4).fill('decision 1')
