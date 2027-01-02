@@ -93,7 +93,6 @@ from tldrack.project_map.wire import (
     check_source,
     edge_id,
     node_kind,
-    source_id,
 )
 from tldrack.rack_db import RackDb
 
@@ -231,9 +230,9 @@ class MapStore:
         *,
         clock: Callable[[], float] = time.time,
         new_id: Callable[[str], str] = _new_id,
-        saved: Callable[[], Iterable[SavedReport]] = tuple,
+        saved: Callable[[str], Iterable[SavedReport]] = lambda _: (),
     ) -> None:
-        """`saved`: every report that the rack saved (`run_sources.py`)."""
+        """`saved`: the project's cited reports (`run_sources.py`)."""
         self.db = db
         self.served = served
         self.saved = saved
@@ -468,7 +467,7 @@ class MapStore:
                 return conn.execute("DELETE FROM map_quotes WHERE project = ?", (project,)).rowcount
             _indexed(conn, project)
             return conn.execute(
-                f"DELETE FROM map_quotes WHERE project = :project AND rev IN ({_RESTING})", _of(project, source)
+                f"DELETE FROM map_quotes WHERE project = :project AND rev IN ({_RESTING})", _of(project, [source])
             ).rowcount
 
     def _looked_at(self, project: str) -> _Looked:
@@ -479,12 +478,19 @@ class MapStore:
             stale = not _is_indexed(conn, project)
         if stale:
             self.rebuild_index(project)
-        files = {source_id(project, {"kind": "report", "run": each.run, "step": each.step}): each for each in self.saved()}
+        # Probe each file anew, outside SQLite. Only a deletion or a possible return needs the source's history.
+        checked = {}
+        for file in self.saved(project):
+            there = file.is_there()
+            if there is False or file.state in ("missing", "unavailable"):
+                checked[file.ref] = there
+        if not checked:
+            return _Looked(found, [])
         with self.db.read() as conn:
-            cited = _cited_reports(conn, project, files)
+            cited = _cited_reports(conn, project, checked)
         gone, news, due = [], [], []
         for report in cited:
-            there = files[report.ref].is_there()
+            there = checked[report.ref]
             if there is False and report.since is None:
                 news.append({**report.item, "coverage": _REMOVED})
             elif there is False and self._is_due(report):
@@ -518,13 +524,14 @@ class MapStore:
                 raise
 
     def _remove_for_good(self, project: str, refs: list[str]) -> None:
+        with self.db.read() as conn:
+            if not _hidden(conn, project, refs):
+                return  # after the purge, leave the writer free
         with self._writing() as conn:
             _indexed(conn, project)
-            for report in _cited_reports(conn, project, refs):
-                if self._is_due(report):  # another bridge may have found it again
-                    conn.execute(
-                        f"DELETE FROM map_quotes WHERE project = :project AND rev IN ({_DERIVED})", _of(project, report.ref)
-                    )
+            # Another bridge may have found some of them again.
+            due = [report.ref for report in _cited_reports(conn, project, refs) if self._is_due(report)]
+            conn.execute(f"DELETE FROM map_quotes WHERE project = :project AND rev IN ({_DERIVED})", _of(project, due))
 
     # ── Reads ──
 
@@ -597,10 +604,10 @@ class SavedReport(Protocol):
     """A report of a step, where the rack saved it. `is_there`: False once it was deleted, and None where nobody can say."""
 
     @property
-    def run(self) -> str: ...
+    def ref(self) -> str: ...
 
     @property
-    def step(self) -> str: ...
+    def state(self) -> str: ...
 
     def is_there(self) -> bool | None: ...
 
@@ -758,10 +765,10 @@ _LISTED = "(SELECT value FROM json_each(?))"
 
 #: The revisions whose quotes go with a source: what cites it, and each version of an idea or a result that rests on it by way of anything.
 _RESTING = (
-    "WITH RECURSIVE resting(ref) AS (SELECT :source UNION"
+    "WITH RECURSIVE roots(ref) AS (SELECT value FROM json_each(:sources)), resting(ref) AS (SELECT ref FROM roots UNION"
     " SELECT i.subject FROM resting CROSS JOIN map_index_cites c ON c.project = :project AND c.ref = resting.ref"
     " CROSS JOIN map_index i ON i.project = c.project AND i.rev = c.rev)"
-    " SELECT rev FROM map_index_cites WHERE project = :project AND ref = :source UNION"
+    " SELECT rev FROM map_index_cites WHERE project = :project AND ref IN (SELECT ref FROM roots) UNION"
     " SELECT i.rev FROM resting CROSS JOIN map_index i ON i.project = :project AND i.subject = resting.ref"
     " WHERE i.kind IN ('idea', 'result')"
 )
@@ -796,12 +803,21 @@ class _Looked:
 
 
 def _cited_reports(conn: sqlite3.Connection, project: str, refs: Collection[str]) -> list[_Report]:
-    """Those of these reports that something in the project cites, with each version of them."""
+    """Read back through the current absence only. Unavailable leaves the last definite state in force but
+    interrupts the clock for permanent removal. The first other state settles both questions."""
     rows = conn.execute(
-        "SELECT i.subject, e.observed_at, e.body FROM json_each(?) j CROSS JOIN map_index i ON i.project = ? AND i.subject = j.value"
-        " CROSS JOIN map_events e ON e.project = i.project AND e.rev = i.rev"
-        " WHERE EXISTS (SELECT 1 FROM map_index_cites c WHERE c.project = i.project AND c.ref = i.subject) ORDER BY i.rev",
-        (compact_json(list(refs)), project),
+        "WITH RECURSIVE recent(subject, rev, observed_at, body, state) AS ("
+        " SELECT i.subject, i.rev, e.observed_at, e.body, json_extract(e.body, '$.coverage.state')"
+        " FROM json_each(:sources) j"
+        " CROSS JOIN map_index i ON i.project = :project AND i.subject = j.value AND i.until IS NULL"
+        " CROSS JOIN map_events e ON e.project = i.project AND e.rev = i.rev UNION ALL"
+        " SELECT e.subject, e.rev, e.observed_at, e.body, r.state FROM recent r CROSS JOIN map_events e"
+        " ON e.project = :project AND e.rev = (SELECT MAX(rev) FROM map_events"
+        " WHERE project = :project AND subject = r.subject AND rev < r.rev)"
+        " WHERE json_extract(r.body, '$.coverage.state') = r.state"
+        " AND (r.state = 'unavailable' OR json_extract(r.body, '$.coverage.reason') = 'removed'))"
+        " SELECT * FROM recent ORDER BY rev",
+        _of(project, refs),
     )
     said: dict[str, list[tuple[int, dict[str, Any]]]] = {}
     for row in rows:
@@ -820,13 +836,15 @@ def _report(ref: str, versions: list[tuple[int, dict[str, Any]]]) -> _Report:
     return _Report(ref, versions[-1][1], last == _REMOVED, since)
 
 
-def _hidden(conn: sqlite3.Connection, project: str, gone: Iterable[str]) -> frozenset[int]:
+def _hidden(conn: sqlite3.Connection, project: str, gone: Collection[str]) -> frozenset[int]:
     """The revisions that rest on one of these reports and still have what they quote."""
-    return frozenset(row["rev"] for ref in gone for row in conn.execute(_DERIVED, _of(project, ref)))
+    if not gone:
+        return frozenset()
+    return frozenset(row["rev"] for row in conn.execute(_DERIVED, _of(project, gone)))
 
 
-def _of(project: str, source: str) -> dict[str, str]:
-    return {"project": project, "source": source}
+def _of(project: str, sources: Collection[str]) -> dict[str, str]:
+    return {"project": project, "sources": compact_json(list(sources))}
 
 
 def _listed(ids: Collection[str]) -> str:

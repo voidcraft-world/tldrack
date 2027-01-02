@@ -23,6 +23,7 @@ import { SPACE_KEY, space_legend } from './space-legend.ts';
 
 const props = defineProps<{
     selection: MapAddress;
+    expectGrid: boolean;
     navigation: ReturnType<typeof map_navigation>;
     record: MapRecord | null;
     source?: string;
@@ -38,6 +39,7 @@ const restricted = computed(() => props.selection.known_at !== null || !!(timeli
 const { page, plot, message, retry } = scene_read(
     props.selection.project,
     link.grid,
+    () => props.expectGrid,
     () => timeline.value?.cutoff ?? null,
     () => restricted.value,
     props.failed

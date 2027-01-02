@@ -139,6 +139,7 @@ function compare_goals(event: MouseEvent, id?: string) {
 provide(SHOW_GOAL, compare_goals);
 
 const direction = inject(SPACE_LINK, null);
+const recap_visible = computed(() => !address.value.ref && address.value.known_at === null);
 // A link can cross runs. Only a cited source identifies a run, and only loaded
 // direction entries can name its features. Never borrow current labels for a past view.
 const context = computed(() => {
@@ -855,7 +856,7 @@ onUnmounted(() => {
                 <div class="map-flat">
                     <ProjectReturn
                         v-if="recap_project === address.project"
-                        v-show="!address.ref && address.known_at === null"
+                        v-show="recap_visible"
                         :key="address.project"
                         ref="recap"
                         :project="address.project"
@@ -1089,6 +1090,7 @@ onUnmounted(() => {
                     <slot
                         v-else
                         name="split"
+                        :expect-grid="recap_visible && recap_project === address.project"
                         :selection="address"
                         :select="select_record"
                         :navigation="navigation"

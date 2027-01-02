@@ -11,6 +11,7 @@ import { plotted_history } from './space-layout.ts';
 export function scene_read(
     project: string | null,
     grid: ReturnType<typeof space_link>['grid'],
+    expect_grid: () => boolean,
     through: () => number | null,
     restricted: () => boolean,
     fail: (error: unknown) => void
@@ -28,7 +29,8 @@ export function scene_read(
     onBeforeUnmount(stop);
     // A chunk may have been in flight while access changed. Read again after import,
     // pinned to the grid's windows when it is present. Never widen an observation cutoff.
-    const current = computed(() => grid.value?.page);
+    // A restored recap mounts its grid after layout. Until then wait for its cutoff, just as for a grid already loading.
+    const current = computed(() => grid.value?.page ?? (grid.value || expect_grid() ? null : undefined));
     watch(
         [on, asked, current, restricted, attempt],
         async (_, __, cleanup) => {
@@ -41,7 +43,7 @@ export function scene_read(
             }
             if (!on.value.includes('project_map')) return fail(new MapFailure('off'));
             const shown = current.value;
-            if (grid.value && !shown) {
+            if (shown === null) {
                 message.value = 'Waiting for direction. Refresh the grid if it is unavailable.';
                 return;
             }

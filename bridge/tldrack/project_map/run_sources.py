@@ -165,8 +165,8 @@ def run_records(
 
 
 class SavedReport(NamedTuple):
-    run: str
-    step: str
+    ref: str
+    state: str
     path: Path
 
     def is_there(self) -> bool | None:
@@ -180,11 +180,22 @@ class SavedReport(NamedTuple):
         return there or None
 
 
-def saved_reports(db: RackDb) -> list[SavedReport]:
-    """Every report that a step saved, whether its file is there or not."""
+def saved_reports(db: RackDb, project: str) -> list[SavedReport]:
+    """Only the project's cited reports, including citations in old versions. Start at live sources and look up the
+    step by its key: the cost of a view must not include other projects or all the revisions of a source."""
     with db.read() as conn:
-        rows = conn.execute("SELECT run_id, step_id, report_path FROM lead_steps WHERE report_path IS NOT NULL").fetchall()
-    return [SavedReport(row["run_id"], row["step_id"], Path(row["report_path"])) for row in rows]
+        rows = conn.execute(
+            "SELECT i.subject, json_extract(e.body, '$.coverage.state'), s.report_path"
+            " FROM map_index i INDEXED BY map_index_live"
+            " CROSS JOIN map_events e ON e.project = i.project AND e.rev = i.rev"
+            " CROSS JOIN lead_steps s ON s.run_id = json_extract(e.body, '$.locator.run')"
+            " AND s.step_id = json_extract(e.body, '$.locator.step')"
+            " WHERE i.project = ? AND i.until IS NULL AND i.kind = 'source'"
+            " AND EXISTS (SELECT 1 FROM map_index_cites c WHERE c.project = i.project AND c.ref = i.subject)"
+            " AND json_extract(e.body, '$.locator.kind') = 'report' AND s.report_path IS NOT NULL",
+            (project,),
+        )
+        return [SavedReport(ref, state, Path(path)) for ref, state, path in rows]
 
 
 def _is_away(path: Path) -> bool:
